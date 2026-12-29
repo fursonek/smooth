@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Showing, Units};
+use smooth_core::config::{Count, DesktopWidget, Island, Showing, Units, WidgetPlace};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
@@ -13,6 +13,8 @@ use smooth_platform::stats::{By, Gpu};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
+const DESK_W: f32 = 284.0;
+const DESK_PAD: f32 = 14.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
@@ -37,13 +39,27 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
+        What::DesktopWidget(DesktopWidget::Ai) => (DESK_W, (DESK_PAD * 2.0 + 32.0 + if plans(st).next().is_none() { 112.0 } else { plans_height_compact(st) }).min(392.0f32.min(max))),
+        What::DesktopWidget(DesktopWidget::Github) => {
+            if st.cfg.feeds.github.is_empty() || st.github.is_empty() {
+                (DESK_W, 134.0)
+            } else {
+                (DESK_W, 174.0)
+            }
+        }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
-            Island::Github => (400.0, 260.0),
+            Island::Ai => (328.0, (16.0 * 2.0 + 36.0 + if plans(st).next().is_none() { 140.0 } else { plans_height_compact(st) }).min(max)),
+            Island::Github => {
+                if st.cfg.feeds.github.is_empty() || st.github.is_empty() {
+                    (328.0, 150.0)
+                } else {
+                    (328.0, 194.0)
+                }
+            }
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
@@ -85,6 +101,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             return;
         }
+        What::DesktopWidget(DesktopWidget::Ai) => return limits_panel(ui, ui.p.area().inset(DESK_PAD, DESK_PAD), true),
+        What::DesktopWidget(DesktopWidget::Github) => return github_panel(ui, ui.p.area().inset(DESK_PAD, DESK_PAD), true),
         What::Widget(Island::Tray) => return super::quick::tray_panel(ui),
         What::Widget(i) => *i,
         _ => return,
@@ -153,20 +171,21 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.text(&name, t, 13.0, 600, c.text);
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 level(ui, b, 1.0 - part(d.free, d.total));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+                let act = if st.cfg.general.files_key { Act::FilesNav(smooth_core::files::Location::Path(format!("{}:\\", d.letter))) } else { Act::Url(format!("{}:\\", d.letter)) };
+                ui.spot(r, &name, 16.0, act);
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
-        Island::Ai => limits(ui, a),
-        Island::Github => github(ui, a),
+        Island::Ai => limits_panel(ui, ui.p.area().inset(16.0, 16.0), false),
+        Island::Github => github_panel(ui, ui.p.area().inset(16.0, 16.0), false),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
             a.cut_top(4.0);
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
-            ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
+            ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Open(What::Settings(Page::Look)));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
@@ -385,8 +404,13 @@ pub fn window_name(w: &Window) -> String {
 fn plans(st: &State) -> impl Iterator<Item = &Plan> {
     st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 != Showing::Hidden).map(|x| x.0)
 }
+const DESK_GAP: f32 = 12.0;
+const DESK_HEAD: f32 = 18.0;
+const DESK_LIMIT: f32 = 26.0;
+const DESK_LINE: f32 = 15.0;
 const GAP: f32 = 10.0;
 const HEAD: f32 = 30.0;
+#[cfg(test)]
 const LIMIT: f32 = 44.0;
 const LINE: f32 = 20.0;
 /// Two limits side by side.
@@ -396,6 +420,16 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| pair(window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
+fn plan_height_compact(p: &Plan, now: i64) -> f32 {
+    let rows = (DESK_HEAD + p.windows.len() as f32 * DESK_LIMIT).max(44.0);
+    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8;
+    rows + if lines > 0 { 3.0 + lines as f32 * DESK_LINE } else { 0.0 }
+}
+fn plans_height_compact(st: &State) -> f32 {
+    let now = utc(st);
+    plans(st).enumerate().map(|(i, p)| plan_height_compact(p, now) + if i == 0 { 0.0 } else { DESK_GAP }).sum()
+}
+#[cfg(test)]
 fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE
@@ -420,6 +454,7 @@ fn group_height(group: &[&Plan]) -> f32 {
     let line = if named(group) { LINE } else { 0.0 };
     26.0 + HEAD + group.iter().map(|p| line + p.windows.len().div_ceil(2) as f32 * PAIR + NEXT).sum::<f32>() - NEXT
 }
+#[cfg(test)]
 fn plans_height(st: &State) -> f32 {
     // The scroll extent and the space reserved by size() must agree. A gap
     // belongs between cards, never after the last one.
@@ -428,22 +463,56 @@ fn plans_height(st: &State) -> f32 {
     all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
 }
 
-fn limits(ui: &mut Ui, mut a: Rect) {
-    let st = ui.st;
-    let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+/// Subtle luminous wash along the top edge of a widget card.
+fn widget_glow(ui: &Ui, radius: f32) {
+    let full = ui.p.area();
+    let alpha = if ui.c.dark { 0.12 } else { 0.08 };
+    ui.p.fill_gradient(rect(full.x, full.y, full.w, 56.0), radius, &[(0.0, ui.c.accent.alpha(alpha)), (1.0, ui.c.accent.alpha(0.0))], false);
+}
+
+/// Circular soft-tinted badge holding a crisp accent glyph for widget headers.
+fn widget_badge(ui: &Ui, r: Rect, glyph: char) {
+    let bg = ui.c.accent.alpha(if ui.c.dark { 0.17 } else { 0.13 });
+    ui.p.circle(r.cx(), r.cy(), r.w / 2.0, bg);
+    ui.p.icon(glyph, r, 11.5, ui.c.accent);
+}
+
+/// Unified pro AI limits widget for both the floating desktop widget (buttonless) and the bar popover.
+fn limits_panel(ui: &mut Ui, mut a: Rect, desktop: bool) {
+    let (st, c) = (ui.st, ui.c);
+    widget_glow(ui, if desktop { 20.0 } else { 24.0 });
+    let mut h = a.cut_top(if desktop { 22.0 } else { 26.0 });
+    widget_badge(ui, h.cut_left(22.0).center(22.0, 22.0), g::BOLT);
+    h.cut_left(7.0);
+    if !desktop {
+        let gear = h.cut_right(26.0).center(26.0, 26.0);
+        h.cut_right(4.0);
+        let pin = h.cut_right(26.0).center(26.0, 26.0);
+        h.cut_right(6.0);
+        let pinned = st.cfg.widgets.shown(DesktopWidget::Ai);
+        let next_place = if pinned { WidgetPlace::Bar } else { WidgetPlace::Both };
+        let ps = ui.icon_button(pin, if pinned { g::UNPIN } else { g::PIN }, tr("Pin to desktop"), Act::SetWidgetPlace(DesktopWidget::Ai, next_place));
+        ps.tip = Some(tr("Pin to desktop").into());
+        ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Dev)));
+    }
+    let title_s = tr("AI limits");
+    let tw = ui.p.measure(title_s, 13.0, 600) + 6.0;
+    ui.text(title_s, h.cut_left(tw.min(h.w)), 13.0, 600, c.text);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
-    let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
-    title(ui, &mut a, tr("AI limits"), "");
-    ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
-    a.cut_top(4.0);
+    if desktop {
+        ui.right(what, h, 10.5, 400, c.faint);
+    } else if h.w >= ui.p.measure(what, 10.5, 400) + 4.0 {
+        ui.text(what, h, 10.5, 400, c.faint);
+    }
+    a.cut_top(10.0);
     if plans(st).next().is_none() {
-        let foot = a.cut_bottom(36.0);
-        ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
-        ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
+        let foot = a.cut_bottom(30.0);
+        ui.text(tr("No numbers yet"), a.cut_top(18.0), 11.5, 600, c.text);
+        ui.text(tr("Choose where they should come from"), a.cut_top(16.0), 10.5, 400, c.dim);
+        ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Dev)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.out.body = Some((a, plans_height_compact(st)));
 }
 /// The card of a service, with its icon. What is left of its first line, and what is below.
 fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
@@ -495,7 +564,11 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
         }
         for pair in p.windows.chunks(2) {
             for (w, r) in pair.iter().zip(q.cut_top(PAIR).columns(2, 14.0)) {
-                let w = w.current(now);
+                let Some(w) = p.display_window(w, now) else {
+                    ui.text(&window_name(w), r, 12.5, 400, c.dim);
+                    ui.right("—", r, 12.5, 600, c.faint);
+                    continue;
+                };
                 let v = w.used / 100.0;
                 let mut t = rect(r.x, r.y, r.w, 20.0);
                 // There is no room to say when it will be over, only that it will be too early.
@@ -528,88 +601,209 @@ fn rest(ui: &Ui, line: &mut Rect, p: &Plan, size: f32) {
         line.cut_right(8.0);
     }
 }
-fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
+
+/// Match an AI usage plan to its installed Windows app icon (including Codex's `OpenAI.Codex_*` package and Gemini's Antigravity app).
+fn plan_app<'a>(st: &'a State, p: &Plan) -> Option<&'a smooth_platform::apps::App> {
+    let find_name = |name: &str| {
+        if name.is_empty() {
+            return None;
+        }
+        let low = name.to_ascii_lowercase();
+        st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(name)).or_else(|| st.apps.iter().find(|a| a.name.to_ascii_lowercase().starts_with(&low)))
+    };
+    let find_id = |needle: &str| {
+        if needle.is_empty() {
+            return None;
+        }
+        let low = needle.to_ascii_lowercase();
+        st.apps.iter().find(|a| a.id.to_ascii_lowercase().contains(&low))
+    };
+    find_name(&p.maker).or_else(|| find_name(&p.name)).or_else(|| find_id(&p.maker)).or_else(|| find_id(&p.name)).or_else(|| {
+        let m = p.maker.to_ascii_lowercase();
+        let n = p.name.to_ascii_lowercase();
+        if m.contains("codex") || n.contains("codex") || m.contains("openai") {
+            find_id("codex").or_else(|| find_id("openai")).or_else(|| find_name("ChatGPT"))
+        } else if m.contains("gemini") || n.contains("gemini") || n.contains("antigravity") {
+            find_name("Antigravity").or_else(|| find_id("antigravity")).or_else(|| find_id("gemini"))
+        } else if m.contains("claude") || n.contains("claude") {
+            find_name("Claude").or_else(|| find_id("claude"))
+        } else {
+            None
+        }
+    })
+}
+
+fn plan_compact(ui: &mut Ui, mut q: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
-    let (mut h, mut q) = service(ui, r, &p.maker);
-    if let Some(old) = old(p, now) {
-        let w = ui.p.measure(&old, 11.5, 400) + 4.0;
-        ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
+    let rows_h = (DESK_HEAD + p.windows.len() as f32 * DESK_LIMIT).max(44.0);
+    let mut main_area = q.cut_top(rows_h);
+
+    // Left hero ring gauge cradling the app icon (macOS Batteries widget style).
+    let ring_box = main_area.cut_left(44.0);
+    main_area.cut_left(12.0);
+    let main_w = p.main(st.cfg.ai.number, now);
+    let main_v = main_w.as_ref().map_or(0.0, |w| w.used / 100.0);
+    let main_shown = st.cfg.ai.shown(main_v);
+    let ring_col = load_color(&c, main_v);
+    let ring_cy = ring_box.cy();
+    ui.p.circle(ring_box.cx(), ring_cy, 15.5, ring_col.alpha(if c.dark { 0.13 } else { 0.09 }));
+    if main_w.is_some() {
+        ui.p.ring(ring_box.cx(), ring_cy, 19.0, 3.5, main_shown, ring_col, load_track(&c, main_v));
     }
-    let w = ui.p.measure(&p.name, 14.0, 600).min(h.w) + 7.0;
-    ui.text(&p.name, h.cut_left(w), 14.0, 600, c.text);
-    if p.name != p.maker {
-        ui.text(&p.maker, h, 12.0, 400, c.faint);
+    let app = plan_app(st, p);
+    let icon_r = rect(ring_box.cx() - 10.0, ring_cy - 10.0, 20.0, 20.0);
+    match app {
+        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon_r),
+        None if super::marks::known(&p.maker).is_some() => super::marks::draw(ui.p, &p.maker, icon_r.center(16.0, 16.0), c.text),
+        None => {
+            let ch = p.maker.chars().next().unwrap_or('?').to_uppercase().to_string();
+            ui.center(&ch, icon_r, 11.5, 700, c.text);
+        }
+    }
+
+    // Right column: account title + crisp gradient limit bars.
+    let mut h = main_area.cut_top(DESK_HEAD);
+    let nw = ui.p.measure(&p.name, 12.5, 600) + 6.0;
+    if let Some(old) = old(p, now) {
+        let ow = ui.p.measure(&old, 9.5, 400) + 4.0;
+        if ow + nw <= h.w {
+            ui.right(&old, h.cut_right(ow), 9.5, 400, c.faint);
+        }
+    }
+    ui.text(&p.name, h.cut_left(nw.min(h.w)), 12.5, 600, c.text);
+    if p.name != p.maker && h.w > 26.0 {
+        ui.text(&p.maker, h, 10.0, 400, c.faint);
     }
     for w in &p.windows {
-        let mut l = q.cut_top(LIMIT);
-        let w = w.current(now);
+        let mut l = main_area.cut_top(DESK_LIMIT);
+        let Some(w) = p.display_window(w, now) else {
+            ui.text(&window_name(w), l, 10.5, 500, c.dim);
+            ui.right("—", l, 11.0, 700, c.faint);
+            continue;
+        };
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
-        let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        let col = load_color(&c, v);
+        let mut t = l.cut_top(15.0);
+        ui.right(&percent(shown), t.cut_right(34.0), 11.0, 700, if v > 0.8 { col } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
             1.. => tr("resets in {}").replace("{}", &span(left)),
             _ => tr("just reset").into(),
         };
-        let long = ui.p.measure(&when, 12.0, 400) + 6.0;
-        ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
-        let name = window_name(&w);
-        let long = ui.p.measure(&name, 13.0, 400) + 8.0;
-        ui.text(&name, t.cut_left(long), 13.0, 400, c.dim);
-        if let Some(m) = w.money(shown) {
-            ui.text(&words(&st.cfg.ai).replace("{}", &m.text()), t, 12.0, 400, c.faint);
+        let label = window_name(&w);
+        let label_w = ui.p.measure(&label, 10.5, 500) + 5.0;
+        let when_w = ui.p.measure(&when, 9.5, 400) + 4.0;
+        if !when.is_empty() && when_w + label_w <= t.w {
+            ui.right(&when, t.cut_right(when_w), 9.5, 400, c.faint);
+        } else if !when.is_empty() && t.w > 54.0 {
+            ui.right(&when, t.cut_right((t.w - label_w.min(t.w * 0.46)).max(0.0)), 9.5, 400, c.faint);
         }
-        limit_bar(ui, rect(l.x, l.y + 5.0, l.w, 7.0), &w);
+        ui.text(&label, t, 10.5, 500, c.dim);
+        let bar = rect(l.x, l.y + 3.0, l.w, 4.5);
+        ui.p.fill(bar, 2.25, load_track(&c, v));
+        if shown > 0.0 {
+            let fill = rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(5.0), 4.5);
+            ui.p.fill_gradient(fill, 2.25, &[(0.0, col.alpha(0.72)), (1.0, col)], true);
+        }
+        if let Some(g) = w.gone(now) {
+            let x = bar.x + bar.w * st.cfg.ai.shown(g);
+            ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 2.5), bar.y - 2.0, 1.5, 8.5), 0.75, c.text.alpha(0.72));
+        }
     }
     if let Some(b) = &p.balance {
-        let mut l = q.cut_top(LINE);
+        let mut l = q.cut_top(DESK_LINE);
         let b = (b.text(), if b.amount > 0.0 { c.text } else { c.bad });
-        let w = ui.p.measure(&b.0, 13.0, 600) + 4.0;
-        ui.right(&b.0, l.cut_right(w), 13.0, 600, b.1);
-        ui.text(tr("Balance"), l, 13.0, 400, c.dim);
+        let w = ui.p.measure(&b.0, 10.5, 600) + 4.0;
+        ui.right(&b.0, l.cut_right(w), 10.5, 600, b.1);
+        ui.text(tr("Balance"), l, 10.5, 400, c.dim);
     }
-    if let Some(t) = trouble(p, now) {
-        ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
+
+    // Full-width subtle pace warning or spare resets footer when present.
+    let warn = trouble(p, now);
+    if warn.is_some() || p.spare > 0 {
+        q.cut_top(3.0);
+    }
+    if let Some(t) = warn {
+        let mut r = q.cut_top(DESK_LINE);
+        ui.p.circle(r.x + 3.0, r.cy(), 2.2, c.warn);
+        r.cut_left(9.0);
+        let sz = (10.0 * (r.w / (ui.p.measure(&t, 10.0, 500) + 2.0)).min(1.0)).max(8.5);
+        ui.text(&t, r, sz, 500, c.warn);
     }
     if p.spare > 0 {
-        ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
+        let s = plural(p.spare as u64, "reset left to use", "resets left to use");
+        let r = q.cut_top(DESK_LINE);
+        let sz = (10.0 * (r.w / (ui.p.measure(&s, 10.0, 400) + 2.0)).min(1.0)).max(8.5);
+        ui.text(&s, r, sz, 400, c.dim);
     }
 }
-
-fn github(ui: &mut Ui, mut a: Rect) {
+/// Unified pro GitHub widget for both the floating desktop widget (buttonless) and the bar popover.
+fn github_panel(ui: &mut Ui, mut a: Rect, desktop: bool) {
     let (st, c) = (ui.st, ui.c);
+    widget_glow(ui, if desktop { 20.0 } else { 24.0 });
     let user = &st.cfg.feeds.github;
     let profile = Act::Url(format!("https://github.com/{user}"));
-    if !user.is_empty() {
-        // Also the way to see whether the name is right, as long as there is nothing else.
-        let w = ui.p.measure(user, 12.5, 400) + 16.0;
-        ui.spot(rect(a.right() + 8.0 - w, a.y, w, 24.0), tr("Open profile"), 8.0, profile.clone());
+    let mut h = a.cut_top(if desktop { 22.0 } else { 26.0 });
+    widget_badge(ui, h.cut_left(22.0).center(22.0, 22.0), g::CODE);
+    h.cut_left(7.0);
+    if !desktop {
+        let gear = h.cut_right(26.0).center(26.0, 26.0);
+        h.cut_right(4.0);
+        let pin = h.cut_right(26.0).center(26.0, 26.0);
+        h.cut_right(6.0);
+        let pinned = st.cfg.widgets.shown(DesktopWidget::Github);
+        let next_place = if pinned { WidgetPlace::Bar } else { WidgetPlace::Both };
+        let ps = ui.icon_button(pin, if pinned { g::UNPIN } else { g::PIN }, tr("Pin to desktop"), Act::SetWidgetPlace(DesktopWidget::Github, next_place));
+        ps.tip = Some(tr("Pin to desktop").into());
+        ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Dev)));
     }
-    title(ui, &mut a, "GitHub", user);
+    // Classic 5-level GitHub intensity legend on the right of the header.
+    if !user.is_empty() && !st.github.is_empty() {
+        let leg = h.cut_right(42.0);
+        let y = leg.cy() - 3.0;
+        for lvl in 0..5u8 {
+            ui.p.fill(rect(leg.x + 2.0 + lvl as f32 * 8.0, y, 6.0, 6.0), 1.8, level_color(&c, lvl));
+        }
+    }
+    let gw = ui.p.measure("GitHub", 13.0, 600) + 6.0;
+    ui.text("GitHub", h.cut_left(gw.min(h.w)), 13.0, 600, c.text);
+    if !user.is_empty() {
+        let uw = (ui.p.measure(user, 11.0, 400) + 6.0).min(h.w);
+        let ur = rect(h.x, h.y, uw, h.h);
+        ui.spot(ur, tr("Open profile"), 5.0, profile.clone()).glow = None;
+        ui.text(user, ur, 11.0, 400, c.faint);
+    }
+    a.cut_top(if desktop { 8.0 } else { 10.0 });
     if user.is_empty() || st.github.is_empty() {
-        ui.empty(rect(a.x, a.y, a.w, a.h - 46.0), g::CODE, if user.is_empty() { tr("Whose contributions?") } else { tr("Nothing to show yet") }, tr("Enter a user name in settings"));
-        ui.button(a.cut_bottom(36.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        let foot = a.cut_bottom(30.0);
+        ui.text(if user.is_empty() { tr("Whose contributions?") } else { tr("Nothing to show yet") }, a.cut_top(18.0), 11.5, 600, c.text);
+        ui.text(tr("Enter a user name in settings"), a.cut_top(16.0), 10.5, 400, c.dim);
+        ui.button(foot, None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Dev)));
         return;
     }
     let today = st.today();
     let sum = |n: i64| st.github.iter().filter(|d| d.0 > today.add(-n) && d.0 <= today).map(|d| d.2 as u64).sum::<u64>();
-    let row = a.cut_top(56.0).columns(4, 8.0);
-    let days = |n| plural(n, "day", "days");
-    for (r, (l, v)) in row.into_iter().zip([(tr("Today").into(), sum(1)), (days(7), sum(7)), (days(30), sum(30)), (tr("Streak").into(), streak(st, today))]) {
-        ui.card(r);
-        ui.text(&v.to_string(), rect(r.x + 11.0, r.y + 7.0, r.w - 14.0, 24.0), 18.0, 600, c.text);
-        ui.text(&l, rect(r.x + 11.0, r.y + 31.0, r.w - 14.0, 16.0), 11.5, 400, c.dim);
+    let st_days = streak(st, today);
+    let stats_r = a.cut_top(32.0);
+    let cols = stats_r.columns(3, 12.0);
+    for (idx, (r, (l, v, hi))) in cols.into_iter().zip([(tr("Today"), sum(1), false), (tr("Week"), sum(7), false), (tr("Streak"), st_days, st_days > 0)]).enumerate() {
+        if idx > 0 {
+            ui.p.fill(rect(r.x - 6.5, stats_r.y + 5.0, 1.0, stats_r.h - 10.0), 0.5, c.line);
+        }
+        ui.text(&v.to_string(), rect(r.x, r.y - 1.0, r.w, 20.0), 17.5, 700, if hi { c.accent } else { c.text });
+        ui.text(l, rect(r.x, r.y + 19.0, r.w, 13.0), 10.0, 400, c.dim);
     }
-    a.cut_top(12.0);
+    a.cut_top(if desktop { 8.0 } else { 10.0 });
     let weeks = 24;
     let first = today.week_start(st.first_day()).add(-(weeks - 1) * 7);
-    let cell = (a.w + 3.0) / weeks as f32;
+    let gap = if desktop { 2.4 } else { 2.8 };
+    let cell = (a.w + gap) / weeks as f32;
     for d in &st.github {
         let n = d.0.days() - first.days();
         if n >= 0 && d.0 <= today {
-            ui.p.fill(rect(a.x + (n / 7) as f32 * cell, a.y + (n % 7) as f32 * cell, cell - 3.0, cell - 3.0), 3.4, level_color(&c, d.1));
+            ui.p.fill(rect(a.x + (n / 7) as f32 * cell, a.y + (n % 7) as f32 * cell, cell - gap, cell - gap), 2.4, level_color(&c, d.1));
         }
     }
     let area = rect(a.x, a.y, a.w, 7.0 * cell);
@@ -722,6 +916,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     let x = h.cut_right(26.0);
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+        let m = h.cut_right(26.0);
+        let (mg, ml) = if w.minimized { (g::RESTORE, tr("Restore")) } else { (g::MINIMIZE, tr("Minimize")) };
+        ui.icon_button(m.center(24.0, 24.0), mg, &format!("{ml} {}", w.title), Act::MinimizeWindow(w.hwnd)).tip = None;
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
@@ -750,8 +947,8 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
-    if *w == What::Widget(Island::Ai) {
-        if st.cfg.ai.grouped {
+    if matches!(w, What::Widget(Island::Ai) | What::DesktopWidget(DesktopWidget::Ai)) {
+        if *w == What::Widget(Island::Ai) && st.cfg.ai.grouped {
             for g in groups(st) {
                 group(ui, a.cut_top(group_height(&g)), &g);
                 a.cut_top(GAP);
@@ -762,9 +959,10 @@ pub fn body(ui: &mut Ui, w: &What) {
         let now = utc(st);
         for (i, p) in all.iter().enumerate() {
             if i > 0 {
-                a.cut_top(GAP);
+                let sep = a.cut_top(DESK_GAP);
+                ui.p.fill(rect(sep.x, sep.y + (DESK_GAP - 1.0) / 2.0, sep.w, 1.0), 0.5, ui.c.line);
             }
-            plan(ui, a.cut_top(plan_height(p, now)), p);
+            plan_compact(ui, a.cut_top(plan_height_compact(p, now)), p);
         }
         return;
     }
@@ -798,18 +996,37 @@ mod tests {
         let mut st = example();
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let panel = What::Widget(Island::Ai);
-        assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + 210.0);
+        assert_eq!(size(&st, ctx, &panel).1, 32.0 + 36.0 + 140.0);
         for i in 1..=5 {
             let w = Window { used: 87.0, resets_at: utc(&st) + 4000, length: 7200, ..Default::default() };
             st.accounts.push(Plan { id: i.to_string(), windows: vec![w], spare: 1, ..Default::default() });
-            let cards = i as f32 * (26.0 + HEAD + LIMIT + 2.0 * LINE) + (i - 1) as f32 * GAP;
-            assert_eq!(plans_height(&st), cards);
-            assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + cards);
+            let one = (DESK_HEAD + DESK_LIMIT).max(44.0) + 3.0 + 2.0 * DESK_LINE;
+            let cards = i as f32 * one + (i - 1) as f32 * DESK_GAP;
+            assert_eq!(plans_height_compact(&st), cards);
+            assert_eq!(size(&st, ctx, &panel).1, 32.0 + 36.0 + cards);
         }
-        assert_eq!(size(&st, Ctx { h: 520.0, ..ctx }, &panel).1, 430.0);
+        assert_eq!(size(&st, Ctx { h: 420.0, ..ctx }, &panel).1, 330.0);
         st.cfg.ai.accounts.insert("5".into(), Showing::Hidden);
         assert_eq!(plans(&st).count(), 4);
-        assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + plans_height(&st));
+        assert_eq!(size(&st, ctx, &panel).1, 32.0 + 36.0 + plans_height_compact(&st));
+        let desk_ai = What::DesktopWidget(DesktopWidget::Ai);
+        let desk_gh = What::DesktopWidget(DesktopWidget::Github);
+        assert!(size(&st, ctx, &desk_ai).0 < size(&st, ctx, &panel).0);
+        assert!(size(&st, ctx, &desk_gh).0 < size(&st, ctx, &What::Widget(Island::Github)).0);
+    }
+
+    #[test]
+    fn plan_app_resolves_codex_gemini_and_claude_icons() {
+        let mut st = example();
+        st.apps.push(smooth_platform::apps::App { id: "OpenAI.Codex_2p2nqsd0c76g0!App".into(), name: "ChatGPT".into(), ..Default::default() });
+        st.apps.push(smooth_platform::apps::App { id: "electron.app.Antigravity".into(), name: "Antigravity".into(), ..Default::default() });
+        st.apps.push(smooth_platform::apps::App { id: "Claude_pzs8sxrjxfjjc!Claude".into(), name: "Claude".into(), ..Default::default() });
+        let codex = Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), ..Default::default() };
+        let gemini = Plan { id: "gemini".into(), name: "Antigravity".into(), maker: "Gemini".into(), ..Default::default() };
+        let claude = Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), ..Default::default() };
+        assert_eq!(plan_app(&st, &codex).map(|a| a.id.as_str()), Some("OpenAI.Codex_2p2nqsd0c76g0!App"));
+        assert_eq!(plan_app(&st, &gemini).map(|a| a.id.as_str()), Some("electron.app.Antigravity"));
+        assert_eq!(plan_app(&st, &claude).map(|a| a.id.as_str()), Some("Claude_pzs8sxrjxfjjc!Claude"));
     }
 
     #[test]

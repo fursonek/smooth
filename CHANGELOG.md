@@ -3,6 +3,27 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+**Updates:** checks the official release channel, exact tag, architecture, checksum and executable identity before replacing the running program. Published executables are not overwritten by a release rerun.
+
+**Smooth Files:** Win+E and the explicit Smooth Files command still open the custom manager. Explorer windows opened independently
+stay native and are never forcibly closed. If Smooth Files cannot open a folder, the error screen offers a native Explorer fallback.
+
+**Clipboard protection:** clipboard history and stored screenshots remain encrypted for the current Windows account, including in
+portable mode. Valid legacy data is migrated; failed encryption or a foreign Windows key leaves the original data intact. Explicit
+picture exports use temporary files instead of decrypting the saved picture in place; exports older than 24 hours are cleaned at startup.
+
+**File safety:** ordinary deletion keeps Windows' irreversible-delete warning and refuses locations that may not support the
+Recycle Bin. Permanent deletion requires confirmation. Recycle Bin metadata is checked before restoring or purging items; restore
+and archive extraction do not overwrite existing files.
+
+**Gemini quotas:** local status input is size-limited and its saved snapshot contains only quota fields. Old readings and expired
+windows appear unavailable rather than presenting an unverified reset. Existing quota bridges remain supported.
+
+**Desktop input:** expensive accessibility and filesystem lookups now run off the mouse-hook thread. Unverified targets use the
+native Windows action, rather than blocking input or guessing what was clicked.
+
 ## 0.7.1
 
 ### Fixed

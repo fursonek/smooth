@@ -86,6 +86,93 @@ pub fn title(h: isize) -> String {
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 
+/// Visual theme applied via Windows 11 DWM attributes so open app windows match Smooth's glass UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowTheme {
+    pub dark: bool,
+    pub border_active: u32,
+    pub border_inactive: u32,
+    pub caption: u32,
+    pub text: u32,
+    pub backdrop: bool,
+}
+
+/// Whether a window draws its own custom non-client frame (Chromium, Electron, Firefox, UWP) where forcing
+/// `DWMWA_SYSTEMBACKDROP_TYPE` (Mica) causes tab-strip bleed-through or visual corruption.
+fn custom_frame_window(hw: HWND) -> bool {
+    let cls = class(hw);
+    if cls.starts_with("Chrome_WidgetWin_") || matches!(cls.as_str(), "ApplicationFrameWindow" | "MozillaWindowClass") {
+        return true;
+    }
+    let style = WINDOW_STYLE(unsafe { GetWindowLongW(hw, GWL_STYLE) } as u32);
+    !style.contains(WS_CAPTION)
+}
+
+/// Apply Smooth's rounded corners, dark/light mode, glass caption tint, accent border, and (for standard
+/// captioned Win32 windows) Mica backdrop so open app windows match Smooth's UI without corrupting custom frames.
+pub fn style_window(h: isize, active: bool, theme: &WindowTheme) {
+    if h == 0 {
+        return;
+    }
+    let hw = hwnd(h);
+    unsafe {
+        if !IsWindow(Some(hw)).as_bool() {
+            return;
+        }
+        let custom = custom_frame_window(hw);
+        let dark: BOOL = BOOL(theme.dark as i32);
+        let _ = DwmSetWindowAttribute(hw, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, size_of::<BOOL>() as u32);
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32);
+        let border = if active { theme.border_active } else { theme.border_inactive };
+        let _ = DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &border as *const _ as _, size_of::<u32>() as u32);
+        if !custom {
+            let _ = DwmSetWindowAttribute(hw, DWMWA_CAPTION_COLOR, &theme.caption as *const _ as _, size_of::<u32>() as u32);
+            let _ = DwmSetWindowAttribute(hw, DWMWA_TEXT_COLOR, &theme.text as *const _ as _, size_of::<u32>() as u32);
+            let backdrop = if theme.backdrop { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+            let _ = DwmSetWindowAttribute(hw, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop as *const _ as _, size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32);
+        }
+    }
+}
+
+/// Lightweight border-only update used on window focus changes (avoids full DWM recomposition/flicker).
+pub fn style_border(h: isize, active: bool, theme: &WindowTheme) {
+    if h == 0 {
+        return;
+    }
+    let hw = hwnd(h);
+    unsafe {
+        if !IsWindow(Some(hw)).as_bool() {
+            return;
+        }
+        let border = if active { theme.border_active } else { theme.border_inactive };
+        let _ = DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &border as *const _ as _, size_of::<u32>() as u32);
+    }
+}
+
+/// Restore a window's DWM styling back to Windows defaults.
+pub fn unstyle_window(h: isize) {
+    if h == 0 {
+        return;
+    }
+    let hw = hwnd(h);
+    unsafe {
+        if !IsWindow(Some(hw)).as_bool() {
+            return;
+        }
+        let dark: BOOL = BOOL(crate::util::all_dark() as i32);
+        let _ = DwmSetWindowAttribute(hw, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, size_of::<BOOL>() as u32);
+        let corner = DWMWCP_DEFAULT;
+        let _ = DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32);
+        let def = DWMWA_COLOR_DEFAULT;
+        let _ = DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &def as *const _ as _, size_of::<u32>() as u32);
+        let _ = DwmSetWindowAttribute(hw, DWMWA_CAPTION_COLOR, &def as *const _ as _, size_of::<u32>() as u32);
+        let _ = DwmSetWindowAttribute(hw, DWMWA_TEXT_COLOR, &def as *const _ as _, size_of::<u32>() as u32);
+        let auto = DWMSBT_AUTO;
+        let _ = DwmSetWindowAttribute(hw, DWMWA_SYSTEMBACKDROP_TYPE, &auto as *const _ as _, size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32);
+    }
+}
+
 /// A transparent window that lets clicks through.
 fn click_through(ex: WINDOW_EX_STYLE) -> bool {
     ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED)
@@ -593,11 +680,46 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     !framed || exclusive()
 }
 
+/// The top-level desktop host window (`WorkerW` hosting `SHELLDLL_DefView` when Explorer spawns one
+/// during wallpaper slideshows/Spotlight/live wallpapers, falling back to `Progman`).
+pub fn desktop_host() -> Option<HWND> {
+    unsafe {
+        let mut found = HWND::default();
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+            unsafe {
+                if FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None).is_ok() {
+                    *(l.0 as *mut HWND) = h;
+                    return BOOL(0);
+                }
+                BOOL(1)
+            }
+        }
+        let _ = EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize));
+        if !found.is_invalid() {
+            return Some(found);
+        }
+        let shell = GetShellWindow();
+        (!shell.is_invalid()).then_some(shell)
+    }
+}
+
+/// Whether `h` is the Windows desktop (`Progman` or a desktop `WorkerW`).
+pub fn is_desktop(h: isize) -> bool {
+    if h == 0 {
+        return false;
+    }
+    matches!(class(hwnd(h)).as_str(), "Progman" | "WorkerW")
+}
+
+/// Whether `h` is a Windows File Explorer window (`CabinetWClass`).
+pub fn is_explorer_window(h: isize) -> bool {
+    h != 0 && class(hwnd(h)) == "CabinetWClass"
+}
+
 /// Windows behind the desktop. There are none, until Win+D raises it over a game that does not let itself be minimised.
 pub fn behind_desktop() -> Vec<isize> {
     let below = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDNEXT).ok() };
-    let desktop = Some(unsafe { GetShellWindow() }).filter(|h| !h.is_invalid());
-    std::iter::successors(desktop, below).skip(1).take(1000).map(id).collect()
+    std::iter::successors(desktop_host(), below).skip(1).take(1000).map(id).collect()
 }
 
 /// The monitor a window covers completely, taskbar area included.

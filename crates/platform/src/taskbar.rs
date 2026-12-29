@@ -289,6 +289,8 @@ pub fn cover_again() {
 }
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
+    // Flip immediately on the caller thread so `cover()` on the WinEvent hook thread cannot race and re-hide it.
+    RETURNED.store(true, SeqCst);
     ask(restore);
     if !time.is_zero() {
         finish(time);

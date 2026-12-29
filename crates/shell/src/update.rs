@@ -4,7 +4,7 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, Version, LARGEST};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -24,7 +24,7 @@ pub enum Answer {
 
 /// What is remembered between two runs.
 pub fn memory_file() -> PathBuf {
-    crate::app::file("update.json")
+    crate::app::file(release::MEMORY_FILE)
 }
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -49,7 +49,7 @@ pub fn clean_beside(exe: &Path) {
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        link.send(Msg::Release(match web::get(&format!("https://api.github.com/repos/{REPO}/releases/latest")) {
+        link.send(Msg::Release(match web::get(release::LATEST_API) {
             Ok(t) => release::read(&t).map_or(Answer::Nothing, Answer::Newest),
             Err(e) if web::missing(&e) => Answer::Nothing,
             Err(_) => Answer::Silence,
@@ -66,6 +66,10 @@ pub fn fetch(link: &Link, r: Release, trial: bool) {
     });
 }
 fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
+    // Defend again at the download boundary, not just when the announcement was parsed.
+    if !r.from_our_channel() || r.version <= Version::own() {
+        return Err(tr("What arrived is not what was published").into());
+    }
     let mut told = 0;
     let part = |n: usize| {
         let p = (n as u64 * 100 / r.size.max(1)).min(100);
@@ -91,7 +95,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     };
     // A folder that belongs to administrators, for example.
     write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    if !says(&new).is_some_and(|text| r.matches_identity(&text)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
@@ -114,9 +118,9 @@ fn make_room(old: &Path, time: Duration) {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
-/// What a program answers to `--version`, if it does so within a moment.
+/// What a program answers to the release-channel `--update-identity`, if it does so within a moment.
 fn says(exe: &Path) -> Option<String> {
-    let mut p = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let mut p = Command::new(exe).arg("--update-identity").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     // Whoever looks for viruses wants to see a new program first, and may take a while.
     let end = wait(&mut p, Duration::from_secs(20));
     if end.is_none() {

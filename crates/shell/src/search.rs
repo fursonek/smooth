@@ -220,8 +220,17 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
             continue;
         }
-        let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
-        v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
+        let (sub, kind, act) = if tool {
+            (*url, tr("App"), Act::Url(smooth_platform::util::system(url)))
+        } else {
+            match *url {
+                "ms-settings:about" => (smooth_core::APP, tr("Settings"), Act::Open(What::Settings(Page::System))),
+                "ms-settings:display" | "ms-settings:nightlight" => (smooth_core::APP, tr("Settings"), Act::OpenDisplaySettings),
+                "ms-settings:personalization-colors" => (smooth_core::APP, tr("Settings"), Act::Open(What::Settings(Page::Look))),
+                _ => (tr("Windows settings"), tr("Settings"), Act::Url(url.to_string())),
+            }
+        };
+        v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, act, s - 45 + habit(url)));
     }
     for w in &st.wins {
         if q.chars().count() >= 3 {

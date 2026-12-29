@@ -9,6 +9,7 @@ use crate::win;
 use smooth_core::agents::Maker;
 use smooth_core::config::{Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
+use smooth_core::files::{ClipOp, FileClipboard, Location, SortBy};
 use smooth_core::i18n::tr;
 use smooth_core::layout::Seat;
 use smooth_core::removal::Remove;
@@ -33,7 +34,8 @@ pub struct At {
 
 /// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
 pub fn launch(tools: &Tools, target: &str) {
-    vault::lend(target);
+    let Ok(exported) = vault::lend(target) else { return };
+    let target = exported.as_str();
     if let Some((t, words)) = Tool::of(target, std::path::Path::new(target).is_dir()) {
         // One that is gone leaves the work to Windows again.
         if let Some(p) = tools.chosen(t).filter(|p| std::path::Path::new(p).is_file()) {
@@ -55,6 +57,8 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::ResetIcon(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
+            | Act::MinimizeApp(_)
+            | Act::MinimizeWindow(_)
             | Act::EndTask(_)
             | Act::EndProcess(_)
             | Act::EndProgram(_)
@@ -63,6 +67,55 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
+            | Act::DesktopRefresh
+            | Act::Copy(_)
+            | Act::FilesNewFolder(_)
+            | Act::FilesNewFile(_)
+            | Act::FilesPaste(_)
+            | Act::FilesCut(_)
+            | Act::FilesCopy(_)
+            | Act::FilesDelete(..)
+            | Act::FilesSort(_)
+            | Act::FilesSortDir
+            | Act::FilesView(_)
+            | Act::FilesFilter(_)
+            | Act::FilesToggleHidden
+            | Act::FilesToggleDetails
+            | Act::FilesPin(_)
+            | Act::FilesClearSelection
+            | Act::FilesTabOpen(_)
+            | Act::FilesDuplicate(_)
+            | Act::FilesCompress(_)
+            | Act::FilesExtract(..)
+            | Act::FilesRecycleRestore(_)
+            | Act::FilesRecycleEmpty
+            | Act::FilesRecyclePurge(_)
+            | Act::FilesSetAttr(..)
+            | Act::FilesTabDuplicate(_)
+            | Act::FilesTabCloseOthers(_)
+            | Act::CloseMenu
+            | Act::SetWidgetPlace(..)
+            | Act::ResetWidgetPos(_)
+            | Act::SelectDisplay(_)
+            | Act::SetRefreshRate(..)
+    )
+}
+
+/// Dialog actions that update state in place without closing the glass dialog.
+fn keeps_dialog(a: &Act) -> bool {
+    matches!(
+        a,
+        Act::Field(_)
+            | Act::Slide(_)
+            | Act::Set(_)
+            | Act::Night(_)
+            | Act::AllDark(_)
+            | Act::SelectDisplay(_)
+            | Act::SetRefreshRate(..)
+            | Act::FilesSetAttr(..)
+            | Act::Copy(_)
+            | Act::Submit(Field::PropsName)
+            | Act::None
     )
 }
 
@@ -100,8 +153,10 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
-        // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        // A menu is gone once something was chosen from it, unless an interactive glass dialog keeps focus.
+        let menu_from = self.shown.menu.as_ref().map(|p| (p.from.x, p.from.y));
+        let in_dialog = self.shown.menu.as_ref().is_some_and(|p| matches!(&p.what, What::Menu(m) if m.is_dialog()));
+        let chosen = at.slot == Slot::Menu && !(in_dialog && keeps_dialog(&a));
         if chosen {
             self.close_menu();
         }
@@ -109,7 +164,7 @@ impl App {
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
-                let mut point = (at.x, at.y);
+                let mut point = if at.slot == Slot::Menu { menu_from.unwrap_or((at.x, at.y)) } else { (at.x, at.y) };
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if let Slot::Bar(i) = at.slot {
                     if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i)) {
@@ -136,17 +191,43 @@ impl App {
                 taskbar::open_start();
             }
             Act::Toggle(w) => {
-                if self.is_open(&w, at.monitor) && !self.soft {
+                if crate::overlay::is_sheet(&w) {
+                    if self.is_open(&w, at.monitor) {
+                        self.close_sheet(true)
+                    } else {
+                        self.open(w, Some(at.monitor), None)
+                    }
+                } else if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
                     let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
-            Act::Close => self.close(true),
+            Act::Close => {
+                if at.slot == Slot::Window {
+                    self.close_sheet(true);
+                } else {
+                    self.close(true);
+                }
+            }
+            Act::MinimizeSheet => self.minimize_sheet(),
+            Act::SettingsMaximize => {
+                self.st.settings_maximized ^= true;
+                self.dirty |= topic::VIEW;
+            }
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
 
+            Act::App(id) if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.st.cfg.general.files_key => {
+                // Behave like Windows' taskbar Explorer button: minimize if in front, restore/raise if minimized or behind another app.
+                let front_is_files = self.files_open() && self.shown.sheet.as_ref().and_then(|p| self.screen(p.monitor)).is_some_and(|s| wins::foreground() == s.sinput);
+                if front_is_files {
+                    self.minimize_sheet();
+                } else {
+                    self.open(What::Files, Some(at.monitor), None);
+                }
+            }
             Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
                 let w = What::Windows(id);
                 // Those that pointing has brought stay with the first click.
@@ -171,6 +252,9 @@ impl App {
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
+            Act::Launch(id) | Act::NewWindow(id) if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && self.st.cfg.general.files_key => {
+                self.open(What::Files, Some(at.monitor), None);
+            }
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::Jump(exe, args) => {
@@ -256,6 +340,12 @@ impl App {
                     wins::close(h);
                 }
             }
+            Act::MinimizeApp(id) => {
+                for h in self.windows_of(&id, at.monitor) {
+                    wins::minimize(h);
+                }
+                self.after(Tick::Windows, 150);
+            }
             Act::EndTask(id) => {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
                 pids.sort_unstable();
@@ -281,6 +371,15 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::MinimizeWindow(h) => {
+                self.end_peek();
+                if wins::minimized(h) {
+                    wins::activate(h);
+                } else {
+                    wins::minimize(h);
+                }
+                self.after(Tick::Windows, 150);
+            }
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
             Act::NewDesktop => self.at_desks(desks::add),
@@ -679,21 +778,56 @@ impl App {
                 jobs::forget_recent(&self.link, p);
             }
             Act::Reveal(p) => {
-                self.expect();
-                self.close(false);
-                let tools = self.st.cfg.tools.clone();
-                // How to select a file is different in every program, so another one shows the folder.
-                util::thread("open", move || {
-                    vault::lend(&p);
-                    match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
-                        Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
-                        _ => util::reveal(&p),
+                if self.st.cfg.general.files_key && self.st.cfg.tools.chosen(Tool::Files).is_none() {
+                    let norm = smooth_core::files::norm_path(&p);
+                    let path = std::path::Path::new(&norm);
+                    let (dir, sel) = if path.is_dir() {
+                        (norm, None)
+                    } else if let Some(parent) = path.parent() {
+                        (smooth_core::files::norm_path(&parent.to_string_lossy()), Some(norm))
+                    } else {
+                        (norm, None)
+                    };
+                    self.st.files.editing_path = false;
+                    self.st.files.renaming = None;
+                    self.set_field(None);
+                    self.st.drafts.remove(&Field::FilesSearch);
+                    self.st.files.tab_mut().go(Location::Path(dir));
+                    if let Some(s) = sel {
+                        self.st.files.tab_mut().selected = vec![s.clone()];
+                        self.st.files.tab_mut().anchor = Some(s);
                     }
-                });
+                    if self.files_open() {
+                        self.files_load();
+                    } else {
+                        self.open(What::Files, Some(at.monitor), None);
+                    }
+                } else {
+                    self.expect();
+                    self.close(false);
+                    let tools = self.st.cfg.tools.clone();
+                    // How to select a file is different in every program, so another one shows the folder.
+                    let link = self.link.clone();
+                    util::thread("open", move || {
+                        let p = match vault::lend(&p) {
+                            Ok(path) => path,
+                            Err(_) => {
+                                link.send(jobs::Msg::StashVaultFailed);
+                                return;
+                            }
+                        };
+                        match std::path::Path::new(&p).parent().and_then(|d| d.to_str()) {
+                            Some(d) if tools.chosen(Tool::Files).is_some() => launch(&tools, d),
+                            _ => util::reveal(&p),
+                        }
+                    });
+                }
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
-                    self.close(true);
+                    if !self.files_open() && !in_dialog {
+                        self.close(true);
+                    }
                     self.say(tr("Copied"), &t);
                 }
             }
@@ -730,12 +864,14 @@ impl App {
             }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
+                let app_ok = to == Claude::Code && self.st.found.claude;
                 match &done {
                     Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
                     Ok(()) => {}
+                    Err(_) if app_ok => {}
                     Err(e) => self.say(tr("That did not work"), e),
                 }
-                if done.is_ok() || to == Claude::Off {
+                if done.is_ok() || app_ok || to == Claude::Off {
                     self.set(|c| {
                         c.ai.claude = to != Claude::Off;
                         // Off is off: nothing is started either.
@@ -771,6 +907,515 @@ impl App {
                     util::run(&util::explorer(), "", false);
                 }
             }),
+            Act::FilesNav(loc) => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.set_field(None);
+                self.st.drafts.remove(&Field::FilesSearch);
+                let changed = self.st.files.tab_mut().go(loc);
+                if !self.files_open() {
+                    self.open(What::Files, Some(at.monitor), None);
+                } else if changed {
+                    self.files_load();
+                } else {
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Act::FilesBack => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.set_field(None);
+                if self.st.files.tab_mut().go_back() {
+                    self.files_load();
+                }
+            }
+            Act::FilesForward => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.set_field(None);
+                if self.st.files.tab_mut().go_forward() {
+                    self.files_load();
+                }
+            }
+            Act::FilesUp => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.set_field(None);
+                if self.st.files.tab_mut().go_up() {
+                    self.files_load();
+                }
+            }
+            Act::FilesRefresh => {
+                jobs::files_boot(&self.link, self.st.cfg.files.pinned.clone());
+                self.files_load();
+            }
+            Act::FilesTabNew => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.set_field(None);
+                self.st.files.tabs.push(smooth_core::files::TabState::new(Location::Home));
+                self.st.files.active = self.st.files.tabs.len() - 1;
+                self.files_load();
+            }
+            Act::FilesTabOpen(loc) => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.set_field(None);
+                self.st.files.tabs.push(smooth_core::files::TabState::new(loc));
+                self.st.files.active = self.st.files.tabs.len() - 1;
+                if !self.files_open() {
+                    self.open(What::Files, Some(at.monitor), None);
+                } else {
+                    self.files_load();
+                }
+            }
+            Act::FilesTabSwitch(i) => {
+                if i < self.st.files.tabs.len() && i != self.st.files.active {
+                    self.st.files.active = i;
+                    self.st.files.editing_path = false;
+                    self.st.files.renaming = None;
+                    self.set_field(None);
+                    self.files_load();
+                }
+            }
+            Act::FilesTabClose(i) => {
+                if self.st.files.tabs.len() > 1 && i < self.st.files.tabs.len() {
+                    let was_active = i == self.st.files.active;
+                    self.st.files.tabs.remove(i);
+                    if i < self.st.files.active {
+                        self.st.files.active -= 1;
+                        self.dirty |= topic::FILES;
+                    } else if was_active {
+                        self.st.files.editing_path = false;
+                        self.st.files.renaming = None;
+                        self.set_field(None);
+                        if self.st.files.active >= self.st.files.tabs.len() {
+                            self.st.files.active = self.st.files.tabs.len() - 1;
+                        }
+                        self.files_load();
+                    } else {
+                        self.dirty |= topic::FILES;
+                    }
+                }
+            }
+            Act::FilesTabDuplicate(i) => {
+                if let Some(loc) = self.st.files.tabs.get(i).map(|t| t.location.clone()) {
+                    self.st.files.editing_path = false;
+                    self.st.files.renaming = None;
+                    self.set_field(None);
+                    let at_i = (i + 1).min(self.st.files.tabs.len());
+                    self.st.files.tabs.insert(at_i, smooth_core::files::TabState::new(loc));
+                    self.st.files.active = at_i;
+                    self.files_load();
+                }
+            }
+            Act::FilesTabCloseOthers(i) => {
+                if let Some(tab) = self.st.files.tabs.get(i).cloned() {
+                    self.st.files.editing_path = false;
+                    self.st.files.renaming = None;
+                    self.set_field(None);
+                    self.st.files.tabs = vec![tab];
+                    self.st.files.active = 0;
+                    self.files_load();
+                }
+            }
+            Act::FilesSelect(path) => {
+                // Blur search/path/rename so keyboard shortcuts (`Enter`, `Delete`, `F2`, `Ctrl+C/V`) work on the selected item.
+                self.set_field(None);
+                let ctrl = win::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL);
+                let shift = win::held(VK_SHIFT);
+                let now = Instant::now();
+                let in_recycle = *self.st.files.location() == Location::RecycleBin;
+                let dbl_ms = tray::double_click_time().max(Duration::from_millis(500));
+                let dbl = !ctrl && !shift && !in_recycle && self.st.files.last_click.as_ref().is_some_and(|(p, t)| p.eq_ignore_ascii_case(&path) && now.duration_since(*t) <= dbl_ms);
+                if dbl {
+                    self.st.files.last_click = None;
+                    let dir = self
+                        .st
+                        .files
+                        .entries
+                        .iter()
+                        .chain(&self.st.files.recent)
+                        .chain(&self.st.files.pinned_entries)
+                        .find(|e| e.path.eq_ignore_ascii_case(&path))
+                        .map_or_else(|| std::path::Path::new(&path).is_dir(), |e| e.dir);
+                    self.act(Act::FilesActivate(path, dir), at);
+                } else {
+                    self.st.files.last_click = if !ctrl && !shift { Some((path.clone(), now)) } else { None };
+                    if shift {
+                        let ordered = crate::views::files::ordered_paths(&self.st);
+                        let tab = self.st.files.tab_mut();
+                        let range = smooth_core::files::select_range(&ordered, tab.anchor.as_deref().unwrap_or(&path), &path);
+                        if tab.anchor.is_none() {
+                            tab.anchor = Some(path);
+                        }
+                        tab.selected = range;
+                    } else if ctrl {
+                        let tab = self.st.files.tab_mut();
+                        if let Some(pos) = tab.selected.iter().position(|p| p.eq_ignore_ascii_case(&path)) {
+                            tab.selected.remove(pos);
+                        } else {
+                            tab.selected.push(path.clone());
+                        }
+                        tab.anchor = Some(path);
+                    } else {
+                        let tab = self.st.files.tab_mut();
+                        tab.selected = vec![path.clone()];
+                        tab.anchor = Some(path);
+                    }
+                    self.files_preview_selected();
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Act::FilesClearSelection => {
+                self.set_field(None);
+                let tab = self.st.files.tab_mut();
+                if !tab.selected.is_empty() {
+                    tab.selected.clear();
+                    tab.anchor = None;
+                    self.st.files.preview_path = None;
+                    self.st.files.preview_text = None;
+                    self.st.files.folder_info = None;
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Act::FilesActivate(path, is_dir) => {
+                if is_dir {
+                    self.act(Act::FilesNav(Location::Path(path)), at);
+                } else {
+                    // File Explorer is a normal non-topmost window, so launched files open cleanly in front while Files stays open behind.
+                    self.expect();
+                    util::sta_thread("open-file", move || {
+                        util::open(&path);
+                    });
+                }
+            }
+            Act::FilesOpenWith(path) => {
+                let norm = smooth_core::files::norm_path(&path);
+                self.st.drafts.remove(&Field::OpenWithSearch);
+                self.st.files.open_with.clear();
+                jobs::file_open_with(&self.link, norm.clone());
+                self.open_menu(What::Menu(Menu::FileOpenWith(norm)), at.monitor, at.x, at.y);
+                self.set_field(Some(Field::OpenWithSearch));
+            }
+            Act::FilesLaunchWith(exe, file) => {
+                self.expect();
+                self.close_menu();
+                util::sta_thread("launch-with", move || {
+                    smooth_platform::fs::launch_with(&exe, &file);
+                });
+            }
+            Act::FilesWindowsOpenWith(path) => {
+                self.expect();
+                self.close_menu();
+                util::sta_thread("open-with", move || smooth_platform::fs::open_with(&path));
+            }
+            Act::FilesDuplicate(path) => {
+                let on_desk = smooth_platform::fs::is_on_desktop(&path);
+                let note = Some(tr("Duplicated").to_string());
+                jobs::files_op(&self.link, on_desk, false, note, move || smooth_platform::fs::duplicate_entry(&path).map(Some));
+            }
+            Act::FilesCompress(paths) => {
+                if paths.is_empty() {
+                    return;
+                }
+                let first_parent = std::path::Path::new(&paths[0]).parent().map(|p| smooth_core::files::norm_path(&p.to_string_lossy()));
+                let cur = self.st.files.current_dir().map(smooth_core::files::norm_path);
+                let in_cur = matches!((&cur, &first_parent), (Some(c), Some(p)) if c.eq_ignore_ascii_case(p));
+                let Some(dest_dir) = (if in_cur { cur.clone() } else { first_parent.or(cur.clone()) }) else { return };
+                let open_rename = self.files_open() && cur.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&dest_dir));
+                let on_desk = smooth_platform::fs::is_on_desktop(&dest_dir);
+                let note = Some(tr("Archive created").to_string());
+                jobs::files_op(&self.link, on_desk, open_rename, note, move || smooth_platform::fs::compress_zip(&paths, &dest_dir).map(Some));
+            }
+            Act::FilesExtract(path, into_folder) => {
+                let dest = std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).or_else(|| self.st.files.current_dir().map(String::from));
+                let Some(dest_dir) = dest else { return };
+                let on_desk = smooth_platform::fs::is_on_desktop(&dest_dir);
+                let note = Some(tr("Archive extracted").to_string());
+                jobs::files_op(&self.link, on_desk, false, note, move || smooth_platform::fs::extract_archive(&path, &dest_dir, into_folder).map(Some));
+            }
+            Act::FilesRecycleRestore(paths) => {
+                let items: Vec<(String, String, String)> =
+                    paths.iter().filter_map(|p| self.st.files.entries.iter().find(|e| e.path.eq_ignore_ascii_case(p)).map(|e| (e.path.clone(), e.parent.clone(), e.name.clone()))).collect();
+                if items.is_empty() {
+                    return;
+                }
+                self.st.files.tab_mut().selected.clear();
+                let note = Some(tr("Restored").to_string());
+                jobs::files_op(&self.link, true, false, note, move || {
+                    for (payload, orig_dir, orig_name) in items {
+                        smooth_platform::fs::restore_recycle_item(&payload, &orig_dir, &orig_name)?;
+                    }
+                    Ok(None)
+                });
+            }
+            Act::FilesRecyclePurge(paths) => {
+                if paths.is_empty() {
+                    return;
+                }
+                self.st.files.tab_mut().selected.clear();
+                let note = Some(tr("Deleted permanently").to_string());
+                jobs::files_op(&self.link, true, false, note, move || {
+                    for p in paths {
+                        smooth_platform::fs::purge_recycle_item(&p)?;
+                    }
+                    Ok(None)
+                });
+            }
+            Act::FilesRecycleEmpty => {
+                self.st.files.tab_mut().selected.clear();
+                let note = Some(tr("Recycle Bin emptied").to_string());
+                jobs::files_op(&self.link, true, false, note, move || smooth_platform::fs::empty_recycle_bin().map(|()| None));
+            }
+            Act::FilesConfirm(kind) => {
+                self.open_menu(What::Menu(Menu::FileConfirm(kind)), at.monitor, at.x, at.y);
+            }
+            Act::FilesEditPath(on) => {
+                self.st.files.editing_path = on;
+                if on {
+                    let cur = match self.st.files.location() {
+                        Location::Path(p) => p.clone(),
+                        loc => smooth_core::files::tab_title(loc, &self.st.files.drives),
+                    };
+                    let mut tb = TextBox::new(&cur);
+                    tb.select_all();
+                    self.st.drafts.insert(Field::FilesPath, tb);
+                    self.set_field(Some(Field::FilesPath));
+                } else if self.st.field == Some(Field::FilesPath) {
+                    self.set_field(None);
+                }
+                self.dirty |= topic::FILES | topic::EDIT;
+            }
+            Act::FilesNewFolder(dir) => {
+                let from_desktop = dir.is_some();
+                let Some(target) = dir.or_else(|| self.st.files.current_dir().map(String::from)) else { return };
+                let base = tr("New folder").to_string();
+                let note = Some(tr("Folder created").to_string());
+                jobs::files_op(&self.link, from_desktop, !from_desktop, note, move || smooth_platform::fs::create_folder(&target, &base).map(Some));
+            }
+            Act::FilesNewFile(dir) => {
+                let from_desktop = dir.is_some();
+                let Some(target) = dir.or_else(|| self.st.files.current_dir().map(String::from)) else { return };
+                let base = tr("New text document").to_string();
+                let note = Some(tr("File created").to_string());
+                jobs::files_op(&self.link, from_desktop, !from_desktop, note, move || smooth_platform::fs::create_file(&target, &base, "txt").map(Some));
+            }
+            Act::FilesCut(paths) => {
+                if !paths.is_empty() {
+                    if !self.run.hands_off {
+                        clipboard::write_files(self.link_host(), &paths, true);
+                    }
+                    self.st.files.clip = Some(FileClipboard { op: ClipOp::Cut, paths });
+                    self.st.files.status_msg = Some((tr("Cut to clipboard").into(), Instant::now()));
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Act::FilesCopy(paths) => {
+                if !paths.is_empty() {
+                    if !self.run.hands_off {
+                        clipboard::write_files(self.link_host(), &paths, false);
+                    }
+                    self.st.files.clip = Some(FileClipboard { op: ClipOp::Copy, paths });
+                    self.st.files.status_msg = Some((tr("Copied to clipboard").into(), Instant::now()));
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Act::FilesPaste(dest) => {
+                let from_desktop = dest.is_some();
+                let Some(target) = dest.or_else(|| self.st.files.current_dir().map(String::from)) else { return };
+                let clip = if !self.run.hands_off {
+                    clipboard::read_files(self.link_host()).map(|(paths, cut)| FileClipboard { op: if cut { ClipOp::Cut } else { ClipOp::Copy }, paths }).or_else(|| self.st.files.clip.clone())
+                } else {
+                    self.st.files.clip.clone()
+                };
+                let Some(clip) = clip.filter(|c| !c.paths.is_empty()) else { return };
+                let is_cut = clip.op == ClipOp::Cut;
+                let note = Some(if is_cut { tr("Moved") } else { tr("Pasted") }.to_string());
+                jobs::files_op_full(&self.link, from_desktop, false, is_cut, note, move || smooth_platform::fs::paste_entries(&clip.paths, &target, is_cut).map(|()| None));
+            }
+            Act::FilesRenameStart(path) => {
+                let name = std::path::Path::new(&path).file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                let is_dir = self.st.files.entries.iter().chain(&self.st.files.recent).find(|e| e.path.eq_ignore_ascii_case(&path)).map_or_else(|| std::path::Path::new(&path).is_dir(), |e| e.dir);
+                let stem = smooth_core::files::rename_stem_len(&name, is_dir);
+                self.st.files.renaming = Some(path);
+                let mut tb = TextBox::new(&name);
+                tb.anchor = 0;
+                tb.caret = stem.min(tb.len());
+                self.st.drafts.insert(Field::FilesRename, tb);
+                self.set_field(Some(Field::FilesRename));
+                self.dirty |= topic::FILES | topic::EDIT;
+            }
+            Act::FilesRenameDialog(path) => {
+                let norm = smooth_core::files::norm_path(&path);
+                let fname = std::path::Path::new(&norm).file_name().and_then(|s| s.to_str()).unwrap_or(&norm).to_string();
+                let is_dir = std::path::Path::new(&norm).is_dir();
+                let stem = smooth_core::files::rename_stem_len(&fname, is_dir);
+                if let Some(prev) = self.st.files.props_cancel.take() {
+                    prev.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                self.st.files.props_cancel = Some(cancel.clone());
+                self.st.files.props = None;
+                let mut tb = TextBox::new(&fname);
+                tb.anchor = 0;
+                tb.caret = stem.min(tb.len());
+                self.st.drafts.insert(Field::PropsName, tb);
+                jobs::file_props(&self.link, norm.clone(), cancel);
+                self.open_menu(What::Menu(Menu::FileProps(norm)), at.monitor, at.x, at.y);
+                self.set_field(Some(Field::PropsName));
+            }
+            Act::FilesDelete(paths, permanent) => {
+                if !paths.is_empty() {
+                    self.st.files.tab_mut().selected.clear();
+                    let refresh = !permanent || paths.iter().any(|p| smooth_platform::fs::is_on_desktop(p));
+                    let note = Some(if permanent { tr("Deleted permanently") } else { tr("Delete completed") }.to_string());
+                    jobs::files_op(&self.link, refresh, false, note, move || smooth_platform::fs::delete_entries(&paths, permanent).map(|()| None));
+                }
+            }
+            Act::FilesSort(sb) => {
+                if self.st.files.sort == sb {
+                    self.st.files.asc = !self.st.files.asc;
+                } else {
+                    self.st.files.sort = sb;
+                    self.st.files.asc = sb != SortBy::Modified;
+                }
+                self.dirty |= topic::FILES;
+            }
+            Act::FilesSortDir => {
+                self.st.files.asc = !self.st.files.asc;
+                self.dirty |= topic::FILES;
+            }
+            Act::FilesView(v) => self.set(|c| c.files.view = v),
+            Act::FilesFilter(k) => {
+                self.st.files.filter = k;
+                self.dirty |= topic::FILES;
+            }
+            Act::FilesToggleHidden => self.set(|c| c.files.show_hidden ^= true),
+            Act::FilesToggleDetails => {
+                self.set(|c| c.files.details ^= true);
+                self.files_preview_selected();
+            }
+            Act::FilesToggleSection(which) => {
+                if which == 0 {
+                    self.st.files.quick_open = !self.st.files.quick_open;
+                } else {
+                    self.st.files.fav_open = !self.st.files.fav_open;
+                }
+                self.dirty |= topic::FILES;
+            }
+            Act::FilesHomeTab(t) => {
+                self.st.files.tab_mut().home_tab = t;
+                self.dirty |= topic::FILES;
+            }
+            Act::FilesPin(path) => {
+                let n = smooth_core::files::norm_path(&path);
+                self.set(|c| {
+                    if let Some(i) = c.files.pinned.iter().position(|p| p.eq_ignore_ascii_case(&n)) {
+                        c.files.pinned.remove(i);
+                    } else {
+                        c.files.pinned.push(n.clone());
+                    }
+                });
+                jobs::files_boot(&self.link, self.st.cfg.files.pinned.clone());
+            }
+            Act::FilesMaximize => {
+                self.st.files.maximized = !self.st.files.maximized;
+                self.dirty |= topic::FILES | topic::VIEW;
+            }
+            Act::FilesTerminal(dir) => {
+                self.expect();
+                util::thread("terminal", move || smooth_platform::fs::open_terminal(&dir));
+            }
+            Act::FilesCmd(dir) => {
+                self.expect();
+                util::thread("cmd", move || smooth_platform::fs::open_cmd(&dir));
+            }
+            Act::FilesExplorer(path) => {
+                self.expect();
+                util::thread("explorer-open", move || {
+                    if std::path::Path::new(&path).is_dir() {
+                        util::run(&util::explorer(), &format!("\"{path}\""), false);
+                    } else {
+                        util::reveal(&path);
+                    }
+                });
+            }
+            Act::FilesProperties(path) => {
+                let norm = smooth_core::files::norm_path(&path);
+                if let Some(prev) = self.st.files.props_cancel.take() {
+                    prev.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                self.st.files.props_cancel = Some(cancel.clone());
+                self.st.files.props = None;
+                let fname = std::path::Path::new(&norm).file_name().and_then(|s| s.to_str()).unwrap_or(&norm).to_string();
+                self.st.drafts.insert(Field::PropsName, TextBox::new(&fname));
+                jobs::file_props(&self.link, norm.clone(), cancel);
+                self.open_menu(What::Menu(Menu::FileProps(norm)), at.monitor, at.x, at.y);
+            }
+            Act::FilesWindowsProps(path) => {
+                self.expect();
+                self.close_menu();
+                util::sta_thread("properties", move || smooth_platform::fs::properties(&path));
+            }
+            Act::FilesSetAttr(path, readonly, hidden) => {
+                if let Some(p) = self.st.files.props.as_mut().filter(|p| p.path.eq_ignore_ascii_case(&path)) {
+                    p.readonly = readonly;
+                    p.hidden = hidden;
+                    self.dirty |= topic::FILES | topic::VIEW;
+                }
+                let p_check = path.clone();
+                jobs::files_op(&self.link, false, false, None, move || smooth_platform::fs::set_attributes(&p_check, readonly, hidden).map(|()| None));
+            }
+            Act::CloseMenu => self.leave_menu(),
+            Act::SetWidgetPlace(w, place) => {
+                self.set(|c| c.set_widget_place(w, place));
+                let removed_from_bar = !matches!(place, smooth_core::config::WidgetPlace::Bar | smooth_core::config::WidgetPlace::Both);
+                if removed_from_bar && self.panel() == Some(&What::Widget(w.island())) {
+                    self.close(false);
+                }
+                match w {
+                    smooth_core::config::DesktopWidget::Ai => self.after(Tick::Limits, 0),
+                    smooth_core::config::DesktopWidget::Github => self.later(Tick::Github, 0),
+                }
+            }
+            Act::ResetWidgetPos(w) => {
+                self.set(|c| c.widgets.set_pos(w, None));
+            }
+            Act::OpenDisplaySettings => {
+                self.st.display_infos = util::display_infos();
+                self.st.display_pick = self.st.display_infos.iter().position(|d| d.monitor == at.monitor).unwrap_or(0);
+                self.st.all_dark = util::all_dark();
+                if !self.waiting(Tick::Night) {
+                    self.st.night = smooth_platform::night::get();
+                }
+                let _ = self.to.light.send(power::Cmd::Refresh);
+                self.open_menu(What::Menu(Menu::DisplaySettings), at.monitor, at.x, at.y);
+            }
+            Act::OpenSystemProps => {
+                self.st.system_info = Some(util::system_info());
+                if self.st.files.drives.is_empty() {
+                    jobs::files_boot(&self.link, self.st.cfg.files.pinned.clone());
+                }
+                self.open(What::Settings(Page::System), Some(at.monitor), None);
+            }
+            Act::SelectDisplay(i) => {
+                if i < self.st.display_infos.len() {
+                    self.st.display_pick = i;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::SetRefreshRate(dev, hz) => {
+                if util::set_refresh_rate(&dev, hz) {
+                    self.st.display_infos = util::display_infos();
+                    self.dirty |= topic::VIEW;
+                    self.say(tr("Display settings"), &format!("{hz} Hz"));
+                } else {
+                    self.say(tr("That did not work"), &format!("{hz} Hz"));
+                }
+            }
+            Act::DesktopRefresh => util::sta_thread("desktop-refresh", smooth_platform::fs::refresh_desktop),
         }
         if done {
             self.leave_menu();
@@ -1002,8 +1647,50 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::FilesSearch | Field::OpenWithSearch => {}
             Field::FolderName => self.set_field(None),
+            Field::PropsName => {
+                if let Some(p) = self.st.files.props.clone() {
+                    if !p.is_drive && !text.is_empty() && text != p.name {
+                        if !smooth_core::files::validate_name(&text) {
+                            self.say(tr("That did not work"), &text);
+                            return;
+                        }
+                        self.set_field(None);
+                        let old = p.path.clone();
+                        let on_desk = smooth_platform::fs::is_on_desktop(&old);
+                        let note = Some(tr("Renamed").to_string());
+                        self.leave_menu();
+                        jobs::files_op(&self.link, on_desk, false, note, move || smooth_platform::fs::rename_entry(&old, &text).map(Some));
+                    } else {
+                        self.set_field(None);
+                    }
+                } else {
+                    self.set_field(None);
+                }
+                self.dirty |= topic::FILES | topic::EDIT;
+            }
+            Field::FilesPath => {
+                self.st.files.editing_path = false;
+                self.set_field(None);
+                let loc = smooth_core::files::parse_location(&text);
+                if self.st.files.tab_mut().go(loc) {
+                    self.files_load();
+                } else {
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Field::FilesRename => {
+                self.set_field(None);
+                if let Some(old) = self.st.files.renaming.take() {
+                    let orig = std::path::Path::new(&old).file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if !text.is_empty() && text != orig {
+                        let note = Some(tr("Renamed").to_string());
+                        jobs::files_op(&self.link, false, false, note, move || smooth_platform::fs::rename_entry(&old, &text).map(Some));
+                    }
+                }
+                self.dirty |= topic::FILES | topic::EDIT;
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -1103,6 +1790,30 @@ impl App {
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::FilesPath => {
+                self.st.files.editing_path = false;
+                self.dirty |= topic::FILES;
+            }
+            Field::FilesRename => {
+                if let Some(old) = self.st.files.renaming.take() {
+                    let orig = std::path::Path::new(&old).file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if !t.is_empty() && t != orig {
+                        let note = Some(tr("Renamed").to_string());
+                        jobs::files_op(&self.link, false, false, note, move || smooth_platform::fs::rename_entry(&old, &t).map(Some));
+                    }
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Field::PropsName => {
+                if let Some(p) = self.st.files.props.clone() {
+                    if !p.is_drive && !t.is_empty() && t != p.name && smooth_core::files::validate_name(&t) {
+                        let old = p.path.clone();
+                        let on_desk = smooth_platform::fs::is_on_desktop(&old);
+                        let note = Some(tr("Renamed").to_string());
+                        jobs::files_op(&self.link, on_desk, false, note, move || smooth_platform::fs::rename_entry(&old, &t).map(Some));
+                    }
+                }
             }
             _ => {}
         }

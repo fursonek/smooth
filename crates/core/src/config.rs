@@ -315,6 +315,101 @@ fn known<'a, D: Deserializer<'a>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D
     Ok(Vec::<toml::Value>::deserialize(d)?.into_iter().filter_map(|v| v.try_into().ok()).collect())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopWidget {
+    Ai,
+    Github,
+}
+
+impl DesktopWidget {
+    pub const ALL: &'static [DesktopWidget] = &[DesktopWidget::Ai, DesktopWidget::Github];
+    pub fn island(self) -> Island {
+        match self {
+            DesktopWidget::Ai => Island::Ai,
+            DesktopWidget::Github => Island::Github,
+        }
+    }
+}
+
+/// Where a feature with both a bar island and a desktop widget is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidgetPlace {
+    Off,
+    Bar,
+    Widget,
+    Both,
+}
+
+impl WidgetPlace {
+    pub const ALL: &'static [WidgetPlace] = &[WidgetPlace::Off, WidgetPlace::Bar, WidgetPlace::Widget, WidgetPlace::Both];
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetsCfg {
+    /// Show AI limits as a floating glass widget on the desktop.
+    pub ai: bool,
+    /// Show GitHub contributions as a floating glass widget on the desktop.
+    pub github: bool,
+    /// Whether each floating desktop widget is collapsed into a compact header pill.
+    pub ai_min: bool,
+    pub github_min: bool,
+    /// Custom logical `(x, y)` position on the main monitor; `None` uses the default top-right stack.
+    pub ai_pos: Option<(f32, f32)>,
+    pub github_pos: Option<(f32, f32)>,
+    /// Show desktop widgets only on the desktop (hide automatically whenever any app window is open).
+    pub only_on_desktop: bool,
+}
+
+impl Default for WidgetsCfg {
+    fn default() -> Self {
+        Self { ai: false, github: false, ai_min: false, github_min: false, ai_pos: None, github_pos: None, only_on_desktop: true }
+    }
+}
+
+impl WidgetsCfg {
+    pub fn shown(&self, w: DesktopWidget) -> bool {
+        match w {
+            DesktopWidget::Ai => self.ai,
+            DesktopWidget::Github => self.github,
+        }
+    }
+    pub fn set_shown(&mut self, w: DesktopWidget, on: bool) {
+        match w {
+            DesktopWidget::Ai => self.ai = on,
+            DesktopWidget::Github => self.github = on,
+        }
+    }
+    pub fn minimized(&self, w: DesktopWidget) -> bool {
+        match w {
+            DesktopWidget::Ai => self.ai_min,
+            DesktopWidget::Github => self.github_min,
+        }
+    }
+    pub fn toggle_minimized(&mut self, w: DesktopWidget) {
+        match w {
+            DesktopWidget::Ai => self.ai_min = !self.ai_min,
+            DesktopWidget::Github => self.github_min = !self.github_min,
+        }
+    }
+    pub fn pos(&self, w: DesktopWidget) -> Option<(f32, f32)> {
+        match w {
+            DesktopWidget::Ai => self.ai_pos,
+            DesktopWidget::Github => self.github_pos,
+        }
+    }
+    pub fn set_pos(&mut self, w: DesktopWidget, p: Option<(f32, f32)>) {
+        match w {
+            DesktopWidget::Ai => self.ai_pos = p,
+            DesktopWidget::Github => self.github_pos = p,
+        }
+    }
+    pub fn any(&self) -> bool {
+        self.ai || self.github
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -332,6 +427,8 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub files: FilesCfg,
+    pub widgets: WidgetsCfg,
     pub tools: Tools,
 }
 
@@ -418,6 +515,10 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Win+E opens the Smooth file manager.
+    pub files_key: bool,
+    /// Right-clicking the desktop opens the Smooth glass menu.
+    pub desktop_menu: bool,
     /// Win+S opens our search, not that of Windows.
     pub search_key: bool,
     pub clock: Clock,
@@ -465,6 +566,8 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
+    /// Match open Windows application windows (borders, corners, title bars, Mica backdrop) to Smooth's theme.
+    pub style_windows: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1058,6 +1161,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Read what Gemini writes down on this PC.
+    pub gemini: bool,
     /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
     pub ask_claude: bool,
     pub ask_codex: bool,
@@ -1075,6 +1180,25 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Showing>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesCfg {
+    pub view: crate::files::FileView,
+    pub show_hidden: bool,
+    pub details: bool,
+    /// Folders pinned to Quick Access by the user.
+    pub pinned: Vec<String>,
+    /// Saved panel size in DIPs.
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Default for FilesCfg {
+    fn default() -> Self {
+        Self { view: crate::files::FileView::Details, show_hidden: false, details: false, pinned: vec![], width: 1080.0, height: 680.0 }
+    }
 }
 
 impl General {
@@ -1096,6 +1220,8 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            files_key: true,
+            desktop_menu: true,
             search_key: true,
             clock: Clock::Auto,
             week: Week::Auto,
@@ -1123,6 +1249,7 @@ impl Default for Look {
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
+            style_windows: true,
         }
     }
 }
@@ -1314,6 +1441,7 @@ impl Default for Ai {
             t3: true,
             claude: true,
             codex: true,
+            gemini: true,
             ask_claude: false,
             ask_codex: false,
             orca: false,
@@ -1382,6 +1510,8 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            files: section(&t, "files"),
+            widgets: section(&t, "widgets"),
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
@@ -1394,6 +1524,26 @@ impl Config {
         }
         c.repair();
         c
+    }
+    /// Where an AI or GitHub card is currently shown: off, on the bar, as a desktop widget, or both.
+    pub fn widget_place(&self, w: DesktopWidget) -> WidgetPlace {
+        match (self.bar.zone(w.island()).is_some(), self.widgets.shown(w)) {
+            (false, false) => WidgetPlace::Off,
+            (true, false) => WidgetPlace::Bar,
+            (false, true) => WidgetPlace::Widget,
+            (true, true) => WidgetPlace::Both,
+        }
+    }
+    /// Switch an AI or GitHub card between off, bar, desktop widget, or both in one step.
+    pub fn set_widget_place(&mut self, w: DesktopWidget, place: WidgetPlace) {
+        let on_bar = matches!(place, WidgetPlace::Bar | WidgetPlace::Both);
+        let on_desk = matches!(place, WidgetPlace::Widget | WidgetPlace::Both);
+        if on_bar && self.bar.zone(w.island()).is_none() {
+            self.bar.put(w.island(), Some(Zone::Middle));
+        } else if !on_bar {
+            self.bar.put(w.island(), None);
+        }
+        self.widgets.set_shown(w, on_desk);
     }
     /// Without ours, those of Windows are all there is.
     pub fn hides_banners(&self) -> bool {
@@ -1428,6 +1578,8 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.files.width = if self.files.width.is_finite() { self.files.width.clamp(720.0, 2200.0).round() } else { 1080.0 };
+        self.files.height = if self.files.height.is_finite() { self.files.height.clamp(480.0, 1400.0).round() } else { 680.0 };
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
@@ -1902,5 +2054,21 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn desktop_widgets_switch_between_bar_widget_both_and_off() {
+        let mut c = Config::default();
+        assert_eq!(c.widget_place(DesktopWidget::Ai), WidgetPlace::Bar);
+        assert_eq!(c.widget_place(DesktopWidget::Github), WidgetPlace::Off);
+        for w in DesktopWidget::ALL {
+            for p in WidgetPlace::ALL {
+                c.set_widget_place(*w, *p);
+                assert_eq!(c.widget_place(*w), *p);
+            }
+        }
+        c.widgets.ai_pos = Some((120.0, 48.0));
+        c.widgets.only_on_desktop = true;
+        let again = Config::parse(&c.text().unwrap());
+        assert_eq!(again.widgets, c.widgets);
     }
 }

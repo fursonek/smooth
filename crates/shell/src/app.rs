@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, is_sheet, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -282,6 +282,8 @@ pub struct App {
     pub unsaved: Unsaved,
     writer: store::Writer,
     lister: wins::Lister,
+    /// Open application windows styled via DWM to match Smooth (`hwnd -> (active, theme)`).
+    styled: HashMap<isize, (bool, wins::WindowTheme)>,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -378,6 +380,11 @@ pub struct App {
     /// are on another virtual desktop.
     pub recent: Vec<isize>,
     // What was copied; see `clips`.
+    /// Unreadable/foreign-key history is never replaced by an empty list.
+    pub stash_locked: bool,
+    pub stash_revision: u64,
+    pub stash_gone: Vec<String>,
+    stash_save_warned: bool,
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
@@ -406,6 +413,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Live folder change watcher for the active file manager directory.
+    dir_watch: Option<os::fs::DirWatch>,
+    /// Whether the persistent Smooth window (`shown.sheet`, e.g. File Explorer) is currently minimized.
+    pub sheet_minimized: bool,
     quit: bool,
 }
 
@@ -445,7 +456,13 @@ impl App {
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
-        st.stash = store::load_with(&file(STASH), vault::unseal);
+        let stash_locked = match store::load_protected(&file(STASH), vault::open_history, vault::seal) {
+            Ok(history) => {
+                st.stash = history;
+                false
+            }
+            Err(_) => true,
+        };
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
@@ -493,6 +510,7 @@ impl App {
             unsaved: Unsaved::default(),
             writer,
             lister: wins::Lister::default(),
+            styled: HashMap::new(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
             sources: vec![],
@@ -548,6 +566,10 @@ impl App {
             starting: vec![],
             switch_all: vec![],
             recent: vec![],
+            stash_locked,
+            stash_revision: 0,
+            stash_gone: vec![],
+            stash_save_warned: false,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -565,6 +587,8 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            dir_watch: None,
+            sheet_minimized: false,
             quit: false,
         };
         a.tidy();
@@ -572,7 +596,7 @@ impl App {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
         }
-        crate::clips::sweep(&a.st.stash);
+        crate::clips::sweep(&a.st.stash, !a.stash_locked, &a.link);
         a.look();
         a.windows();
         a.build()?;
@@ -581,6 +605,9 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         a.banners();
+        if a.stash_locked {
+            a.clipboard_vault_failed();
+        }
         wins::watch(a.link.post(Msg::Windows));
         wins::watch_xbox(a.link.post(Msg::Xbox));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -705,6 +732,10 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
+    fn effective_shown(&self) -> Shown {
+        Shown { sheet: (!self.sheet_minimized).then(|| self.shown.sheet.clone()).flatten(), ..self.shown.clone() }
+    }
+
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.
     fn tell(&mut self) {
         let news = self.st.cfg.bar.edge.upright().then(|| self.st.pill_news()).flatten();
@@ -717,8 +748,14 @@ impl App {
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
+        let shown = self.effective_shown();
         for s in &mut self.screens {
-            failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
+            failed |= s.refresh(&self.st, self.motion, &shown, dirty).is_err();
+        }
+        if self.st.cfg.widgets.any() {
+            for s in &self.screens {
+                s.stack_widgets(!self.st.cfg.widgets.only_on_desktop);
+            }
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
@@ -728,7 +765,7 @@ impl App {
             self.restyle();
             (failed, whole) = (false, true);
             for s in &mut self.screens {
-                failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
+                failed |= s.refresh(&self.st, self.motion, &shown, topic::ALL).is_err();
             }
         }
         if !failed {
@@ -1099,19 +1136,19 @@ impl App {
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
-                    // On the bar it is looked at all the time.
-                    let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() { 15 } else { 60 };
+                    // On the bar or desktop widget it is looked at all the time.
+                    let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() || self.st.cfg.widgets.github { 15 } else { 60 };
                     self.after(Tick::Github, minutes * 60_000);
                 }
             }
             Tick::Limits => {
-                let by = match self.panel() {
-                    Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
-                    _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
+                let by = match (self.panel(), self.sheet()) {
+                    (Some(What::Widget(Island::Ai)), _) | (_, Some(What::Settings(Page::Dev))) => Audience::Panel,
+                    _ if self.shows(|i| i == Island::Ai) || self.st.cfg.widgets.ai => Audience::Bar,
                     _ => Audience::Nobody,
                 };
                 jobs::limits(&self.link, &self.st.cfg.ai, by);
-                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() || self.st.cfg.widgets.ai { 60_000 } else { 600_000 });
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
@@ -1183,6 +1220,21 @@ impl App {
     fn event(&mut self, e: Ev) {
         match e {
             Ev::Active(h, on) => {
+                if let Some(s) = self.screens.iter().find(|s| s.sinput == h) {
+                    if on {
+                        win::sync_sheet(s.sshow, s.sinput);
+                        // Clicking directly onto File Explorer or Settings closes any transient Start/popover/menu above it.
+                        if self.shown.panel.is_some() {
+                            self.close(false);
+                        } else if self.shown.menu.is_some() {
+                            self.close_menu();
+                        }
+                    } else if self.shown.menu.is_none() && self.shown.panel.is_none() {
+                        // Keyboard left the sheet for another Windows app: blur any sheet text box without closing the sheet.
+                        self.set_field(None);
+                    }
+                    return;
+                }
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
                 }
@@ -1195,24 +1247,18 @@ impl App {
                 if !on && self.tray_click.is_some() {
                     return;
                 }
-                // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
+                // Clicking anywhere else closes transient bar popovers (Start, Quick, Home) and menus,
+                // while persistent Smooth windows (`shown.sheet`, e.g. File Explorer) stay open like real Windows windows.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
-                // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                if !on && !self.soft && here(&self.shown.panel) {
                     self.close(false);
-                } else if !on {
-                    if here(&self.shown.menu) {
-                        self.close_menu();
-                    }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
-                        // What is typed now goes elsewhere.
-                        self.set_field(None);
-                    }
+                } else if !on && here(&self.shown.menu) {
+                    self.close_menu();
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
-                if self.st.cfg.feeds.clipboard {
+                if self.st.cfg.feeds.clipboard && !self.stash_locked {
                     let _ = self.to.clips.send(());
                 }
             }
@@ -1301,7 +1347,7 @@ impl App {
                 if now != 0 && std::mem::replace(&mut self.explorer, now) != now {
                     smooth_platform::indicator::wake();
                     // A new taskbar knows nothing about the old one, nor about our strips.
-                    if !self.run.trial {
+                    if !self.run.trial && self.st.cfg.general.replace_taskbar {
                         taskbar::cover_again();
                     }
                     for s in &mut self.screens {
@@ -1316,12 +1362,17 @@ impl App {
                     s.check_strip(&self.st);
                 }
             }
+            Ev::Look => {
+                self.after(Tick::Windows, 40);
+                self.look_around();
+            }
             Ev::Ending => {
                 self.screen_time();
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Call(Call::Files) => self.open(What::Files, Some(self.here()), None),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1330,6 +1381,8 @@ impl App {
     }
 
     fn shell(&mut self, code: u32, h: isize) {
+        // Never close externally opened Explorer windows. Win+E and the explicit Smooth Files
+        // entry points are handled separately, so Windows Explorer is always a safe fallback.
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         /// The title or the icon of a window is another one.
         const REDRAW: u32 = 6;
@@ -1355,7 +1408,7 @@ impl App {
             self.activated();
             // Nothing of ours goes above what has just taken the whole screen: a game may lose it again over that.
             let full = wins::fullscreen(wins::foreground());
-            for s in self.screens.iter().filter(|s| full != Some(s.m.id)) {
+            for s in self.screens.iter().filter(|s| full != Some(s.m.id) && !self.covered.contains(&s.m.id)) {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
                     s.raise();
@@ -1516,8 +1569,18 @@ impl App {
     /// Another window came to the front.
     fn activated(&mut self) {
         let front = wins::foreground();
+        if wins::is_desktop(front) {
+            if self.st.active != 0 {
+                self.screen_time();
+                self.st.active = 0;
+                self.dirty |= topic::APPS;
+                self.style_windows();
+            }
+            self.used.0.clear();
+            return;
+        }
         let h = wins::root_owner(front);
-        if self.screens.iter().any(|s| s.input == h) || h == 0 {
+        if self.screens.iter().any(|s| s.input == h || s.sinput == h || s.winput == h) || h == 0 {
             return;
         }
         // A window can belong to another one and still have a place of its own in the list.
@@ -1531,6 +1594,7 @@ impl App {
                 self.st.blinking.remove(id);
             }
             self.dirty |= topic::APPS;
+            self.style_windows();
         }
         // The time goes to the browser, not to a profile that may be gone tomorrow.
         self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
@@ -1678,14 +1742,15 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
+            Msg::StashSaved(revision) => self.stash_saved(revision),
+            Msg::StashVaultFailed => self.clipboard_vault_failed(),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
-                if self.game {
-                    self.after(Tick::Windows, 40);
-                }
+                self.activated();
+                self.after(Tick::Windows, 40);
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Banner) => {
@@ -1702,7 +1767,7 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
-                if !self.run.trial {
+                if !self.run.trial && self.st.cfg.general.replace_taskbar {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
                 }
@@ -1849,6 +1914,7 @@ impl App {
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Limits(turn, ..) if !jobs::LIMITS.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1870,13 +1936,17 @@ impl App {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
-            Msg::Github(_, v) => {
-                if st.github != v {
-                    st.github = v;
-                    self.dirty |= topic::GITHUB;
+            Msg::Github(_, v) => match v {
+                Some(v) => {
+                    if st.github != v {
+                        st.github = v;
+                        self.dirty |= topic::GITHUB;
+                    }
                 }
-            }
-            Msg::Limits(accounts, found) => {
+                // Retry in 60s when network wasn't ready yet (e.g. boot before Wi-Fi connects).
+                None => self.later(Tick::Github, 60_000),
+            },
+            Msg::Limits(_, accounts, found) => {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
@@ -1951,6 +2021,159 @@ impl App {
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::OpenFilesLocation(loc) => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.set_field(None);
+                self.st.drafts.remove(&Field::FilesSearch);
+                if let Some(idx) = self.st.files.tabs.iter().position(|t| t.location.is_same(&loc)) {
+                    self.st.files.active = idx;
+                } else if self.sheet() == Some(&What::Files) {
+                    self.st.files.tabs.push(smooth_core::files::TabState::new(loc));
+                    self.st.files.active = self.st.files.tabs.len() - 1;
+                } else {
+                    self.st.files.tab_mut().go(loc);
+                }
+                if self.files_open() {
+                    self.files_load();
+                    if let Some(s) = self.shown.sheet.as_ref().and_then(|p| self.screen(p.monitor)) {
+                        win::raise_sheet(s.sshow, s.sinput);
+                        win::focus(s.sinput);
+                    }
+                } else {
+                    self.open(What::Files, Some(self.here()), None);
+                }
+            }
+            Msg::DesktopMenu(x, y, icon) => {
+                if let Some(s) = self.screens.iter().find(|s| x >= s.m.x && x < s.m.x + s.m.w && y >= s.m.y && y < s.m.y + s.m.h) {
+                    jobs::files_boot(&self.link, self.st.cfg.files.pinned.clone());
+                    let (lx, ly) = s.desktop_point(x, y);
+                    let id = s.m.id;
+                    match icon {
+                        None => self.open_menu(What::Menu(Menu::Desktop(x, y)), id, lx, ly),
+                        Some(smooth_platform::fs::DesktopTarget::RecycleBin) => self.open_menu(What::Menu(Menu::RecycleBin), id, lx, ly),
+                        Some(smooth_platform::fs::DesktopTarget::ThisPc) => self.open_menu(What::Menu(Menu::FilesThisPc), id, lx, ly),
+                        Some(smooth_platform::fs::DesktopTarget::Item { path, is_dir }) => self.open_menu(What::Menu(Menu::DesktopItem(path, is_dir)), id, lx, ly),
+                    }
+                } else {
+                    // Unmanaged monitor: pass through to Windows Explorer's native menu.
+                    smooth_platform::desktop::replay_right_click(x, y);
+                }
+            }
+            Msg::FilesBoot { known, drives, wsl, recent, pinned, recycle_count } => {
+                self.st.files.known = known;
+                self.st.files.drives = drives;
+                self.st.files.wsl = wsl;
+                self.st.files.recent = recent;
+                self.st.files.pinned_entries = pinned;
+                self.st.files.recycle_count = recycle_count;
+                self.dirty |= topic::FILES | topic::VIEW;
+            }
+            Msg::FilesListed { turn, location, entries } => {
+                if turn == self.st.files.turn && self.st.files.location().is_same(&location) {
+                    self.st.files.loading = false;
+                    match entries {
+                        Ok(list) => {
+                            if location == smooth_core::files::Location::RecycleBin {
+                                self.st.files.recycle_count = list.len() as u64;
+                            }
+                            self.st.files.entries = list;
+                            self.st.files.error = None;
+                        }
+                        Err(e) => {
+                            self.st.files.entries.clear();
+                            self.st.files.error = Some(e);
+                        }
+                    }
+                    if let Some(pending) = self.st.files.pending_rename.take() {
+                        if crate::views::files::ordered_paths(&self.st).iter().any(|p| p.eq_ignore_ascii_case(&pending)) {
+                            self.st.files.tab_mut().selected = vec![pending.clone()];
+                            self.st.files.tab_mut().anchor = Some(pending.clone());
+                            self.act(Act::FilesRenameStart(pending), crate::acts::At { monitor: self.here(), slot: Slot::Window, from: Default::default(), x: 0.0, y: 0.0 });
+                        }
+                    }
+                    self.files_preview_selected();
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Msg::FilesPreview { path, text, folder_info } => {
+                if self.st.files.selected().first().is_some_and(|p| p.eq_ignore_ascii_case(&path)) {
+                    self.st.files.preview_path = Some(path);
+                    self.st.files.preview_text = text;
+                    self.st.files.folder_info = folder_info;
+                    self.dirty |= topic::FILES;
+                }
+            }
+            Msg::FilesDirChanged => {
+                if self.sheet() == Some(&What::Files) && self.st.files.renaming.is_none() && self.st.files.pending_rename.is_none() {
+                    self.files_load();
+                }
+            }
+            Msg::FileProps(res) => match res {
+                Ok(p) => {
+                    if self.shown.menu.as_ref().is_some_and(|m| matches!(&m.what, What::Menu(Menu::FileProps(cur)) if cur.eq_ignore_ascii_case(&p.path))) {
+                        if self.st.field != Some(Field::PropsName) {
+                            self.st.drafts.insert(Field::PropsName, TextBox::new(&p.name));
+                        }
+                        self.st.files.props = Some(p);
+                        self.dirty |= topic::FILES | topic::VIEW;
+                    }
+                }
+                Err(e) => {
+                    self.leave_menu();
+                    self.say(tr("That did not work"), &e);
+                }
+            },
+            Msg::FilePropsSize(path, bytes, dirs, files) => {
+                if let Some(p) = self.st.files.props.as_mut().filter(|p| p.path.eq_ignore_ascii_case(&path)) {
+                    p.folder_bytes = Some(bytes);
+                    p.folder_dirs = dirs;
+                    p.folder_files = files;
+                    p.calculating = false;
+                    self.dirty |= topic::FILES | topic::VIEW;
+                }
+            }
+            Msg::FileOpenWith(path, apps) => {
+                if self.shown.menu.as_ref().is_some_and(|m| matches!(&m.what, What::Menu(Menu::FileOpenWith(cur)) if cur.eq_ignore_ascii_case(&path))) {
+                    self.st.files.open_with = apps;
+                    self.dirty |= topic::FILES | topic::VIEW;
+                }
+            }
+            Msg::FilesDone { result, open_rename, clear_clip, note } => match result {
+                Ok(created) => {
+                    if clear_clip {
+                        self.st.files.clip = None;
+                        if !self.run.hands_off {
+                            os::clipboard::clear_files(self.link_host());
+                        }
+                    }
+                    jobs::files_boot(&self.link, self.st.cfg.files.pinned.clone());
+                    let in_same_dir = created.as_deref().is_none_or(|p| {
+                        let parent = std::path::Path::new(p).parent().map(|d| smooth_core::files::norm_path(&d.to_string_lossy()));
+                        match (self.st.files.current_dir().map(smooth_core::files::norm_path), parent) {
+                            (Some(cur), Some(par)) => cur.eq_ignore_ascii_case(&par),
+                            _ => false,
+                        }
+                    });
+                    if self.sheet() == Some(&What::Files) && in_same_dir {
+                        if let Some(msg) = note {
+                            self.st.files.status_msg = Some((msg, Instant::now()));
+                        }
+                        if let Some(path) = created {
+                            self.st.files.tab_mut().selected = vec![path.clone()];
+                            self.st.files.tab_mut().anchor = Some(path.clone());
+                            if open_rename {
+                                self.st.files.pending_rename = Some(path);
+                            }
+                        }
+                        self.files_load();
+                    } else if let Some(msg) = note {
+                        let detail = created.as_deref().and_then(|p| std::path::Path::new(p).file_name()).and_then(|s| s.to_str()).unwrap_or("");
+                        self.say(&msg, detail);
+                    }
+                }
+                Err(e) => self.say(tr("That did not work"), &e),
+            },
             Msg::Drives(d) => {
                 if self.st.drives != d {
                     self.st.drives = d;
@@ -1968,7 +2191,7 @@ impl App {
                 }
                 self.after(Tick::Drives, 500);
             }
-            Msg::Recycled(what) => self.say(tr("Moved to the Recycle Bin"), &what),
+            Msg::Recycled(what) => self.say(tr("Delete completed"), &what),
         }
     }
 
@@ -2032,7 +2255,76 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        self.style_windows();
         self.dirty = topic::ALL;
+    }
+
+    fn window_theme(&self) -> wins::WindowTheme {
+        let p = &self.st.pal;
+        let mix = |a: Color, b: Color, t: f32| Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: 1.0 };
+        let colorref = |c: Color| {
+            let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+            let g = (c.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+            let b = (c.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+            r | (g << 8) | (b << 16)
+        };
+        let border_active = mix(p.solid, p.accent, if p.dark { 0.72 } else { 0.65 });
+        let border_inactive = mix(p.solid, p.rim.0, if p.dark { 0.22 } else { 0.28 });
+        wins::WindowTheme {
+            dark: p.dark,
+            border_active: colorref(border_active),
+            border_inactive: colorref(border_inactive),
+            caption: colorref(p.solid),
+            text: colorref(p.text),
+            backdrop: !self.solid(),
+        }
+    }
+
+    /// Apply Smooth's glass theme, rounded corners, and accent border to open Windows applications.
+    fn style_windows(&mut self) {
+        if self.run.hands_off || !util::win11() {
+            return;
+        }
+        if !self.st.cfg.look.style_windows {
+            self.unstyle_windows();
+            return;
+        }
+        let theme = self.window_theme();
+        let active = self.st.active;
+        let mut live = std::collections::HashSet::with_capacity(self.st.wins.len());
+        for w in &self.st.wins {
+            if wins::fullscreen(w.hwnd).is_some() {
+                // Remove borders/rounding when a window transitions into fullscreen video or gaming.
+                if self.styled.remove(&w.hwnd).is_some() {
+                    wins::unstyle_window(w.hwnd);
+                }
+                continue;
+            }
+            if w.minimized {
+                continue;
+            }
+            live.insert(w.hwnd);
+            let is_active = w.hwnd == active;
+            match self.styled.get(&w.hwnd) {
+                Some(&(was_active, was_theme)) if was_active == is_active && was_theme == theme => {}
+                Some(&(_, was_theme)) if was_theme == theme => {
+                    // Only focus changed: update the single border attribute so nothing flickers or recomposites.
+                    wins::style_border(w.hwnd, is_active, &theme);
+                    self.styled.insert(w.hwnd, (is_active, theme));
+                }
+                _ => {
+                    wins::style_window(w.hwnd, is_active, &theme);
+                    self.styled.insert(w.hwnd, (is_active, theme));
+                }
+            }
+        }
+        self.styled.retain(|h, _| live.contains(h) || wins::exists(*h));
+    }
+
+    fn unstyle_windows(&mut self) {
+        for (h, _) in self.styled.drain() {
+            wins::unstyle_window(h);
+        }
     }
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
@@ -2256,14 +2548,31 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
+        keys::FILES.store(on && g.files_key, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || g.files_key || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
+        }
+        let desk_menu = !self.run.trial && !self.game && g.desktop_menu;
+        let desk_open = !self.run.trial && !self.game && g.files_key;
+        smooth_platform::desktop::ENABLED.store(desk_menu, Relaxed);
+        smooth_platform::desktop::INTERCEPT_OPEN.store(desk_open, Relaxed);
+        if desk_menu || desk_open {
+            smooth_platform::desktop::start(self.link.post(|ev| match ev {
+                smooth_platform::desktop::DesktopEvent::Menu(x, y, icon) => Msg::DesktopMenu(x, y, icon),
+                smooth_platform::desktop::DesktopEvent::Open(target) => Msg::OpenFilesLocation(match target {
+                    smooth_platform::fs::DesktopTarget::RecycleBin => smooth_core::files::Location::RecycleBin,
+                    smooth_platform::fs::DesktopTarget::ThisPc => smooth_core::files::Location::ThisPc,
+                    smooth_platform::fs::DesktopTarget::Item { path, .. } => smooth_core::files::Location::Path(path),
+                }),
+            }));
+        } else {
+            smooth_platform::desktop::stop();
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
@@ -2278,6 +2587,7 @@ impl App {
             taskbar::finish(Duration::from_millis(300));
             tray::start(self.link.post(Msg::Tray));
         } else if on {
+            self.cancel(Tick::Cover);
             tray::stop();
             self.tray_hover.end();
             taskbar::give_back(Duration::ZERO);
@@ -2444,6 +2754,7 @@ impl App {
             }
         }
         self.activated();
+        self.style_windows();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
@@ -2490,10 +2801,12 @@ impl App {
         }
         for s in &mut self.screens {
             // What is full screen has no bar next to it.
-            let filled = self.st.cfg.bar.backing == Backing::Filled && !covered.contains(&s.m.id) && self.st.wins.iter().any(|w| !w.minimized && wins::fills(w.hwnd, s.m.id));
+            let filled = self.st.cfg.bar.backing == Backing::Filled && !covered.contains(&s.m.id) && in_sight(&self.st.wins, &behind).any(|w| wins::fills(w.hwnd, s.m.id));
             if std::mem::replace(&mut s.filled, filled) != filled {
                 self.dirty |= topic::VIEW;
             }
+            // Keep desktop widgets anchored directly above Progman and below every visible normal app window.
+            s.stack_widgets(!self.st.cfg.widgets.only_on_desktop);
         }
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
@@ -2533,8 +2846,13 @@ impl App {
         if self.game || changed || moved {
             self.leave_to_game();
         }
-        // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
+        // Middle sheets stay open next to other windows, but not on top of a video.
+        if self
+            .shown
+            .panel
+            .as_ref()
+            .is_some_and(|p| matches!(p.what, What::Settings(_) | What::Files | What::Welcome(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor))
+        {
             self.close(false);
         }
         self.aside();
@@ -2559,7 +2877,10 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let menu = self.shown.menu.as_ref().filter(|p| p.monitor == id);
+            let desktop_menu = menu.is_some_and(|p| {
+                matches!(&p.what, What::Menu(m) if matches!(m, Menu::Desktop(..) | Menu::DesktopMore(..) | Menu::DesktopItem(..) | Menu::DesktopWidget(_) | Menu::RecycleBin | Menu::FilesThisPc) || m.is_dialog())
+            });
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -2567,8 +2888,8 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: called || panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                used: called || panel == Some(false) && !shot || panel.is_none() && menu.is_some() && !desktop_menu,
+                middle: panel == Some(true) || desktop_menu || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
             });
             if s.side != side {
@@ -2655,6 +2976,16 @@ impl App {
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
+    /// The persistent Smooth app window (File Explorer, Settings, Welcome), even while Start or a popover is open above it.
+    pub fn sheet(&self) -> Option<&What> {
+        self.shown.sheet.as_ref().map(|p| &p.what)
+    }
+    pub fn files_open(&self) -> bool {
+        self.sheet() == Some(&What::Files) && !self.sheet_minimized
+    }
+    pub fn settings_open(&self) -> bool {
+        matches!(self.sheet(), Some(What::Settings(_))) && !self.sheet_minimized
+    }
     /// The screen to open something on when nobody said which.
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
@@ -2669,7 +3000,7 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
-    /// Open a panel. `from`: what it belongs to; found out when not given.
+    /// Open a panel or persistent sheet window. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -2681,6 +3012,47 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
+        if is_sheet(&what) {
+            // Opening File Explorer / Settings / Welcome: close any transient Start/popover, keep/raise our normal app window.
+            if self.shown.panel.is_some() {
+                self.close(false);
+            }
+            let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.sheet {
+                Some(p) => p.monitor,
+                None => self.here(),
+            });
+            let fresh = self.sheet() != Some(&what);
+            let was_min = std::mem::replace(&mut self.sheet_minimized, false);
+            if self.sheet() == Some(&What::Files) && what != What::Files {
+                self.dir_watch = None;
+            }
+            self.shown.sheet = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+            self.passing = None;
+            self.shown.tip = None;
+            self.st.monitor = monitor;
+            self.show_focus(None);
+            self.set_field(None);
+            if fresh || was_min || matches!(what, What::Settings(_)) {
+                self.prepare(&what);
+            }
+            self.dirty |= topic::VIEW;
+            if !self.run.hands_off {
+                if let Some(s) = self.screen(monitor) {
+                    let (sshow, sinput) = (s.sshow, s.sinput);
+                    win::visible(sshow, true);
+                    win::visible(sinput, true);
+                    win::raise_sheet(sshow, sinput);
+                    let front = wins::foreground();
+                    if front != sinput {
+                        if !self.screens.iter().any(|x| x.input == front || x.sinput == front || x.winput == front) {
+                            self.before = front;
+                        }
+                        win::focus(sinput);
+                    }
+                }
+            }
+            return;
+        }
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
             Some(p) => p.monitor,
@@ -2721,8 +3093,7 @@ impl App {
             }
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        // Choosing the page that is there already ends a search for a setting.
-        if fresh || was || matches!(what, What::Settings(_)) {
+        if fresh || was {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
@@ -2843,11 +3214,26 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                if self.st.system_info.is_none() {
+                    self.st.system_info = Some(util::system_info());
+                }
+                if self.st.files.drives.is_empty() {
+                    jobs::files_boot(&self.link, self.st.cfg.files.pinned.clone());
+                }
+            }
+            What::Files => {
+                self.st.files.editing_path = false;
+                self.st.files.renaming = None;
+                self.st.files.pending_rename = None;
+                self.st.files.size = (self.st.cfg.files.width, self.st.cfg.files.height);
+                jobs::files_boot(&self.link, self.st.cfg.files.pinned.clone());
+                self.files_load();
             }
             _ => {}
         }
     }
-    /// Close what is open. `back`: return the keyboard to whoever had it.
+    /// Close the transient bar popover / Start menu (leaving persistent sheets like File Explorer open).
+    /// `back`: return the keyboard to whoever had it (including File Explorer if it was active before Start opened).
     pub fn close(&mut self, back: bool) {
         self.end_peek();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
@@ -2884,6 +3270,43 @@ impl App {
         self.before = 0;
         self.leave_to_game();
     }
+    /// Close the persistent Smooth window (`shown.sheet`: File Explorer, Settings, Welcome).
+    pub fn close_sheet(&mut self, back: bool) {
+        self.close_menu();
+        self.shown.tip = None;
+        self.sheet_minimized = false;
+        let Some(p) = self.shown.sheet.take() else { return };
+        if p.what == What::Files {
+            self.dir_watch = None;
+        }
+        self.commit_field();
+        self.set_field(None);
+        self.st.only = None;
+        if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
+            self.set(|c| c.general.welcomed = true);
+        }
+        self.show_focus(None);
+        self.dirty |= topic::VIEW;
+        self.later(Tick::Trim, 5000);
+        if back {
+            self.hand_back();
+        }
+        self.before = 0;
+    }
+    /// Minimize the persistent Smooth window (e.g. File Explorer) without discarding its tabs, path, or state.
+    pub fn minimize_sheet(&mut self) {
+        if self.shown.sheet.is_none() || self.sheet_minimized {
+            return;
+        }
+        self.close_menu();
+        self.commit_field();
+        self.set_field(None);
+        self.sheet_minimized = true;
+        self.show_focus(None);
+        self.dirty |= topic::VIEW;
+        self.hand_back();
+        self.before = 0;
+    }
     /// While the switcher is open a click anywhere is about it, on every screen. It has no focus to lose that would tell of
     /// a click beside it.
     fn cover(&mut self) {
@@ -2903,11 +3326,17 @@ impl App {
     /// Return the keyboard to whoever had it, if it is still with us.
     fn hand_back(&mut self) {
         let mine = wins::foreground();
-        if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
-            // The window that was in front may be the one that was just closed.
-            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
-            if let Some(w) = next {
-                wins::activate(w);
+        if self.before != 0 && self.screens.iter().any(|s| s.input == mine || s.sinput == mine) {
+            if let Some(s) = self.screens.iter().find(|s| s.sinput == self.before) {
+                if !self.sheet_minimized && self.shown.sheet.is_some() {
+                    win::focus(s.sinput);
+                }
+            } else {
+                // The window that was in front may be the one that was just closed.
+                let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
+                if let Some(w) = next {
+                    wins::activate(w);
+                }
             }
         }
         self.before = 0;
@@ -2919,6 +3348,12 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            if let Some(cancel) = self.st.files.props_cancel.take() {
+                cancel.store(true, Relaxed);
+            }
+            if matches!(self.st.field, Some(Field::PropsName | Field::OpenWithSearch)) {
+                self.set_field(None);
+            }
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -2955,15 +3390,18 @@ impl App {
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }
+        let is_desktop = matches!(&what, What::Menu(m) if matches!(m, Menu::Desktop(..) | Menu::DesktopMore(..) | Menu::DesktopItem(..) | Menu::DesktopWidget(_) | Menu::RecycleBin | Menu::FilesThisPc) || m.is_dialog());
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
+                win::visible(h, true);
                 let front = wins::foreground();
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
                         self.before = front;
                     }
+                    let _r = is_desktop.then(keys::Right::earn);
                     win::focus(h);
                 } else if self.before == 0 {
                     // The click that opened it brought us forward already.
@@ -2974,7 +3412,11 @@ impl App {
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        if is_sheet(w) {
+            !self.sheet_minimized && self.shown.sheet.as_ref().is_some_and(|p| p.monitor == monitor && p.what == *w)
+        } else {
+            self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        }
     }
 
     // Things that happen to the user.
@@ -3261,7 +3703,7 @@ impl App {
         let mut news = vec![];
         for (p, seat) in self.st.accounts.iter().zip(seats) {
             for w in &p.windows {
-                let is = w.current(now);
+                let Some(is) = p.display_window(w, now) else { continue };
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
                 if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Showing::Hidden) {
                     news.push((p.name.clone(), t, is));
@@ -3401,7 +3843,7 @@ impl App {
         u.stage = Stage::Rest;
         match a {
             Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
+            Answer::Nothing => (u.release, u.looked) = (None, Some(util::local_now())),
             Answer::Silence => {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());
@@ -3508,17 +3950,21 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
-            let open = self.shown.panel.clone();
+            let open_sheet = (!self.sheet_minimized).then(|| self.shown.sheet.clone()).flatten();
+            let open_panel = self.shown.panel.clone();
             self.start_over();
-            // Stay in the settings while trying things out.
-            if let Some(p) = open {
+            // Stay in Settings / Files while trying things out.
+            if let Some(p) = open_sheet {
+                self.open(p.what, Some(p.monitor), None);
+            }
+            if let Some(p) = open_panel {
                 self.open(p.what, Some(p.monitor), None);
             }
         }
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
+            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.files_key, g.desktop_menu);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
@@ -3585,6 +4031,7 @@ impl App {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
+            jobs::LIMITS.next();
             self.watch_sources();
             self.after(Tick::Limits, 0);
         }
@@ -3613,6 +4060,15 @@ impl App {
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
+        }
+        if was.widgets != now.widgets {
+            self.look_around();
+            if now.widgets.ai && !was.widgets.ai {
+                self.after(Tick::Limits, 0);
+            }
+            if now.widgets.github && !was.widgets.github {
+                self.later(Tick::Github, 0);
+            }
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
@@ -3655,7 +4111,7 @@ impl App {
         let (st, to) = (&self.st, &self.writer);
         let mut ok = true;
         if u.config {
-            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
+            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), Ok)).is_ok();
         }
         if u.todos {
             ok &= to.save(file(TODOS), &st.todos).is_ok();
@@ -3663,14 +4119,21 @@ impl App {
         if u.own {
             ok &= to.save(file(OWN), &st.own).is_ok();
         }
-        if u.stash {
-            ok &= serde_json::to_vec(&st.stash).is_ok_and(|b| to.write(file(STASH), b, vault::seal).is_ok());
+        let mut stash_ok = true;
+        if u.stash && !self.stash_locked {
+            let link = self.link.clone();
+            let revision = self.stash_revision;
+            stash_ok = serde_json::to_vec(&st.stash).is_ok_and(|b| to.write_then(file(STASH), b, vault::seal, move || link.send(Msg::StashSaved(revision))).is_ok());
+            ok &= stash_ok;
         }
         if u.screen {
             ok &= to.save(file(SCREEN), &st.screen).is_ok();
         }
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
+        }
+        if !stash_ok {
+            self.clipboard_vault_failed();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
@@ -3685,12 +4148,29 @@ impl App {
             Some(CONFIG) => u.config = true,
             Some(TODOS) => u.todos = true,
             Some(OWN) => u.own = true,
-            Some(STASH) => u.stash = true,
+            Some(STASH) if !self.stash_locked => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
             _ => return,
         }
+        if path.file_name().and_then(|n| n.to_str()) == Some(STASH) {
+            self.clipboard_vault_failed();
+        }
         self.after(Tick::Save, 30_000);
+    }
+    pub fn clipboard_vault_failed(&mut self) {
+        if !self.stash_save_warned {
+            self.stash_save_warned = true;
+            self.say(tr("Clipboard history unavailable"), tr("Existing history was preserved. Windows could not open or protect clipboard history."));
+        }
+    }
+    /// A newer edit can reintroduce a picture, so only the latest completed
+    /// index snapshot is a safe point to remove unreferenced encrypted files.
+    fn stash_saved(&mut self, revision: u64) {
+        if revision == self.stash_revision && !self.unsaved.stash && !self.stash_locked {
+            self.stash_save_warned = false;
+            self.delete_committed_pictures();
+        }
     }
     /// Save, and wait for the disk: the program or the computer may be gone in a moment.
     pub fn save_now(&mut self) {
@@ -3702,6 +4182,8 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.unstyle_windows();
+        self.dir_watch = None;
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.
@@ -3710,6 +4192,7 @@ impl App {
         self.save_now();
         audio::stop_listening();
         keys::stop();
+        smooth_platform::desktop::stop();
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
@@ -3721,6 +4204,60 @@ impl App {
     }
 
     // For the parts of the program that live in other files.
+
+    /// Reload the active tab of the Smooth file manager off-thread.
+    pub fn files_load(&mut self) {
+        self.st.files.turn = self.st.files.turn.wrapping_add(1);
+        let turn = self.st.files.turn;
+        let loc = self.st.files.location().clone();
+        self.st.files.preview_path = None;
+        self.st.files.preview_text = None;
+        self.st.files.folder_info = None;
+        self.dir_watch = match &loc {
+            smooth_core::files::Location::Path(p) => os::fs::DirWatch::start(p, self.link.post(|()| Msg::FilesDirChanged)),
+            _ => None,
+        };
+        match loc {
+            smooth_core::files::Location::Path(_) | smooth_core::files::Location::Gallery | smooth_core::files::Location::RecycleBin => {
+                self.st.files.loading = true;
+                self.st.files.error = None;
+                jobs::files_list(&self.link, turn, loc);
+            }
+            _ => {
+                self.st.files.loading = false;
+                self.st.files.error = None;
+                self.st.files.entries.clear();
+                self.files_preview_selected();
+            }
+        }
+        self.dirty |= topic::FILES;
+    }
+
+    /// Fetch Quick Look text snippet or shallow folder counts for the single selected item when Details is open.
+    pub fn files_preview_selected(&mut self) {
+        if !self.st.cfg.files.details {
+            return;
+        }
+        let sel = self.st.files.selected();
+        if sel.len() != 1 {
+            self.st.files.preview_path = None;
+            self.st.files.preview_text = None;
+            self.st.files.folder_info = None;
+            return;
+        }
+        let path = sel[0].clone();
+        if self.st.files.preview_path.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(&path)) {
+            return;
+        }
+        let found =
+            self.st.files.entries.iter().chain(&self.st.files.recent).chain(&self.st.files.pinned_entries).find(|e| e.path.eq_ignore_ascii_case(&path)).map(|e| (e.dir, e.ext.clone(), e.name.clone()));
+        self.st.files.preview_path = None;
+        self.st.files.preview_text = None;
+        self.st.files.folder_info = None;
+        if let Some((is_dir, ext, name)) = found {
+            jobs::files_preview(&self.link, path, is_dir, ext, name);
+        }
+    }
 
     pub fn link_host(&self) -> isize {
         self.host

@@ -490,6 +490,90 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-desktop" => What::Menu(Menu::Desktop(600, 400)),
+        "menu-desktop-more" => What::Menu(Menu::DesktopMore(600, 400)),
+        "files-props" => {
+            let p = r"C:\Users\Smooth\Desktop\smooth\Cargo.toml".to_string();
+            st.files.props = Some(os::fs::FileProps {
+                path: p.clone(),
+                name: "Cargo.toml".into(),
+                parent: r"C:\Users\Smooth\Desktop\smooth".into(),
+                dir: false,
+                is_drive: false,
+                ext: "toml".into(),
+                size: 3_533,
+                created: st.now - 86400 * 14,
+                modified: st.now - 3600,
+                accessed: st.now - 120,
+                readonly: false,
+                hidden: false,
+                system: false,
+                fs_name: None,
+                drive_label: String::new(),
+                drive_used: 0,
+                drive_total: 0,
+                folder_bytes: None,
+                folder_dirs: 0,
+                folder_files: 0,
+                calculating: false,
+            });
+            st.drafts.insert(Field::PropsName, TextBox::new("Cargo.toml"));
+            What::Menu(Menu::FileProps(p))
+        }
+        "files-open-with" => {
+            let p = r"C:\Users\Smooth\Desktop\smooth\Cargo.toml".to_string();
+            st.files.open_with = vec![os::fs::OpenWithApp { name: "Notepad".into(), exe: r"C:\Windows\System32\notepad.exe".into() }];
+            What::Menu(Menu::FileOpenWith(p))
+        }
+        "files-confirm" => What::Menu(Menu::FileConfirm(FileConfirm::EmptyRecycleBin)),
+        "display-settings" => {
+            st.display_infos = vec![os::util::DisplayInfo {
+                monitor: 1,
+                device: r"\\.\DISPLAY1".into(),
+                name: "DELL U2723QE".into(),
+                primary: true,
+                width: 2560,
+                height: 1440,
+                hz: 144,
+                scale_pct: 125,
+                rates: vec![60, 120, 144],
+            }];
+            st.display_pick = 0;
+            What::Menu(Menu::DisplaySettings)
+        }
+        "desktop-widget-ai" => What::DesktopWidget(smooth_core::config::DesktopWidget::Ai),
+        "desktop-widget-github" => What::DesktopWidget(smooth_core::config::DesktopWidget::Github),
+        "files" => {
+            use smooth_core::files::{Drive, DriveKind, Entry};
+            st.files.home_dir = r"C:\Users\Smooth".into();
+            st.files.known = [
+                ("desktop", "Desktop", r"C:\Users\Smooth\Desktop"),
+                ("downloads", "Downloads", r"C:\Users\Smooth\Downloads"),
+                ("documents", "Documents", r"C:\Users\Smooth\Documents"),
+                ("pictures", "Pictures", r"C:\Users\Smooth\Pictures"),
+                ("music", "Music", r"C:\Users\Smooth\Music"),
+                ("videos", "Videos", r"C:\Users\Smooth\Videos"),
+            ]
+            .into_iter()
+            .map(|(k, n, p)| (k.into(), n.into(), p.into()))
+            .collect();
+            st.files.drives = vec![
+                Drive { letter: "C".into(), label: "Local Disk".into(), path: r"C:\".into(), used: 240_000_000_000, total: 512_000_000_000, kind: DriveKind::Fixed },
+                Drive { letter: "D".into(), label: "Projects".into(), path: r"D:\".into(), used: 410_000_000_000, total: 1_000_000_000_000, kind: DriveKind::Fixed },
+            ];
+            st.files.wsl = vec![("Ubuntu".into(), r"\\wsl.localhost\Ubuntu".into())];
+            st.files.recent = [
+                ("AGENTS.md", r"C:\Users\Smooth\Desktop\project", "md", 4_820),
+                (".env.local", r"C:\Users\Smooth\Desktop\project", "local", 412),
+                ("Cargo.toml", r"C:\Users\Smooth\Desktop\smooth", "toml", 3_533),
+                ("banner.webp", r"C:\Users\Smooth\Desktop\smooth\docs\images", "webp", 29_400),
+                ("notes.txt", r"C:\Users\Smooth\Documents", "txt", 1_240),
+            ]
+            .into_iter()
+            .map(|(n, p, ext, sz)| Entry { name: n.into(), path: format!("{p}\\{n}"), parent: p.into(), dir: false, size: sz, modified: st.now - 3600, ext: ext.into(), hidden: false, system: false })
+            .collect();
+            What::Files
+        }
         "note-over" => {
             st.toast = Some(over(st));
             What::Note
@@ -954,6 +1038,26 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    st.system_info = Some(os::util::SystemInfo {
+        device: "ROG-Zephyrus".into(),
+        model: "ROG Zephyrus G15 GA502IV_GA502IV".into(),
+        user: "Ada Nowak".into(),
+        cpu: "AMD Ryzen 7 4800HS with Radeon Graphics".into(),
+        cpu_mhz: 2900,
+        ram_installed: 16 * (1u64 << 30),
+        ram_bytes: (15.4 * (1u64 << 30) as f64) as u64,
+        gpus: vec![("NVIDIA GeForce RTX 2060 with Max-Q Design".into(), 6 * (1u64 << 30)), ("AMD Radeon(TM) Graphics".into(), 512 * (1u64 << 20))],
+        edition: "Windows 11 Pro".into(),
+        version: "26H2".into(),
+        build: "26300.10253".into(),
+        installed_on: "4/26/2026".into(),
+        device_id: "60CB41E9-A604-4F7A-B087-9EEF91373A34".into(),
+        product_id: "00331-10000-00001-AA270".into(),
+        arch: "64-bit operating system, x64-based processor".into(),
+        has_touch: false,
+        has_pen: false,
+        os: "Windows 11 Pro 26H2 (26300.10253)".into(),
+    });
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,
@@ -1187,8 +1291,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+        plan("gemini", "Gemini", "Gemini", vec![win("Gemini 2.5 Pro", 45.0, 10800, 18000), win("Gemini 2.5 Flash", 12.0, 2 * 86400, 7 * 86400)], 600),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
+    st.found = crate::jobs::Found { t3: Some(2), claude: true, gemini: true, copilot: true, opencode: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

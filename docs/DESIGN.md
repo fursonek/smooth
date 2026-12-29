@@ -229,10 +229,14 @@ of its own, so that the file can have a name that says something wherever it is 
 picture, so the same one is never there twice. There is room for 60 pictures and 150 other things, or for fewer or more if somebody wants that; what
 is kept for good does not count. What is to be forgotten after some days goes with the minute of the clock, so nothing runs for it.
 
-The list and its pictures are sealed with the key Windows keeps for the user (`platform/vault.rs`), so another account, or a disk in another
-computer, shows nothing. It does not help against programs of the same user. What older versions wrote is read as it is. A picture that another
-program is to see, because it is dragged out, opened, drawn on or shown in its folder, becomes an ordinary file before that and stays one: nobody
-knows how long the other program comes back to it. A list that cannot be opened is put aside as `stash.bad`.
+The list and its pictures are sealed with the key Windows keeps for the user (`platform/vault.rs`), including in `SMOOTH_HOME`, so another account,
+or a disk in another computer, cannot read them. This does not protect against programs running as the same user. Legacy plaintext history is
+validated and sealed in place before use; old readable pictures and remnants are also protected. If Windows cannot unlock or encrypt the list,
+the original is preserved, capture is disabled when the list cannot be opened, and saves never fall back to plaintext. Obsolete pictures are removed
+only once the updated protected index is committed. A copied picture that the user explicitly opens, drags out, edits, or reveals is exported as an
+ordinary copy in the user's temporary Smooth export folder, not decrypted in the persistent stash. Old temporary exports are cleaned at startup after
+one day; an application may make its own copies. A moved portable history may require the original Windows account/computer to open. If it cannot be
+opened, retain the files and return to that account rather than overwriting them.
 
 Text that looks like an access key, a token or a private key is not remembered (`core/secrets.rs`). The patterns are few and strict: a commit, an address
 or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
@@ -584,21 +588,24 @@ process means nothing. An app counts as gone when its entry is, and only then do
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 
-A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
-SHA-256 sum. A program built for ARM64 looks for `smooth-arm64.exe` instead, so neither takes the file of the other. The sum is the one GitHub works
+A release counts if it belongs to the official channel `fursonek/smooth`, is neither a draft nor a preview,
+uses the exact announced tag and architecture asset, and has a higher version and a SHA-256 sum. A program built for ARM64 looks for `smooth-arm64.exe` instead, so neither takes the file of the other. The sum is the one GitHub works
 out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not against somebody who can publish releases
 here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.
-   A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
+1. After file size and SHA-256 match, the download goes next to the program as `smooth.new.exe` and has to answer `--update-identity` with
+   `fursonek/smooth x.y.z`, the exact release channel and announced version. A file for another processor, a binary from another channel,
+   or one that a virus scanner took away, fails here, while nothing has changed yet. The original `--version` response remains `Smooth x.y.z`.
 2. The program is renamed to `smooth.old.exe`, the new one to `smooth.exe`.
 3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the names are changed back, the old version starts, and says what happened.
 4. The new copy deletes `smooth.old.exe` once that is over.
 
-So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
+The executable asset names and answer to `--version` stay compatible, and future releases must keep the update identity.
+Older official builds can update using the unchanged version response. The identity and hash protect against accidental
+cross-channel replacements or broken downloads; they are not a cryptographic signature. Verify GitHub build attestations separately.
 
 ## Files
 

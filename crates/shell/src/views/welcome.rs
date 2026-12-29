@@ -10,7 +10,10 @@ pub const SIZE: (f32, f32) = (520.0, 400.0);
 
 pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(34.0, 30.0);
+    let area = ui.p.area();
+    ui.icon_button(rect(area.right() - 44.0, area.y + 14.0, 30.0, 30.0), g::CLOSE, tr("Close"), Act::Close).tip = Some(tr("Close").into());
+    ui.icon_button(rect(area.right() - 78.0, area.y + 14.0, 30.0, 30.0), g::MINIMIZE, tr("Minimize"), Act::Close).tip = Some(tr("Minimize").into());
+    let mut a = area.inset(34.0, 30.0);
     let mut foot = a.cut_bottom(40.0);
     for i in 0..3u8 {
         let on = i == step;

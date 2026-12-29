@@ -1,6 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
-use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
@@ -15,15 +14,32 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const W: f32 = 880.0;
-pub const H: f32 = 620.0;
+pub const W: f32 = 920.0;
+pub const H: f32 = 650.0;
+pub const MIN_W: f32 = 720.0;
+pub const MIN_H: f32 = 480.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let max_w = (ctx.w - 20.0).max(MIN_W.min(ctx.w - 16.0));
+    let max_h = (ctx.h - crate::layout::strip(st) - 20.0).max(MIN_H.min(ctx.h - 40.0));
+    if st.settings_maximized {
+        return (max_w, max_h);
+    }
+    (st.settings_size.0.clamp(MIN_W.min(max_w), max_w), st.settings_size.1.clamp(MIN_H.min(max_h), max_h))
+}
+
+/// Bottom-right resize grip box in surface-local coordinates.
+pub fn resize_grip(w: f32, h: f32) -> Rect {
+    rect(w - 22.0, h - 22.0, 22.0, 22.0)
+}
+
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
+        Page::System => (g::SCREEN, tr("System")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::BAR, tr("Bar")),
         Page::Islands => (g::ISLANDS, tr("Islands")),
@@ -33,8 +49,8 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
-        Page::Ai => (g::BOLT, tr("AI limits")),
-        Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Dev => (g::CODE, tr("Developer")),
+        Page::Feeds => (g::GLOBE, tr("Weather and calendars")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -44,15 +60,27 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
     let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
-    let mut top = nav.cut_top(46.0);
-    top.cut_left(8.0);
-    mark(ui, top.cut_left(22.0).center(20.0, 20.0));
-    top.cut_left(10.0);
-    ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(4.0);
+    let top = nav.cut_top(52.0);
+    let name = Some(ui.st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&ui.st.user);
+    let sub = ui.st.system_info.as_ref().map(|i| i.device.as_str()).filter(|s| !s.is_empty()).unwrap_or(smooth_core::APP);
+    ui.spot(top, name, 12.0, Act::Open(What::Settings(Page::System)));
+    let mut prof = top.inset(6.0, 6.0);
+    let pic = prof.cut_left(38.0).center(36.0, 36.0);
+    if let Some(b) = ui.st.icon(crate::icons::USER) {
+        ui.p.image(&b, pic, 18.0, 1.0);
+        ui.p.stroke(pic, 18.0, 1.0, c.rim.0);
+    } else {
+        ui.p.fill(pic, 18.0, c.accent);
+        let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+        ui.center(&initial, pic, 14.5, 600, c.on_accent);
+    }
+    prof.cut_left(10.0);
+    ui.text(name, prof.cut_top(21.0), 13.5, 600, c.text);
+    ui.text(sub, prof, 11.5, 400, c.dim);
+    nav.cut_top(6.0);
     ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
     nav.cut_top(8.0);
-    let step = (nav.h / Page::ALL.len() as f32).min(38.0);
+    let step = (nav.h / Page::ALL.len() as f32).min(36.0);
     let finding = finding(ui.st);
     for x in Page::ALL {
         let r = nav.cut_top(step).inset(0.0, 1.0);
@@ -73,13 +101,26 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close).tip = Some(tr("Close").into());
+    let (mg, ml) = if ui.st.settings_maximized { (g::RESTORE, tr("Restore")) } else { (g::MAXIMIZE, tr("Maximize")) };
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), mg, ml, Act::SettingsMaximize).tip = Some(ml.into());
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::MINIMIZE, tr("Minimize"), Act::MinimizeSheet).tip = Some(tr("Minimize").into());
     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = 1e5 - fill(ui, rect(0.0, 0.0, a.w, 1e5), true, p);
     if finding && h == 0.0 {
         ui.center(tr("Nothing found"), a.center(a.w, 60.0), 13.5, 400, c.dim);
+    }
+    if !ui.st.settings_maximized {
+        let full = ui.p.area();
+        for i in 0..3 {
+            let d = 5.0 + i as f32 * 3.5;
+            ui.p.circle(full.right() - d, full.bottom() - 6.0, 1.1, c.faint);
+            if i > 0 {
+                ui.p.circle(full.right() - 5.0, full.bottom() - d - 1.0, 1.1, c.faint);
+            }
+        }
     }
     ui.out.body = Some((a, h + 12.0));
 }
@@ -362,6 +403,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.marquee",
             "look.saving",
             "look.album_colour",
+            "look.style_windows",
         ],
         Page::Bar => &[
             "bar.edge",
@@ -479,8 +521,26 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.files_key", "general.desktop_menu", "switcher.same_app"],
+        Page::System => &[],
+        Page::Dev => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.gemini",
+            "ai.ask_claude",
+            "ai.ask_codex",
+            "ai.orca",
+            "ai.number",
+            "ai.both",
+            "ai.count",
+            "ai.detail",
+            "ai.grouped",
+            "ai.warn",
+            "widgets.ai",
+            "widgets.github",
+            "widgets.only_on_desktop",
+        ],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -507,6 +567,7 @@ fn rows(l: &mut List, p: Page) {
 fn page_rows(l: &mut List, p: Page) {
     match p {
         Page::General => general(l),
+        Page::System => system(l),
         Page::Look => look(l),
         Page::Bar => bar(l),
         Page::Islands => islands(l),
@@ -516,7 +577,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Search => search(l),
         Page::Alerts => alerts(l),
         Page::Keys => keys(l),
-        Page::Ai => ai(l),
+        Page::Dev => dev(l),
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
@@ -563,6 +624,308 @@ fn stand_ins(l: &mut List) {
     }
 }
 
+fn format_vram(vram: u64) -> String {
+    if vram >= (900u64 << 20) {
+        format!("{} GB", ((vram as f64) / (1u64 << 30) as f64).round().max(1.0) as u64)
+    } else if vram > 0 {
+        format!("{} MB", (vram >> 20).max(1))
+    } else {
+        String::new()
+    }
+}
+
+fn format_ram(n: u64) -> String {
+    format!("{:.1} GB", n as f64 / (1u64 << 30) as f64)
+}
+
+fn format_storage(n: u64) -> String {
+    if n >= (1u64 << 40) {
+        format!("{:.1} TB", n as f64 / (1u64 << 40) as f64)
+    } else if n >= (1u64 << 30) {
+        format!("{} GB", (n as f64 / (1u64 << 30) as f64).round() as u64)
+    } else {
+        bytes(n)
+    }
+}
+
+fn system(l: &mut List) {
+    let st = l.ui.st;
+    let c = l.ui.c;
+    let info = st.system_info.as_ref();
+
+    // Fixed-drive storage totals (prefer File Manager drives, fall back to live disk stats).
+    let (stor_total, stor_used) = if !st.files.drives.is_empty() {
+        let fixed = st.files.drives.iter().filter(|d| d.kind == smooth_core::files::DriveKind::Fixed);
+        (fixed.clone().map(|d| d.total).sum::<u64>(), fixed.map(|d| d.used).sum::<u64>())
+    } else {
+        let tot: u64 = st.stats.disks.iter().map(|d| d.total).sum();
+        let free: u64 = st.stats.disks.iter().map(|d| d.free).sum();
+        (tot, tot.saturating_sub(free))
+    };
+    let stor_ratio = if stor_total > 0 { (stor_used as f32 / stor_total as f32).clamp(0.0, 1.0) } else { 0.0 };
+
+    let device_name = info.map(|i| i.device.as_str()).filter(|s| !s.is_empty()).unwrap_or("—");
+    let model_name = info.map(|i| i.model.as_str()).unwrap_or("");
+    let cpu_name = info.map(|i| i.cpu.as_str()).filter(|s| !s.is_empty()).unwrap_or("—");
+    let cpu_ghz = info.filter(|i| i.cpu_mhz > 0).map(|i| format!("{:.2} GHz", i.cpu_mhz as f64 / 1000.0)).unwrap_or_default();
+    let cpu_full = if cpu_ghz.is_empty() { cpu_name.to_owned() } else { format!("{cpu_name} ({cpu_ghz})") };
+
+    let ram_inst = info.map(|i| i.ram_installed).filter(|&b| b > 0).unwrap_or(st.stats.mem_total);
+    let ram_use = info.map(|i| i.ram_bytes).filter(|&b| b > 0).unwrap_or(ram_inst);
+    let ram_hero = if ram_inst > 0 { format_ram(ram_inst) } else { "—".into() };
+    let ram_sub = if ram_use > 0 && ram_inst > 0 && ram_use + (128 << 20) < ram_inst { tr("{} usable").replace("{}", &format_ram(ram_use)) } else { String::new() };
+    let ram_full = if ram_sub.is_empty() { ram_hero.clone() } else { format!("{ram_hero} ({ram_sub})") };
+
+    let gpus = info.map(|i| i.gpus.as_slice()).unwrap_or(&[]);
+    let top_gpu = gpus.first();
+    let gpu_vram = top_gpu.map(|(_, v)| format_vram(*v)).unwrap_or_default();
+    let gpu_hero = if !gpu_vram.is_empty() { gpu_vram.clone() } else { top_gpu.map(|(n, _)| n.clone()).unwrap_or_else(|| "—".into()) };
+    let gpu_sub = if gpus.len() > 1 { tr("Multiple GPUs installed").to_owned() } else { top_gpu.map(|(n, _)| n.clone()).unwrap_or_default() };
+    let gpu_full = if gpus.is_empty() {
+        "—".into()
+    } else {
+        gpus.iter()
+            .map(|(n, v)| {
+                let vr = format_vram(*v);
+                if vr.is_empty() {
+                    n.clone()
+                } else {
+                    format!("{n} ({vr})")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+
+    let touch_str = match info {
+        Some(i) if i.has_pen && i.has_touch => tr("Pen and touch support"),
+        Some(i) if i.has_touch => tr("Touch support"),
+        _ => tr("No pen or touch input"),
+    };
+
+    let device_rows: Vec<(&'static str, String)> = [
+        (tr("Device name"), device_name.to_owned()),
+        (tr("Processor"), cpu_full.clone()),
+        (tr("Installed RAM"), ram_full.clone()),
+        (tr("Graphics Card"), gpu_full.clone()),
+        (tr("Device ID"), info.map(|i| i.device_id.clone()).unwrap_or_default()),
+        (tr("Product ID"), info.map(|i| i.product_id.clone()).unwrap_or_default()),
+        (tr("System type"), info.map(|i| i.arch.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "64-bit operating system, x64-based processor".into())),
+        (tr("Pen and touch"), touch_str.to_owned()),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .collect();
+
+    let win_rows: Vec<(&'static str, String)> = [
+        (tr("Edition"), info.map(|i| i.edition.clone()).unwrap_or_default()),
+        (tr("Version"), info.map(|i| i.version.clone()).unwrap_or_default()),
+        (tr("OS build"), info.map(|i| i.build.clone()).unwrap_or_default()),
+        (tr("Installed on"), info.map(|i| i.installed_on.clone()).unwrap_or_default()),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .collect();
+
+    if l.find.is_none() {
+        // 1. Four Hero Hardware Cards (Storage, Graphics Card, Installed RAM, Processor).
+        let cards_row = l.a.cut_top(114.0);
+        if !l.dry {
+            let cols = cards_row.columns(4, 8.0);
+
+            // Card 1: Storage
+            let r = cols[0];
+            l.ui.p.fill(r, ROW_RADIUS, c.card);
+            l.ui.p.stroke(r, ROW_RADIUS, 1.0, c.line);
+            l.ui.spot(r, tr("Storage"), ROW_RADIUS, Act::FilesNav(smooth_core::files::Location::ThisPc));
+            let mut q = r.inset(12.0, 10.0);
+            let mut hd = q.cut_top(18.0);
+            l.ui.p.icon(g::DISK, hd.cut_left(16.0), 12.5, c.accent);
+            hd.cut_left(6.0);
+            l.ui.text(tr("Storage"), hd, 11.5, 400, c.dim);
+            q.cut_top(6.0);
+            let stor_main = if stor_total > 0 { format_storage(stor_total) } else { "—".into() };
+            l.ui.text(&stor_main, q.cut_top(24.0), 17.5, 600, c.text);
+            q.cut_top(8.0);
+            let bar = q.cut_top(4.0);
+            l.ui.p.fill(bar, 2.0, c.track);
+            if stor_ratio > 0.0 {
+                let col = if stor_ratio > 0.9 {
+                    c.bad
+                } else if stor_ratio > 0.8 {
+                    c.warn
+                } else {
+                    c.accent
+                };
+                l.ui.p.fill(rect(bar.x, bar.y, (bar.w * stor_ratio).max(6.0), bar.h), 2.0, col);
+            }
+            let stor_sub = if stor_total > 0 { tr("{} of {} used").replacen("{}", &format_storage(stor_used), 1).replacen("{}", &format_storage(stor_total), 1) } else { String::new() };
+            l.ui.text(&stor_sub, q.cut_bottom(16.0), 10.5, 400, c.faint);
+
+            // Card 2: Graphics Card
+            let r = cols[1];
+            l.ui.p.fill(r, ROW_RADIUS, c.card);
+            l.ui.p.stroke(r, ROW_RADIUS, 1.0, c.line);
+            l.ui.spot(r, tr("Graphics Card"), ROW_RADIUS, Act::Copy(gpu_full.clone()));
+            let mut q = r.inset(12.0, 10.0);
+            let mut hd = q.cut_top(18.0);
+            l.ui.p.icon(g::SCREEN, hd.cut_left(16.0), 12.5, c.accent);
+            hd.cut_left(6.0);
+            l.ui.text(tr("Graphics Card"), hd, 11.5, 400, c.dim);
+            q.cut_top(6.0);
+            if !gpu_vram.is_empty() {
+                l.ui.text(&gpu_hero, q.cut_top(24.0), 17.5, 600, c.text);
+            } else {
+                l.ui.p.text(&gpu_hero, q.cut_top(42.0), smooth_compose::TextStyle { size: 12.5, weight: 600, align: smooth_compose::Align::Left, color: c.text, wrap: true });
+            }
+            l.ui.text(&gpu_sub, q.cut_bottom(16.0), 10.5, 400, c.faint);
+
+            // Card 3: Installed RAM
+            let r = cols[2];
+            l.ui.p.fill(r, ROW_RADIUS, c.card);
+            l.ui.p.stroke(r, ROW_RADIUS, 1.0, c.line);
+            l.ui.spot(r, tr("Installed RAM"), ROW_RADIUS, Act::Copy(ram_full.clone()));
+            let mut q = r.inset(12.0, 10.0);
+            let mut hd = q.cut_top(18.0);
+            l.ui.p.icon(g::MEMORY, hd.cut_left(16.0), 12.5, c.accent);
+            hd.cut_left(6.0);
+            l.ui.text(tr("Installed RAM"), hd, 11.5, 400, c.dim);
+            q.cut_top(6.0);
+            l.ui.text(&ram_hero, q.cut_top(24.0), 17.5, 600, c.text);
+            l.ui.text(&ram_sub, q.cut_bottom(16.0), 10.5, 400, c.faint);
+
+            // Card 4: Processor
+            let r = cols[3];
+            l.ui.p.fill(r, ROW_RADIUS, c.card);
+            l.ui.p.stroke(r, ROW_RADIUS, 1.0, c.line);
+            l.ui.spot(r, tr("Processor"), ROW_RADIUS, Act::Copy(cpu_full.clone()));
+            let mut q = r.inset(12.0, 10.0);
+            let mut hd = q.cut_top(18.0);
+            l.ui.p.icon(g::CPU, hd.cut_left(16.0), 12.5, c.accent);
+            hd.cut_left(6.0);
+            l.ui.text(tr("Processor"), hd, 11.5, 400, c.dim);
+            q.cut_top(5.0);
+            l.ui.p.text(cpu_name, q.cut_top(48.0), smooth_compose::TextStyle { size: 12.0, weight: 600, align: smooth_compose::Align::Left, color: c.text, wrap: true });
+            l.ui.text(&cpu_ghz, q.cut_bottom(16.0), 10.5, 400, c.faint);
+        }
+        l.a.cut_top(10.0);
+
+        // 2. PC Identity Banner Card.
+        let banner = l.a.cut_top(64.0);
+        if !l.dry {
+            l.ui.p.fill(banner, ROW_RADIUS, c.card);
+            l.ui.p.stroke(banner, ROW_RADIUS, 1.0, c.line);
+            let mut bq = banner.inset(16.0, 10.0);
+            let badge = bq.cut_left(42.0).center(40.0, 40.0);
+            l.ui.p.fill(badge, 11.0, c.track);
+            l.ui.p.icon(g::SCREEN, badge, 20.0, c.accent);
+            bq.cut_left(12.0);
+            let ren_label = tr("Rename this PC");
+            let ren_w = l.ui.p.measure(ren_label, 12.5, 600) + 28.0;
+            let ren_r = bq.cut_right(ren_w).center(ren_w, 32.0);
+            l.ui.button(ren_r, None, ren_label, Kind::Normal, Act::Url(smooth_platform::util::system("SystemPropertiesComputerName.exe")));
+            bq.cut_right(12.0);
+            if model_name.is_empty() {
+                l.ui.text(device_name, bq, 15.0, 600, c.text);
+            } else {
+                l.ui.text(device_name, bq.cut_top(24.0), 15.0, 600, c.text);
+                l.ui.text(model_name, bq, 12.0, 400, c.dim);
+            }
+        }
+        l.a.cut_top(10.0);
+
+        // 3. Device specifications card.
+        let dev_h = 44.0 + 1.0 + 8.0 + device_rows.len() as f32 * 28.0 + 10.0 + 1.0 + 40.0 + 8.0;
+        let dev_card = l.a.cut_top(dev_h);
+        if !l.dry {
+            l.ui.p.fill(dev_card, ROW_RADIUS, c.card);
+            l.ui.p.stroke(dev_card, ROW_RADIUS, 1.0, c.line);
+            let mut dq = dev_card.inset(16.0, 4.0);
+            let mut hdr = dq.cut_top(40.0);
+            l.ui.p.icon(g::INFO, hdr.cut_left(20.0), 15.0, c.accent);
+            hdr.cut_left(10.0);
+            let copy_all: String = device_rows.iter().map(|(k, v)| format!("{k}\t{v}")).collect::<Vec<_>>().join("\n");
+            let cw = l.ui.p.measure(tr("Copy"), 12.5, 600) + 26.0;
+            let cr = hdr.cut_right(cw).center(cw, 28.0);
+            l.ui.button(cr, None, tr("Copy"), Kind::Normal, Act::Copy(copy_all));
+            l.ui.text(tr("Device specifications"), hdr, 13.5, 600, c.text);
+
+            l.ui.p.fill(rect(dq.x, dq.y, dq.w, 1.0), 0.0, c.line);
+            dq.cut_top(9.0);
+            for (label, val) in &device_rows {
+                let row = dq.cut_top(28.0);
+                l.ui.spot(row.inset(-6.0, 0.0), label, 8.0, Act::Copy(val.clone())).tip = Some(tr("Copy").into());
+                let mut rq = row;
+                l.ui.text(label, rq.cut_left(148.0), 12.5, 400, c.dim);
+                l.ui.text(val, rq, 12.5, 400, c.text);
+            }
+            dq.cut_top(10.0);
+            l.ui.p.fill(rect(dq.x, dq.y, dq.w, 1.0), 0.0, c.line);
+            dq.cut_top(4.0);
+            let mut rel = dq.cut_top(36.0);
+            let rel_lbl = tr("Related links");
+            let rlw = l.ui.p.measure(rel_lbl, 12.0, 600) + 14.0;
+            l.ui.text(rel_lbl, rel.cut_left(rlw), 12.0, 600, c.dim);
+            for (lbl, act) in [
+                (tr("Display settings"), Act::OpenDisplaySettings),
+                (tr("System protection"), Act::Url(smooth_platform::util::system("SystemPropertiesProtection.exe"))),
+                (tr("Advanced system settings"), Act::Url(smooth_platform::util::system("SystemPropertiesAdvanced.exe"))),
+            ] {
+                let lw = l.ui.p.measure(lbl, 12.0, 600) + 18.0;
+                if rel.w < lw {
+                    break;
+                }
+                let lr = rel.cut_left(lw).center(lw, 28.0);
+                l.ui.spot(lr, lbl, 8.0, act);
+                l.ui.center(lbl, lr, 12.0, 600, c.accent);
+                rel.cut_left(4.0);
+            }
+        }
+        l.a.cut_top(10.0);
+
+        // 4. Windows specifications card.
+        if !win_rows.is_empty() {
+            let win_h = 44.0 + 1.0 + 8.0 + win_rows.len() as f32 * 28.0 + 10.0;
+            let win_card = l.a.cut_top(win_h);
+            if !l.dry {
+                l.ui.p.fill(win_card, ROW_RADIUS, c.card);
+                l.ui.p.stroke(win_card, ROW_RADIUS, 1.0, c.line);
+                let mut wq = win_card.inset(16.0, 4.0);
+                let mut hdr = wq.cut_top(40.0);
+                l.ui.p.icon(g::APPS, hdr.cut_left(20.0), 15.0, c.accent);
+                hdr.cut_left(10.0);
+                let copy_win: String = win_rows.iter().map(|(k, v)| format!("{k}\t{v}")).collect::<Vec<_>>().join("\n");
+                let cw = l.ui.p.measure(tr("Copy"), 12.5, 600) + 26.0;
+                let cr = hdr.cut_right(cw).center(cw, 28.0);
+                l.ui.button(cr, None, tr("Copy"), Kind::Normal, Act::Copy(copy_win));
+                l.ui.text(tr("Windows specifications"), hdr, 13.5, 600, c.text);
+
+                l.ui.p.fill(rect(wq.x, wq.y, wq.w, 1.0), 0.0, c.line);
+                wq.cut_top(9.0);
+                for (label, val) in &win_rows {
+                    let row = wq.cut_top(28.0);
+                    l.ui.spot(row.inset(-6.0, 0.0), label, 8.0, Act::Copy(val.clone())).tip = Some(tr("Copy").into());
+                    let mut rq = row;
+                    l.ui.text(label, rq.cut_left(148.0), 12.5, 400, c.dim);
+                    l.ui.text(val, rq, 12.5, 400, c.text);
+                }
+            }
+            l.a.cut_top(6.0);
+        }
+    }
+
+    // 5. Quick System Controls (also searchable via "Find a setting").
+    l.section(tr("Quick settings"));
+    l.button(tr("Display settings"), "", tr("Open"), Act::OpenDisplaySettings);
+    l.button(tr("Storage"), "", tr("Open"), Act::FilesNav(smooth_core::files::Location::ThisPc));
+    l.button(tr("Sound"), "", tr("Open"), Act::Open(What::Quick(Quick::Sound)));
+    l.button(tr("Bluetooth and devices"), "", tr("Open"), Act::Open(What::Quick(Quick::Bluetooth)));
+    l.button(tr("Network and internet"), "", tr("Open"), Act::Open(What::Quick(Quick::Wifi)));
+    l.button(tr("Power"), "", tr("Open"), Act::Open(What::Quick(Quick::Power)));
+    l.button(tr("Windows Update"), "", tr("Open"), Act::Url("ms-settings:windowsupdate".into()));
+    l.button(tr("Windows settings"), "", tr("Open"), Act::Url("ms-settings:".into()));
+}
+
 fn look(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -602,6 +965,9 @@ fn look(l: &mut List) {
     );
     if own {
         accent(l);
+        if smooth_platform::util::win11() {
+            l.toggle(tr("Style app windows"), tr("Match open windows to Smooth's glass theme and accent border"), cfg.look.style_windows, |c| c.look.style_windows ^= true);
+        }
         l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
     }
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
@@ -1166,6 +1532,8 @@ fn keys(l: &mut List) {
     if cfg.general.win_key {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
+    l.toggle("Win+E", tr("Smooth glass file manager"), cfg.general.files_key, |c| c.general.files_key ^= true);
+    l.toggle(tr("Desktop right-click menu"), tr("Hold Shift while right-clicking for the Windows menu"), cfg.general.desktop_menu, |c| c.general.desktop_menu ^= true);
     l.section(tr("All shortcuts"));
     for (k, t) in [
         ("Win", tr("Start and search")),
@@ -1176,6 +1544,7 @@ fn keys(l: &mut List) {
         ("Win + N", tr("Notifications")),
         ("Win + B", tr("Apps in the background")),
         ("Win + V", tr("What you copied")),
+        ("Win + E", tr("Files")),
         ("Win + Ctrl + V", tr("Sound")),
         ("Alt + Tab", tr("Switch windows")),
         ("Ctrl + ↵", tr("Open a result as administrator")),
@@ -1204,10 +1573,37 @@ fn asked(o: Outcome, who: Who) -> String {
     }
     .into()
 }
-fn ai(l: &mut List) {
+fn dev(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(tr("Where the numbers come from"));
+    let place_opts = |w: DesktopWidget, cur: WidgetPlace| {
+        [(tr("Off"), WidgetPlace::Off), (tr("Bar"), WidgetPlace::Bar), (tr("Widget"), WidgetPlace::Widget), (tr("Both"), WidgetPlace::Both)]
+            .into_iter()
+            .map(|(n, p)| (n.to_string(), cur == p, Act::SetWidgetPlace(w, p)))
+            .collect::<Vec<_>>()
+    };
+
+    l.section("GitHub");
+    l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    let gh_place = cfg.widget_place(DesktopWidget::Github);
+    l.choose(tr("Where to show"), tr("Bar or desktop widget"), &place_opts(DesktopWidget::Github, gh_place));
+
+    l.section(tr("AI limits"));
+    let claude_sub = if cfg.ai.claude && st.claude_ready { tr("Connected: limits update while you use it") } else { tr("Reads what it writes down on this PC") };
+    l.switch("Claude Code", claude_sub, cfg.ai.claude, Act::Claude(if cfg.ai.claude { Claude::Off } else { Claude::Code }));
+    l.toggle(tr("Ask Claude Code for its limits"), &asked(st.found.asked[Who::Claude as usize], Who::Claude), cfg.ai.claude && cfg.ai.ask_claude, |c| {
+        c.ai.ask_claude = !(c.ai.claude && c.ai.ask_claude);
+        c.ai.claude |= c.ai.ask_claude;
+    });
+    l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| {
+        c.ai.codex ^= true;
+        c.ai.ask_codex &= c.ai.codex;
+    });
+    l.toggle(tr("Ask Codex for its limits"), &asked(st.found.asked[Who::Codex as usize], Who::Codex), cfg.ai.codex && cfg.ai.ask_codex, |c| {
+        c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
+        c.ai.codex |= c.ai.ask_codex;
+    });
+    l.toggle("Gemini", tr("Reads what it writes down on this PC"), cfg.ai.gemini, |c| c.ai.gemini ^= true);
     match st.found.t3 {
         Some(n) => {
             let sub = if cfg.ai.t3 { format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")) } else { tr("Nothing is read").into() };
@@ -1224,29 +1620,6 @@ fn ai(l: &mut List) {
         };
         l.toggle("Orca", &sub, cfg.ai.orca, |c| c.ai.orca ^= true);
     }
-    let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
-        (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
-        (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
-        (false, _, true) => (Claude::Off, tr("Nothing is read")),
-        // It is asked instead of connected.
-        (true, ..) if cfg.ai.ask_claude => (Claude::Code, tr("Reads your limits from Claude Code, never your account")),
-        _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
-    };
-    let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
-    ways.retain(|w| w.1 != Claude::App || st.found.claude);
-    l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
-    l.toggle(tr("Ask Claude Code for its limits"), &asked(st.found.asked[Who::Claude as usize], Who::Claude), cfg.ai.claude && cfg.ai.ask_claude, |c| {
-        c.ai.ask_claude = !(c.ai.claude && c.ai.ask_claude);
-        c.ai.claude |= c.ai.ask_claude;
-    });
-    l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| {
-        c.ai.codex ^= true;
-        c.ai.ask_codex &= c.ai.codex;
-    });
-    l.toggle(tr("Ask Codex for its limits"), &asked(st.found.asked[Who::Codex as usize], Who::Codex), cfg.ai.codex && cfg.ai.ask_codex, |c| {
-        c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
-        c.ai.codex |= c.ai.ask_codex;
-    });
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {
@@ -1277,7 +1650,8 @@ fn ai(l: &mut List) {
             l.pick(&p.name, &sub, &[(tr("On the bar"), Showing::Bar), (tr("In the panel"), Showing::Panel), (tr("Hidden"), Showing::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
         }
     }
-    l.section(tr("On the bar"));
+    let ai_place = cfg.widget_place(DesktopWidget::Ai);
+    l.choose(tr("Where to show"), tr("Bar or desktop widget"), &place_opts(DesktopWidget::Ai, ai_place));
     let all = details();
     let widest = all.iter().map(|d| l.ui.p.measure(d.1, 13.0, 600)).fold(0.0, f32::max);
     let label = all.iter().find(|d| d.0 == cfg.ai.detail).map_or("", |d| d.1);
@@ -1288,11 +1662,25 @@ fn ai(l: &mut List) {
         l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
     }
     l.toggle(tr("Accounts of one service together"), tr("In short lines, for those who have many"), cfg.ai.grouped, |c| c.ai.grouped ^= true);
-    let on = cfg.bar.zone(Island::Ai).is_some();
-    let sub = l.room(Island::Ai);
-    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Ai, (!on).then_some(Zone::Middle)))));
-    l.section(tr("Notifications"));
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
+
+    if cfg.widgets.any() {
+        l.section(tr("Desktop widgets"));
+        l.toggle(tr("Hide widget behind apps"), tr("Only show desktop widgets when no window fills the screen"), cfg.widgets.only_on_desktop, |c| c.widgets.only_on_desktop ^= true);
+        if cfg.widgets.ai_pos.is_some() {
+            l.button(tr("AI limits"), tr("Drag any desktop widget to move it"), tr("Reset"), Act::ResetWidgetPos(DesktopWidget::Ai));
+        }
+        if cfg.widgets.github_pos.is_some() {
+            l.button("GitHub", tr("Drag any desktop widget to move it"), tr("Reset"), Act::ResetWidgetPos(DesktopWidget::Github));
+        }
+    }
+
+    l.section(tr("Agents"));
+    l.pick(
+        "T3 Code",
+        if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
+        picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+    );
 }
 
 fn feeds(l: &mut List) {
@@ -1330,8 +1718,6 @@ fn feeds(l: &mut List) {
     }
     l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://… or C:\\…ics");
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
-    l.section(tr("Accounts"));
-    l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
 }
 
 fn privacy(l: &mut List) {
@@ -1354,7 +1740,9 @@ fn privacy(l: &mut List) {
     l.section(tr("What goes online"));
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
-    l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
+    let data_dir = smooth_platform::util::data_dir().to_string_lossy().into_owned();
+    let open_data = if cfg.general.files_key { Act::FilesNav(smooth_core::files::Location::Path(data_dir)) } else { Act::Url(data_dir) };
+    l.button(tr("Your data"), "", tr("Open folder"), open_data);
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
 }
@@ -1371,7 +1759,9 @@ fn about(l: &mut List) {
         (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
         (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
         (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-        (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
+        (Stage::Rest, None) if u.looked.is_some() => {
+            l.button(&title, &format!("{} · {}", if u.release.is_some() { tr("This is the newest version") } else { tr("No compatible release found") }, last()), tr("Look again"), Act::LookForUpdate)
+        }
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }
     l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
@@ -1459,6 +1849,16 @@ mod tests {
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",
+            "files.view",
+            "files.show_hidden",
+            "files.details",
+            "files.pinned",
+            "files.width",
+            "files.height",
+            "widgets.ai_pos",
+            "widgets.github_pos",
+            "widgets.ai_min",
+            "widgets.github_min",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

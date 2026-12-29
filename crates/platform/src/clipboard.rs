@@ -94,6 +94,45 @@ pub fn read_text(owner: isize) -> Option<String> {
     unsafe { text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)) }
 }
 
+/// Whether the Windows clipboard currently holds files (`CF_HDROP`).
+pub fn has_files() -> bool {
+    unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }
+}
+
+/// Read files on the Windows clipboard together with whether the source marked them as Cut (`DROPEFFECT_MOVE`).
+pub fn read_files(owner: isize) -> Option<(Vec<String>, bool)> {
+    let _open = Open::new(owner)?;
+    unsafe {
+        let g = HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0);
+        let paths = dropped(g);
+        if paths.is_empty() {
+            return None;
+        }
+        let fmt = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+        let cut = bytes(fmt).and_then(|b| b.get(..4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))).is_some_and(|e| e & 2 != 0);
+        Some((paths, cut))
+    }
+}
+
+/// Put files on the Windows clipboard with `Preferred DropEffect` so Cut/Copy/Paste works with Explorer and all apps.
+pub fn write_files(owner: isize, files: &[String], cut: bool) -> bool {
+    unsafe {
+        let Some(_open) = Open::new(owner) else { return false };
+        let _ = EmptyClipboard();
+        let mut b = vec![0u8; 20];
+        b[0] = 20;
+        b[16] = 1;
+        b.extend(files.iter().flat_map(|f| f.encode_utf16().chain([0])).chain([0]).flat_map(u16::to_le_bytes));
+        if !put(CF_HDROP.0 as u32, &b) {
+            return false;
+        }
+        let effect: u32 = if cut { 2 } else { 5 }; // DROPEFFECT_MOVE vs DROPEFFECT_COPY | DROPEFFECT_LINK
+        let fmt = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+        put(fmt, &effect.to_le_bytes());
+        true
+    }
+}
+
 /// A window for a thread to read with. Windows lets everyone in who names the same window, or none at
 /// all, and whoever closes the clipboard first closes it for the others too.
 pub fn reader() -> isize {
@@ -277,6 +316,17 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
             Clip::Png(b) => {
                 let plain = crate::image::decode(b, 0).is_ok_and(|p| put(CF_DIB.0 as u32, &as_dib(&p)));
                 put(RegisterClipboardFormatW(PNG), b) || plain
+            }
+        }
+    }
+}
+
+/// Clear the Windows clipboard only if it currently holds file drops (`CF_HDROP`), used after a successful Cut+Paste.
+pub fn clear_files(owner: isize) {
+    unsafe {
+        if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() {
+            if let Some(_open) = Open::new(owner) {
+                let _ = EmptyClipboard();
             }
         }
     }

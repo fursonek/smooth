@@ -115,7 +115,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (800.0f32.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD).min(ctx.h - 24.0));
     }
     rest(st, ctx)
 }
@@ -145,8 +145,13 @@ pub fn draw(ui: &mut Ui) {
     ui.out.body = Some((a, list_height(st)));
 
     // From the right. The first one behind a menu, so that no single click turns the computer off.
-    let mut buttons =
-        vec![(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))), (g::LOCK, tr("Lock"), Act::Session(Session::Lock)), (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into()))];
+    let mut buttons = vec![
+        (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
+        (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+        (g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+        (g::CODE, tr("Developer"), Act::Open(What::Settings(Page::Dev))),
+        (g::FOLDER, tr("Files"), Act::Open(What::Files)),
+    ];
     if st.cfg.search.places {
         // By the names Windows has for them, wherever they are.
         buttons.extend(
@@ -157,16 +162,16 @@ pub fn draw(ui: &mut Ui) {
     let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
-    match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
-        Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
-        None => {
-            ui.p.fill(pic, 15.0, c.accent);
-            let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-            ui.center(&initial, pic, 13.5, 600, c.on_accent);
-        }
+    if let Some(b) = st.icon(crate::icons::USER).or_else(|| st.user_picture.as_ref().and_then(|p| st.icon(p))) {
+        ui.p.image(&b, pic, 15.0, 1.0);
+        ui.p.stroke(pic, 15.0, 1.0, c.rim.0);
+    } else {
+        ui.p.fill(pic, 15.0, c.accent);
+        let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+        ui.center(&initial, pic, 13.5, 600, c.on_accent);
     }
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+    ui.spot(me.inset(-4.0, 1.0), tr("System"), 16.0, Act::Open(What::Settings(Page::System)));
     for (gl, l, act) in buttons {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
@@ -442,6 +447,9 @@ fn results(ui: &mut Ui, mut a: Rect) {
         return;
     }
     for (i, h) in st.results.iter().take(ROWS).enumerate() {
+        if a.h < ROW {
+            break;
+        }
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {

@@ -62,10 +62,19 @@ const SNIPPING: &str = "Microsoft.ScreenSketch_";
 const LARGE: usize = 12;
 
 /// What would stay forever: pictures whose list was lost, and files that were only half written.
-pub fn sweep(stash: &Stash) {
+pub fn sweep(stash: &Stash, unlocked: bool, link: &crate::jobs::Link) {
     // Nothing at all on the list can also mean that it could not be read this time.
     let names = (!stash.items.is_empty()).then(|| smooth_core::stash::names(&stash.items));
+    let link = link.clone();
     util::thread("sweep", move || {
+        vault::tidy_exports();
+        if !unlocked {
+            return;
+        }
+        if vault::migrate_legacy().is_err() {
+            link.send(crate::jobs::Msg::StashVaultFailed);
+            return;
+        }
         smooth_core::store::tidy(&util::data_dir());
         let Some(names) = names else { return };
         for p in smooth_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
@@ -84,7 +93,7 @@ impl App {
     /// Is this text to be on the list?
     fn remembers(&self, t: &str) -> bool {
         let f = &self.st.cfg.feeds;
-        f.clipboard && !(f.skip_secrets && looks_secret(t))
+        !self.stash_locked && f.clipboard && !(f.skip_secrets && looks_secret(t))
     }
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
@@ -145,25 +154,31 @@ impl App {
         self.keep_as(k, None);
     }
     fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
+        if self.stash_locked {
+            self.clipboard_vault_failed();
+            return;
+        }
         let gone = self.st.stash.push(k, util::now(), p);
         self.forget_pictures(gone);
     }
     /// The list has changed, and these pictures are no longer in it.
     pub fn forget_pictures(&mut self, gone: Vec<String>) {
-        let ours = file("stash");
+        if self.stash_locked {
+            return;
+        }
         for p in gone {
-            let path = std::path::Path::new(&p);
-            if path.starts_with(&ours) {
+            if vault::ours(&p) {
                 let mut icons = self.st.icons.borrow_mut();
                 icons.remove(&format!("preview:{p}"));
                 icons.remove(&format!("{BIG}{p}"));
-                let _ = std::fs::remove_file(path);
-                // Its folder goes with it; one that is not empty stays by itself.
-                if let Some(dir) = path.parent().filter(|d| *d != ours) {
-                    let _ = std::fs::remove_dir(dir);
+                // The previous durable index may still refer to this image.
+                // Remove it only after its replacement was successfully saved.
+                if !self.stash_gone.contains(&p) {
+                    self.stash_gone.push(p);
                 }
             }
         }
+        self.stash_revision = self.stash_revision.wrapping_add(1);
         if self.st.shot.is_some_and(|s| self.st.stash.get(s.id).is_none()) {
             self.drop_shot();
         }
@@ -174,9 +189,30 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
+    pub fn delete_committed_pictures(&mut self) {
+        let mut failed = vec![];
+        for path in std::mem::take(&mut self.stash_gone) {
+            let still_used = self.st.stash.items.iter().any(|item| match &item.kind {
+                StashKind::Image(p) => p == &path,
+                StashKind::Files(files) => files.contains(&path),
+                _ => false,
+            });
+            if !still_used && vault::remove_picture(&path).is_err() {
+                failed.push(path);
+            }
+        }
+        if !failed.is_empty() {
+            self.stash_gone = failed;
+            self.unsaved.stash = true;
+            self.after(Tick::Save, 30_000);
+        }
+    }
     /// Let go of what is more or older than the settings allow. Not at once when the setting changes:
     /// whoever slips on the way to another choice has a moment to put it right.
     pub fn expire_clips(&mut self) {
+        if self.stash_locked {
+            return;
+        }
         if let Some(gone) = self.st.stash.tidy(util::now(), self.st.cfg.feeds.forget_days) {
             self.forget_pictures(gone);
         }
@@ -204,6 +240,9 @@ impl App {
         self.dirty |= topic::LISTS;
     }
     pub fn open_clips(&mut self) {
+        if self.stash_locked {
+            self.say(tr("Clipboard history unavailable"), tr("Existing history was preserved. Windows could not open it."));
+        }
         self.st.drafts.insert(Field::Clips, TextBox::default());
         self.st.now = util::local_now();
         self.sort_clips(Sort::All);
@@ -302,9 +341,14 @@ impl App {
         let clip = match k {
             StashKind::Code { code, .. } => return clipboard::write_secret(self.link_host(), code),
             StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
-            StashKind::Files(f) => {
-                Some(f.iter().inspect(|f| vault::lend(f)).filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files)
-            }
+            StashKind::Files(f) => f
+                .iter()
+                .map(|f| vault::lend(f))
+                .collect::<std::io::Result<Vec<_>>>()
+                .ok()
+                .map(|files| files.into_iter().filter(|f| std::path::Path::new(f).exists()).collect::<Vec<_>>())
+                .filter(|f| !f.is_empty())
+                .map(clipboard::Clip::Files),
             StashKind::Image(p) => vault::read(p).ok().map(clipboard::Clip::Png),
         };
         match clip {
@@ -465,9 +509,12 @@ impl App {
         self.expect();
         self.close(false);
         self.drop_shot();
-        util::thread("edit", move || {
-            vault::lend(&path);
-            apps::draw_on(&path);
+        let link = self.link.clone();
+        util::thread("edit", move || match vault::lend(&path) {
+            Ok(exported) => {
+                let _ = apps::draw_on(&exported);
+            }
+            Err(_) => link.send(crate::jobs::Msg::StashVaultFailed),
         });
     }
 

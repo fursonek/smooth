@@ -15,7 +15,47 @@ static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
 
 /// Turns what is in a file into what is written there, or back.
 pub type Open = fn(Vec<u8>) -> std::io::Result<Vec<u8>>;
-pub type Seal = fn(Vec<u8>) -> Vec<u8>;
+pub type Seal = fn(Vec<u8>) -> std::io::Result<Vec<u8>>;
+
+/// A protected file either authenticated successfully or predates encryption.
+/// Callers must never treat a failed decryption as a legacy plaintext file.
+pub enum Protected {
+    Sealed(Vec<u8>),
+    Legacy(Vec<u8>),
+}
+
+/// Strictly load sensitive data. No lossy recovery or plaintext .bad copies.
+/// An unreadable, corrupt, or foreign-key file is left untouched, and legacy
+/// data becomes available only after successful atomic in-place sealing.
+pub fn load_protected<T: DeserializeOwned + Default>(path: &Path, open: fn(Vec<u8>) -> std::io::Result<Protected>, seal: Seal) -> std::io::Result<T> {
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        other => other?,
+    };
+    let (bytes, legacy) = match open(bytes)? {
+        Protected::Sealed(bytes) => (bytes, false),
+        Protected::Legacy(bytes) => (bytes, true),
+    };
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "Unreadable protected history");
+    let text = if let Some(b) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let (pairs, tail) = b.as_chunks::<2>();
+        if !tail.is_empty() {
+            return Err(invalid());
+        }
+        let units: Vec<_> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        String::from_utf16(&units).map_err(|_| invalid())?
+    } else {
+        let b = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+        std::str::from_utf8(b).map_err(|_| invalid())?.to_owned()
+    };
+    let value = serde_json::from_str(&text).map_err(|_| invalid())?;
+    if legacy {
+        // Never put a readable copy beside the original. If encryption or the
+        // atomic replacement fails, the existing source is still intact.
+        write_atomic(path, &seal(bytes)?)?;
+    }
+    Ok(value)
+}
 
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
@@ -154,7 +194,7 @@ static WRITER: OnceLock<Sender<Job>> = OnceLock::new();
 /// Writes files one after the other on a thread of its own, so that nothing on the screen waits for the disk.
 pub struct Writer(Sender<Job>);
 enum Job {
-    Write(PathBuf, Vec<u8>, Seal),
+    Write(PathBuf, Vec<u8>, Seal, Option<Box<dyn FnOnce() + Send>>),
     /// Says when everything before it is done.
     Done(Sender<()>),
 }
@@ -166,8 +206,8 @@ impl Writer {
         let _ = std::thread::Builder::new().name("writer".into()).spawn(move || {
             for job in jobs {
                 match job {
-                    Job::Write(path, bytes, seal) => {
-                        if write_atomic(&path, &seal(bytes)).is_err() {
+                    Job::Write(path, bytes, seal, done) => {
+                        if write_sealed(&path, bytes, seal, done).is_err() {
                             failed(&path);
                         }
                     }
@@ -180,18 +220,33 @@ impl Writer {
     }
     /// An error here is one of the disk too: there was no thread to leave it to.
     pub fn write(&self, path: PathBuf, bytes: Vec<u8>, seal: Seal) -> std::io::Result<()> {
-        match self.0.send(Job::Write(path, bytes, seal)) {
-            Err(SendError(Job::Write(path, bytes, seal))) => write_atomic(&path, &seal(bytes)),
+        self.enqueue(path, bytes, seal, None)
+    }
+    /// Run the completion only once the sealed bytes have been committed.
+    pub fn write_then(&self, path: PathBuf, bytes: Vec<u8>, seal: Seal, done: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+        self.enqueue(path, bytes, seal, Some(Box::new(done)))
+    }
+    fn enqueue(&self, path: PathBuf, bytes: Vec<u8>, seal: Seal, done: Option<Box<dyn FnOnce() + Send>>) -> std::io::Result<()> {
+        match self.0.send(Job::Write(path, bytes, seal, done)) {
+            Err(SendError(Job::Write(path, bytes, seal, done))) => write_sealed(&path, bytes, seal, done),
             _ => Ok(()),
         }
     }
     pub fn save<T: Serialize>(&self, path: PathBuf, value: &T) -> std::io::Result<()> {
-        self.write(path, serde_json::to_vec_pretty(value)?, |b| b)
+        self.write(path, serde_json::to_vec_pretty(value)?, Ok)
     }
     /// Wait until everything is written. For the end of the program.
     pub fn finish(&self) {
         finish(&self.0);
     }
+}
+fn write_sealed(path: &Path, bytes: Vec<u8>, seal: Seal, done: Option<Box<dyn FnOnce() + Send>>) -> std::io::Result<()> {
+    let sealed = seal(bytes)?;
+    write_atomic(path, &sealed)?;
+    if let Some(done) = done {
+        done();
+    }
+    Ok(())
 }
 impl Drop for Writer {
     fn drop(&mut self) {
@@ -291,7 +346,7 @@ pub fn claude_files(dir: &Path) -> Vec<(String, std::path::PathBuf)> {
 
 /// Smooth is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
 pub fn forget(dir: &Path) {
-    for f in ["crash.txt", "update.json", "timer.json"].map(|f| dir.join(f)).into_iter().chain(claude_files(dir).into_iter().map(|f| f.1)) {
+    for f in ["crash.txt", "update.json", crate::release::MEMORY_FILE, "timer.json"].map(|f| dir.join(f)).into_iter().chain(claude_files(dir).into_iter().map(|f| f.1)) {
         let _ = std::fs::remove_file(f);
     }
     let _ = std::fs::remove_dir_all(dir.join("calendars"));
@@ -310,7 +365,7 @@ mod tests {
         for n in 0..20 {
             w.save(dir.join("a.json"), &n).unwrap();
         }
-        w.write(dir.join("b.txt"), b"b".to_vec(), |b| [&b[..], b"!"].concat()).unwrap();
+        w.write(dir.join("b.txt"), b"b".to_vec(), |b| Ok([&b[..], b"!"].concat())).unwrap();
         w.finish();
         assert_eq!(load::<i32>(&dir.join("a.json")), 19);
         assert_eq!(read(&dir.join("b.txt")).as_deref(), Some("b!"));
@@ -336,6 +391,59 @@ mod tests {
         assert_eq!((std::fs::read(&bad).unwrap(), file.exists()), (b"[1]".to_vec(), false));
         let _ = std::fs::remove_file(bad);
     }
+    fn test_seal(b: Vec<u8>) -> std::io::Result<Vec<u8>> {
+        Ok([b"sealed:", b.as_slice()].concat())
+    }
+    fn test_open(b: Vec<u8>) -> std::io::Result<Protected> {
+        if let Some(data) = b.strip_prefix(b"sealed:") {
+            Ok(Protected::Sealed(data.to_vec()))
+        } else if b.starts_with(b"foreign:") {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        } else {
+            Ok(Protected::Legacy(b))
+        }
+    }
+    fn no_key(_: Vec<u8>) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    }
+    #[test]
+    fn sensitive_history_migrates_only_validated_data_and_preserves_inaccessible_files() {
+        let dir = std::env::temp_dir().join(format!("smooth-sensitive-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("stash.json");
+        let _ = std::fs::remove_file(&path);
+        assert!(load_protected::<Vec<i32>>(&path, test_open, test_seal).unwrap().is_empty());
+        std::fs::write(&path, "[123]").unwrap();
+        assert!(load_protected::<Vec<i32>>(&path, test_open, no_key).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[123]");
+        assert_eq!(load_protected::<Vec<i32>>(&path, test_open, test_seal).unwrap(), [123]);
+        assert_eq!(std::fs::read(&path).unwrap(), b"sealed:[123]");
+        assert_eq!(load_protected::<Vec<i32>>(&path, test_open, no_key).unwrap(), [123]);
+        for content in [b"foreign:[1]".as_slice(), b"sealed:broken", b"[1,broken]"] {
+            std::fs::write(&path, content).unwrap();
+            assert!(load_protected::<Vec<i32>>(&path, test_open, test_seal).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), content);
+            assert!(!path.with_extension("bad").exists());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn failed_sealing_leaves_committed_bytes_and_does_not_acknowledge() {
+        let dir = std::env::temp_dir().join(format!("smooth-seal-fail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("stash.json");
+        std::fs::write(&path, b"sealed:old").unwrap();
+        let (to, from) = channel();
+        let success = to.clone();
+        assert!(write_sealed(&path, b"new".to_vec(), no_key, Some(Box::new(move || success.send(()).unwrap()))).is_err());
+        assert!(from.try_recv().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"sealed:old");
+        write_sealed(&path, b"new".to_vec(), test_seal, Some(Box::new(move || to.send(()).unwrap()))).unwrap();
+        assert_eq!(from.try_recv(), Ok(()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"sealed:new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn a_timer_goes_on() {
         let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
@@ -348,7 +456,7 @@ mod tests {
     fn forgets_only_what_is_not_the_users() {
         let dir = std::env::temp_dir().join(format!("smooth-forget-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("calendars")).unwrap();
-        for f in ["claude.json", "claude-work.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
+        for f in ["claude.json", "claude-work.json", "crash.txt", "update.json", crate::release::MEMORY_FILE, "calendars/a.ics", "config.toml", "todos.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         forget(&dir);

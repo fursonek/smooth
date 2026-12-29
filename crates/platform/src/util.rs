@@ -401,6 +401,88 @@ pub fn monitor_names() -> HashMap<String, MonitorName> {
     }
     out
 }
+/// Live display metadata for Smooth's glass Display Settings dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DisplayInfo {
+    pub monitor: isize,
+    pub device: String,
+    pub name: String,
+    pub primary: bool,
+    pub width: u32,
+    pub height: u32,
+    pub hz: u32,
+    pub scale_pct: u32,
+    pub rates: Vec<u32>,
+}
+
+/// Read current resolution, refresh rate, DPI scale, and supported refresh rates for every connected display.
+pub fn display_infos() -> Vec<DisplayInfo> {
+    let mons = monitors();
+    let names = monitor_names();
+    mons.into_iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let label = names.get(&m.name).map(|n| n.label.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("Display {}", i + 1));
+            let dev = HSTRING::from(&m.name);
+            let mut cur = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+            let (width, height, hz) = if unsafe { EnumDisplaySettingsW(&dev, ENUM_CURRENT_SETTINGS, &mut cur).as_bool() } {
+                (cur.dmPelsWidth, cur.dmPelsHeight, cur.dmDisplayFrequency)
+            } else {
+                (m.w.max(0) as u32, m.h.max(0) as u32, 60)
+            };
+            let mut rates = Vec::new();
+            let mut mode_num = 0u32;
+            loop {
+                let mut dm = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+                if !unsafe { EnumDisplaySettingsW(&dev, ENUM_DISPLAY_SETTINGS_MODE(mode_num), &mut dm).as_bool() } {
+                    break;
+                }
+                if dm.dmPelsWidth == width && dm.dmPelsHeight == height && dm.dmDisplayFrequency >= 30 && !rates.contains(&dm.dmDisplayFrequency) {
+                    rates.push(dm.dmDisplayFrequency);
+                }
+                mode_num += 1;
+                if mode_num > 512 {
+                    break;
+                }
+            }
+            if hz > 0 && !rates.contains(&hz) {
+                rates.push(hz);
+            }
+            rates.sort_unstable();
+            // Keep at most 4 evenly useful refresh rates for a crisp segmented control.
+            if rates.len() > 4 {
+                let mut keep = vec![rates[0]];
+                if rates.contains(&hz) && hz != rates[0] && hz != *rates.last().unwrap() {
+                    keep.push(hz);
+                }
+                for &r in rates.iter().rev() {
+                    if keep.len() >= 4 {
+                        break;
+                    }
+                    if !keep.contains(&r) {
+                        keep.push(r);
+                    }
+                }
+                keep.sort_unstable();
+                rates = keep;
+            }
+            DisplayInfo { monitor: m.id, device: m.name, name: label, primary: m.primary, width, height, hz, scale_pct: (m.scale * 100.0).round() as u32, rates }
+        })
+        .collect()
+}
+
+/// Apply a new refresh rate (Hz) to `device` while keeping the current resolution.
+pub fn set_refresh_rate(device: &str, hz: u32) -> bool {
+    let dev = HSTRING::from(device);
+    let mut dm = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    if !unsafe { EnumDisplaySettingsW(&dev, ENUM_CURRENT_SETTINGS, &mut dm).as_bool() } {
+        return false;
+    }
+    dm.dmDisplayFrequency = hz;
+    dm.dmFields = DM_DISPLAYFREQUENCY;
+    unsafe { ChangeDisplaySettingsExW(&dev, Some(&dm), None, CDS_UPDATEREGISTRY, None) == DISP_CHANGE_SUCCESSFUL }
+}
+
 pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {
@@ -476,16 +558,11 @@ pub fn recycle(files: &[String]) -> bool {
         return false;
     }
     for_dialogs();
-    // An empty one ends the list.
-    let list: Vec<u16> = files.iter().flat_map(|f| f.encode_utf16().chain([0])).chain([0]).collect();
-    let flags = FOF_ALLOWUNDO | FOF_WANTNUKEWARNING;
-    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(list.as_ptr()), fFlags: flags.0 as u16, ..Default::default() };
-    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+    crate::fs::delete_entries(files, false).is_ok()
 }
 /// Not a whole drive, and nothing that would be looked for in the folder we happen to be in.
 fn can_go(file: &str) -> bool {
-    let p = Path::new(file);
-    p.is_absolute() && p.file_name().is_some()
+    smooth_core::files::is_safe_delete_path(file)
 }
 /// The dialogs of Windows want a thread of the old kind.
 fn for_dialogs() {
@@ -501,9 +578,8 @@ pub fn foreground(w: HWND) {
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else if !SetForegroundWindow(w).as_bool() {
+        let _ = SendInput(&nothing, size_of::<INPUT>() as i32);
+        if !SetForegroundWindow(w).as_bool() || GetForegroundWindow() != w {
             SwitchToThisWindow(w, true);
         }
     }
@@ -511,8 +587,26 @@ pub fn foreground(w: HWND) {
 
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         f();
+        if init {
+            CoUninitialize();
+        }
+    });
+    if let Err(e) = r {
+        eprintln!("cannot start a thread: {e}");
+    }
+}
+
+/// Start a worker thread initialized in a Single-Threaded Apartment (STA), required by Windows Shell COM APIs
+/// (`SHFileOperationW`, `SHEmptyRecycleBinW`, `ShellExecuteExW("properties")`, `AccessibleObjectFromPoint`).
+pub fn sta_thread(name: &str, f: impl FnOnce() + Send + 'static) {
+    let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        f();
+        if init {
+            CoUninitialize();
+        }
     });
     if let Err(e) = r {
         eprintln!("cannot start a thread: {e}");
@@ -614,6 +708,16 @@ pub fn user_name() -> String {
         }
     }
     std::env::var("USERNAME").unwrap_or_default()
+}
+
+/// Path to the current Windows user's Account Picture (high-res `.jpg` / `.png` / `.bmp`), if set.
+pub fn user_picture() -> Option<String> {
+    account_picture().or_else(|| {
+        let local = std::env::var("LOCALAPPDATA").ok()?;
+        let user = std::env::var("USERNAME").ok()?;
+        let bmp = PathBuf::from(local).join("Temp").join(format!("{user}.bmp"));
+        bmp.is_file().then(|| bmp.to_string_lossy().into_owned())
+    })
 }
 
 /// The picture of the account, if one was ever chosen. Windows keeps it as files of several sizes.
@@ -721,6 +825,120 @@ pub mod session {
             let _ = ExitWindowsEx(EWX_POWEROFF | EWX_HYBRID_SHUTDOWN, SHTDN_REASON_FLAG_PLANNED);
         }
     }
+}
+
+/// Snapshot of Windows hardware and OS specifications for Smooth's glass System / About page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SystemInfo {
+    pub device: String,
+    pub model: String,
+    pub user: String,
+    pub cpu: String,
+    pub cpu_mhz: u32,
+    pub ram_installed: u64,
+    pub ram_bytes: u64,
+    pub gpus: Vec<(String, u64)>,
+    pub edition: String,
+    pub version: String,
+    pub build: String,
+    pub installed_on: String,
+    pub device_id: String,
+    pub product_id: String,
+    pub arch: String,
+    pub has_touch: bool,
+    pub has_pen: bool,
+    pub os: String,
+}
+
+fn hardware_gpus() -> Vec<(String, u64)> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+    let mut out = Vec::new();
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return out;
+    };
+    let mut idx = 0u32;
+    while let Ok(adapter) = unsafe { factory.EnumAdapters1(idx) } {
+        idx += 1;
+        if let Ok(desc) = unsafe { adapter.GetDesc1() } {
+            if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
+                continue;
+            }
+            let name = text(&desc.Description).trim().to_owned();
+            if !name.is_empty() && !out.iter().any(|(n, _)| n == &name) {
+                out.push((name, desc.DedicatedVideoMemory as u64));
+            }
+        }
+    }
+    out.sort_by_key(|a| std::cmp::Reverse(a.1));
+    out
+}
+
+pub fn system_info() -> SystemInfo {
+    use windows::Win32::System::SystemInformation::{GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let device = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let user = std::env::var("USERNAME").unwrap_or_default();
+
+    let clean_oem = |s: String| -> String {
+        let t = s.trim();
+        let low = t.to_ascii_lowercase();
+        if t.is_empty() || low.contains("to be filled") || low == "default string" || low == "system product name" || low == "system manufacturer" || low == "none" {
+            String::new()
+        } else {
+            t.to_owned()
+        }
+    };
+    let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
+    let mfg = reg_text(HKEY_LOCAL_MACHINE, bios, "SystemManufacturer").map(clean_oem).unwrap_or_default();
+    let prod_name = reg_text(HKEY_LOCAL_MACHINE, bios, "SystemProductName").map(clean_oem).unwrap_or_default();
+    let model = if !prod_name.is_empty() { prod_name } else { mfg };
+
+    let cpu_key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+    let cpu = reg_text(HKEY_LOCAL_MACHINE, cpu_key, "ProcessorNameString").map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    let cpu_mhz = reg_u32(HKEY_LOCAL_MACHINE, cpu_key, "~MHz").unwrap_or(0);
+
+    let nt = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let mut edition = reg_text(HKEY_LOCAL_MACHINE, nt, "ProductName").unwrap_or_else(|| "Windows".into());
+    let version = reg_text(HKEY_LOCAL_MACHINE, nt, "DisplayVersion").or_else(|| reg_text(HKEY_LOCAL_MACHINE, nt, "ReleaseId")).unwrap_or_default();
+    let build_str = reg_text(HKEY_LOCAL_MACHINE, nt, "CurrentBuildNumber").unwrap_or_default();
+    let build_num: u32 = build_str.parse().unwrap_or(0);
+    if build_num >= 22_000 && edition.contains("Windows 10") {
+        edition = edition.replace("Windows 10", "Windows 11");
+    }
+    let ubr = reg_u32(HKEY_LOCAL_MACHINE, nt, "UBR").unwrap_or(0);
+    let build = if build_num > 0 { format!("{build_num}.{ubr}") } else { String::new() };
+    let installed_on = reg_u32(HKEY_LOCAL_MACHINE, nt, "InstallDate").filter(|&ts| ts > 0).map(|ts| short_date(smooth_core::date::Date::of(ts as i64))).unwrap_or_default();
+    let product_id = reg_text(HKEY_LOCAL_MACHINE, nt, "ProductId").unwrap_or_default();
+    let device_id = reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\SQMClient", "MachineId").map(|s| s.trim_matches(|c| c == '{' || c == '}' || c == ' ').to_owned()).unwrap_or_default();
+
+    let mut os = edition.clone();
+    if !version.is_empty() {
+        os.push(' ');
+        os.push_str(&version);
+    }
+    if !build.is_empty() {
+        os.push_str(&format!(" ({build})"));
+    }
+
+    let mut mem = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let ram_bytes = if unsafe { GlobalMemoryStatusEx(&mut mem).is_ok() } { mem.ullTotalPhys } else { 0 };
+    let mut kb = 0u64;
+    let ram_installed = if unsafe { GetPhysicallyInstalledSystemMemory(&mut kb).is_ok() } && kb > 0 { kb.saturating_mul(1024) } else { ram_bytes };
+
+    let gpus = hardware_gpus();
+
+    let arch = if cfg!(target_arch = "aarch64") {
+        "64-bit operating system, ARM64-based processor".into()
+    } else if cfg!(target_arch = "x86_64") {
+        "64-bit operating system, x64-based processor".into()
+    } else {
+        "32-bit operating system".into()
+    };
+
+    let dig = unsafe { GetSystemMetrics(SM_DIGITIZER) };
+    let has_touch = (dig & (0x01 | 0x02)) != 0;
+    let has_pen = (dig & (0x04 | 0x08)) != 0;
+
+    SystemInfo { device, model, user, cpu, cpu_mhz, ram_installed, ram_bytes, gpus, edition, version, build, installed_on, device_id, product_id, arch, has_touch, has_pen, os }
 }
 
 /// Hand memory that was freed, but kept at hand by the heaps, back to the system.

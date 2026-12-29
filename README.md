@@ -8,6 +8,8 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
+**Smooth Files:** Win+E and explicit Smooth Files actions open the custom file manager. Independently launched Explorer windows remain native. If a folder cannot be opened, the error screen offers native File Explorer.
+
 > **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
@@ -198,7 +200,7 @@ From 0.6.0 on, each release also carries a proof that GitHub built it from this 
 Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
+it. Smooth checks the exact release, architecture, published SHA-256, file size and release-channel identity before replacing anything. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
 ## What it costs
@@ -233,8 +235,7 @@ else talks to the network only once you switch it on:
 | AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
-pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted for your Windows account; a picture
-you drag out or open is an ordinary file from then on. The list can be switched off, and
+pin one. The clipboard list, pictures included, stays encrypted for your Windows account even with a custom SMOOTH_HOME. Existing data is preserved if Windows cannot open or protect it. Opening or dragging a stored picture creates a temporary ordinary copy rather than decrypting the history file, and old temporary exports are cleaned on startup. The list can be switched off, and
 leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
 switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
 also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
