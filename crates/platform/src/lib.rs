@@ -32,6 +32,7 @@ pub mod opencode;
 pub mod place;
 pub mod power;
 pub mod privacy;
+pub mod seam;
 pub mod sqlite;
 pub mod stats;
 pub mod taskbar;

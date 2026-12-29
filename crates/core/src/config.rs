@@ -64,6 +64,20 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
+    /// How far from an edge between two screens the pointer still calls a hidden bar.
+    Reach { Small, Medium, Large }
+);
+impl Reach {
+    /// Before that edge and past it, in units of the interface. Past it there is less in the way.
+    pub fn units(self) -> (f32, f32) {
+        match self {
+            Reach::Small => (8.0, 48.0),
+            Reach::Medium => (14.0, 72.0),
+            Reach::Large => (44.0, 120.0),
+        }
+    }
+}
+choice!(
     /// Which screens tell about something new: all with a bar, the main one, or the one that is worked on.
     TellOn { All, Main, Used }
 );
@@ -485,6 +499,7 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    pub reach: Reach,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
     /// A thin line stays at the edge while the bar is hidden.
@@ -1140,6 +1155,7 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            reach: Reach::Medium,
             edge_glow: true,
             line: false,
             on_alert: false,

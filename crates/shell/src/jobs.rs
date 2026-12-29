@@ -68,6 +68,8 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
+    /// The pointer is at an edge between two screens.
+    Seam(os::seam::Touch),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.

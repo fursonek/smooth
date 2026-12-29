@@ -328,6 +328,12 @@ reaches it), whether the pointer called it back, whether something of it is open
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
   from there. It leaves once the pointer is 80 units away. At the top and at the right, the thread leaves out the corner with the buttons of a
   window.
+- Where another screen begins above or below at that edge, nothing stops the pointer, and it runs onto the next screen. So there it is the hand
+  that calls the bar (`platform::seam`): the place lights up when the pointer slows down around the edge, a little before it or further past it
+  (`Reach`, in the settings of the bar), and the bar comes out once it has nearly stopped. It then waits a second and a half for the pointer to
+  come back, or until that goes further away or clicks on something. Whoever only passes by is too fast to call it; who stops right behind the edge
+  does. The mouse is only listened to while a bar is hidden at such an edge, not in games, and the pointer is looked at some 60 times a second at
+  most.
 - If it is told to, it also comes out while a program wants the user (`State::alerts`, the same that turns the line amber), and stays until that is over.
   Not over something that is full screen, and not while nothing is to disturb.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about

@@ -273,6 +273,8 @@ pub struct Overlay {
     covers: bool,
     /// Pixels at the end of that edge which are left to the buttons of a window.
     spared: i32,
+    /// Where another screen begins at the edge the bar is at, from the left: the pointer does not stop there.
+    pub open_edge: Vec<(i32, i32)>,
     /// What a tray icon has opened, while this is to stay below it.
     guest: isize,
     hide_at: Option<Instant>,
@@ -357,6 +359,7 @@ impl Overlay {
             covers: false,
             spared: 0,
             guest: 0,
+            open_edge: vec![],
             hide_at: None,
             out: false,
         };
@@ -1307,6 +1310,11 @@ impl Overlay {
     /// Is this point of the desktop in a corner that was left? A bar that is out has all of its edge.
     pub fn spares(&self, (x, y): (i32, i32)) -> bool {
         self.side != Side::Here && if self.edge == Edge::Right { y < self.m.y + self.spared } else { x >= self.m.x + self.m.w - self.spared }
+    }
+    /// The parts of the edge where the pointer goes on to another screen, without the corner that was left.
+    pub fn seams(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let end = self.m.w - self.spared;
+        self.open_edge.iter().map(move |(a, b)| (*a, (*b).min(end))).filter(|(a, b)| a < b)
     }
     /// The pointer touches the edge where the bar is hidden: answer at once. `at`: where along the edge.
     pub fn touched(&mut self, motion: Motion, at: f32) {

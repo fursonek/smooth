@@ -370,6 +370,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.apps_on",
             "bar.floating_panels",
             "bar.hide",
+            "bar.reach",
             "bar.edge_glow",
             "bar.line",
             "bar.on_alert",
@@ -687,6 +688,14 @@ fn bar(l: &mut List) {
     }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+        // Only the bar of a screen with another one behind its edge is called like that.
+        if st.between {
+            l.pick(
+                tr("Reach between screens"),
+                tr("How far from their edge you can bring it back"),
+                picks!(cfg.bar.reach, bar.reach; tr("Small") => Reach::Small, tr("Normal") => Reach::Medium, tr("Large") => Reach::Large),
+            );
+        }
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);

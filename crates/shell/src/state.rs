@@ -789,6 +789,8 @@ pub struct State {
     pub told_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// A bar is at an edge where another screen begins.
+    pub between: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -970,6 +972,7 @@ impl State {
             told_on: None,
             claude_ready: false,
             autostart: false,
+            between: false,
             installed: false,
             settings_at: (0.0, 0.0),
         }
