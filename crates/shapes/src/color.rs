@@ -258,10 +258,15 @@ impl Palette {
             }
         }
     }
-    /// What solid glass looks like, halfway down.
-    pub fn ground(&self) -> Color {
-        let on = |t: Color| self.solid.mix(t.alpha(1.0), t.a);
-        on(self.tint.0).mix(on(self.tint.1), 0.5).alpha(1.0)
+    /// The colour behind the text, which ClearType has to know. Solid glass has only one, halfway down here. What shines through other glass
+    /// nobody tells us, but the tint covers most of it, so with a middle grey behind it the guess is never far off. `None` when too much shines through.
+    pub fn ground(&self, solid: bool) -> Option<Color> {
+        if !solid && self.tint.0.a < 0.55 {
+            return None;
+        }
+        let behind = if solid { self.solid } else { rgb(0x808080) };
+        let on = |t: Color| behind.mix(t.alpha(1.0), t.a);
+        Some(on(self.tint.0).mix(on(self.tint.1), 0.5).alpha(1.0))
     }
     /// Only the colours of the theme, and nothing that lets the desktop shine through.
     pub fn contrast(c: Contrast) -> Self {
@@ -390,7 +395,7 @@ mod tests {
         let edges = [[0.0, 0.0, 0.0], [0.0, 0.2, 0.7], [0.9, 0.5, 0.1], [0.3, 1.0, 0.3], [1.0, 1.0, 1.0]];
         for dark in [true, false] {
             let p = Palette::new(dark, rgb(0x4c8dff), 0.62);
-            let g = p.ground();
+            let g = p.ground(true).unwrap();
             let bytes = |c: Color| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
             for col in [p.text, p.dim, p.faint, p.accent, p.bad] {
                 let full = bytes(g.mix(col.alpha(1.0), col.a));
@@ -404,6 +409,26 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn solid_glass_is_known_and_other_glass_is_guessed() {
+        let bytes = |c: Color| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
+        for (dark, strength) in [true, false].into_iter().flat_map(|d| [0.3, 0.55, 0.62, 0.95].map(|s| (d, s))) {
+            let p = Palette::new(dark, rgb(0x4c8dff), strength);
+            // From top to bottom solid glass is what was counted on, but for what no eye sees.
+            let g = bytes(p.ground(true).unwrap());
+            for t in [p.tint.0, p.tint.1] {
+                let real = bytes(p.solid.mix(t.alpha(1.0), t.a));
+                assert!((0..3).all(|i| real[i].abs_diff(g[i]) <= 8), "dark {dark} {strength}: {real:?} is not {g:?}");
+            }
+            // Text stands out from the guess as it does from the glass.
+            if let Some(g) = p.ground(false) {
+                assert!(p.text.contrast(g) > 7.0 && p.on_accent.contrast(g) < 2.0, "dark {dark} {strength}");
+            }
+        }
+        assert_eq!(Palette::new(true, rgb(0x4c8dff), 0.4).ground(false), None);
+        let c = Palette::contrast(Contrast { window: Color::BLACK, text: Color::WHITE, highlight: Color::WHITE, highlight_text: Color::BLACK, link: Color::WHITE });
+        assert_eq!(c.ground(true), Some(Color::BLACK));
     }
     #[test]
     fn nothing_is_lifted_where_no_letter_is() {

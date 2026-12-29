@@ -687,7 +687,7 @@ pub mod tests {
     fn text_has_coloured_edges_only_on_a_known_ground() {
         let easel = Easel::new();
         let pal = state().pal;
-        let ground = pal.ground();
+        let ground = pal.ground(true).unwrap();
         let paint = |under: Option<Color>, col| {
             let view = |p: &mut Painter| {
                 p.ground(under);

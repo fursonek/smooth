@@ -85,7 +85,7 @@ impl Gfx {
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }
-    /// The colour behind all that is painted on the screen, if it is one and nothing shines through. Text is drawn with ClearType then.
+    /// The colour behind all that is painted on the screen, or a good guess. Text is drawn with ClearType then.
     pub fn set_ground(&self, ground: Option<Color>) {
         self.ground.set(ground);
     }

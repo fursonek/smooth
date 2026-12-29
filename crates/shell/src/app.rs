@@ -2029,7 +2029,7 @@ impl App {
     pub fn restyle(&mut self) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
-        self.gfx.set_ground((solid && self.st.cleartype).then(|| self.st.pal.ground()));
+        self.gfx.set_ground(self.st.cleartype.then(|| self.st.pal.ground(solid)).flatten());
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);

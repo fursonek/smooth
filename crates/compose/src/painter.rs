@@ -360,7 +360,7 @@ impl<'a> Painter<'a> {
     pub fn mirror(&mut self, on: bool) {
         self.mirrored = on;
     }
-    /// What will be behind the picture, if that is one colour. Without it text is smoothed in greys, which fits any ground.
+    /// What will be behind the picture, more or less. Without it text is smoothed in greys, which fits any ground.
     pub fn ground(&mut self, col: Option<Color>) {
         self.ground = col;
     }
