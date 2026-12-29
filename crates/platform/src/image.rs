@@ -255,8 +255,9 @@ pub fn for_light(p: &Pixels) -> Option<Pixels> {
         light += if least * 5 > a * 3 { a } else { 0 };
         colored += if (most - least) * 6 > a { a } else { 0 };
     }
-    // Dark on white can be seen already, and so can colours on a white tile. A tile fills most of the square.
-    let tile = all / 255 * 10 > p.w * p.h * 7 && (dark + colored) * 20 > all;
+    // Dark on white can be seen already, and so can colours on a filled white shape (such as a tile or document page).
+    let filled = if p.w >= 8 && p.h >= 8 { all / 255 * 2 > p.w * p.h } else { all / 255 * 10 > p.w * p.h * 7 };
+    let tile = filled && (dark + colored) * 20 > all;
     if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || all == 0 {
         return None;
     }
@@ -398,6 +399,15 @@ mod tests {
             }
         }
         assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
+        // A filled vertical white document icon with a coloured badge (like QuickLook/QuickView) stays untouched.
+        let mut doc = Pixels { w: 16, h: 16, bgra: vec![0; 16 * 16 * 4] };
+        for y in 1..15 {
+            for x in 3..13 {
+                let c = if (7..12).contains(&x) && (8..13).contains(&y) { [220, 120, 50, 255] } else { [245, 245, 245, 255] };
+                doc.bgra[(y * 16 + x) * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        assert!(for_light(&doc).is_none(), "a white document icon with a coloured badge");
     }
     #[test]
     fn blur_keeps_brightness() {
