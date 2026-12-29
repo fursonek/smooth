@@ -59,6 +59,7 @@ Disconnecting… = Memutuskan…
 Disconnect = Putuskan
 Forget = Lupakan
 Forget this network? = Lupakan jaringan ini?
+Forget this device? = Lupakan perangkat ini?
 Not connected = Tidak terhubung
 Airplane mode = Mode pesawat
 free = kosong

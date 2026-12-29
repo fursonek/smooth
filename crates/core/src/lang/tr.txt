@@ -60,6 +60,7 @@ Disconnecting… = Bağlantı kesiliyor…
 Disconnect = Bağlantıyı kes
 Forget = Unut
 Forget this network? = Bu ağ unutulsun mu?
+Forget this device? = Bu cihaz unutulsun mu?
 Not connected = Bağlı değil
 Airplane mode = Uçak modu
 free = boş

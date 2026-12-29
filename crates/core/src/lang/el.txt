@@ -60,6 +60,7 @@ Disconnecting… = Αποσύνδεση…
 Disconnect = Αποσύνδεση
 Forget = Διαγραφή
 Forget this network? = Διαγραφή του δικτύου;
+Forget this device? = Διαγραφή της συσκευής;
 Not connected = Χωρίς σύνδεση
 Airplane mode = Σε πτήση
 free = ελεύθερα

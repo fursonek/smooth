@@ -641,6 +641,11 @@ fn dial(st: &State) -> Act {
     }
 }
 
+/// Whether the question to forget this device is under it.
+fn unpairing(st: &State, d: &Bluetooth) -> bool {
+    st.unpair_ask.as_ref() == Some(&d.ids)
+}
+
 fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let on = st.net.bluetooth.unwrap_or(false);
@@ -653,7 +658,8 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+        let asking = st.net.devices.iter().filter(|d| unpairing(st, d)).count();
+        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0 + asking as f32 * 46.0));
     }
 }
 
@@ -787,13 +793,27 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let mut r = a.cut_top(48.0).inset(0.0, 2.0);
+                let mut bin = r.cut_right(34.0);
+                bin.cut_right(4.0);
                 let (sub, col) = match st.net.asked(d) {
                     Some(a) if !a.failed => (under_way(a.connect), c.dim),
                     Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
                     None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
                 };
                 line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, device(st, d));
+                let asking = unpairing(st, d);
+                let toggle = Act::AskUnpair((!asking).then(|| d.ids.clone()));
+                ui.icon_button(bin.center(30.0, 30.0), g::DELETE, tr("Forget"), toggle).detail = d.name.clone();
+                if asking {
+                    let mut f = a.cut_top(46.0).inset(0.0, 4.0);
+                    ui.button(f.cut_right(84.0), None, tr("Forget"), Kind::Primary, Act::Unpair(d.ids.clone()));
+                    f.cut_right(8.0);
+                    ui.button(f.cut_right(84.0), None, tr("Cancel"), Kind::Normal, Act::AskUnpair(None));
+                    f.cut_right(8.0);
+                    f.cut_left(12.0);
+                    ui.text(tr("Forget this device?"), f, 13.0, 400, c.text);
+                }
             }
         }
         Quick::Vpn => {

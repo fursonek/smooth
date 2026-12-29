@@ -57,6 +57,7 @@ Disconnecting… = Leválasztás…
 Disconnect = Leválasztás
 Forget = Elfelejtés
 Forget this network? = Elfelejti ezt a hálózatot?
+Forget this device? = Elfelejti ezt az eszközt?
 Not connected = Nincs csatlakozva
 Airplane mode = Repülő mód
 free = szabad

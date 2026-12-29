@@ -61,6 +61,7 @@ Disconnecting… = กำลังตัดการเชื่อมต่อ�
 Disconnect = ตัดการเชื่อมต่อ
 Forget = ลืม
 Forget this network? = ลืมเครือข่ายนี้ไหม
+Forget this device? = ลืมอุปกรณ์นี้ไหม
 Not connected = ไม่ได้เชื่อมต่อ
 Airplane mode = โหมดเครื่องบิน
 free = ว่าง

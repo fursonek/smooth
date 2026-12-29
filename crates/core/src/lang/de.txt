@@ -56,6 +56,7 @@ Disconnecting… = Wird getrennt …
 Disconnect = Trennen
 Forget = Entfernen
 Forget this network? = Netzwerk entfernen?
+Forget this device? = Gerät entfernen?
 Not connected = Nicht verbunden
 Airplane mode = Flugzeugmodus
 free = frei

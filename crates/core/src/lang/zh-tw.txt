@@ -59,6 +59,7 @@ Disconnecting… = 正在中斷連線…
 Disconnect = 中斷連線
 Forget = 忘記
 Forget this network? = 要忘記此網路嗎？
+Forget this device? = 要忘記此裝置嗎？
 Not connected = 未連線
 Airplane mode = 飛航模式
 free = 可用

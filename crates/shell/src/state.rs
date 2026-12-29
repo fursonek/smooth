@@ -359,6 +359,9 @@ pub enum Act {
     /// Asks whether to forget this network, or stops asking.
     AskForget(Option<String>),
     Forget(String),
+    /// Asks whether to forget the Bluetooth device with these, or stops asking.
+    AskUnpair(Option<Vec<String>>),
+    Unpair(Vec<String>),
     Output(String),
     Mixer,
     Mute,
@@ -771,6 +774,8 @@ pub struct State {
     pub wifi_open: Option<String>,
     /// The network that is forgotten if somebody says yes.
     pub wifi_forget: Option<String>,
+    /// The Bluetooth device that somebody is about to forget.
+    pub unpair_ask: Option<Vec<String>>,
     pub switch: Vec<isize>,
     /// The window under the pointer in the switcher.
     pub pointed: Option<isize>,
@@ -959,6 +964,7 @@ impl State {
             wifi_show: false,
             wifi_open: None,
             wifi_forget: None,
+            unpair_ask: None,
             switch: vec![],
             pointed: None,
             monitor: 0,

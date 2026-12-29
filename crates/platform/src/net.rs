@@ -150,6 +150,9 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    /// Unpair a device, given every way it is paired.
+    Unpair(Vec<String>),
+    Unpaired(bool),
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -433,6 +436,16 @@ fn sorts() -> [(bool, Result<HSTRING>); 2] {
     [(false, BluetoothDevice::GetDeviceSelectorFromPairingState(true)), (true, BluetoothLEDevice::GetDeviceSelectorFromPairingState(true))]
 }
 
+fn unpair(id: &str) -> bool {
+    let done = || -> Result<bool> {
+        let kind = DeviceInformationKind::AssociationEndpoint;
+        let d = DeviceInformation::CreateFromIdAsyncWithKindAndAdditionalProperties(&HSTRING::from(id), &names(&[]), kind)?.join()?;
+        let status = d.Pairing()?.UnpairAsync()?.join()?.Status()?;
+        Ok(status == DeviceUnpairingResultStatus::Unpaired || status == DeviceUnpairingResultStatus::AlreadyUnpaired)
+    };
+    done().unwrap_or(false)
+}
+
 fn paired() -> Vec<Bluetooth> {
     const DEVICE: &HSTRING = h!("System.Devices.Aep.ContainerId");
     const MAJOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
@@ -444,6 +457,7 @@ fn paired() -> Vec<Bluetooth> {
             let p = d.Properties().ok()?;
             let class = property(&p, MAJOR).zip(property(&p, MINOR));
             Some(Paired {
+                id: d.Id().ok()?.to_string(),
                 name: d.Name().ok()?.to_string(),
                 connected: property(&p, CONNECTED).unwrap_or(false),
                 low_energy,
@@ -614,6 +628,23 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                             net.in_vain(device, connect);
                         }
                         devices = true;
+                    }
+                }
+                Cmd::Unpair(ids) => {
+                    // It leaves the list at once, and is back with the next look if Windows would not let it go.
+                    net.devices.retain(|d| d.ids != ids);
+                    let own = own.clone();
+                    crate::util::thread("unpair", move || {
+                        // Each way is tried, even after one has failed.
+                        let done = ids.iter().filter(|id| !unpair(id)).count() == 0;
+                        let _ = own.send(Cmd::Unpaired(done));
+                    });
+                }
+                Cmd::Unpaired(done) => {
+                    devices = true;
+                    if !done {
+                        // There Windows says what is wrong.
+                        crate::util::open("ms-settings:bluetooth");
                     }
                 }
                 Cmd::WatchDevices(on) => {

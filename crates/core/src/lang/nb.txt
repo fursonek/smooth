@@ -61,6 +61,7 @@ Disconnecting… = Kobler fra…
 Disconnect = Koble fra
 Forget = Glem
 Forget this network? = Glemme dette nettverket?
+Forget this device? = Glemme denne enheten?
 Not connected = Ikke tilkoblet
 Airplane mode = Flymodus
 free = ledig

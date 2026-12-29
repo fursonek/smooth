@@ -62,6 +62,7 @@ Disconnecting… = Atsijungiama…
 Disconnect = Atsijungti
 Forget = Pamiršti
 Forget this network? = Pamiršti šį tinklą?
+Forget this device? = Pamiršti šį įrenginį?
 Not connected = Neprijungta
 Airplane mode = Skrydžio režimas
 free = laisva

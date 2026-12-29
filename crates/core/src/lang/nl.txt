@@ -61,6 +61,7 @@ Disconnecting… = Verbinding verbreken…
 Disconnect = Verbinding verbreken
 Forget = Vergeten
 Forget this network? = Dit netwerk vergeten?
+Forget this device? = Dit apparaat vergeten?
 Not connected = Niet verbonden
 Airplane mode = Vliegtuigstand
 free = vrij

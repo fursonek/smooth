@@ -56,6 +56,7 @@ Disconnecting… = Odpojování…
 Disconnect = Odpojit
 Forget = Odebrat
 Forget this network? = Odebrat tuto síť?
+Forget this device? = Odebrat toto zařízení?
 Not connected = Nepřipojeno
 Airplane mode = Režim Letadlo
 free = volné

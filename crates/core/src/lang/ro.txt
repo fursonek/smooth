@@ -58,6 +58,7 @@ Disconnecting… = Se deconectează…
 Disconnect = Deconectează
 Forget = Uită
 Forget this network? = Uiți această rețea?
+Forget this device? = Uiți acest dispozitiv?
 Not connected = Neconectat
 Airplane mode = Mod avion
 free = liber

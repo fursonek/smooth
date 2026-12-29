@@ -62,6 +62,7 @@ Disconnecting… = Pārtrauc savienojumu…
 Disconnect = Atvienot
 Forget = Aizmirst
 Forget this network? = Vai aizmirst šo tīklu?
+Forget this device? = Vai aizmirst šo ierīci?
 Not connected = Nav savienojuma
 Airplane mode = Lidmašīnas režīms
 free = brīvs
