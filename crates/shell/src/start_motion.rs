@@ -19,8 +19,8 @@ const REST: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// Some(true) opens Start, Some(false) closes it, None previews the full gesture.
 fn sequence(bar: &Bar, motion: Motion, dpi: f32, open: Option<bool>) -> (Duration, Vec<Key>) {
-    let b = &bar.start_button;
-    let effect = b.effect(bar.start_icon);
+    let b = &bar.start_style;
+    let effect = b.effect(bar.start_button);
     if motion.reduced || effect == StartMotion::Off {
         return (Duration::ZERO, Vec::new());
     }
@@ -95,7 +95,7 @@ pub fn play(layer: &ContainerVisual, bar: &Bar, motion: Motion, dpi: f32, open: 
     let c = layer.Compositor()?;
     let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.32, Y: 0.0 }, Vector2 { X: 0.24, Y: 1.0 })?;
     let linear = c.CreateLinearEasingFunction()?;
-    let spin = bar.start_button.effect(bar.start_icon) == StartMotion::Spin;
+    let spin = bar.start_style.effect(bar.start_button) == StartMotion::Spin;
     for (i, name) in [h!("RotationAngleInDegrees"), h!("Offset.Y"), h!("Scale.X"), h!("Scale.Y")].into_iter().enumerate() {
         // Replace any interrupted transform, even when changing to another effect.
         if duration.is_zero() {
@@ -119,13 +119,13 @@ pub fn play(layer: &ContainerVisual, bar: &Bar, motion: Motion, dpi: f32, open: 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use smooth_core::config::StartIcon;
+    use smooth_core::config::StartButton;
 
     pub(crate) fn check_start_previews_and_interruptions(compositor: &Compositor) -> Result<()> {
         let layer = compositor.CreateContainerVisual()?;
         let mut bar = Bar::default();
         for &effect in StartMotion::ALL {
-            bar.start_button.motion = effect;
+            bar.start_style.motion = effect;
             for phase in [None, Some(true), Some(false), Some(true), Some(false)] {
                 play(&layer, &bar, Motion::default(), 1.5, phase)?;
             }
@@ -136,11 +136,11 @@ pub(crate) mod tests {
     #[test]
     fn speed_and_bar_edge_affect_the_gesture() {
         let mut bar = Bar::default();
-        bar.start_button.motion = StartMotion::Hop;
-        bar.start_button.speed = MotionSpeed::Snappy;
+        bar.start_style.motion = StartMotion::Hop;
+        bar.start_style.speed = MotionSpeed::Snappy;
         let (fast, up) = sequence(&bar, Motion::default(), 1.5, None);
         bar.edge = Edge::Top;
-        bar.start_button.speed = MotionSpeed::Relaxed;
+        bar.start_style.speed = MotionSpeed::Relaxed;
         let (slow, down) = sequence(&bar, Motion::default(), 1.5, None);
         assert!(fast < slow);
         assert!(up[1].values[1] < 0.0 && down[1].values[1] == -up[1].values[1]);
@@ -149,12 +149,12 @@ pub(crate) mod tests {
     #[test]
     fn start_sequences_finish_upright_and_respect_reduced_motion() {
         let mut bar = Bar::default();
-        for &icon in StartIcon::ALL {
-            bar.start_icon = icon;
+        for &icon in StartButton::ALL {
+            bar.start_button = icon;
             for &effect in StartMotion::ALL {
-                bar.start_button.motion = effect;
+                bar.start_style.motion = effect;
                 for &amount in StartAmount::ALL {
-                    bar.start_button.amount = amount;
+                    bar.start_style.amount = amount;
                     for open in [None, Some(true), Some(false)] {
                         let (time, keys) = sequence(&bar, Motion::default(), 1.5, open);
                         if effect == StartMotion::Off {
@@ -166,7 +166,7 @@ pub(crate) mod tests {
                         let end = keys.last().unwrap();
                         assert_eq!(end.t, 1.0);
                         assert_eq!(&end.values[1..], &REST[1..]);
-                        let quarter = open == Some(true) && bar.start_button.effect(icon) == StartMotion::Turn;
+                        let quarter = open == Some(true) && bar.start_style.effect(icon) == StartMotion::Turn;
                         assert_eq!(end.values[0] % 360.0, if quarter { 90.0 } else { 0.0 });
                         assert!(sequence(&bar, Motion { reduced: true, ..Motion::default() }, 1.5, open).1.is_empty());
                     }

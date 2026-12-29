@@ -1,10 +1,16 @@
 //! Where pictures come from. A key is an app id, a path, or one of these prefixes.
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, image, wins};
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 /// Pixels of an app icon; depends on how fine the screens are.
 pub static SIZE: AtomicI32 = AtomicI32::new(64);
+
+/// Are they seen on a light ground? Some apps have another picture for it.
+pub static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Do full squares get round corners?
+pub static ROUND: AtomicBool = AtomicBool::new(false);
 
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
@@ -26,7 +32,7 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();
     }
-    if let Some(p) = key.strip_prefix("avatar:").or_else(|| key.strip_prefix("start-icon:")) {
+    if let Some(p) = key.strip_prefix("avatar:") {
         return image::load(p, 160).ok();
     }
     if let Some(p) = key.strip_prefix(FACE) {
@@ -37,20 +43,21 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     let glass = key.strip_prefix(GLASS);
     let key = glass.unwrap_or(key);
+    let round = |p| if ROUND.load(Relaxed) { image::round_off(p) } else { p };
     let ext = std::path::Path::new(key).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // An icon chosen by the user.
     if std::path::Path::new(key).is_absolute() && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
-        return image::load(key, 96).ok();
+        return image::load(key, SIZE.load(Relaxed).max(96) as u32).ok().map(round);
     }
     // Without an icon in the program Windows would only give a blank one.
-    let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
-    let size = SIZE.load(Relaxed);
-    let original = own.or_else(|| apps::icon(key, size)).or_else(|| apps::sender_icon(key))?;
+    let own = window.filter(|_| matches!(ext.as_str(), "exe" | "lnk") && !apps::has_icon(key)).and_then(wins::icon);
+    let app = || apps::icon(key, SIZE.load(Relaxed), LIGHT.load(Relaxed));
+    let original = own.or_else(app).or_else(|| apps::sender_icon(key)).or_else(|| window.and_then(wins::icon))?;
     if glass.is_some() {
-        let side = size as u32;
+        let side = SIZE.load(Relaxed) as u32;
         if let Some(bgra) = smooth_core::glass_icon::tile(&original.bgra, original.w, original.h, side) {
             return Some(Pixels { w: side, h: side, bgra });
         }
     }
-    Some(original)
+    Some(round(original))
 }
