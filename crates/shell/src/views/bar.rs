@@ -42,7 +42,7 @@ pub fn icon_side(st: &State, role: BarKind) -> f32 {
 /// The width an app takes.
 pub fn slot(st: &State, role: BarKind) -> f32 {
     match role {
-        BarKind::Dock => icon_side(st, role) + 8.0,
+        BarKind::Dock => icon_side(st, role) + st.cfg.bar.dock_gap,
         _ => SLOT,
     }
 }

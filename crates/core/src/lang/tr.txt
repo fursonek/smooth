@@ -427,6 +427,7 @@ Magnify icons = Simgeleri büyüt
 Middle-click to close an app = Orta tıkla uygulamayı kapat
 Closes all its windows instead of opening a new one = Yeni pencere açmak yerine tüm pencerelerini kapatır
 App icon size = Uygulama simge boyutu
+Space between apps = Uygulamalar arası boşluk
 Show names while pointing = Üzerine gelince adları göster
 Recycle Bin = Geri Dönüşüm Kutusu
 Empty Recycle Bin = Geri Dönüşüm Kutusunu boşalt

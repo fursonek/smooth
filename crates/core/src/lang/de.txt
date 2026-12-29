@@ -422,6 +422,7 @@ Magnify icons = Symbole vergrößern
 Middle-click to close an app = App mit Mittelklick schließen
 Closes all its windows instead of opening a new one = Schließt alle ihre Fenster, statt ein neues zu öffnen
 App icon size = Größe der App-Symbole
+Space between apps = Abstand zwischen Apps
 Show names while pointing = Namen beim Zeigen einblenden
 Recycle Bin = Papierkorb
 Empty Recycle Bin = Papierkorb leeren

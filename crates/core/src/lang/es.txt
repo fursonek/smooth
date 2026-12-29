@@ -429,6 +429,7 @@ Magnify icons = Ampliar iconos
 Middle-click to close an app = Clic central para cerrar una aplicación
 Closes all its windows instead of opening a new one = Cierra todas sus ventanas en lugar de abrir una nueva
 App icon size = Tamaño de los iconos de aplicaciones
+Space between apps = Espacio entre aplicaciones
 Show names while pointing = Mostrar nombres al pasar el puntero
 Recycle Bin = Papelera de reciclaje
 Empty Recycle Bin = Vaciar la papelera

@@ -716,6 +716,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::DockGap => self.set(|c| c.bar.dock_gap = (Bar::DOCK_GAP_MIN + (Bar::DOCK_GAP_MAX - Bar::DOCK_GAP_MIN) * v).round()),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }

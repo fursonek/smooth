@@ -421,6 +421,7 @@ Magnify icons = Powiększaj ikony
 Middle-click to close an app = Zamykaj aplikację środkowym przyciskiem myszy
 Closes all its windows instead of opening a new one = Zamyka wszystkie jej okna zamiast otwierać nowe
 App icon size = Rozmiar ikon aplikacji
+Space between apps = Odstęp między aplikacjami
 Show names while pointing = Pokazuj nazwy po wskazaniu
 Recycle Bin = Kosz
 Empty Recycle Bin = Opróżnij Kosz

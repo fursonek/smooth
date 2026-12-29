@@ -424,6 +424,7 @@ Magnify icons = Ikonok nagyítása
 Middle-click to close an app = Alkalmazás bezárása középső kattintással
 Closes all its windows instead of opening a new one = Minden ablakát bezárja új megnyitása helyett
 App icon size = Alkalmazásikonok mérete
+Space between apps = Alkalmazások közötti távolság
 Show names while pointing = Nevek megjelenítése rámutatáskor
 Recycle Bin = Lomtár
 Empty Recycle Bin = Lomtár ürítése

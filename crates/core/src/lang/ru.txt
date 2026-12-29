@@ -423,6 +423,7 @@ Magnify icons = Увеличивать значки
 Middle-click to close an app = Закрывать средней кнопкой мыши
 Closes all its windows instead of opening a new one = Закрывает все окна вместо открытия нового
 App icon size = Размер значков приложений
+Space between apps = Расстояние между приложениями
 Show names while pointing = Показывать названия при наведении
 Recycle Bin = Корзина
 Empty Recycle Bin = Очистить корзину

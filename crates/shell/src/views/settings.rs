@@ -559,6 +559,10 @@ fn apps(l: &mut List) {
         (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN),
         Slide::IconSize,
     );
+    if cfg.bar.menubar {
+        let gap = cfg.bar.dock_gap;
+        l.amount(tr("Space between apps"), &format!("{} px", gap as u32), (gap - Bar::DOCK_GAP_MIN) / (Bar::DOCK_GAP_MAX - Bar::DOCK_GAP_MIN), Slide::DockGap);
+    }
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("Notification counts on app icons"), tr("Until the app has been opened"), cfg.bar.badges, |c| c.bar.badges ^= true);

@@ -422,6 +422,7 @@ Magnify icons = Zvětšovat ikony při najetí
 Middle-click to close an app = Zavřít aplikaci prostředním tlačítkem
 Closes all its windows instead of opening a new one = Zavře všechna její okna místo otevření nového
 App icon size = Velikost ikon aplikací
+Space between apps = Mezera mezi aplikacemi
 Show names while pointing = Zobrazovat názvy při najetí
 Recycle Bin = Koš
 Empty Recycle Bin = Vysypat koš
