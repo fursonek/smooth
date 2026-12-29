@@ -2403,6 +2403,9 @@ impl App {
                         self.before = front;
                     }
                     win::focus(h);
+                } else if self.before == 0 {
+                    // The click that opened it brought us forward already.
+                    self.before = self.st.active;
                 }
                 if switcher && wins::foreground() == h {
                     win::release_cursor();
