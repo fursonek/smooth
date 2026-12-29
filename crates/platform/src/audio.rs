@@ -1,8 +1,9 @@
 //! Volume, outputs, per-app volume, and the live levels behind the music animation.
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
-use crate::util::{process_path, take};
+use crate::util::{process_path, reg_text, take, text};
 use crate::Post;
 use smooth_core::hush::{out, Hush};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -12,6 +13,8 @@ use windows::Win32::Foundation::{E_ACCESSDENIED, PROPERTYKEY};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Device {
@@ -44,6 +47,8 @@ pub enum Cmd {
     Volume(f32),
     /// Change by hundredths.
     Step(i32),
+    /// Play the standard Windows feedback sound at the current volume.
+    Chime,
     ToggleMute,
     Device(String),
     Session(String, f32),
@@ -256,12 +261,88 @@ impl Ears {
     }
 }
 
-/// Runs until the sender is dropped.
-/// The sound Windows plays for a new volume. Whoever has chosen none there hears none.
-pub fn chime() {
-    let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) };
+fn should_chime(muted: bool, volume: f32) -> bool {
+    !muted && volume > 0.001
 }
 
+fn expand_env(s: &str) -> String {
+    let mut buf = [0u16; 1024];
+    let n = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut buf)) } as usize;
+    if n > 0 && n <= buf.len() {
+        text(&buf)
+    } else {
+        s.to_owned()
+    }
+}
+
+fn resolve_chime_path(raw: &str, base: Option<&str>) -> Option<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        Some(p.to_path_buf())
+    } else {
+        Some(Path::new(base.map(str::trim).filter(|b| !b.is_empty()).unwrap_or(r"C:\Windows\Media")).join(p))
+    }
+}
+
+fn default_chime_path() -> Option<PathBuf> {
+    let raw = reg_text(HKEY_CURRENT_USER, r"AppEvents\Schemes\Apps\.Default\.Default\.Current", "")?;
+    let raw = if raw.contains('%') { expand_env(&raw) } else { raw };
+    let base = reg_text(HKEY_CURRENT_USER, r"AppEvents\Schemes", "packagebase");
+    resolve_chime_path(&raw, base.as_deref())
+}
+
+/// Plays the configured `.Default` sound from memory via `SND_MEMORY` so Windows 11 matches
+/// Quick Settings (`ms-winsoundevent:.Default`) instead of `winmm.dll`'s dark-mode `\dm\` swap.
+#[derive(Default)]
+struct Chime {
+    path: PathBuf,
+    wav: Vec<u8>,
+}
+
+impl Chime {
+    fn clear(&mut self) {
+        if !self.wav.is_empty() {
+            unsafe {
+                let _ = PlaySoundW(None, None, SND_FLAGS(0));
+            }
+        }
+        self.wav.clear();
+        self.path.clear();
+    }
+
+    unsafe fn play(&mut self) {
+        let Some(path) = default_chime_path() else {
+            self.clear();
+            return;
+        };
+        if self.path != path || self.wav.is_empty() {
+            self.clear();
+            match std::fs::read(&path) {
+                Ok(bytes) if !bytes.is_empty() => {
+                    self.path = path;
+                    self.wav = bytes;
+                }
+                _ => {
+                    let _ = PlaySoundW(w!(".Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM);
+                    return;
+                }
+            }
+        }
+        let _ = PlaySoundW(PCWSTR(self.wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM);
+    }
+}
+
+impl Drop for Chime {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+/// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -276,6 +357,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
+        let mut chime = Chime::default();
         let mut watch = false;
         let mut listen = false;
         let mut inputs: Vec<(String, IAudioEndpointVolume)> = vec![];
@@ -302,6 +384,11 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     Cmd::Volume(x) => {
                         let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
                         let _ = v.SetMute(*x <= 0.001, std::ptr::null());
+                    }
+                    Cmd::Chime => {
+                        if should_chime(v.GetMute().is_ok_and(|m| m.as_bool()), v.GetMasterVolumeLevelScalar().unwrap_or(0.0)) {
+                            chime.play();
+                        }
                     }
                     Cmd::Step(n) => {
                         let now = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
@@ -387,6 +474,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) => next = c,
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if a == b => next = c,
                     (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),
+                    (Cmd::Chime, Cmd::Chime) => {}
                     _ => {
                         kept = Some(c);
                         break;
@@ -649,5 +737,19 @@ mod tests {
         assert!(rank(app, &[s("Spotify.exe", false)], 0.0, false) < rank(app, &game, 0.9, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) < rank("308046B0AF4A39CB", &game, 0.1, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) > rank("308046B0AF4A39CB", &[], 0.0, true));
+    }
+    #[test]
+    fn chime_is_silent_when_muted_or_zero() {
+        assert!(should_chime(false, 0.5));
+        assert!(!should_chime(true, 0.5));
+        assert!(!should_chime(false, 0.0));
+    }
+    #[test]
+    fn chime_path_resolution() {
+        assert_eq!(resolve_chime_path("", None), None);
+        assert_eq!(resolve_chime_path("   ", Some(r"C:\WINDOWS\media")), None);
+        assert_eq!(resolve_chime_path(r"C:\WINDOWS\media\Windows Background.wav", None), Some(PathBuf::from(r"C:\WINDOWS\media\Windows Background.wav")));
+        assert_eq!(resolve_chime_path("Windows Background.wav", Some(r"C:\WINDOWS\media")), Some(PathBuf::from(r"C:\WINDOWS\media\Windows Background.wav")));
+        assert_eq!(resolve_chime_path("Windows Background.wav", None), Some(PathBuf::from(r"C:\Windows\Media\Windows Background.wav")));
     }
 }
