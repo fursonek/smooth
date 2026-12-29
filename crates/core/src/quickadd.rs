@@ -137,6 +137,10 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
     t.dotted &= t.pm.is_none();
     (t.sure || t.pm.is_some()).then_some(())?;
+    // "Movie tonight at 8:30". The same hours as in `plain_hour`.
+    if t.pm.is_none() && (5..=11).contains(&t.h) && low.iter().any(|w| has(say, |s| &s.tonight, w)) {
+        t.pm = Some(true);
+    }
     i += low.get(i).is_some_and(|w| has(say, |w| &w.endings, w)) as usize;
     Some((t.minutes()?, i - at, t.dotted))
 }
@@ -813,6 +817,15 @@ mod tests {
             ("Tonight at 8 movie", "movie", 0, Some(1200)),
             ("Movie at 8 tonight", "Movie", 0, Some(1200)),
             ("Movie tonight 8pm", "Movie", 0, Some(1200)),
+            ("Movie tonight at 8:30", "Movie", 0, Some(1230)),
+            ("Movie tonight 8:30", "Movie", 0, Some(1230)),
+            ("Movie at 8:30 tonight", "Movie", 0, Some(1230)),
+            ("Movie tonight at 8.30", "Movie", 0, Some(1230)),
+            ("Tonight dinner with Ann at 7:15", "dinner with Ann", 0, Some(1155)),
+            ("Movie tonight 20:30", "Movie", 0, Some(1230)),
+            ("Movie tonight at 12:15", "Movie", 0, Some(735)),
+            ("Finish tonight, not at 8:30 am", "Finish not", 0, Some(510)),
+            ("Movie today at 8:30", "Movie", 0, Some(510)),
             ("Run tomorrow morning at 6", "Run", 1, Some(360)),
             ("Run at 6 in the morning", "Run", 0, Some(360)),
             ("Dinner tomorrow evening at 7", "Dinner", 1, Some(1140)),
