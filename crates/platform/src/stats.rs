@@ -186,7 +186,7 @@ impl Sampler {
         // The first one is nobody: what the processor does while it does nothing.
         for e in self.processes().into_iter().filter(|e| e.id.pid != 0) {
             let old = self.per_process.remove(&e.id);
-            let cpu = old.as_ref().map_or(0.0, |o| e.used.saturating_sub(o.0) as f32 / dt as f32);
+            let cpu = process_cpu(old.as_ref().map(|o| o.0), e.used, dt);
             // The path stays the same. Those of Windows itself keep it to themselves.
             let exe = old.map(|o| o.1).or_else(|| process_path(e.id.pid)).filter(|p| !p.is_empty()).unwrap_or(e.name);
             seen.insert(e.id, (e.used, exe.clone()));
@@ -216,6 +216,10 @@ impl Sampler {
         }
         vec![]
     }
+}
+
+fn process_cpu(previous: Option<u64>, used: u64, elapsed: u64) -> f32 {
+    previous.map_or(0.0, |before| used.saturating_sub(before) as f32 / elapsed as f32)
 }
 
 /// See [`smooth_core::stats::may_end`].
@@ -365,14 +369,22 @@ mod tests {
         }
     }
     #[test]
-    fn this_process_is_found_with_what_it_uses() {
+    fn process_cpu_uses_the_change_between_samples() {
+        // Two processes used 100 and 200 of the 400 elapsed CPU ticks.
+        let first = process_cpu(Some(1_000), 1_100, 400);
+        let second = process_cpu(Some(3_000), 3_200, 400);
+        assert_eq!((first, second, first + second), (0.25, 0.5, 0.75));
+        assert_eq!(process_cpu(None, 1_000, 400), 0.0, "new processes have no earlier sample");
+        assert_eq!(process_cpu(Some(1_000), 1_000, 400), 0.0, "no additional CPU time");
+        assert_eq!(process_cpu(Some(1_000), 900, 400), 0.0, "a backwards counter cannot produce usage");
+    }
+    #[test]
+    fn live_sample_identifies_the_current_process() {
         let mut s = Sampler::default();
-        s.top(1, By::Cpu, &HashSet::new());
         let me = std::process::id();
         let all = s.top(usize::MAX, By::Memory, &[me].into());
         let own = all.iter().find(|p| p.all.iter().any(|i| i.pid == me)).unwrap();
         assert!(own.window && own.memory > 100_000 && own.exe.starts_with(&std::env::current_exe().unwrap().to_string_lossy()[..3]), "{own:?}");
-        assert!(all.iter().map(|p| p.cpu).sum::<f32>() < 1.5);
         s.clear_top();
         assert!(s.per_process.is_empty() && s.answer.is_empty() && s.process_total == 0 && s.top_at.is_none());
     }
