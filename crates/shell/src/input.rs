@@ -960,6 +960,7 @@ impl App {
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::AlertVolume => self.set(|c| c.alerts.sound_volume = v.clamp(0.0, 1.0)),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -973,6 +974,7 @@ impl App {
             (Slide::Volume, _) if self.st.cfg.quick.chime => {
                 let _ = self.to.audio.send(audio::Cmd::Chime);
             }
+            (Slide::AlertVolume, _) => self.alert_sound(),
             _ => {}
         }
     }
@@ -1221,6 +1223,7 @@ impl App {
             Slide::Volume => Some(self.st.sound.volume),
             Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
             Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe == *exe).map(|x| x.volume),
+            Slide::AlertVolume => Some(self.st.cfg.alerts.sound_volume),
             _ => None,
         }
     }

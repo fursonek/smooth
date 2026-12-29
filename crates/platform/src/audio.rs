@@ -48,6 +48,8 @@ pub enum Cmd {
     Step(i32),
     /// Let hear how loud it is now.
     Chime,
+    /// Play a notification sound for the pill.
+    Alert(smooth_core::config::AlertSound, f32),
     ToggleMute,
     Device(String),
     Session(String, f32),
@@ -298,6 +300,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut inputs: Vec<(String, IAudioEndpointVolume)> = vec![];
         let mut hush = Hush::default();
         let mut next = Cmd::Refresh;
+        let mut playing: Option<Vec<u8>> = None;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
         loop {
@@ -370,6 +373,29 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
                 Cmd::Watch(w) => watch = *w,
                 Cmd::WatchMicrophones(w) => listen = *w,
+                Cmd::Alert(sound, volume) => {
+                    let muted = open.as_ref().is_some_and(|(_, v, _)| v.GetMute().is_ok_and(|m| m.as_bool()));
+                    if !muted {
+                        let _ = PlaySoundW(None, None, SND_PURGE);
+                        match sound {
+                            smooth_core::config::AlertSound::Off => playing = None,
+                            smooth_core::config::AlertSound::System => {
+                                playing = None;
+                                if !PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM).as_bool() {
+                                    let _ = PlaySoundW(w!("SystemNotification"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM);
+                                }
+                            }
+                            s => {
+                                if let Some(wav) = smooth_core::chime::wav(*s, *volume) {
+                                    let buf = playing.insert(wav);
+                                    let _ = PlaySoundW(PCWSTR(buf.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+                                } else {
+                                    playing = None;
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
             let there = if listen { microphones(&e).unwrap_or_default() } else { vec![] };
@@ -420,12 +446,16 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if a == b => next = c,
                     (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),
                     (Cmd::SessionStep(a, m), Cmd::SessionStep(b, n)) if a == b => next = Cmd::SessionStep(b.clone(), m + n),
+                    (Cmd::Alert(..), Cmd::Alert(..)) => next = c,
                     _ => {
                         kept = Some(c);
                         break;
                     }
                 }
             }
+        }
+        if playing.is_some() {
+            let _ = PlaySoundW(None, None, SND_PURGE);
         }
         let _ = e.UnregisterEndpointNotificationCallback(&on_device);
     });

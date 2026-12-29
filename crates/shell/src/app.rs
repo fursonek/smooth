@@ -3022,6 +3022,13 @@ impl App {
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
     }
+    /// Play the configured pill notification sound, unless muted or in automated checks.
+    pub fn alert_sound(&self) {
+        if self.run.hands_off || self.st.cfg.alerts.sound == smooth_core::config::AlertSound::Off {
+            return;
+        }
+        let _ = self.to.audio.send(audio::Cmd::Alert(self.st.cfg.alerts.sound, self.st.cfg.alerts.sound_volume));
+    }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
@@ -3050,6 +3057,9 @@ impl App {
                 }
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.st.told_on = self.teller();
+                if !self.quiet() {
+                    self.alert_sound();
+                }
                 self.dirty |= topic::PILL;
                 return;
             }
@@ -3057,6 +3067,7 @@ impl App {
         if self.st.cfg.alerts.in_pill && !self.quiet() {
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.st.told_on = self.teller();
+            self.alert_sound();
             self.dirty |= topic::NOTES;
         }
     }
@@ -3268,7 +3279,7 @@ impl App {
                 }
             }
         }
-        if self.st.cfg.ai.warn && !self.quiet() {
+        if self.st.cfg.ai.warn && !self.quiet() && !news.is_empty() {
             for (name, t, w) in news {
                 let what = views::widgets::window_name(&w);
                 let limit = |used| views::bar::limit(&self.st.cfg.ai, used);
@@ -3280,6 +3291,7 @@ impl App {
                     Turn::Fresh => self.say(&pair(name, tr("limit is back")), &what),
                 }
             }
+            self.alert_sound();
         }
     }
     /// Asks for the agents of a program when it has written something, or forgets them when nobody wants to know.
@@ -3333,6 +3345,7 @@ impl App {
         }
         let body = [views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
+        self.alert_sound();
         if let Some(t) = &mut self.st.toast {
             (t.note.app, t.note.aumid, t.to) = (by.name().into(), app, To::Thread(a.id));
         }
@@ -3419,6 +3432,7 @@ impl App {
                 return;
             }
             self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.alert_sound();
         }
     }
     /// Written down at once, so that it goes on after an update, a restart of Windows or a crash.
