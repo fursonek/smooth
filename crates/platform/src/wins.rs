@@ -246,6 +246,13 @@ pub fn monitor_of(h: isize) -> isize {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// The screen a window is on. The desktop and the taskbar count for none, they are on every one.
+pub fn screen_of(h: isize) -> Option<isize> {
+    let w = hwnd(h);
+    let own = !matches!(class(w).as_str(), "" | "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd");
+    let m = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONULL) };
+    (own && !m.is_invalid()).then(|| id_of(m))
+}
 /// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
 pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
     let h = foreground();

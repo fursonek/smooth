@@ -1186,7 +1186,7 @@ fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let full = ui.p.measure(&t.title, 13.0, 600);
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
     let style = Ui::style(13.0, 600, c.text, Align::Left);
-    if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
+    if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() && !st.rests(ui.ctx.monitor) {
         ui.out.marquee = Some((title, t.title.clone(), style));
     } else {
         ui.p.text(&t.title, title, style);
@@ -1194,6 +1194,12 @@ fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     if let Some(a) = artist {
         ui.text(&t.artist, a, 11.5, 400, c.dim);
     }
+}
+
+/// The bars of the music, which rest where nobody is. When nothing is to move they are flat everywhere.
+fn wave(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
+    ui.out.wave = Some((r, music_color(st)));
+    ui.out.still = t.playing && st.moves() && !st.saving() && st.rests(ui.ctx.monitor);
 }
 
 /// How wide the words of a song may be. One width for all of them, or the neighbours would move with every line.
@@ -1308,7 +1314,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
                 f.gap(14.0);
-                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+                f.add(26.0, |ui, r| wave(ui, st, t, r.center(26.0, 20.0)));
                 f.gap(16.0);
                 return;
             };
@@ -1558,7 +1564,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 });
             }
             f.gap(6.0);
-            f.add(18.0, |ui, r| ui.out.wave = Some((r.center(26.0, 18.0), music_color(st))));
+            f.add(18.0, |ui, r| wave(ui, st, t, r.center(26.0, 18.0)));
             f.gap(9.0);
         }
         Pill::Timer => {

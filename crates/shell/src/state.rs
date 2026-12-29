@@ -660,6 +660,8 @@ pub struct State {
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
+    /// On which screen somebody is.
+    pub presence: smooth_core::presence::Presence,
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
@@ -882,6 +884,7 @@ impl State {
             players: vec![],
             cover: None,
             levels: Default::default(),
+            presence: Default::default(),
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
@@ -1283,6 +1286,10 @@ impl State {
             own
         }
     }
+    /// Nobody works on that screen, so nothing there should catch the eye.
+    pub fn rests(&self, monitor: isize) -> bool {
+        self.cfg.look.rest_elsewhere && self.presence.on().is_some_and(|m| m != monitor)
+    }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
@@ -1562,6 +1569,16 @@ pub mod tests {
         // An app is quiet with all of its senders, and one that is in no list goes by its own name.
         st.cfg.alerts.muted = vec!["Mail".into(), "Some.Program".into()];
         assert_eq!(["Mail", "Mail.Work", "Some.Program", "Chat"].map(|a| st.mutes(&note(1, a, "", 0))), [true, true, true, false]);
+    }
+    #[test]
+    fn only_screens_without_work_rest() {
+        let mut st = with(vec![]);
+        st.presence.look(None, 1);
+        assert!(!st.rests(1) && !st.rests(2), "not unless asked for");
+        st.cfg.look.rest_elsewhere = true;
+        assert!(!st.rests(1) && st.rests(2));
+        st.presence = Default::default();
+        assert!(!st.rests(1) && !st.rests(2), "nobody knows yet");
     }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {

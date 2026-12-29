@@ -1600,6 +1600,13 @@ impl App {
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60));
                 }
+                // Nobody says when the pointer goes to another screen, and we are awake now anyway.
+                if self.st.cfg.look.rest_elsewhere {
+                    let (x, y) = self.pointer();
+                    if self.st.presence.strayed(util::monitor_at(x, y)) {
+                        self.presence();
+                    }
+                }
             }
             Msg::Sound(mut s) => {
                 let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
@@ -1686,6 +1693,7 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+                self.presence();
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Banner) => {
@@ -1974,6 +1982,14 @@ impl App {
 
     // The desktop around.
 
+    /// On which screen somebody is now.
+    fn presence(&mut self) {
+        let front = wins::foreground();
+        let (x, y) = self.pointer();
+        if self.st.presence.look(wins::screen_of(front).map(|m| (front, m)), util::monitor_at(x, y)) && self.st.cfg.look.rest_elsewhere {
+            self.dirty |= topic::MEDIA;
+        }
+    }
     /// What goes by the region of Windows: the digits that belong to the language there, and the day a week begins with.
     fn region(&mut self) {
         let zero = util::zero_digit(smooth_core::i18n::language_code()).unwrap_or(smooth_core::i18n::zero());
@@ -2059,6 +2075,8 @@ impl App {
         c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
     }
     fn build(&mut self) -> Result<()> {
+        // Screens may have gone or been given new numbers.
+        self.st.presence = Default::default();
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
@@ -2467,6 +2485,7 @@ impl App {
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
+        self.presence();
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };

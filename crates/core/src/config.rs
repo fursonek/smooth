@@ -463,6 +463,8 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
+    /// Titles and the bars of the music rest on the screens where nobody works.
+    pub rest_elsewhere: bool,
     pub saving: Saving,
     pub album_colour: bool,
 }
@@ -1122,6 +1124,7 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             saving: Saving::Windows,
             marquee: true,
+            rest_elsewhere: false,
             album_colour: true,
         }
     }
