@@ -964,12 +964,13 @@ impl App {
             }
             return;
         }
-        if self.screens[n].surface(slot).is_some_and(|s| s.page.out.leaves.zip(s.local(x, y)).is_some_and(|(r, (x, y))| r.contains(x, y))) {
+        let leaves = self.screens[n].surface(slot).filter(|s| s.page.out.leaves.zip(s.local(x, y)).is_some_and(|(r, (x, y))| r.contains(x, y)));
+        if let Some(whole) = leaves.map(|s| s.what == What::Calendar || self.st.month) {
             self.turned += turn.delta;
             let steps = self.turned / 120;
             if steps != 0 {
                 self.turned -= steps * 120;
-                self.st.day = self.st.leaf(-steps as i64);
+                self.st.day = self.st.leaf(-steps as i64, whole);
                 self.dirty |= topic::VIEW;
             }
             return;
@@ -1213,6 +1214,7 @@ impl App {
                 }
                 return self.show_folder(None);
             }
+            VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {

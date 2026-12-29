@@ -215,9 +215,12 @@ pub struct KeptTimer {
     pub focus: bool,
 }
 impl KeptTimer {
-    /// Milliseconds left now, if it still runs.
+    /// Milliseconds left now, if it still runs, or passed for one that counts up.
     pub fn now(&self, utc: i64) -> Option<i64> {
         let gone = if self.paused { 0 } else { (utc - self.at).max(0) * 1000 };
+        if self.total == 0 && self.at > 0 {
+            return Some(self.left + gone);
+        }
         Some(self.left - gone).filter(|l| self.total > 0 && *l > 0)
     }
 }
@@ -302,6 +305,7 @@ mod tests {
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
         assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);
+        assert_eq!(KeptTimer { total: 0, ..t }.now(1002), Some(92_000), "a stopwatch has gone on");
     }
     #[test]
     fn forgets_only_what_is_not_the_users() {

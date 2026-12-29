@@ -136,7 +136,8 @@ Windows opens its own Start when Win is released and no other key came in betwee
 run, even minimised, Windows takes no keys from other programs. That is tried out when Win goes down in a game, and outside of one once Windows
 has refused a key, until it takes one again. Not at every press: other programs see that key too, and Telegram lost the next letter over it. If it
 fails, Windows never hears that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only
-Win on its own and Alt+Tab are taken, everything else stays with Windows.
+Win on its own and Alt+Tab are taken, everything else stays with Windows. A Store app in full screen gives way to nobody but Windows, so there Alt+Tab is
+left to it, too.
 
 The hook hears nothing at all while a program that runs as administrator is in front, and some games have the same effect. There Windows opens its own
 Start, whatever we do. But it also tells everybody which window comes to the front. When that is its Start, and the key is ours, theirs is closed with the
@@ -194,7 +195,12 @@ goes back to where it was before Start.
 
 `core/stash.rs` keeps the list, `shell/clips.rs` does everything with it. Pictures are saved the way they were copied, each in a folder
 of its own, so that the file can have a name that says something wherever it is dragged to. The folder is named after the
-picture, so the same one is never there twice. There is room for 60 pictures and 150 other things; what is kept for good does not count.
+picture, so the same one is never there twice. There is room for 60 pictures and 150 other things, or for fewer or more if somebody wants that; what
+is kept for good does not count. What is to be forgotten after some days goes with the minute of the clock, so nothing runs for it.
+
+Text that looks like an access key, a token or a private key is not remembered (`core/secrets.rs`). The patterns are few and strict: a commit, an address
+or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
+`core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone.
 
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
@@ -362,6 +368,20 @@ question itself has changed the file. Then the icon of the app is shown instead 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+New ones show in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
+screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens that show the same, and programs that
+take the picture through it. Those that take it from the graphics card go unnoticed.
+
+All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
+place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
+new notification explains.
+
+## Timers and events
+
+A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place and outlive an update. The sound at the end is
+the alarm of Windows, played once. Reminders go with the minute of the clock too, and one that was slept through is still told while its event has not begun. An event
+only gets a button to join when its text holds an `https` address of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -418,7 +438,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
+  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

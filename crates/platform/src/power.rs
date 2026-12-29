@@ -333,9 +333,8 @@ fn shows_hdr(t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> bool {
         DisplayConfigGetDeviceInfo(&mut c.header) == 0 && c.Anonymous.value & 2 != 0
     }
 }
-/// The targets behind a screen on a cable that shows HDR; more than one when it is duplicated.
-fn hdr_targets(m: isize) -> Vec<DISPLAYCONFIG_PATH_TARGET_INFO> {
-    let Some(screen) = crate::util::monitors().into_iter().find(|s| s.id == m) else { return vec![] };
+/// Which picture goes to which screen.
+fn paths() -> Vec<DISPLAYCONFIG_PATH_INFO> {
     unsafe {
         let (mut n, mut k) = (0, 0);
         if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut k) != ERROR_SUCCESS {
@@ -346,6 +345,20 @@ fn hdr_targets(m: isize) -> Vec<DISPLAYCONFIG_PATH_TARGET_INFO> {
             return vec![];
         }
         paths.truncate(n as usize);
+        paths
+    }
+}
+/// Do two screens show the same picture, as a laptop and a projector do?
+pub fn duplicated() -> bool {
+    let paths = paths();
+    let source = |p: &DISPLAYCONFIG_PATH_INFO| (p.sourceInfo.adapterId.HighPart, p.sourceInfo.adapterId.LowPart, p.sourceInfo.id);
+    paths.iter().enumerate().any(|(i, p)| paths[..i].iter().any(|q| source(q) == source(p)))
+}
+/// The targets behind a screen on a cable that shows HDR; more than one when it is duplicated.
+fn hdr_targets(m: isize) -> Vec<DISPLAYCONFIG_PATH_TARGET_INFO> {
+    let Some(screen) = crate::util::monitors().into_iter().find(|s| s.id == m) else { return vec![] };
+    let paths = paths();
+    unsafe {
         let here = |p: &DISPLAYCONFIG_PATH_INFO| {
             let header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
                 r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,

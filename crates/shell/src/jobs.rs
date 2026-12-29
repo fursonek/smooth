@@ -8,7 +8,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::removal::Remove;
-use smooth_core::stash::{is_shot, Picture, StashKind};
+use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -67,6 +67,10 @@ pub enum Msg {
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     Downloaded(os::downloads::Download),
+    /// Can Windows read words in pictures?
+    Reads(bool),
+    /// The words in a picture, or what went wrong.
+    Words(Result<String, String>),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -238,6 +242,15 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
     })
 }
 
+pub fn reads(link: &Link) {
+    let link = link.clone();
+    thread("reads", move || link.send(Msg::Reads(os::ocr::ready())));
+}
+pub fn words(link: &Link, path: String) {
+    let link = link.clone();
+    thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
+}
+
 #[derive(Clone, Copy)]
 pub struct StatsAsk {
     pub disks: bool,
@@ -348,6 +361,14 @@ pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
 }
+/// Without this one, and with the next in its place.
+pub fn forget_recent(link: &Link, path: String) {
+    let link = link.clone();
+    thread("recent", move || {
+        os::apps::forget_recent(&path);
+        link.send(Msg::Recent(os::apps::recent(6)))
+    });
+}
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
@@ -382,13 +403,20 @@ pub fn files(link: &Link, query: String, everything: bool) {
     });
 }
 
-pub fn weather(link: &Link, t: &Town) {
+pub fn weather(link: &Link, t: &Town, air: bool) {
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=7",
         t.lat, t.lon
     );
+    let air = air.then(|| format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={:.3}&longitude={:.3}&current=european_aqi,us_aqi", t.lat, t.lon));
     let (link, turn) = (link.clone(), WEATHER.next());
-    thread("weather", move || link.send(Msg::Weather(turn, os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    thread("weather", move || {
+        let mut w = os::web::get(&url).ok().and_then(|j| feeds::weather(&j));
+        if let (Some(w), Some(air)) = (&mut w, air) {
+            w.air = os::web::get(&air).ok().and_then(|j| feeds::air(&j));
+        }
+        link.send(Msg::Weather(turn, w))
+    });
 }
 pub fn songs(link: &Link, key: String, url: String) {
     let link = link.clone();
@@ -424,13 +452,18 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let _ = std::fs::create_dir_all(&dir);
         let mut all = vec![];
         for u in &urls {
+            let local = std::path::Path::new(u).is_file();
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get_up_to(u, LARGEST) {
-                Ok(t) if ics::whole(&t) => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                    t
+            let text = if local {
+                std::fs::read_to_string(u).unwrap_or_default()
+            } else {
+                match os::web::get_up_to(u, LARGEST) {
+                    Ok(t) if ics::whole(&t) => {
+                        let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
+                        t
+                    }
+                    _ => std::fs::read_to_string(&copy).unwrap_or_default(),
                 }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
             };
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }

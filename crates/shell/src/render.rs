@@ -8,9 +8,9 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Engine, Island, Layout, StartButton, StartSize};
-use smooth_core::date::Date;
+use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Sky, Town, Weather};
+use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Note, Release, Version};
@@ -113,6 +113,12 @@ fn sing(st: &mut State) {
         t.position = 89.0;
     }
 }
+/// What a timer says at its end.
+fn over(st: &State) -> Toast {
+    let note = os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), title: tr("Time is up").into(), body: smooth_core::i18n::exact(600), source: None, ..st.notes[0].clone() };
+    Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Timer(false) }
+}
+
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
@@ -161,13 +167,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        "calendar" => What::Calendar,
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
             What::Home
         }
-        "notes" => {
+        "notes" | "notes-many" | "notes-open" => {
             st.tab = Tab::Notes;
+            if name != "notes" {
+                let first = st.notes[0].clone();
+                st.notes.extend([(3, "Ola Nowak", "The photos are in the shared folder now"), (4, "Newsletter", "Five walks for a rainy weekend")].map(|(id, title, body)| os::notify::Note {
+                    id,
+                    title: title.into(),
+                    body: body.into(),
+                    at: first.at - 900 * id as i64,
+                    ..first.clone()
+                }));
+            }
+            if name == "notes-open" {
+                st.unfolded = st.note_rows()[0].group.clone();
+            }
             What::Home
         }
         "start" => What::Start,
@@ -231,7 +251,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Update
         }
-        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+        "clips" | "clips-large" | "clips-picture" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
             copy(st);
             if name.ends_with("pictures") {
                 st.sort = Sort::Pictures;
@@ -245,6 +265,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.field = Some(Field::Clips);
             st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
             st.selected = st.newest();
+            st.peek = name.ends_with("large");
+            if name.ends_with("picture") {
+                st.selected = st.clips.iter().position(|c| st.stash.get(*c).is_some_and(|i| i.shot())).unwrap_or(0);
+            }
+            st.reads = Some(true);
             match name {
                 "shot" => What::Shot,
                 "pill-shot" => {
@@ -367,7 +392,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "power" => What::Quick(Quick::Power),
-        "weather" => What::Weather,
+        "weather" | "weather-day" => {
+            st.forecast = if name == "weather" { 0 } else { 2 };
+            What::Weather
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-engine" => What::Menu(Menu::Engine),
         "search-settings" => {
@@ -385,6 +413,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-rest" => What::Menu(Menu::AtRest),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "note-over" => {
+            st.toast = Some(over(st));
+            What::Note
+        }
+        "note" => {
+            st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            What::Note
+        }
         "tip" => What::Tip("Visual Studio Code".into()),
         "tip-status" => What::Tip(views::bar::status(st).join(" · ")),
         "welcome0" => What::Welcome(0),
@@ -414,6 +450,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
+                    "over" => st.toast = Some(over(st)),
+                    "soon" => {
+                        let note = os::notify::Note { title: "Design review".into(), body: format!("{}  Small room", st.clock(990)), ..over(st).note };
+                        st.toast = Some(Toast { note, until: soon, to: To::Event(Some("https://meet.jit.si/a".into())) });
+                    }
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "download" => {
                         let note = os::notify::Note { title: "win.ini".into(), body: format!("{} · 2.4 MB", tr("Downloaded")), aumid: String::new(), face: None, source: None, ..st.notes[0].clone() };
@@ -453,12 +494,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                             _ => AtRest::Greeting,
                         };
                     }
+                    "stopwatch" => st.timer = Some(Timer::up(Duration::from_secs(754))),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;
                 if mode != "code" {
                     st.code = None;
+                }
+                if mode == "call" {
+                    (st.events[0].start, st.events[0].link) = (st.now + 240, Some("https://meet.jit.si/a".into()));
                 }
                 if mode == "next" {
                     st.events[0].start = st.now + 720;
@@ -932,6 +977,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         face: None,
         link: None,
         source: None,
+        asks: false,
         tray: None,
     };
     st.notes = vec![
@@ -950,7 +996,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
-    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
+    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false, link: None };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
     st.weather = Some(Weather {
@@ -960,8 +1006,21 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         humidity: 62.0,
         sky: Sky::Partly,
         day: true,
-        hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
-        days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
+        at: (day, minutes(st.now)),
+        air: Some([44.0, 63.0]),
+        hours: (0..7 * 24)
+            .map(|i| {
+                let hour = (i % 24) as u8;
+                let warm = 12.0 + i as f32 / 24.0 - 5.0 * ((hour as f32 - 3.0) / 24.0 * std::f32::consts::TAU).cos();
+                Hour { date: day.add(i / 24), hour, temp: warm, sky: if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, rain: i as f32 * 7.0 % 60.0, light: (5..21).contains(&hour) }
+            })
+            .collect(),
+        days: (0..7)
+            .map(|i| {
+                let sky = [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3];
+                Day { date: day.add(i), low: 6.0 + i as f32, high: 15.0 + (i % 3) as f32 * 2.0, sky, rain: [20.0, 85.0, 0.0][i as usize % 3], uv: Some(5.6), sun: Some((312, 1228)) }
+            })
+            .collect(),
     });
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };

@@ -2,8 +2,9 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::config::{Count, Island, Seat, Units};
 use smooth_core::date::{Date, DAY};
+use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -19,7 +20,7 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
-        What::Weather => (400.0, 376.0),
+        What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -202,6 +203,13 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     }
 }
 
+/// All but the days, and one of them.
+const WEATHER: f32 = PAD * 2.0 + 64.0 + 8.0 + 46.0 + 10.0 + 92.0 + 10.0;
+const FORECAST: f32 = 27.0;
+fn forecast(st: &State, max: f32) -> usize {
+    st.weather.as_ref().map_or(0, |w| w.days.len()).min(((max - WEATHER) / FORECAST) as usize)
+}
+
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(w) = &st.weather else { return };
@@ -213,38 +221,64 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
     ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
-    let row = a.cut_top(24.0).columns(3, 4.0);
-    for (r, (l, v)) in
-        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h"))), (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()))])
-    {
-        let lw = ui.p.measure(l, 12.0, 400) + 5.0;
-        ui.text(l, r, 12.0, 400, c.faint);
-        ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
+    let fahrenheit = st.cfg.weather.units == Units::Fahrenheit;
+    let mut facts = vec![
+        (tr("Feels like"), degrees(st, w.feels), c.dim),
+        (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h")), c.dim),
+        (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()), c.dim),
+        (tr("UV index"), w.days.first().and_then(|d| d.uv).map_or("–".into(), |v| format!("{v:.0}")), c.dim),
+    ];
+    facts.extend(w.sun().map(|(rises, at)| (if rises { tr("Sunrise") } else { tr("Sunset") }, st.clock(at), c.dim)));
+    if let Some(v) = w.air.map(|v| v[fahrenheit as usize]) {
+        let (word, col) = [(tr("good"), c.dim), (tr("moderate"), c.dim), (tr("poor"), c.warn), (tr("very poor"), c.warn)][air_level(v, fahrenheit)];
+        facts.push((tr("Air"), format!("{v:.0} {word}"), col));
+    }
+    // The longest of each column decides how wide it is.
+    let wide = |ui: &Ui, n: usize| facts.iter().skip(n).step_by(3).map(|(l, v, _)| ui.p.measure(l, 12.0, 400) + 5.0 + ui.p.measure(v, 12.0, 600)).fold(0.0, f32::max).ceil() + 1.0;
+    let cols = [0, 1, 2].map(|n| wide(ui, n));
+    let gap = ((a.w - cols.iter().sum::<f32>()) / 2.0).clamp(6.0, 40.0);
+    for row in facts.chunks(3) {
+        let mut line = a.cut_top(23.0);
+        for ((l, v, col), w) in row.iter().zip(cols) {
+            let mut r = line.cut_left(w);
+            line.cut_left(gap);
+            let lw = ui.p.measure(l, 12.0, 400) + 5.0;
+            ui.text(l, r.cut_left(lw), 12.0, 400, c.faint);
+            ui.text(v, r, 12.0, 600, *col);
+        }
     }
     a.cut_top(10.0);
     let hours = a.cut_top(92.0);
     ui.card(hours);
     // `10:00 p. m.` is wider than a column.
     let size = 10.8 * ((hours.w - 16.0) / 7.0 / (ui.p.measure(&st.clock(22 * 60), 10.8, 400) + 5.0)).min(1.0);
-    for (r, (h, t, s, rain)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(2)) {
-        ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), size, 400, c.faint);
-        ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
-        ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
-        ui.center(&if *rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
+    let chance = |rain: f32| if rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() };
+    for (r, h) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours(st.forecast)) {
+        ui.center(&st.clock(h.hour as i64 * 60), rect(r.x, r.y, r.w, 16.0), size, 400, c.faint);
+        ui.p.text(sky_glyph(h.sky, h.light), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
+        ui.center(&degrees(st, h.temp), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
+        ui.center(&chance(h.rain), rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }
     a.cut_top(10.0);
-    let (lo, hi) = w.days.iter().take(5).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
-    for (n, (d, l, h, s)) in w.days.iter().take(5).enumerate() {
-        let mut r = a.cut_top(27.0);
-        let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.weekday())) };
-        ui.text(&name, r.cut_left(108.0), 13.0, 400, c.text);
-        ui.p.text(sky_glyph(*s, true), r.cut_left(34.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Center));
-        ui.right(&degrees(st, *l), r.cut_left(38.0), 12.5, 400, c.dim);
-        ui.right(&degrees(st, *h), r.cut_right(36.0), 12.5, 600, c.text);
+    let shown = &w.days[..((a.h / FORECAST + 0.5) as usize).min(w.days.len())];
+    let (lo, hi) = shown.iter().fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.low), m.1.max(d.high)));
+    for (n, d) in shown.iter().enumerate() {
+        let mut r = a.cut_top(FORECAST);
+        let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.date.weekday())) };
+        let row = rect(r.x - 8.0, r.y + 1.0, r.w + 16.0, r.h - 2.0);
+        if n == st.forecast {
+            ui.p.fill(row, 9.0, c.card);
+        }
+        ui.spot(row, &name, 9.0, Act::Forecast(n)).role = Role::Radio(n == st.forecast);
+        ui.text(&name, r.cut_left(106.0), 13.0, 400, c.text);
+        ui.p.text(sky_glyph(d.sky, true), r.cut_left(28.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Center));
+        ui.right(&chance(d.rain), r.cut_left(36.0), 11.5, 400, c.accent);
+        ui.right(&degrees(st, d.low), r.cut_left(36.0), 12.5, 400, c.dim);
+        ui.right(&degrees(st, d.high), r.cut_right(36.0), 12.5, 600, c.text);
         let b = rect(r.x + 10.0, r.cy() - 2.5, r.w - 14.0, 5.0);
         let k = (hi - lo).max(1.0);
         ui.p.fill(b, 2.5, c.track);
-        ui.p.fill_gradient(rect(b.x + b.w * (l - lo) / k, b.y, (b.w * (h - l) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
+        ui.p.fill_gradient(rect(b.x + b.w * (d.low - lo) / k, b.y, (b.w * (d.high - d.low) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
     }
 }
 pub fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
@@ -574,6 +608,8 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::tests::Easel;
+    use smooth_core::feeds::{Day, Sky, Weather};
 
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {
@@ -592,6 +628,23 @@ mod tests {
         st.cfg.ai.accounts.insert("5".into(), Seat::Hidden);
         assert_eq!(plans(&st).count(), 4);
         assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + plans_height(&st));
+    }
+
+    #[test]
+    fn the_weather_fits_and_each_day_can_be_chosen() {
+        let easel = Easel::new();
+        let mut st = example();
+        let first = Date::new(2026, 12, 24);
+        let day = |i| Day { date: first.add(i), low: -20.0, high: 30.0, sky: Sky::Rain, rain: 100.0, uv: None, sun: None };
+        let days: Vec<_> = (0..7).map(day).collect();
+        st.weather = Some(Weather { at: (first, 0), temp: 1.0, feels: 1.0, wind: 1.0, humidity: 1.0, sky: Sky::Rain, day: true, air: None, hours: vec![], days });
+        for (h, n) in [(1080.0, 7), (540.0, 6), (480.0, 4)] {
+            let ctx = Ctx { apps: 10, monitor: 1, w: 960.0, h };
+            let (w, tall) = size(&st, ctx, &What::Weather);
+            let days: Vec<_> = easel.draw(&st, ctx, (w, tall), |ui| draw(ui, &What::Weather)).spots.into_iter().filter(|s| matches!(s.act, Act::Forecast(_))).collect();
+            assert_eq!(days.len(), n, "on {h}");
+            assert!(tall <= h - 90.0 && days.iter().all(|d| d.r.bottom() <= tall - PAD + 1.0));
+        }
     }
 
     fn example() -> State {

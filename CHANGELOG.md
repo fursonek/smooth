@@ -85,6 +85,21 @@ Not released yet. This is what is in so far; more is on its way.
 - Buttons for your documents, downloads and pictures beside the power button of Start (off).
 - An app you never use can be hidden from Start. The search still finds it.
 - If you prefer them, the Start menu of Windows and its search can stay in use while Smooth does the rest (off).
+- Copy the text in a picture: from the card of a screenshot, or from the menu of a picture in the clipboard list. Windows reads it on your
+  computer.
+- A copied link can be shown as a QR code for your phone, and a copied colour can be copied as rgb or hsl from its menu.
+- Forget copied things after a day, a week or a month, and choose how many are remembered: 50, 150 or 500 (Settings → Privacy).
+- New notifications can show on a card in a corner of the screen instead of in the pill, and with several screens you choose which one tells
+  (Settings → Notifications).
+- Smooth can hide the banners of Windows, so that nothing shows twice. Calls, alarms and reminders keep theirs. Off by default.
+- Notifications and login codes can also show over a video or a game in full screen. Off by default.
+- The pill can say so when a window flashes, for messengers that do nothing else when somebody writes. Off by default.
+- A stopwatch, next to the timer in Home.
+- A timer can ring when the time is up, and offers five more minutes. Choose which quick timers Home has, and whether a break follows focus.
+- Smooth can remind you 5 to 60 minutes before an event. When the event has a video call, the pill has a button to join it.
+- A click on the clock can open a calendar of its own, with the whole month and the events of the day (Settings → Islands).
+- The weather shows seven days with the chance of rain, the hours of the day you click, the UV index and the next sunrise or sunset. Air
+  quality can be switched on.
 
 ### Better
 
@@ -111,6 +126,7 @@ Not released yet. This is what is in so far; more is on its way.
 - Times, sums and dates are written the way your language does it.
 - The town search takes a state or a country after the name.
 - A calendar can be up to 32 MB. One that is larger says so instead of staying empty.
+- A calendar can also be a file on this PC, such as one exported from Outlook.
 - Smooth does less while nothing changes, during a game and while the screen is off.
 - Smooth starts on a fresh Windows, without anything else to install. In the Xbox mode of Windows the bar stays off the screen.
 - The size is a slider now, from 70 to 150 %, instead of four steps.
@@ -138,6 +154,15 @@ Not released yet. This is what is in so far; more is on its way.
 - What you pin to the Windows taskbar shows up on the bar at once.
 - In a menu, typing a letter goes to the next entry that begins with it.
 - The program file is smaller than that of 0.6, although there is a lot more in it.
+- Text that looks like an access key or a private key is no longer remembered when you copy it. Can be switched off under Settings →
+  Privacy.
+- The space key, or a click on the picture, shows a copied thing with all the room there is.
+- Smooth stays quiet while your screen is shared, recorded or shown by a projector. Can be switched off under Settings → Notifications.
+- The notifications of one app are together in Home: the newest shows, and a click on the number lists the rest.
+- An app that wants your attention is much easier to spot on the bar.
+- When focus ends, Smooth says who wrote in the meantime.
+- A file can be taken off the recent ones with a right click. The file itself stays.
+- The settings say how to add holidays to the calendar.
 
 ### Fixed
 
@@ -173,6 +198,7 @@ Not released yet. This is what is in so far; more is on its way.
 - Events that repeat are on the right days, also around the change to summer or winter time, and a very full calendar no longer makes Smooth
   slow.
 - A timer of ".5h" takes half an hour and not five.
+- "1h 30" and "1:30:00" work as timers too, and a button starts what you typed.
 - Networks whose key has 64 hexadecimal digits can be joined, and a second attempt to join is no longer undone by the first.
 - The memory of programs is counted as in Task Manager, and the network shows no false peak after it was away.
 - AI limits: the limits of Claude are right when the Claude app comes as a package of Windows, the newest reading of Codex counts, and readings
@@ -195,6 +221,8 @@ Not released yet. This is what is in so far; more is on its way.
 - Events in calendars that write the time with a small "z" are at the right hour.
 - The bars beside the music also dance on headphones and sound cards with many channels.
 - A date typed into the search is no longer taken for a sum.
+- Store games in full screen are on the bar, and Alt+Tab gets out of them.
+- File dialogs no longer leave an empty icon on the bar behind.
 
 ## 0.6.0
 

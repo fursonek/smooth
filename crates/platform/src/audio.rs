@@ -262,6 +262,17 @@ impl Ears {
 fn chime() {
     let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM) };
 }
+/// Ring like the alarm clock of Windows, for a few seconds or until told to stop.
+pub fn ring(on: bool) {
+    let file = HSTRING::from(crate::util::system("..\\Media\\Alarm01.wav"));
+    let _ = unsafe {
+        if on {
+            PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC)
+        } else {
+            PlaySoundW(None, None, SND_PURGE)
+        }
+    };
+}
 
 /// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {

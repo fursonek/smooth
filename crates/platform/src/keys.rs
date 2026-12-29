@@ -95,6 +95,8 @@ struct Machine {
     shift_async: bool,
     shift_at: u32,
     alt_kept: bool,
+    /// Alt+Tab went to Windows, and so does every Tab until Alt is let go.
+    alt_left: bool,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
     down: [bool; 256],
@@ -117,6 +119,7 @@ impl Default for Machine {
             shift_async: false,
             shift_at: 0,
             alt_kept: false,
+            alt_left: false,
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
@@ -143,6 +146,8 @@ struct On {
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
+    /// What is in front gives way to nobody but Windows.
+    locked: bool,
 }
 
 /// The modifiers as Windows sees them.
@@ -259,6 +264,7 @@ impl Machine {
                         out.key = Some(Key::SwitchDone);
                     }
                     out.mask = std::mem::take(&mut self.alt_kept);
+                    self.alt_left = false;
                 }
                 self.alt = down;
                 // Not for the release or the repeats of an Alt that Windows never saw.
@@ -292,6 +298,10 @@ impl Machine {
             }
         }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
+            self.alt_left |= on.locked;
+            if self.alt_left {
+                return out;
+            }
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
@@ -458,6 +468,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     deaf: false,
+                    locked: false,
                 };
                 let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                 let vk = k.vkCode as u16;
@@ -490,6 +501,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let other_mod = h.ctrl || h.alt || h.shift || m.alt || m.shift || m.down[VK_LCONTROL.0 as usize] || m.down[VK_RCONTROL.0 as usize];
                     should_probe_deaf(vk, down, m.win, other_mod, &on, REFUSED.load(Relaxed))
                 });
+                on.locked = v == VK_TAB && down && on.alt_tab && !on.switching && crate::wins::front_is_locked();
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
                 let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
@@ -560,7 +572,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, deaf: false, locked: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -746,6 +758,15 @@ mod tests {
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+    }
+    #[test]
+    fn alt_tab_is_left_to_windows_where_only_it_can_switch() {
+        let mut m = Machine::default();
+        let locked = On { locked: true, ..ALL };
+        assert!(run(&mut m, &locked, &[(ALT, true), (TAB, true), (TAB, false)]).iter().all(|v| *v == Verdict::default()));
+        // The list of Windows is in front now.
+        assert!(run(&mut m, &ALL, &[(TAB, true), (TAB, false), (ALT, false)]).iter().all(|v| *v == Verdict::default()));
+        assert_eq!(run(&mut m, &ALL, &[(ALT, true), (TAB, true)])[1].key, Some(Key::Switch(false)));
     }
     #[test]
     fn releases_follow_their_presses() {

@@ -628,17 +628,28 @@ fn start_layout() -> Option<String> {
     json
 }
 
+/// Where Windows keeps a shortcut to each document that was opened.
+fn recent_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Recent"))
+}
+fn recent_links(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "lnk"))
+}
+/// Take a document off that list, as Windows does it: the shortcuts to it go, never the document.
+pub fn forget_recent(path: &str) {
+    if let Some(dir) = recent_dir() {
+        forget(&dir, path);
+    }
+}
+fn forget(dir: &Path, path: &str) {
+    for f in recent_links(dir).filter(|f| link_target(&f.to_string_lossy()).is_some_and(|t| t.eq_ignore_ascii_case(path))) {
+        let _ = std::fs::remove_file(f);
+    }
+}
 /// Recently used documents, newest first: name and full path.
 pub fn recent(max: usize) -> Vec<(String, String)> {
-    let Some(dir) = std::env::var_os("APPDATA") else { return vec![] };
-    let dir = PathBuf::from(dir).join(r"Microsoft\Windows\Recent");
-    let mut v: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|f| f.path().extension().is_some_and(|e| e == "lnk"))
-        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
-        .collect();
+    let Some(dir) = recent_dir() else { return vec![] };
+    let mut v: Vec<_> = recent_links(&dir).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
     let mut out: Vec<(String, String)> = vec![];
     for (_, p) in v.into_iter().take(max * 4) {
@@ -901,6 +912,33 @@ mod tests {
         assert!(has_icon(&custom.to_string_lossy()), "the shortcut names an icon of its own");
         assert!(has_icon(&format!(r"{windows}\explorer.exe")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_document_is_forgotten_but_not_deleted() {
+        let dir = std::env::temp_dir().join(format!("smooth-recent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |n: &str| {
+            let p = dir.join(n);
+            std::fs::write(&p, n).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let (plan, other, d) = (file("Plan.txt"), file("Plan.txt.bak"), dir.clone());
+        let (done, wait) = std::sync::mpsc::channel();
+        crate::util::thread("forget", move || {
+            for (link, to) in [("Plan.lnk", &plan), ("Plan (2).lnk", &plan), ("Other.lnk", &other)] {
+                write_link(&d.join(link), to, "", "").unwrap();
+            }
+            // As Windows writes it down: the temporary folder may have a short name here.
+            let t = link_target(&d.join("Plan.lnk").to_string_lossy()).unwrap();
+            forget(&d, &t.to_uppercase());
+            done.send(()).unwrap();
+        });
+        let done = wait.recv_timeout(std::time::Duration::from_secs(20));
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(done, Ok(()));
+        assert_eq!(left, ["Other.lnk", "Plan.txt", "Plan.txt.bak"]);
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {

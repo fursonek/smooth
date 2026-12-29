@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::stash::Stash;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -37,6 +38,14 @@ choice!(
 choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
+);
+choice!(
+    /// Which screens tell about something new: all with a bar, the main one, or the one that is worked on.
+    TellOn { All, Main, Used }
+);
+choice!(
+    /// The corner of the screen where notifications have a card of their own, if any.
+    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight }
 );
 choice!(
     /// Which limit of an account stands for all of them.
@@ -590,6 +599,8 @@ pub struct Status {
     pub date: DateShows,
     /// The date goes below the time.
     pub two_lines: bool,
+    /// A click on the clock opens the calendar, and not all that the pill has.
+    pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
     /// A ring for the battery of each Bluetooth device that is connected.
@@ -688,6 +699,14 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    /// The break that starts by itself afterwards; 0 for none.
+    pub break_minutes: i64,
+    /// Minutes on the two buttons for a timer.
+    pub timers: [i64; 2],
+    /// So many minutes before an event the pill tells; 0 for never.
+    pub remind_minutes: i64,
+    /// Ring when a timer ends, instead of a short sound.
+    pub ring: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -695,6 +714,8 @@ pub struct Home {
 pub struct WeatherCfg {
     pub town: Option<Town>,
     pub units: Units,
+    /// How clean the air is, too.
+    pub air: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -727,8 +748,21 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
+    /// Quiet while others can see the screen.
+    pub quiet_shared: bool,
+    /// New ones show by themselves.
     pub in_pill: bool,
+    /// On a card there instead of in the pill.
+    pub card: Corner,
+    /// Keep the banners of Windows off the screen meanwhile.
+    pub only_ours: bool,
+    /// Tell about a window that flashes, too.
+    pub flashing: bool,
+    /// Where, while the bar is on every screen.
+    pub screen: TellOn,
     pub codes: bool,
+    /// Also over a video or a game.
+    pub over_full: bool,
     pub seconds: u32,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
@@ -751,6 +785,12 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Leave out what looks like a key, a token or a private key.
+    pub skip_secrets: bool,
+    /// Days after which it is forgotten, except for what is kept; 0 for never.
+    pub forget_days: u32,
+    /// How many texts and files are remembered; pictures are fewer, see `Stash::pictures`.
+    pub remember: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -857,7 +897,17 @@ impl Default for QuickCfg {
 }
 impl Default for Status {
     fn default() -> Self {
-        Self { seconds: false, date: DateShows::Day, two_lines: false, hidden: vec![], battery_percent: Percentage::Always, devices: false, keyboard: Shows::Auto, keyboard_pill: true }
+        Self {
+            seconds: false,
+            date: DateShows::Day,
+            two_lines: false,
+            calendar: false,
+            hidden: vec![],
+            battery_percent: Percentage::Always,
+            devices: false,
+            keyboard: Shows::Auto,
+            keyboard_pill: true,
+        }
     }
 }
 impl Default for PillCfg {
@@ -867,12 +917,25 @@ impl Default for PillCfg {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, new_songs: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self {
+            media: true,
+            new_songs: false,
+            timer: true,
+            stash: true,
+            todo: true,
+            notifications: true,
+            calendar: true,
+            focus_minutes: 25,
+            break_minutes: 0,
+            timers: [5, 15],
+            remind_minutes: 0,
+            ring: false,
+        }
     }
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { town: None, units: Units::Celsius, air: false }
     }
 }
 impl Default for SearchCfg {
@@ -897,7 +960,22 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, downloads: false, muted: vec![] }
+        Self {
+            do_not_disturb: false,
+            quiet_shared: true,
+            in_pill: true,
+            card: Corner::Off,
+            only_ours: false,
+            flashing: false,
+            screen: TellOn::All,
+            codes: true,
+            over_full: false,
+            seconds: 6,
+            agents: Agents::Off,
+            shots: true,
+            downloads: false,
+            muted: vec![],
+        }
     }
 }
 impl Default for Games {
@@ -907,7 +985,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
     }
 }
 
@@ -978,6 +1056,10 @@ impl Config {
         c.repair();
         c
     }
+    /// Without ours, those of Windows are all there is.
+    pub fn hides_banners(&self) -> bool {
+        self.alerts.in_pill && self.alerts.only_ours
+    }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
@@ -1001,6 +1083,10 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
+        self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
+        self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
+        self.feeds.remember = self.feeds.remember.clamp(10, 1000);
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -1043,6 +1129,11 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timers_of_ones_own_stay_sensible() {
+        let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
+        assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
+    }
     #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {
         use Tile::*;

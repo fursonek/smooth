@@ -260,13 +260,15 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
-            Act::Timer(s) => self.timer(s, false),
-            Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
+            Act::Timer(s) => self.timer(Timer::new(s, false)),
+            Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
+            Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
-                    match t.paused.take() {
-                        Some(left) => t.ends = Instant::now() + left,
-                        None => t.paused = Some(t.left()),
+                    if t.paused.is_some() {
+                        t.go_on();
+                    } else {
+                        t.paused = Some(t.left());
                     }
                 }
                 self.cancel(Tick::Second);
@@ -278,6 +280,18 @@ impl App {
                 self.dirty |= topic::TIMER;
             }
 
+            Act::Join(link) => {
+                if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Event(_))) {
+                    self.dismiss(0);
+                }
+                self.act(Act::Url(link), at);
+            }
+            Act::Snooze => {
+                if let Some(Toast { to: To::Timer(focus), .. }) = self.st.toast {
+                    self.dismiss(0);
+                    self.timer(Timer::new(5 * 60, focus));
+                }
+            }
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
@@ -292,6 +306,11 @@ impl App {
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
+            Act::Words(path) => {
+                self.close(true);
+                jobs::words(&self.link, path);
+            }
+            Act::Peek => self.peek(),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
@@ -331,8 +350,11 @@ impl App {
             }
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
+                // After a while of focus: to the break that has begun, and to what came in the meantime.
+                let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && t.to == To::Timer(true));
                 self.dismiss(id);
                 match note {
+                    _ if home => self.open(What::Home, Some(at.monitor), None),
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
                     Some(n) if n.tray.as_ref().is_some_and(tray::balloon_clicked) => {
                         // Not every program listens. Then its window has to do.
@@ -348,6 +370,11 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
+            Act::Unfold(from) => {
+                self.st.unfolded = Some(from).filter(|f| self.st.unfolded.as_ref() != Some(f));
+                self.dirty |= topic::NOTES;
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
@@ -365,6 +392,10 @@ impl App {
 
             Act::Day(d) => {
                 self.st.day = d;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Forecast(n) => {
+                self.st.forecast = n;
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
@@ -565,6 +596,11 @@ impl App {
                     launch(&tools, &u);
                 });
             }
+            Act::Unlist(p) => {
+                self.st.recent.retain(|r| !r.1.eq_ignore_ascii_case(&p));
+                self.dirty |= topic::SEARCH;
+                jobs::forget_recent(&self.link, p);
+            }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
@@ -708,8 +744,8 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+    fn timer(&mut self, t: Timer) {
+        self.st.timer = Some(t);
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
         if self.panel() == Some(&What::Start) {
@@ -727,8 +763,8 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
-        if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-            self.st.toast = None;
+        if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
+            audio::ring(false);
         }
         self.dirty |= topic::NOTES;
     }
@@ -827,7 +863,7 @@ impl App {
                 if let Some(s) = quickadd::duration(&text) {
                     clear(self);
                     self.set_field(None);
-                    self.timer(s, false);
+                    self.timer(Timer::new(s, false));
                 }
             }
             Field::WifiPassword => {
@@ -847,7 +883,8 @@ impl App {
                 }
             }
             Field::Calendar => {
-                if let Some(url) = smooth_core::feeds::calendar(&text) {
+                let from = text.trim().trim_matches('"').to_string();
+                if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -855,8 +892,9 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
-                } else if !text.is_empty() {
-                    self.say(tr("Only addresses that start with https:// work"), "");
+                } else if !from.is_empty() {
+                    let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
+                    self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");
                 }
             }
             Field::Limits => {

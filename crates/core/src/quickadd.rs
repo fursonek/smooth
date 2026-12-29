@@ -539,7 +539,7 @@ pub fn timer(text: &str) -> Option<i64> {
         length(&[words(), vec![w]].concat(), long)
     })
 }
-/// `25`, `10m`, `1h 30m`, `90s`, `1:30`, `1:30:00` → seconds.
+/// `25`, `10m`, `1h 30`, `1h 30m 15s`, `90s`, `1:30`, `1:30:00` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
     length(&words(), &narrow(text))
 }
@@ -563,16 +563,21 @@ fn length(say: Say, text: &str) -> Option<i64> {
     }
     let (mut total, mut num) = (0i64, String::new());
     let mut unit = String::new();
+    let mut last_k = 0i64;
     let mut flush = |num: &mut String, unit: &mut String| -> Option<()> {
         if num.is_empty() && unit.is_empty() {
             return Some(());
         }
         let k = match unit.as_str() {
+            // The unit after the last one goes without saying.
+            "" if last_k == 3600 => 60,
+            "" if last_k == 60 => 1,
             u if has(say, |w| &w.hours, u) => 3600,
             u if has(say, |w| &w.minutes, u) => 60,
             u if has(say, |w| &w.seconds, u) => 1,
             _ => return None,
         };
+        last_k = k;
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
         if !(0.0..=DAY_MAX as f64).contains(&secs) {
             return None;
@@ -1053,7 +1058,7 @@ mod tests {
             ("1,5 ч", 5400),
             ("90 сек", 90),
             ("1 минута 30 секунд", 90),
-            ("1h30", 0),
+            ("1h30", 5400),
             ("90s", 90),
             ("1:30", 90),
             ("1:30:00", 5400),
@@ -1085,6 +1090,10 @@ mod tests {
             (",5 min", 30),
             ("5 m", 300),
             ("5m!", 300),
+            ("0:05:30", 330),
+            ("1h 30", 5400),
+            ("1h 30m 15s", 5415),
+            ("5m 30", 330),
         ] {
             assert_eq!(length(&some(), s).unwrap_or(0), v, "{s}");
         }
