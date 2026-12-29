@@ -369,6 +369,10 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     let plan = |v: &Value| {
         let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|t| !t.is_empty()).map(String::from);
         let name = text("name")?;
+        // An optional, source-local identifier lets a name change without losing its place on the bar.
+        let id = text("id")
+            .filter(|id| id.len() <= 128 && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')))
+            .map_or_else(|| format!("{from}#{name}"), |id| format!("own-id:{from}#{id}"));
         let one = |w: &Value| {
             let of = num(w, &["of"]).filter(|o| *o > 0.0);
             Some(Window {
@@ -383,7 +387,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let balance = Money::read(v, "balance");
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
         let any = !windows.is_empty() || balance.is_some();
-        any.then(|| Plan { id: format!("{from}#{name}"), maker: text("maker").unwrap_or_else(|| name.clone()), name, windows, balance, seen, spare: 0 })
+        any.then(|| Plan { id, maker: text("maker").unwrap_or_else(|| name.clone()), name, windows, balance, seen, spare: 0 })
     };
     list.iter().filter_map(plan).collect()
 }
@@ -391,6 +395,39 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_account_names_can_change_without_losing_their_place() {
+        let read = |name| own(&format!(r#"{{"id":"work-1","name":"{name}","maker":"Codex","windows":[{{"used":42}}]}}"#), "local.json", 1).remove(0);
+        let before = read("Old name");
+        let after = read("New name");
+        assert_eq!(before.id, after.id);
+        assert_eq!(after.name, "New name");
+        let mut cfg = Ai::default();
+        cfg.accounts.insert(before.id, Showing::Hidden);
+        assert_eq!(seats(&cfg, &[after]), [Showing::Hidden]);
+    }
+    #[test]
+    fn custom_account_ids_are_distinct_and_local_to_the_source() {
+        let json = r#"[{"id":"one","name":"Work","windows":[{"used":1}]},{"id":"two","name":"Work","windows":[{"used":2}]},{"name":"one","windows":[{"used":3}]}]"#;
+        let all = own(json, "local.json", 1);
+        assert_eq!(merge(all.clone()).len(), 3);
+        assert_eq!(all[2].id, "local.json#one");
+        let other = own(json, "other.json", 1);
+        assert_ne!(all[0].id, other[0].id);
+        let mut both = all.clone();
+        both.extend(own(json, "local.json", 2));
+        let merged = merge(both);
+        assert_eq!(merged.len(), 3);
+        assert!(merged.iter().all(|p| p.seen == 2));
+    }
+    #[test]
+    fn invalid_or_missing_custom_ids_keep_the_existing_name_based_identity() {
+        for id in ["null".into(), "42".into(), r#""""#.into(), r#""bad#id""#.into(), format!("\"{}\"", "x".repeat(129))] {
+            let json = format!(r#"{{"id":{id},"name":"Work","windows":[{{"used":42}}]}}"#);
+            assert_eq!(own(&json, "local.json", 1)[0].id, "local.json#Work");
+        }
+        assert_eq!(own(r#"{"name":"Work","windows":[{"used":42}]}"#, "local.json", 1)[0].id, "local.json#Work");
+    }
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { used, resets_at, length, ..Default::default() }
     }
