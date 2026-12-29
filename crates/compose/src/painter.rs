@@ -14,7 +14,8 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
 const ICONS: &str = "Segoe Fluent Icons";
-const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
+/// What Windows 10 has instead. Its glyphs do not sit in the middle of their box, and two are missing.
+const OLD_ICONS: &str = "Segoe MDL2 Assets";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -39,6 +40,7 @@ type Key = (u32, u16, Align, bool, bool);
 /// Fonts; the same for every device.
 pub struct Shared {
     dwrite: IDWriteFactory,
+    old_icons: bool,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
@@ -61,8 +63,9 @@ impl Shared {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Self {
+            let mut s = Self {
                 dwrite,
+                old_icons: false,
                 tabular,
                 widths: Default::default(),
                 cut: Default::default(),
@@ -70,7 +73,9 @@ impl Shared {
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
-            })
+            };
+            s.old_icons = !s.has_family(ICONS);
+            Ok(s)
         }
     }
     /// Empty name: the system's own typeface.
@@ -107,7 +112,7 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+                HSTRING::from(if self.old_icons { OLD_ICONS } else { ICONS })
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
@@ -154,6 +159,16 @@ impl Shared {
             w.insert(key, out);
         }
         out
+    }
+    /// How far below the middle of the line its letters stand.
+    pub fn baseline(&self, text: &str, size: f32, weight: u16) -> f32 {
+        let (mut m, mut n) = ([DWRITE_LINE_METRICS::default()], 0);
+        let ok = self.layout(text, size, weight, None).and_then(|l| unsafe { l.GetLineMetrics(Some(&mut m), &mut n) });
+        if ok.is_ok() {
+            m[0].baseline - m[0].height / 2.0
+        } else {
+            0.0
+        }
     }
     /// Which character is at `x`.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32) -> usize {
@@ -384,10 +399,22 @@ impl<'a> Painter<'a> {
         }
         let Some(b) = self.brush(col) else { return };
         unsafe {
-            let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
+            let sh = &self.gfx.shared;
+            let Ok(f) = sh.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
-            let grow = a.inset(-size, -size);
-            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            let mut grow = a.inset(-size, -size);
+            let glyph = match glyph {
+                '\u{eea0}' if sh.old_icons => '\u{e7f1}',
+                '\u{ed1a}' if sh.old_icons => '\u{e7b3}',
+                g => g,
+            };
+            let text = glyph.encode_utf16(&mut buf);
+            if sh.old_icons {
+                if let Ok(o) = sh.dwrite.CreateTextLayout(text, &f, grow.w, grow.h).and_then(|l| l.GetOverhangMetrics()) {
+                    grow = grow.offset((o.left - o.right) / 2.0, (o.top - o.bottom) / 2.0);
+                }
+            }
+            self.dc.DrawText(text, &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {

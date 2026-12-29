@@ -58,7 +58,32 @@ impl Rule {
     }
 }
 
+/// The way somebody may write it who leaves out the accents.
+pub fn without_accents(text: &str) -> String {
+    let one = |c| match c {
+        'ı' => 'i',
+        'ğ' => 'g',
+        c => crate::search::fold(c),
+    };
+    text.chars().map(one).collect()
+}
+
 type Phrases = Vec<&'static str>;
+/// One of the names of a month, in small letters.
+#[derive(Clone)]
+pub struct Month {
+    pub name: String,
+    pub without_accents: String,
+    pub short: bool,
+    /// Only written like this in a date, such as `stycznia`.
+    pub inflected: bool,
+}
+impl Month {
+    fn new(name: &str, short: bool) -> Month {
+        let name = name.to_lowercase();
+        Month { without_accents: without_accents(&name), name, short, inflected: false }
+    }
+}
 /// What somebody writes to add something, see `quickadd`.
 #[derive(Default)]
 pub struct Words {
@@ -69,6 +94,18 @@ pub struct Words {
     pub days: Vec<Phrases>,
     /// Those of the days that are also ordinary words.
     pub short: Phrases,
+    /// From January on.
+    pub months: Vec<Vec<Month>>,
+    /// The month stands before the day.
+    pub month_first: bool,
+    /// Written behind the number of a day, such as `th` in `5th`.
+    pub ordinals: Phrases,
+    /// Between the day and the month, or the month and the year: `5 de enero`.
+    pub of: Phrases,
+    /// Go with a date like the joiners, but mean something else in front of other days and times: `no dia 5 de março`.
+    pub date_joiners: Phrases,
+    /// Behind a year: `2028 года`.
+    pub year: Phrases,
     /// Stand before a day or a time and go with it, such as "on".
     pub joiners: Phrases,
     /// Those of them that only stand before a time.
@@ -77,6 +114,8 @@ pub struct Words {
     pub pm: Phrases,
     /// Between the hour and the minutes, or after the hour, such as `h` in `15h30`.
     pub clock: Phrases,
+    /// Put behind the number of a time, with or without a space: `15 te`, `15te`.
+    pub endings: Phrases,
     /// Written together with a day or a time in front of them, such as the `に` of `明日に`.
     pub particles: Phrases,
     /// Words are not kept apart.
@@ -85,6 +124,15 @@ pub struct Words {
     pub minutes: Phrases,
     pub seconds: Phrases,
     pub timer: Phrases,
+    /// Make an hour of a number beside a day or at the end: "tomorrow at 5".
+    pub plain: Phrases,
+    pub midday: Phrases,
+    /// Half an hour more, behind the hour: "a las 9 y media".
+    pub half: Phrases,
+    /// Say behind a mere hour that there is more to it, which is not understood: "a las 9 y diez".
+    pub more: Phrases,
+    /// Those of the words for today that mean its evening.
+    pub tonight: Phrases,
 }
 impl Words {
     fn set(&mut self, name: &str, value: &'static str) {
@@ -95,17 +143,28 @@ impl Words {
             "after_tomorrow" => &mut self.after_tomorrow,
             "days" => return self.days = value.split('|').map(list).collect(),
             "short" => &mut self.short,
+            "months" => return self.months = value.split('|').map(|m| list(m).into_iter().map(|m| Month::new(m, true)).collect()).collect(),
+            "ordinals" => &mut self.ordinals,
+            "of" => &mut self.of,
+            "date_joiners" => &mut self.date_joiners,
+            "year" => &mut self.year,
             "joiners" => &mut self.joiners,
             "at" => &mut self.at,
             "am" => &mut self.am,
             "pm" => &mut self.pm,
             "clock" => &mut self.clock,
+            "endings" => &mut self.endings,
             "particles" => &mut self.particles,
             "spaces" => return self.no_spaces = value == "no",
             "hours" => &mut self.hours,
             "minutes" => &mut self.minutes,
             "seconds" => &mut self.seconds,
             "timer" => &mut self.timer,
+            "plain" => &mut self.plain,
+            "midday" => &mut self.midday,
+            "half" => &mut self.half,
+            "more" => &mut self.more,
+            "tonight" => &mut self.tonight,
             _ => return,
         };
         *to = list(value);
@@ -121,6 +180,8 @@ struct Head {
     decimal_comma: bool,
     /// `{}%`, unless the sign stands elsewhere.
     percent: &'static str,
+    /// A time before noon and one after it, on a clock with 12 hours.
+    half_days: Vec<&'static str>,
     /// How a date is written, with `{weekday}`, `{day}` and `{month}`.
     long_date: &'static str,
     /// The same with `{month}` and `{year}`.
@@ -156,6 +217,7 @@ impl Head {
             rule: Rule::OneOther,
             decimal_comma: false,
             percent: "{}%",
+            half_days: vec!["{} AM", "{} PM"],
             long_date: "{weekday}, {month} {day}",
             month_year: "{month} {year}",
             months: vec![],
@@ -181,6 +243,7 @@ impl Head {
                 }
                 "decimal" => c.decimal_comma = value == ",",
                 "percent" => c.percent = value,
+                "half_days" => c.half_days = list(value),
                 "long_date" => c.long_date = value,
                 "month_year" => c.month_year = value,
                 "months" => c.months = list(value),
@@ -195,6 +258,18 @@ impl Head {
                 }
             }
         }
+        c.words.months.resize(12, vec![]);
+        for (i, name) in c.months.iter().enumerate().chain(c.months_nominative.iter().enumerate()) {
+            let month = Month::new(name, false);
+            if let Some(all) = c.words.months.get_mut(i).filter(|m| !m.iter().any(|m| m.name == month.name)) {
+                all.push(month);
+            }
+        }
+        for (all, alone) in c.words.months.iter_mut().zip(&c.months_nominative) {
+            let alone = alone.to_lowercase();
+            all.iter_mut().filter(|m| !m.short).for_each(|m| m.inflected = m.name != alone);
+        }
+        c.words.month_first = c.long_date.find("{month}") < c.long_date.find("{day}");
         c
     }
 }
@@ -225,6 +300,10 @@ impl Locale {
     }
     pub fn words(&self) -> &Words {
         &self.head().words
+    }
+    #[cfg(test)]
+    pub fn text(&self, en: &'static str) -> &'static str {
+        self.texts().one.get(en).copied().unwrap_or(en)
     }
     /// In its own language, as the list of languages shows it.
     pub fn name(&self) -> &'static str {
@@ -294,6 +373,10 @@ pub fn decimal_comma() -> bool {
 pub fn tr(en: &'static str) -> &'static str {
     current().texts().one.get(en).copied().unwrap_or(en)
 }
+/// The English text behind one that `tr` gave out, or nothing if it is English already.
+pub fn english(shown: &str) -> Option<&'static str> {
+    current().texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en)
+}
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
     LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en))
@@ -317,6 +400,11 @@ pub fn plural(n: u64, one: &str, many: &str) -> String {
 /// `50%`, or `%50` in Turkish.
 pub fn percent(n: impl std::fmt::Display) -> String {
     current().head().percent.replace("{}", &n.to_string())
+}
+
+/// `{} PM`, or `下午{}` in Chinese.
+pub(crate) fn half_day(after_noon: bool) -> &'static str {
+    current().head().half_days[after_noon as usize]
 }
 
 /// A name from the list of the language, or from English where it has none.
@@ -455,6 +543,13 @@ mod tests {
             set_language(code);
             assert_eq!([long_date(d), month_year(d), plural(5, "window", "windows")], [day, month, windows].map(String::from), "{code}");
         }
+        let noon = |code: &str| {
+            set_language(code);
+            [0, 13 * 60 + 5].map(|m| crate::date::clock(m, false))
+        };
+        assert_eq!(noon("en"), ["12:00 AM", "1:05 PM"]);
+        assert_eq!(noon("zh-tw"), ["上午12:00", "下午1:05"]);
+        assert_eq!(noon("es"), ["12:00 a. m.", "1:05 p. m."]);
         set_language("tr");
         assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
         set_language("fr");
@@ -477,11 +572,13 @@ mod tests {
                 assert!(v.iter().all(|x| !x.is_empty()), "{}: {what} has an empty one", l.code);
             }
             assert_eq!(c.percent.matches("{}").count(), 1, "{}: percent", l.code);
+            assert!(c.half_days.len() == 2 && c.half_days.iter().all(|t| t.matches("{}").count() == 1), "{}: half_days", l.code);
             assert!(["{weekday}", "{day}", "{month}"].iter().all(|p| c.long_date.contains(p)), "{}: long_date", l.code);
             assert!(["{month}", "{year}"].iter().all(|p| c.month_year.contains(p)), "{}: month_year", l.code);
             let w = &c.words;
             assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds, &w.timer]).all(|p| !p.is_empty()), "{}: @add_", l.code);
             assert!(w.short.iter().all(|s| w.days.iter().any(|d| d.contains(s))) && w.at.iter().all(|a| w.joiners.contains(a)), "{}: @add_short or @add_at", l.code);
+            assert!(w.months.len() == 12 && w.months.iter().all(|m| m.iter().any(|m| !m.short)), "{}: @add_months", l.code);
         }
         let first = find("pl").unwrap().texts();
         for l in LOCALES.iter().skip(1) {
