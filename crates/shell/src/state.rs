@@ -1394,6 +1394,12 @@ impl State {
         let more = what != self.pill_rest() || news || self.keys.is_some_and(|k| k.monitor == monitor);
         self.cfg.bar.edge.upright() && what != Pill::Idle && more && self.no_place.get() != Some(monitor)
     }
+    /// Whether the pill of that screen shows only the cover of its music. A new song brings the rest for a moment, and the pointer as long
+    /// as it is there.
+    pub fn only_cover(&self, monitor: isize) -> bool {
+        let told = if self.cfg.bar.edge.upright() { self.pill_lies(monitor) } else { self.song_until.is_some_and(|t| t > Instant::now()) || self.keys.is_some_and(|k| k.monitor == monitor) };
+        self.cfg.pill.cover && !told
+    }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
         self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
@@ -1724,6 +1730,25 @@ pub mod tests {
         st.track = None;
         assert_eq!((st.pill_news(), st.pill_lies(1)), (None, false));
         assert_ne!(playing, st.pill_news());
+    }
+    #[test]
+    fn a_new_song_and_the_pointer_bring_more_than_the_cover() {
+        use smooth_core::config::Edge;
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.track = Some(track("player", true));
+        assert!(!st.only_cover(1), "only for who wants it");
+        st.cfg.pill.cover = true;
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            assert!(st.only_cover(1));
+            st.keys = Some(Keys { monitor: 2, width: 200.0, hold: false });
+            assert_eq!((st.only_cover(1), st.only_cover(2)), (true, false), "where it is pointed at");
+            (st.keys, st.song_until) = (None, Some(Instant::now() + Duration::from_secs(60)));
+            assert!(!st.only_cover(1));
+            st.song_until = Some(Instant::now());
+            assert!(st.only_cover(1));
+        }
     }
     #[test]
     fn the_pill_keeps_the_song_until_the_next_one() {
