@@ -247,6 +247,10 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
+            Pill::SteamDownload => {
+                let d = st.steam_download()?;
+                (format!("{} — {} ({})", d.name, percent(d.progress), d.detail), Act::Toggle(What::Home))
+            }
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -1279,6 +1283,38 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             });
             f.gap(18.0);
         }
+        Pill::SteamDownload => {
+            let Some(d) = st.steam_download() else { return };
+            let pct_txt = percent(d.progress);
+            let tint = st.steam_color(d);
+            let bar_col = if d.paused { c.faint } else { tint };
+            let pct_col = if d.paused { c.dim } else { tint };
+            f.gap(10.0);
+            f.add(26.0, |ui, r| match &d.exe {
+                Some(exe) => ui.picture(&IconRef::App(exe.clone()), r.center(24.0, 24.0)),
+                None => ui.p.icon(g::DOWNLOAD, r, 15.0, pct_col),
+            });
+            f.gap(9.0);
+            let nw = f.sh.measure(&d.name, 12.5, 600, None).0;
+            let dw = f.sh.measure(&d.detail, 10.5, 400, None).0;
+            let w = nw.max(dw).ceil() + 4.0;
+            f.add(w.clamp(112.0, 224.0), |ui, r| {
+                ui.text(&d.name, rect(r.x, 5.5, r.w, 16.5), 12.5, 600, c.text);
+                ui.text(&d.detail, rect(r.x, 21.5, r.w, 14.0), 10.5, 400, c.dim);
+                let track = rect(r.x, 38.0, r.w, 2.5);
+                ui.p.fill(track, 1.25, c.track);
+                let fill_w = (track.w * d.progress.clamp(0.0, 1.0)).max(if d.progress > 0.0 { 4.0 } else { 0.0 });
+                if fill_w > 0.0 {
+                    ui.p.fill(rect(track.x, track.y, fill_w, track.h), 1.25, bar_col);
+                }
+            });
+            f.gap(10.0);
+            let pw = f.sh.measure(&pct_txt, 12.5, 600, None).0.ceil() + 2.0;
+            f.add(pw.max(30.0), |ui, r| {
+                ui.right(&pct_txt, r, 12.5, 600, pct_col);
+            });
+            f.gap(14.0);
+        }
         Pill::Media => {
             let Some(t) = &st.track else { return };
             if st.cfg.pill.progress && t.duration > 0.0 {
@@ -1537,6 +1573,19 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             });
             f.gap(3.0);
             f.text(&list.len().to_string(), 13.0, 600, if waits { c.warn } else { c.text });
+            f.gap(8.0);
+        }
+        Pill::SteamDownload => {
+            let Some(d) = st.steam_download() else { return };
+            let tint = st.steam_color(d);
+            let col = if d.paused { c.dim } else { tint };
+            f.gap(9.0);
+            f.add(28.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, d.progress, if d.paused { c.faint } else { tint }, c.track);
+                ui.p.icon(if d.paused { g::PAUSE } else { g::DOWNLOAD }, r, 12.0, col);
+            });
+            f.gap(4.0);
+            f.text(&percent(d.progress), 11.5, 600, col);
             f.gap(8.0);
         }
         Pill::Media => {

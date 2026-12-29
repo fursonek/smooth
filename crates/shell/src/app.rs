@@ -587,6 +587,7 @@ impl App {
         if a.st.cfg.alerts.downloads {
             os::downloads::watch(a.link.post(Msg::Downloaded));
         }
+        os::steam::watch(a.link.post(Msg::SteamDownloads));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         let link = a.link.clone();
         // To the very end.
@@ -1732,6 +1733,28 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
             Msg::Downloaded(d) => self.downloaded(d),
+            Msg::SteamDownloads(list) => {
+                if st.steam_downloads != list {
+                    for d in &list {
+                        if let Some(path) = &d.cover {
+                            if !st.steam_covers.contains_key(path) {
+                                st.steam_covers.insert(path.clone(), None);
+                                jobs::steam_cover(&self.link, path.clone(), path.clone());
+                            }
+                        }
+                    }
+                    st.steam_downloads = list;
+                    self.dirty |= topic::PILL | topic::VIEW;
+                }
+            }
+            Msg::SteamCover(key, px) => {
+                let val = px.map(|p| {
+                    let tint = smooth_core::color::accent(&p.rgba());
+                    (Bitmap::new(p.w, p.h, p.bgra), tint)
+                });
+                st.steam_covers.insert(key, val);
+                self.dirty |= topic::PILL | topic::VIEW;
+            }
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Unheard(id) => {
@@ -2205,7 +2228,7 @@ impl App {
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
         let what = self.st.pill(s.m.id);
         if s.edge.upright() {
-            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
+            return matches!(what, Pill::Media | Pill::Timer | Pill::SteamDownload | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
     }

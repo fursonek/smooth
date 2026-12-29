@@ -73,6 +73,8 @@ pub enum Msg {
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
     Downloaded(os::downloads::Download),
+    SteamDownloads(Vec<os::steam::SteamDownload>),
+    SteamCover(String, Option<Pixels>),
     /// Can Windows read words in pictures?
     Reads(bool),
     /// The words in a picture, or what went wrong.
@@ -286,6 +288,13 @@ pub fn reads(link: &Link) {
 pub fn words(link: &Link, path: String) {
     let link = link.clone();
     thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
+}
+pub fn steam_cover(link: &Link, key: String, path: String) {
+    let link = link.clone();
+    thread("steam-cover", move || {
+        let px = std::fs::read(&path).ok().and_then(|b| os::image::decode(&b, 256).ok());
+        link.send(Msg::SteamCover(key, px));
+    });
 }
 
 /// Measures the computer when asked. `None`: nobody looks any more.

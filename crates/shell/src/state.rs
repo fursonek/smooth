@@ -573,6 +573,7 @@ pub enum Pill {
     Shot,
     Code,
     Timer,
+    SteamDownload,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -659,6 +660,8 @@ pub struct State {
     pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub steam_downloads: Vec<os::steam::SteamDownload>,
+    pub steam_covers: HashMap<String, Option<(Rc<Bitmap>, Option<Color>)>>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -881,6 +884,8 @@ impl State {
             silent: None,
             players: vec![],
             cover: None,
+            steam_downloads: vec![],
+            steam_covers: Default::default(),
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -1344,6 +1349,8 @@ impl State {
     pub fn pill_rest(&self) -> Pill {
         if self.timer.is_some() {
             Pill::Timer
+        } else if !self.steam_downloads.is_empty() {
+            Pill::SteamDownload
         } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
@@ -1355,6 +1362,30 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// Active or top queued Steam download.
+    pub fn steam_download(&self) -> Option<&os::steam::SteamDownload> {
+        self.steam_downloads.first()
+    }
+    /// Cached local game cover bitmap for a Steam download.
+    pub fn steam_cover(&self, d: &os::steam::SteamDownload) -> Option<Rc<Bitmap>> {
+        let key = d.cover.as_ref()?;
+        Some(self.steam_covers.get(key)?.as_ref()?.0.clone())
+    }
+    /// Dominant tint color extracted from the game's cover art, adjusted for dark/light mode.
+    pub fn steam_color(&self, d: &os::steam::SteamDownload) -> Color {
+        let mut col = d
+            .cover
+            .as_ref()
+            .and_then(|k| self.steam_covers.get(k)?.as_ref()?.1)
+            .filter(|_| self.cfg.look.album_colour)
+            .unwrap_or(self.pal.accent);
+        if !self.pal.dark {
+            while col.contrast(Color::WHITE) < 4.5 {
+                col = col.mix(Color::BLACK, 0.08);
+            }
+        }
+        col
     }
     /// Between two songs Windows reports a pause, or nothing at all, for a moment. Whether that is worth waiting for: the
     /// pill would show something else in between. `open`: somebody is looking at the button, which must answer at once.
@@ -1380,6 +1411,7 @@ impl State {
     pub fn pill_news(&self) -> Option<String> {
         match self.pill_rest() {
             Pill::Timer => self.timer.as_ref().map(|t| format!("timer{}{}", t.focus, t.total)),
+            Pill::SteamDownload => self.steam_download().map(|d| format!("steam{}", d.appid)),
             Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
             Pill::Media => Some("music".into()),

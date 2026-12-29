@@ -196,6 +196,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.pill.at_rest = AtRest::Nothing;
             return Some(vec![]);
         }
+        "bar-steam" | "bar-steam-paused" => {
+            demo_steam(st, name == "bar-steam-paused");
+            return Some(vec![]);
+        }
+        "steam" | "steam-paused" => {
+            demo_steam(st, name == "steam-paused");
+            What::Home
+        }
         "home" | "player" => {
             st.apps.iter_mut().find(|a| a.id == "MSEdge")?.target = r"C:\Apps\msedge.exe".into();
             st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true });
@@ -581,6 +589,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     }
                     "stopwatch" => st.timer = Some(Timer::up(Duration::from_secs(754))),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "steam" | "steam-paused" => demo_steam(st, mode == "steam-paused"),
                     _ => {}
                 }
                 (st.cfg.alerts.agents, st.cfg.alerts.copilot) = (Agents::All, Agents::All);
@@ -622,6 +631,57 @@ fn quiet(st: &mut State) {
     (st.track, st.code, st.agents) = (None, None, None);
     st.events.clear();
     st.own.clear();
+}
+
+/// Synthetic Steam downloads with cover art for `--render`.
+fn demo_steam(st: &mut State, paused: bool) {
+    st.code = None;
+    st.toast = None;
+    st.timer = None;
+    let make_cover = |r0: f32, g0: f32, b0: f32, r1: f32, g1: f32, b1: f32| {
+        let (w, h) = (176u32, 84u32);
+        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let tx = x as f32 / w as f32;
+                let ty = y as f32 / h as f32;
+                let d = ((tx - 0.65).hypot((ty - 0.35) * 0.7) * 1.35).min(1.0);
+                let glow = (1.0 - ((tx - 0.28).hypot(ty - 0.45) * 2.2).min(1.0)).powi(2) * 45.0;
+                let r = (r0 + (r1 - r0) * d + glow).clamp(0.0, 255.0) as u8;
+                let g = (g0 + (g1 - g0) * d + glow * 0.7).clamp(0.0, 255.0) as u8;
+                let b = (b0 + (b1 - b0) * d + glow).clamp(0.0, 255.0) as u8;
+                bgra.extend_from_slice(&[b, g, r, 255]);
+            }
+        }
+        let px = Pixels { w, h, bgra };
+        let tint = smooth_core::color::accent(&px.rgba());
+        (Bitmap::new(w, h, px.bgra), tint)
+    };
+    let c1 = "demo:steam:1".to_string();
+    let c2 = "demo:steam:2".to_string();
+    st.steam_covers.insert(c1.clone(), Some(make_cover(196.0, 74.0, 152.0, 48.0, 32.0, 92.0)));
+    st.steam_covers.insert(c2.clone(), Some(make_cover(64.0, 168.0, 214.0, 22.0, 42.0, 74.0)));
+    let exe = [r"C:\Program Files (x86)\Steam\steam.exe"].into_iter().find(|p| std::path::Path::new(p).is_file()).map(String::from);
+    st.steam_downloads = vec![
+        os::steam::SteamDownload {
+            appid: "2313700".into(),
+            name: "Constance".into(),
+            progress: 0.70,
+            detail: if paused { "Paused · 979 MB / 1.4 GB".into() } else { "979 MB / 1.4 GB · 24.8 Mbps".into() },
+            paused,
+            cover: Some(c1),
+            exe: exe.clone(),
+        },
+        os::steam::SteamDownload {
+            appid: "367520".into(),
+            name: "Hollow Knight".into(),
+            progress: 0.76,
+            detail: if paused { "Paused · 1.6 GB / 2.1 GB".into() } else { "Up next · 1.6 GB / 2.1 GB".into() },
+            paused: true,
+            cover: Some(c2),
+            exe,
+        },
+    ];
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

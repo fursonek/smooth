@@ -1,5 +1,5 @@
 //! The pill's main panel: music, timer, things kept, the day.
-use super::bar::{greeting, music_color};
+use super::bar::{greeting, music_color, percent};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -44,8 +44,17 @@ fn weeks(st: &State) -> usize {
     ((first.days() - start.days() + len) as usize).div_ceil(7)
 }
 
+fn steam_downloads_height(st: &State) -> f32 {
+    if st.steam_downloads.is_empty() {
+        return 0.0;
+    }
+    let n = st.steam_downloads.len().min(4) as f32;
+    28.0 + 26.0 + 12.0 + n * 62.0 + (n - 1.0).max(0.0) * 10.0
+}
+
 /// What there is room for.
 struct Parts {
+    steam_downloads: bool,
     media: bool,
     timer: bool,
     /// How tall the list under the tabs is.
@@ -55,6 +64,9 @@ struct Parts {
 impl Parts {
     fn height(&self, st: &State, weeks: usize) -> f32 {
         let mut y = PAD + 50.0 + 12.0;
+        if self.steam_downloads {
+            y += steam_downloads_height(st) + 10.0;
+        }
         if self.media {
             y += 116.0 + 10.0;
         }
@@ -75,10 +87,16 @@ impl Parts {
 /// list gets shorter. What is above the calendar leaves only for the whole month, and is back when that is closed.
 fn parts(st: &State, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
-    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let mut p = Parts {
+        steam_downloads: !st.steam_downloads.is_empty(),
+        media: h.media && st.track.is_some(),
+        timer: h.timer,
+        list: tab(st).map(|_| SHORT),
+        events: 1,
+    };
     if h.calendar && st.month {
         // As for the longest month, so that nothing comes and goes from one to the next.
-        let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
+        let leaving: [fn(&mut Parts); 4] = [|p| p.list = None, |p| p.timer = false, |p| p.steam_downloads = false, |p| p.media = false];
         for leave in leaving {
             if p.height(st, 6) > room {
                 leave(&mut p);
@@ -155,6 +173,10 @@ pub fn draw(ui: &mut Ui) {
     }
     ui.text(&date, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
+    if parts.steam_downloads {
+        steam_downloads_card(ui, a.cut_top(steam_downloads_height(st)));
+        a.cut_top(10.0);
+    }
     if parts.media {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
@@ -229,6 +251,92 @@ pub fn month_size(st: &State, ctx: Ctx) -> (f32, f32) {
 pub fn month(ui: &mut Ui) {
     let a = ui.p.area().inset(PAD, PAD);
     calendar(ui, a, month_events(ui.st, ui.ctx).0, Some(WEEKS));
+}
+
+fn steam_downloads_card(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(first) = st.steam_downloads.first() else { return };
+    let all_paused = st.steam_downloads.iter().all(|d| d.paused);
+    let card_tint = st.steam_color(first);
+    if all_paused {
+        ui.p.fill(r, 18.0, c.card);
+    } else {
+        ui.p.fill_gradient(
+            r,
+            18.0,
+            &[
+                (0.0, card_tint.alpha(if c.dark { 0.26 } else { 0.16 })),
+                (1.0, card_tint.alpha(if c.dark { 0.07 } else { 0.05 })),
+            ],
+            true,
+        );
+    }
+
+    let mut a = r.inset(14.0, 14.0);
+    let mut top = a.cut_top(26.0);
+    let open_label = tr("Open Steam");
+    let ow = ui.p.measure(open_label, 11.5, 600) + 20.0;
+    let btn = top.cut_right(ow).center(ow, 26.0);
+    ui.p.fill(btn, 8.0, c.track);
+    ui.center(open_label, btn, 11.5, 600, c.text);
+    ui.spot(btn, open_label, 8.0, Act::Url("steam://open/downloads".into()));
+    top.cut_right(8.0);
+    if let Some(exe) = first.exe.as_ref() {
+        let ic = top.cut_left(22.0).center(18.0, 18.0);
+        ui.picture(&IconRef::App(exe.clone()), ic);
+        top.cut_left(7.0);
+    } else {
+        ui.p.icon(g::DOWNLOAD, top.cut_left(20.0), 14.0, if all_paused { c.dim } else { card_tint });
+        top.cut_left(5.0);
+    }
+    let heading = if st.steam_downloads.len() > 1 {
+        format!("{} · {}", tr("Steam Downloads"), st.steam_downloads.len())
+    } else {
+        tr("Steam Downloads").to_string()
+    };
+    ui.text(&heading, top, 13.5, 600, c.text);
+    a.cut_top(12.0);
+
+    for (i, d) in st.steam_downloads.iter().take(4).enumerate() {
+        if i > 0 {
+            let sep = a.cut_top(10.0);
+            ui.p.fill(rect(sep.x + 4.0, sep.cy(), sep.w - 8.0, 1.0), 0.0, c.line);
+        }
+        let row = a.cut_top(62.0);
+        let tint = st.steam_color(d);
+        let bar_col = if d.paused { c.faint } else { tint };
+        let pct_col = if d.paused { c.dim } else { tint };
+        ui.spot(row, &d.name, 11.0, Act::Url("steam://open/downloads".into()));
+        let mut inner = row.inset(6.0, 8.0);
+        let art = inner.cut_left(88.0).center(88.0, 42.0);
+        if let Some(bmp) = st.steam_cover(d) {
+            ui.p.image(&bmp, art, 9.0, if d.paused { 0.60 } else { 1.0 });
+        } else {
+            ui.p.fill(art, 9.0, c.track);
+            if let Some(exe) = &d.exe {
+                ui.picture(&IconRef::App(exe.clone()), art.center(22.0, 22.0));
+            } else {
+                ui.p.icon(g::DOWNLOAD, art, 15.0, pct_col);
+            }
+        }
+        inner.cut_left(12.0);
+        let pct_txt = percent(d.progress);
+        let pw = ui.p.measure(&pct_txt, 12.5, 600) + 6.0;
+        let mut line1 = inner.cut_top(18.0);
+        ui.right(&pct_txt, line1.cut_right(pw), 12.5, 600, pct_col);
+        line1.cut_right(8.0);
+        ui.text(&d.name, line1, 13.5, 600, if d.paused { c.dim } else { c.text });
+        inner.cut_top(2.0);
+        let line2 = inner.cut_top(15.0);
+        ui.text(&d.detail, line2, 11.0, 400, c.dim);
+        inner.cut_top(7.0);
+        let track = rect(inner.x, inner.y, inner.w, 3.5);
+        ui.p.fill(track, 1.75, c.track);
+        let fill_w = (track.w * d.progress.clamp(0.0, 1.0)).max(if d.progress > 0.0 { 4.0 } else { 0.0 });
+        if fill_w > 0.0 {
+            ui.p.fill(rect(track.x, track.y, fill_w, track.h), 1.75, bar_col);
+        }
+    }
 }
 
 fn player_target(st: &State, source: &str) -> Option<Act> {
