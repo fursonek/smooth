@@ -28,6 +28,7 @@ pub mod layout;
 pub mod looks;
 pub mod lyrics;
 pub mod night;
+pub mod phone;
 pub mod qr;
 pub mod quickadd;
 pub mod release;
