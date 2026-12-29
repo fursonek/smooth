@@ -77,12 +77,20 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
     click_through(ex) || ex.contains(WS_EX_NOACTIVATE) || ex.contains(WS_EX_TOOLWINDOW | WS_EX_LAYERED) && !ex.contains(WS_EX_APPWINDOW)
 }
 
+/// A Store app in full screen, or a small one that stays on top.
+fn store_app_above(h: HWND, ex: WINDOW_EX_STYLE) -> bool {
+    ex.contains(WS_EX_TOPMOST) && class(h) == "ApplicationFrameWindow"
+}
+/// Windows lets no other program take the front from such an app; only its own Alt+Tab can.
+pub fn front_is_locked() -> bool {
+    let h = hwnd(foreground());
+    store_app_above(h, WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32))
+}
 /// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
 /// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
 fn set_aside(h: HWND, ex: WINDOW_EX_STYLE) -> bool {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-    ex.contains(WS_EX_TOPMOST)
-        && class(h) == "ApplicationFrameWindow"
+    store_app_above(h, ex)
         && unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL).and_then(|m| m.IsWindowOnCurrentVirtualDesktop(h)) }.is_ok_and(|v| v.as_bool())
 }
 

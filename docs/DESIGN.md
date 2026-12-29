@@ -136,7 +136,8 @@ Windows opens its own Start when Win is released and no other key came in betwee
 run, even minimised, Windows takes no keys from other programs. That is tried out when Win goes down in a game, and outside of one once Windows
 has refused a key, until it takes one again. Not at every press: other programs see that key too, and Telegram lost the next letter over it. If it
 fails, Windows never hears that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only
-Win on its own and Alt+Tab are taken, everything else stays with Windows.
+Win on its own and Alt+Tab are taken, everything else stays with Windows. A Store app in full screen, or a small one kept on top, gives way to nobody but Windows, so there Alt+Tab is
+left to it, too.
 
 The hook hears nothing at all while a program that runs as administrator is in front, and some games have the same effect. There Windows opens its own
 Start, whatever we do. But it also tells everybody which window comes to the front. When that is its Start, and the key is ours, theirs is closed with the
