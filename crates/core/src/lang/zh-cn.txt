@@ -950,3 +950,4 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Open folder location = 打开文件夹位置

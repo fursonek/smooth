@@ -946,4 +946,5 @@ km/h = किमी/घं
 10 s = 10 से
 20 s = 20 से
 Auto = स्वतः
+Open folder location = फ़ोल्डर का स्थान खोलें
 Every app = सभी ऐप्स

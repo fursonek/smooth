@@ -949,4 +949,5 @@ km/h = কিমি/ঘ
 10 s = 10 সে
 20 s = 20 সে
 Auto = অটো
+Open folder location = ফোল্ডারের অবস্থান খুলুন
 Every app = প্রতিটি অ্যাপ

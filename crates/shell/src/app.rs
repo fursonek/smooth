@@ -2118,6 +2118,7 @@ impl App {
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
+        self.st.apps_folder = None;
         self.cancel(Tick::StartGroup);
         self.st.tray_drag = None;
         self.gfx.recover();
@@ -2304,7 +2305,7 @@ impl App {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
             let search = &self.st.cfg.search;
-            jobs::apps(&self.link, search.folders && search.apps_as == AppsAs::List);
+            jobs::apps(&self.link, search.folders);
         }
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
@@ -2677,6 +2678,7 @@ impl App {
         }
         if what != What::Start {
             self.st.start_folder = None;
+            self.st.apps_folder = None;
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -2780,6 +2782,7 @@ impl App {
         match w {
             What::Start => {
                 self.st.start_folder = None;
+                self.st.apps_folder = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
@@ -2867,6 +2870,7 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.st.start_folder = None;
+        self.st.apps_folder = None;
         self.forget_password();
         self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
@@ -3580,6 +3584,9 @@ impl App {
         if (was.search.folders, was.search.apps_as) != (now.search.folders, now.search.apps_as) {
             self.apps_at = None;
             self.refresh_apps();
+            if !now.search.folders || now.search.apps_as != AppsAs::Grid {
+                self.st.apps_folder = None;
+            }
         }
         if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) {
             self.after(Tick::Agents, 0);

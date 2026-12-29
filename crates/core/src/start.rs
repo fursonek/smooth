@@ -19,6 +19,10 @@ pub struct Folder {
     pub id: u32,
     pub name: String,
     pub apps: Vec<String>,
+    /// A folder of the Windows menu, pinned as it is there. It is opened where its apps are now,
+    /// not from the sheet of a folder of our own, and its name is that folder's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub windows: bool,
 }
 
 /// A drag refers to an item, never to its position in a list that may change under the pointer.
@@ -154,6 +158,35 @@ impl StartPins {
         self.folders().find(|f| f.id == id)
     }
 
+    /// The pinned folder of the Windows menu with this name, if it is pinned.
+    pub fn windows_folder(&self, name: &str) -> Option<&Folder> {
+        self.folders().find(|f| f.windows && f.name == name)
+    }
+
+    /// Pin a folder of the Windows menu under its name, with its apps as they are now for the picture,
+    /// or take it back. Its apps leave wherever else they were pinned, as with a folder of our own.
+    pub fn set_windows_folder(&mut self, name: &str, apps: &[String], on: bool) -> bool {
+        if !on {
+            let before = self.0.len();
+            self.0.retain(|p| !matches!(p, Pin::Folder(f) if f.windows && f.name == name));
+            return self.0.len() != before;
+        }
+        if self.windows_folder(name).is_some() {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        let apps: Vec<String> = apps.iter().filter(|a| seen.insert((*a).clone())).cloned().collect();
+        if apps.len() < 2 {
+            return false;
+        }
+        for a in &apps {
+            self.set_pin(a, false);
+        }
+        let id = (1..).find(|&id| self.folder(id).is_none()).unwrap();
+        self.0.push(Pin::Folder(Folder { id, name: name.into(), apps, windows: true }));
+        true
+    }
+
     fn folder_mut(&mut self, id: u32) -> Option<&mut Folder> {
         self.0.iter_mut().find_map(|p| match p {
             Pin::Folder(f) if f.id == id => Some(f),
@@ -261,7 +294,7 @@ impl StartPins {
             Pin::App(other) => {
                 let apps = vec![other.clone(), app.clone()];
                 let id = (1..).find(|&id| self.folder(id).is_none()).unwrap();
-                self.0[j] = Pin::Folder(Folder { id, name: self.folder_name(name), apps });
+                self.0[j] = Pin::Folder(Folder { id, name: self.folder_name(name), apps, windows: false });
             }
         }
         self.0.remove(i);
@@ -508,6 +541,40 @@ mod tests {
         assert!(!p.contains("a") && p.contains("b"));
         p.set_pin("b", false);
         assert!(p.0.is_empty());
+    }
+
+    #[test]
+    fn a_folder_of_the_windows_menu_can_be_pinned_as_one() {
+        let mut p = pins();
+        assert!(p.set_windows_folder("Tools", &["c".into(), "a".into(), "c".into()], true));
+        assert!(!p.set_windows_folder("Tools", &["a".into(), "b".into()], true), "already pinned");
+        assert_eq!(p.tiles(None).unwrap(), [app("b"), Tile::Folder(1)]);
+        let f = p.windows_folder("Tools").unwrap();
+        assert_eq!((f.name.as_str(), f.apps.iter().map(String::as_str).collect::<Vec<_>>(), f.windows), ("Tools", vec!["c", "a"], true));
+        assert!(p.contains("a") && p.contains("c"), "its apps are pinned with it, nowhere else");
+        p.set_pin("a", true);
+        assert_eq!(p.tiles(None).unwrap(), [app("b"), Tile::Folder(1)], "an app that is in it is not pinned again");
+        assert!(!p.set_windows_folder("Solo", &["d".into()], true), "a folder of one is the app itself");
+        assert!(p.set_windows_folder("Tools", &[], false));
+        assert!(!p.set_windows_folder("Tools", &[], false));
+        assert_eq!(p.tiles(None).unwrap(), [app("b")]);
+        // A folder of our own with the same name is not this one.
+        p.set_pin("a", true);
+        assert!(p.group(&app("b"), &app("a"), "Tools"));
+        assert!(p.windows_folder("Tools").is_none());
+        assert!(!p.folder(1).unwrap().windows);
+    }
+
+    #[test]
+    fn a_pinned_windows_folder_round_trips_and_old_folders_stay_ours() {
+        let mut cfg = Config::parse("[bar]\nstart_pins = ['a', { id = 1, name = 'Work', apps = ['b', 'c'] }]");
+        let p = cfg.bar.start_pins.as_mut().unwrap();
+        assert!(!p.folder(1).unwrap().windows, "written before windows folders: ours");
+        assert!(p.set_windows_folder("Tools", &["a".into(), "d".into()], true));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert_eq!(text.matches("windows = true").count(), 1, "{text}");
+        assert!(!text.contains("windows = false"), "folders of our own write no windows: {text}");
     }
 
     #[test]

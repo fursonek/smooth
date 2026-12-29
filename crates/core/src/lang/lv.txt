@@ -952,4 +952,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Open folder location = Atvērt mapes atrašanās vietu
 Every app = Visas lietotnes

@@ -33,6 +33,8 @@ pub struct App {
     pub place: String,
     /// The folder it is in, in the Start menu of Windows. Only found out when asked for.
     pub folder: String,
+    /// Where that folder is on disk, when it is known for certain.
+    pub folder_path: String,
     pub remove: Remove,
 }
 
@@ -119,17 +121,18 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
 pub fn sort_into_folders(apps: &mut [App]) {
     // As Windows shows it, which can be in another language than on the disk.
     let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
+    fn walk(at: &Path, folder: Option<(&str, &Path)>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<(String, String)>)>) {
         for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
             let p = f.path();
             if f.file_type().is_ok_and(|t| t.is_dir()) {
                 if depth < 5 && !skip.contains(&p) {
                     // Windows shows one level: what is in a folder of a folder is in the first one.
-                    let name = folder.map(str::to_string).or_else(|| shown(&p));
-                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
+                    let name = folder.map(|(name, _)| name.to_string()).or_else(|| shown(&p));
+                    let inside = name.as_deref().map(|name| (name, p.as_path()));
+                    walk(&p, inside, depth + 1, shown, skip, out);
                 }
             } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string))));
+                out.extend(shown(&p).map(|n| (n, folder.map(|(name, at)| (name.to_string(), at.to_string_lossy().into_owned())))));
             }
         }
     }
@@ -139,9 +142,11 @@ pub fn sort_into_folders(apps: &mut [App]) {
     for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
         walk(&root, None, 0, &shown, &skip, &mut out);
     }
-    let homes = smooth_core::applist::homes(out);
+    let (homes, places) = smooth_core::applist::homes(out);
     for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
-        a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
+        let key = a.name.to_lowercase();
+        a.folder = homes.get(&key).cloned().unwrap_or_default();
+        a.folder_path = places.get(&key).cloned().unwrap_or_default();
     }
 }
 

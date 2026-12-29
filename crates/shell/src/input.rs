@@ -1455,6 +1455,8 @@ impl App {
                 }
                 return self.show_folder(None);
             }
+            // With words in the field, Esc first leaves them; the next one goes back.
+            VK_ESCAPE if self.st.apps_folder.is_some() && self.st.draft(Field::Search).trim().is_empty() => return self.show_apps_folder(None),
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {

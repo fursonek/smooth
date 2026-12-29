@@ -7,7 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
 use smooth_core::agents::Maker;
-use smooth_core::config::{Island, Several, Tool, Tools};
+use smooth_core::config::{AppsAs, Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::layout::Seat;
@@ -203,7 +203,13 @@ impl App {
                 self.arrange(|p| p.set_pin(&id, on));
             }
             Act::StartTile(Tile::App(id)) => self.launch(id, false),
-            Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
+            Act::StartTile(Tile::Folder(id)) => {
+                // A folder of the Windows menu opens where its apps are now, like in All apps.
+                match self.st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(id)).filter(|f| f.windows).map(|f| f.name.clone()) {
+                    Some(name) => self.show_apps_folder(Some(name)),
+                    None => self.show_folder(Some(id)),
+                }
+            }
             Act::EditFolder(id) => {
                 self.show_folder(Some(id));
                 let Some(f) = self.st.start_folder() else { return };
@@ -214,10 +220,21 @@ impl App {
             }
             Act::TakePins => jobs::start_pins(&self.link),
             Act::AppFolder(name) => {
-                if !self.st.open_folders.remove(&name) {
-                    self.st.open_folders.insert(name);
+                if self.st.cfg.search.apps_as == AppsAs::Grid || self.st.start_pins().windows_folder(&name).is_some() {
+                    self.show_apps_folder(Some(name));
+                } else {
+                    if !self.st.open_folders.remove(&name) {
+                        self.st.open_folders.insert(name);
+                    }
+                    self.dirty |= topic::VIEW;
                 }
-                self.dirty |= topic::VIEW;
+            }
+            Act::AppFolderBack => self.show_apps_folder(None),
+            Act::AppsFolderPin(name, on) => {
+                let apps = if on { crate::views::start::folder_app_ids(&self.st, &name) } else { Vec::new() };
+                self.arrange(|p| {
+                    p.set_windows_folder(&name, &apps, on);
+                });
             }
             Act::Letter(l) => self.go_to_letter(at.monitor, l, false),
             Act::Ungroup(id) => self.arrange(|p| p.ungroup(id)),
@@ -984,6 +1001,17 @@ impl App {
             self.show_folder(None);
         }
     }
+    /// Go into a folder of all apps in the grid, or back out of it. The search field stays: what is typed
+    /// there is looked for among all apps, as outside the folder.
+    pub fn show_apps_folder(&mut self, name: Option<String>) {
+        self.show_focus(None);
+        self.set_field(Some(Field::Search));
+        self.st.apps_folder = name;
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.dirty |= topic::VIEW;
+    }
+
     pub fn show_folder(&mut self, id: Option<u32>) {
         self.show_focus(None);
         self.set_field(id.is_none().then_some(Field::Search));

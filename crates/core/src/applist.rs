@@ -29,8 +29,20 @@ fn key(name: &str) -> String {
     name.trim_start().chars().map(fold).collect()
 }
 
-/// `apps` are names and folders. A folder with a single app would only be in the way of it.
-pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
+/// One tile of the grid of all apps: an app on its own, or a folder of apps.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    App(usize),
+    Folder {
+        name: String,
+        /// The places of its apps, in the order they are shown opened in the list.
+        apps: Vec<usize>,
+    },
+}
+
+/// The top level of `apps`: every app alone or in its folder, sorted by the name shown for it.
+/// A folder with a single app would only be in the way of it, so such an app stands alone.
+fn grouped<'a>(apps: &[(&'a str, &'a str)]) -> Vec<(&'a str, Vec<usize>, bool)> {
     let mut folders: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, (_, f)) in apps.iter().enumerate().filter(|a| !a.1 .1.is_empty()) {
         folders.entry(key(f)).or_default().push(i);
@@ -40,6 +52,27 @@ pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
     let mut top: Vec<(&str, Vec<usize>, bool)> = alone.collect();
     top.extend(folders.into_values().map(|v| (apps[v[0]].1, v, true)));
     top.sort_by_cached_key(|(name, v, _)| (letter(name).0, key(name), v[0]));
+    top
+}
+
+/// The tiles of the grid of all apps: `apps` are names and folders, grouped as in the list.
+pub fn grid(apps: &[(&str, &str)]) -> Vec<Cell> {
+    grouped(apps)
+        .into_iter()
+        .map(|(name, mut v, folder)| {
+            if folder {
+                v.sort_by_cached_key(|&i| (key(apps[i].0), i));
+                Cell::Folder { name: name.into(), apps: v }
+            } else {
+                Cell::App(v[0])
+            }
+        })
+        .collect()
+}
+
+/// `apps` are names and folders. A folder with a single app would only be in the way of it.
+pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
+    let top = grouped(apps);
     let (mut out, mut last) = (vec![], None);
     for (name, mut v, folder) in top {
         let l = letter(name).1;
@@ -72,14 +105,25 @@ pub fn letters<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(char, usize)> {
     out
 }
 
-/// Which folder an app is in, from the shortcuts in the Start menu: their names, and their folders if they are in one.
-/// A name that is found in more than one place belongs to none of them.
-pub fn homes(shortcuts: Vec<(String, Option<String>)>) -> HashMap<String, String> {
-    let mut out: HashMap<String, Option<String>> = HashMap::new();
+/// Which folder an app is in, and where that folder is, from the shortcuts in the Start menu:
+/// their names, and their folders with their places if they are in one.
+/// A name that is found in more than one folder belongs to none of them, and a place that is
+/// found in more than one folder is not trusted either; the folder of two places is still known.
+pub fn homes(shortcuts: Vec<(String, Option<(String, String)>)>) -> (HashMap<String, String>, HashMap<String, String>) {
+    let kept = |out: &mut HashMap<String, Option<String>>, name: &str, place: &Option<String>| {
+        out.entry(name.to_lowercase()).and_modify(|f| *f = f.take().filter(|f| Some(f) == place.as_ref())).or_insert_with(|| place.clone());
+    };
+    let (mut folders, mut places) = (HashMap::new(), HashMap::new());
     for (name, folder) in shortcuts {
-        out.entry(name.to_lowercase()).and_modify(|f| *f = f.take().filter(|f| Some(f) == folder.as_ref())).or_insert(folder);
+        let (folder, place) = match folder {
+            Some((name, at)) => (Some(name), Some(at)),
+            None => (None, None),
+        };
+        kept(&mut folders, &name, &folder);
+        kept(&mut places, &name, &place);
     }
-    out.into_iter().filter_map(|(name, folder)| Some((name, folder?))).collect()
+    let known = |out: HashMap<String, Option<String>>| out.into_iter().filter_map(|(name, place)| Some((name, place?))).collect();
+    (known(folders), known(places))
 }
 
 #[cfg(test)]
@@ -105,6 +149,13 @@ mod tests {
         assert!(show(&[], &[]).is_empty());
     }
     #[test]
+    fn grid_groups_what_the_list_groups() {
+        let apps = [("Word", ""), ("ÁNYK", ""), ("Android Studio", "Android Studio"), ("Debuggable Package Manager", "Visual Studio"), ("7-Zip", "7-Zip"), ("Blend", "visual studio")];
+        assert_eq!(grid(&apps), [Cell::App(4), Cell::App(2), Cell::App(1), Cell::Folder { name: "Visual Studio".into(), apps: vec![5, 3] }, Cell::App(0),]);
+        assert!(grid(&[]).is_empty());
+        assert_eq!(grid(&[("b", ""), ("a", "")]), [Cell::App(1), Cell::App(0)], "without folders the names decide");
+    }
+    #[test]
     fn other_writing() {
         assert_eq!(show(&[("微信", ""), ("Яндекс", ""), ("Zoom", ""), ("메모장", "")], &[]), ["[Z]", "Zoom", "[Я]", "Яндекс", "[…]", "微信", "메모장"]);
     }
@@ -122,8 +173,19 @@ mod tests {
     }
     #[test]
     fn homes_of_apps() {
-        let s = |n: &str, f: Option<&str>| (n.to_string(), f.map(str::to_string));
-        let h = homes(vec![s("Excel", None), s("Blend", Some("VS")), s("blend", Some("VS")), s("Help", Some("VS")), s("Help", Some("Git")), s("Help", Some("Git")), s("Excel", Some("Office"))]);
-        assert_eq!(h, [("blend".to_string(), "VS".to_string())].into());
+        let s = |n: &str, f: Option<(&str, &str)>| (n.to_string(), f.map(|(name, at)| (name.to_string(), at.to_string())));
+        let (h, p) = homes(vec![
+            s("Excel", None),
+            s("Blend", Some(("VS", r"C:\VS"))),
+            s("blend", Some(("VS", r"C:\VS"))),
+            s("Help", Some(("VS", r"C:\VS"))),
+            s("Help", Some(("Git", r"C:\Git"))),
+            s("Help", Some(("Git", r"C:\Git"))),
+            s("Excel", Some(("Office", r"C:\Office"))),
+            s("Twin", Some(("VS", r"C:\VS"))),
+            s("Twin", Some(("VS", r"D:\VS"))),
+        ]);
+        assert_eq!(h, [("blend".to_string(), "VS".to_string()), ("twin".to_string(), "VS".to_string())].into());
+        assert_eq!(p, [("blend".to_string(), r"C:\VS".to_string())].into(), "one folder under two places has no trusted place");
     }
 }

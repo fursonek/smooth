@@ -950,4 +950,5 @@ km/h = km/t
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Open folder location = Åbn mappens placering
 Every app = Alle apps
