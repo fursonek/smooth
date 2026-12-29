@@ -222,6 +222,7 @@ pub enum Island {
     Network,
     Ai,
     Github,
+    Leetcode,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -241,6 +242,7 @@ impl Island {
         Island::Network,
         Island::Ai,
         Island::Github,
+        Island::Leetcode,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -1040,6 +1042,7 @@ pub struct Games {
 #[serde(default)]
 pub struct Feeds {
     pub github: String,
+    pub leetcode: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
@@ -1304,7 +1307,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), leetcode: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
     }
 }
 

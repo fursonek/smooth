@@ -39,6 +39,7 @@ pub static WEATHER: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
+pub static LEETCODE: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
@@ -110,6 +111,7 @@ pub enum Msg {
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
+    Leetcode(u64, Option<feeds::LeetCode>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -536,6 +538,22 @@ pub fn github(link: &Link, user: &str) {
     thread("github", move || {
         if let Ok(t) = os::web::get(&url) {
             link.send(Msg::Github(turn, feeds::contributions(&t)));
+        }
+    });
+}
+pub fn leetcode(link: &Link, user: &str) {
+    if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+        return;
+    }
+    let body = serde_json::json!({
+        "query": "query($u:String!){matchedUser(username:$u){userCalendar{streak totalActiveDays submissionCalendar}submitStatsGlobal{acSubmissionNum{difficulty count}}}}",
+        "variables": { "u": user }
+    })
+    .to_string();
+    let (link, turn) = (link.clone(), LEETCODE.next());
+    thread("leetcode", move || {
+        if let Ok(t) = os::web::post_json("https://leetcode.com/graphql", &body) {
+            link.send(Msg::Leetcode(turn, feeds::leetcode(&t)));
         }
     });
 }
