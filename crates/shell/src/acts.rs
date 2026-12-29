@@ -59,6 +59,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProcess(_)
             | Act::EndProgram(_)
             | Act::Set(_)
+            | Act::AlertSound(_)
             | Act::Hush(..)
             | Act::Only(_)
             | Act::RestartExplorer
@@ -759,6 +760,14 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::AlertSound(s) => {
+                self.set(|c| c.alerts.sound = s);
+                self.alert_sound();
+            }
+            Act::TestAlert => {
+                self.say(tr("Notification"), tr("This is how notifications sound in the pill"));
+                self.alert_sound();
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

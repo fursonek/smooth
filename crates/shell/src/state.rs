@@ -93,6 +93,8 @@ pub enum Menu {
     /// The calendars to choose from, for the months and as the second one.
     Calendar,
     SecondCalendar,
+    /// The notification sounds to choose from.
+    AlertSound,
     /// The typefaces to choose from.
     Fonts,
     /// The screens to change the settings for.
@@ -201,6 +203,7 @@ pub enum Slide {
     Recent,
     Distance,
     Size,
+    AlertVolume,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +368,10 @@ pub enum Act {
     MuteApp(String, bool),
     /// Mute all microphones, or none.
     Quiet(bool),
+    /// Choose and preview a notification sound.
+    AlertSound(smooth_core::config::AlertSound),
+    /// Preview a sample notification and sound in the pill.
+    TestAlert,
     /// Type with this layout.
     Keyboard(isize),
     Mode(os::power::Mode),

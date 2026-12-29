@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AlertSound, AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -202,6 +202,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(if st.cfg.general.calendar == of { g::CHECK } else { NONE }, super::settings::calendar_name(of), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.general.calendar = of)))
             };
             Calendar::MAIN.map(line).into()
+        }
+        Menu::AlertSound => {
+            let now = st.cfg.alerts.sound;
+            AlertSound::ALL.iter().copied().map(|s| i(if now == s { g::CHECK } else { NONE }, super::settings::alert_sound_name(s), Act::AlertSound(s))).collect()
         }
         Menu::SecondCalendar => {
             let line = |of: Calendar| {

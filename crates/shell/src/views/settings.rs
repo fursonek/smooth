@@ -473,6 +473,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.codes",
             "alerts.over_full",
             "alerts.seconds",
+            "alerts.sound",
+            "alerts.sound_volume",
             "alerts.agents",
             "alerts.copilot",
             "alerts.opencode",
@@ -1092,6 +1094,17 @@ fn search(l: &mut List) {
     l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
 }
 
+pub fn alert_sound_name(s: AlertSound) -> &'static str {
+    match s {
+        AlertSound::Off => tr("Off"),
+        AlertSound::Soft => tr("Soft"),
+        AlertSound::Chime => tr("Chime"),
+        AlertSound::Drop => tr("Drop"),
+        AlertSound::Bell => tr("Bell"),
+        AlertSound::System => tr("System"),
+    }
+}
+
 fn alerts(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1110,6 +1123,14 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
     l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    l.section(tr("Sound"));
+    let widest = AlertSound::ALL.iter().map(|s| l.ui.p.measure(alert_sound_name(*s), 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Notification sound"), tr("Played when a notification appears in the pill"), alert_sound_name(cfg.alerts.sound), widest, Menu::AlertSound);
+    if !matches!(cfg.alerts.sound, AlertSound::Off | AlertSound::System) {
+        let vol = cfg.alerts.sound_volume;
+        l.amount(tr("Volume"), &percent((vol * 100.0).round() as u32), vol, Slide::AlertVolume);
+    }
+    l.button(tr("Test notification"), tr("Shows a sample notification in the pill"), tr("Test"), Act::TestAlert);
     l.section("T3 Code");
     l.pick(
         tr("Agents"),

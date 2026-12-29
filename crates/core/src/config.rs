@@ -176,6 +176,10 @@ choice!(
 );
 choice!(StartSize { Small, Normal, Large });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
+choice!(
+    /// Sound played when a notification appears in the pill.
+    AlertSound { Off, Soft, Chime, Drop, Bell, System }
+);
 
 impl Engine {
     /// Those with an address of their own.
@@ -1015,6 +1019,10 @@ pub struct Alerts {
     /// Also over a video or a game.
     pub over_full: bool,
     pub seconds: u32,
+    /// Sound played when a notification appears in the pill.
+    pub sound: AlertSound,
+    /// 0.0 – 1.0, loudness of the built-in notification sounds.
+    pub sound_volume: f32,
     /// Those of T3 Code.
     pub agents: Agents,
     /// The sessions of GitHub Copilot, and those of OpenCode.
@@ -1287,6 +1295,8 @@ impl Default for Alerts {
             codes: true,
             over_full: false,
             seconds: 6,
+            sound: AlertSound::Off,
+            sound_volume: 0.7,
             agents: Agents::Off,
             copilot: Agents::Off,
             opencode: Agents::Off,
@@ -1427,6 +1437,7 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.alerts.sound_volume = if self.alerts.sound_volume.is_finite() { self.alerts.sound_volume.clamp(0.0, 1.0) } else { 0.7 };
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
@@ -1902,5 +1913,26 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn alert_sound_defaults_round_trip_and_clamping() {
+        let d = Config::default();
+        assert_eq!(d.alerts.sound, AlertSound::Off);
+        assert!((d.alerts.sound_volume - 0.7).abs() < 1e-6);
+        for (name, expected) in
+            [("off", AlertSound::Off), ("soft", AlertSound::Soft), ("chime", AlertSound::Chime), ("drop", AlertSound::Drop), ("bell", AlertSound::Bell), ("system", AlertSound::System)]
+        {
+            let mut c = Config::parse(&format!("[alerts]\nsound = \"{name}\"\nsound_volume = 0.42\n"));
+            assert_eq!(c.alerts.sound, expected);
+            assert!((c.alerts.sound_volume - 0.42).abs() < 1e-6);
+            c.alerts.sound = expected;
+            let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+            assert_eq!(saved.alerts.sound, expected);
+            assert!((saved.alerts.sound_volume - 0.42).abs() < 1e-6);
+        }
+        for (raw, expected) in [("-1.0", 0.0), ("5.0", 1.0), ("nan", 0.7), ("\"loud\"", 0.7)] {
+            let v = Config::parse(&format!("[alerts]\nsound_volume = {raw}\n")).alerts.sound_volume;
+            assert!((v - expected).abs() < 1e-6, "{raw} -> {v}");
+        }
     }
 }
