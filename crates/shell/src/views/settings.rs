@@ -371,6 +371,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.floating_panels",
             "bar.hide",
             "bar.edge_glow",
+            "bar.edge_glow_apps",
+            "bar.edge_glow_seconds",
             "bar.line",
             "bar.on_alert",
             "bar.reserve_space",
@@ -688,6 +690,10 @@ fn bar(l: &mut List) {
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
+        l.toggle(tr("Glow when an app opens or flashes"), "", cfg.bar.edge_glow_apps, |c| c.bar.edge_glow_apps ^= true);
+        if cfg.bar.edge_glow_apps {
+            l.pick(tr("For how long"), "", picks!(cfg.bar.edge_glow_seconds, bar.edge_glow_seconds; tr("1 s") => 1, tr("2 s") => 2, tr("3 s") => 3, tr("5 s") => 5));
+        }
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
     }

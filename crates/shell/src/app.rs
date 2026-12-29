@@ -2546,16 +2546,17 @@ impl App {
     }
     /// Glow the hidden edge on one screen (or every screen with a bar), unless covered by fullscreen.
     fn glow_edge(&mut self, only: Option<isize>) {
-        if !self.st.cfg.bar.edge_glow {
+        if !self.st.cfg.bar.edge_glow_apps {
             return;
         }
+        let time = Duration::from_secs(self.st.cfg.bar.edge_glow_seconds.max(1) as u64);
         for s in &mut self.screens {
             let id = s.m.id;
             if only.is_some_and(|m| m != id) || s.side == Side::Here || self.covered.contains(&id) {
                 continue;
             }
             let at = s.edge.turn((s.ctx.w, s.ctx.h)).0 / 2.0;
-            s.touched(self.motion, at);
+            s.touched_for(self.motion, at, time);
         }
     }
     /// Show as much of the bar on each screen as is wanted there.

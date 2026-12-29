@@ -487,6 +487,10 @@ pub struct Bar {
     pub hide: Hide,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
+    /// The edge also lights up when a new app opens or calls for attention.
+    pub edge_glow_apps: bool,
+    /// How long the edge glows for an app, in seconds.
+    pub edge_glow_seconds: u8,
     /// A thin line stays at the edge while the bar is hidden.
     pub line: bool,
     /// It comes out while a program wants the user.
@@ -1141,6 +1145,8 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             edge_glow: true,
+            edge_glow_apps: false,
+            edge_glow_seconds: 2,
             line: false,
             on_alert: false,
             reserve_space: true,
