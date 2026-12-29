@@ -226,7 +226,7 @@ impl Motion {
         if self.style == Style::Calm {
             Duration::ZERO
         } else {
-            self.time(520.0)
+            self.time(850.0)
         }
     }
     /// Light spreading from a click.
