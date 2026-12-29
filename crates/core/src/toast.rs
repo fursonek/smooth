@@ -5,6 +5,43 @@
 pub fn lines(xml: &str, values: &[(String, String)]) -> Vec<String> {
     texts(xml, values).into_iter().filter(|(_, source)| !source).map(|(t, _)| t).collect()
 }
+/// What an app wants to have on its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    /// How much there is to read. Nothing at 0.
+    Number(usize),
+    /// Something is up, without a number.
+    Mark,
+}
+/// Read what the app gave Windows for its taskbar: a number, or the name of a sign.
+pub fn badge(xml: &str) -> Option<Badge> {
+    let (_, rest) = xml.split_once("value=")?;
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let value = rest[1..].split(quote).next()?.trim();
+    match value {
+        "" | "none" => Some(Badge::Number(0)),
+        // These say how the app itself is doing, not that there is something to see.
+        "activity" | "available" | "away" | "busy" | "playing" | "paused" | "unavailable" => Some(Badge::Number(0)),
+        v => Some(v.parse().map_or(Badge::Mark, Badge::Number)),
+    }
+}
+/// The number some programs put next to their name in the title of their window, as in `Telegram (5)`. Only there: a document or
+/// a website may be called anything.
+pub fn count_in_title(title: &str, app: &str) -> Option<usize> {
+    let title = title.trim();
+    let (number, name) = match title.strip_prefix('(') {
+        Some(t) => t.split_once(')')?,
+        None => {
+            let (name, number) = title.strip_suffix(')')?.rsplit_once('(')?;
+            (number, name)
+        }
+    };
+    let (name, app) = (name.trim().to_lowercase(), app.to_lowercase());
+    // The window may leave out a part, like the last word of `Telegram Desktop`.
+    let same = !name.is_empty() && app.strip_prefix(&name).is_some_and(|r| r.is_empty() || r.starts_with(' '));
+    number.trim_end_matches('+').parse().ok().filter(|_| same)
+}
+
 /// Where it comes from, if it says so apart from the message. Browsers put the address of the website there.
 pub fn source(xml: &str, values: &[(String, String)]) -> Option<String> {
     let (t, _) = texts(xml, values).into_iter().find(|(_, source)| *source)?;
@@ -192,6 +229,21 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_app_says_how_much_there_is() {
+        let of = |v: &str| badge(&format!("<badge value=\"{v}\"/>"));
+        assert_eq!((of("0"), of("12"), of("none")), (Some(Badge::Number(0)), Some(Badge::Number(12)), Some(Badge::Number(0))));
+        assert_eq!((of("newMessage"), of("busy"), badge("<badge/>")), (Some(Badge::Mark), Some(Badge::Number(0)), None));
+        assert_eq!(badge("<badge version='1' value='7'/>"), Some(Badge::Number(7)));
+    }
+    #[test]
+    fn a_number_in_a_title_counts_next_to_the_name_alone() {
+        assert_eq!(count_in_title("Telegram (5)", "Telegram Desktop"), Some(5));
+        assert_eq!((count_in_title("(99+) Zalo", "Zalo"), count_in_title("Zalo", "Zalo")), (Some(99), None));
+        for other in ["Report (2) - Word", "(3) Videos", "Copy (2)", "(5)", "()", ")("] {
+            assert_eq!(count_in_title(other, "Word"), None, "{other}");
+        }
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

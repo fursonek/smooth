@@ -461,7 +461,10 @@ pub fn draw_sprite(p: &Painter, c: &Palette, s: &Sprite, r: Rect) {
             }
         }
     }
-    if s.badge > 0 {
+    if s.badge == MARK {
+        let d = (r.h * 0.3).round();
+        p.fill(rect(r.right() - d, r.y, d, d), d / 2.0, rgb(0xE5_39_35));
+    } else if s.badge > 0 {
         // Inside the picture, so that it grows and hops with the icon.
         let text = if s.badge > 99 { "99+".into() } else { s.badge.to_string() };
         let h = (r.h * 0.46).round();

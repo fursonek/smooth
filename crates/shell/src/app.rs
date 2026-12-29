@@ -2389,6 +2389,10 @@ impl App {
         }
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Badges(b) => {
+                self.st.counts = b.into_iter().collect();
+                self.dirty |= topic::APPS;
+            }
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
@@ -2782,6 +2786,7 @@ impl App {
             self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
+            self.st.counts.clear();
             self.st.notes_denied = false;
         }
         if was.status.keyboard != now.status.keyboard {

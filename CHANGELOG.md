@@ -24,6 +24,8 @@ Not released yet. This is what is in so far; more is on its way.
 - A menu bar at the top and a dock at the bottom, as on a Mac. Switch it on under Settings → Bar → "Menu bar and dock". The menu bar
   holds Start, the name of the app in front, the icons of other programs, the figures and the clock. You can set how big
   the dock is and how far apart its apps are. It has the recycle bin at its end. Messages come in at the top right.
+- The number on an app icon is the one the app gives itself, if it does, such as unread messages in Teams or WhatsApp. An app that only asks
+  for attention gets a red dot.
 - Drag a file onto an app and rest there: its window comes forward, or its windows to choose from, so that you can drop the file.
 - The pill can show every new song for a moment, also while the bar is hidden. Switch it on under Settings → Home panel → Music.
 - Windows that ask to be left out of the taskbar can be shown on the bar and in Alt+Tab, one by one, under Settings → Apps and windows.

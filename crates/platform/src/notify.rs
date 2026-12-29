@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{face, lines, link, session, source, Face};
+use smooth_core::toast::{badge, face, lines, link, session, source, Badge, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -45,6 +45,8 @@ pub enum Event {
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
+    /// What apps have on their icons, by the name Windows knows them by.
+    Badges(Vec<(String, Badge)>),
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -122,6 +124,12 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
     }
     Some(out)
 }
+/// What apps gave Windows to show on their buttons in the taskbar.
+fn badges(db: &Db) -> Option<Vec<(String, Badge)>> {
+    const ALL: &CStr = c"SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'badge' AND ?1 = 0 ORDER BY h.PrimaryId, n.Id";
+    let rows = db.rows(ALL, 0)?;
+    Some(rows.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).filter_map(|[app, xml]| Some((app, badge(&xml)?))).collect())
+}
 /// The official way, in case the other one stops working.
 fn ask(n: &UserNotification) -> Result<Note> {
     // Windows does not say who sent it when the program was not installed as a package.
@@ -195,6 +203,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             post(Event::Denied);
         }
         let mut last: Vec<Note> = vec![];
+        let mut marks: Vec<(String, Badge)> = vec![];
         // Since when it cannot be read, and when to ask Windows instead.
         let (mut late, mut asks): (Option<Instant>, _) = (None, Asks::default());
         let mut seen: Option<HashSet<u32>> = None;
@@ -238,6 +247,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 }
                 looks.again();
                 continue;
+            }
+            // Those of the last time stay when Windows is busy with the list.
+            if let Some(b) = database().and_then(|p| badges(&Db::open(&p)?)).filter(|b| *b != marks) {
+                marks = b.clone();
+                post(Event::Badges(b));
             }
             let (ids, mut now): (Vec<u32>, Vec<Note>) = match read(&last) {
                 Some(v) => {
@@ -311,6 +325,8 @@ mod tests {
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });
+        db.rows(c"UPDATE Notification SET Payload = '<badge value=\"3\"/>' WHERE Type = 'badge'", 0).unwrap();
+        assert_eq!(badges(&db), Some(vec![("Some.App".to_string(), Badge::Number(3))]));
         for sql in [
             c"CREATE TEMP TABLE NotificationData (NotificationId, Key, Value)",
             c"INSERT INTO NotificationData VALUES (1, 'who', 'Jan'), (3, 'who', 'Ola')",

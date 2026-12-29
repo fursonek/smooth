@@ -778,6 +778,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         source: None,
         tray: None,
     };
+    use smooth_core::toast::Badge;
+    st.counts = st.tasks.iter().map(|t| t.id.clone()).zip([Badge::Number(0), Badge::Number(3), Badge::Mark, Badge::Number(128)]).collect();
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
         note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),

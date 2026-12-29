@@ -13,6 +13,7 @@ use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
+use smooth_core::toast::{count_in_title, Badge};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -320,6 +321,9 @@ impl Timer {
     }
 }
 
+/// On an icon in place of a number: something is up.
+pub const MARK: usize = usize::MAX;
+
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -459,6 +463,8 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// What apps want to have on their icons.
+    pub counts: HashMap<String, Badge>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -608,6 +614,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            counts: HashMap::new(),
             code: None,
             shot: None,
             volume_until: None,
@@ -904,12 +911,31 @@ impl State {
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
-    /// The number on the icon of an app: its notifications since it was last in front.
+    /// The number on the icon of an app: the one it gives itself, or else its notifications since it was last in front.
     pub fn badge(&self, app: &str) -> usize {
         if !self.cfg.bar.badges {
             return 0;
         }
-        self.notes.iter().filter(|n| !self.seen.contains(&n.id) && !self.cfg.alerts.muted.contains(&n.aumid) && self.sender(n) == app).count()
+        if self.cfg.alerts.muted.iter().any(|m| m == app) {
+            return 0;
+        }
+        // It knows best what has been read, also on the phone.
+        match self.counts.get(app) {
+            Some(Badge::Number(n)) => return *n,
+            Some(Badge::Mark) => return MARK,
+            None => {}
+        }
+        let task = self.tasks.iter().find(|t| t.id == app);
+        let name = self.app_name(app);
+        let titles = || task.into_iter().flat_map(|t| &t.windows).filter_map(|w| self.wins.iter().find(|x| x.hwnd == *w));
+        if let Some(n) = titles().filter_map(|w| count_in_title(&w.title, &name)).max() {
+            return n;
+        }
+        match self.notes.iter().filter(|n| !self.seen.contains(&n.id) && !self.cfg.alerts.muted.contains(&n.aumid) && self.sender(n) == app).count() {
+            // It asks for attention without saying why.
+            0 if task.is_some_and(|t| self.alert(t)) => MARK,
+            n => n,
+        }
     }
     /// The app is in front, so what it had to say has been seen. The notifications themselves stay.
     pub fn see(&mut self, app: &str) {
@@ -951,6 +977,12 @@ mod tests {
         assert_eq!((st.badge("Mail"), st.badge("Chat")), (0, 1), "it was opened");
         st.notes.push(note(4, "Mail"));
         assert_eq!(st.badge("Mail"), 1, "what comes later counts again");
+        st.counts = [("Mail".into(), Badge::Number(7)), ("Other".into(), Badge::Mark)].into();
+        assert_eq!((st.badge("Mail"), st.badge("Other")), (7, MARK), "the app knows better");
+        st.see("Mail");
+        assert_eq!(st.badge("Mail"), 7, "and says when it was read");
+        st.counts.insert("Mail".into(), Badge::Number(0));
+        assert_eq!(st.badge("Mail"), 0);
         st.cfg.alerts.muted = vec!["Chat".into()];
         assert_eq!(st.badge("Chat"), 0);
     }
