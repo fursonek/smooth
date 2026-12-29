@@ -101,7 +101,8 @@ pub enum Tick {
     Blinks,
     /// What was plugged in has had time to get its letter.
     Drives,
-    Reveal,
+    Reveal(isize),
+    Hide(isize),
     /// A finger has rested long enough to mean the right button.
     Hold,
     /// Is the window on the pointer still wanted there?
@@ -1030,11 +1031,12 @@ impl App {
                     self.close(false);
                 }
             }
-            Tick::Reveal => {
+            Tick::Hide(id) => self.aside_after(Some(id)),
+            Tick::Reveal(id) => {
                 // A window may have come into the corner by now.
                 self.look_around();
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                if self.screen(id).is_some_and(|s| s.side != Side::Here && !self.covered.contains(&id) && self.at_edge(s)) {
+                    self.revealed = Some(id);
                     self.look_around();
                 }
             }
@@ -2541,6 +2543,10 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        self.aside_after(None);
+    }
+    /// Only the screen whose wait has elapsed may skip its delay. Check the pointer and the panels again.
+    fn aside_after(&mut self, elapsed: Option<isize>) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
@@ -2550,7 +2556,7 @@ impl App {
             let s = &self.screens[n];
             let away = full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if away && !full && s.side == Side::Here && self.revealed != Some(id) && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -2571,11 +2577,21 @@ impl App {
                 middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
             });
+            // Never delay full screen or show a hidden bar briefly at startup.
+            if !full && s.side == Side::Here && side != Side::Here && !s.bar.is_empty() && elapsed != Some(id) {
+                let (hide, _) = self.st.delays_on(id);
+                if hide != 0 {
+                    // Repaints keep the first deadline.
+                    self.after(Tick::Hide(id), hide.into());
+                    continue;
+                }
+            }
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
             }
+            self.cancel(Tick::Hide(id));
             if pointed {
                 self.after(Tick::Look, 400);
             }

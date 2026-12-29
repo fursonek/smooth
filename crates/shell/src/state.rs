@@ -200,6 +200,8 @@ pub enum Slide {
     Growth,
     Recent,
     Distance,
+    HideDelay(Option<String>),
+    RevealDelay(Option<String>),
     Size,
 }
 
@@ -1200,6 +1202,9 @@ impl State {
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
+    }
+    pub fn delays_on(&self, monitor: isize) -> (u32, u32) {
+        self.cfg.bar.delays_on(self.key(monitor))
     }
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {

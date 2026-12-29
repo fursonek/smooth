@@ -485,6 +485,10 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// How long to wait before hiding the bar, in milliseconds.
+    pub hide_delay_ms: u32,
+    /// How long the pointer must stay at the edge to bring it back.
+    pub reveal_delay_ms: u32,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
     /// A thin line stays at the edge while the bar is hidden.
@@ -568,6 +572,10 @@ pub struct OnScreen {
     pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_delay_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reveal_delay_ms: Option<u32>,
     /// Islands that are left out there.
     pub without: Vec<Island>,
 }
@@ -614,6 +622,10 @@ impl Bar {
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    pub fn delays_on(&self, screen: &str) -> (u32, u32) {
+        let s = self.screens.get(screen);
+        (s.and_then(|s| s.hide_delay_ms).unwrap_or(self.hide_delay_ms), s.and_then(|s| s.reveal_delay_ms).unwrap_or(self.reveal_delay_ms))
     }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
@@ -752,7 +764,11 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        self.hide_delay_ms = self.hide_delay_ms.min(Self::HIDE_DELAY_MAX);
+        self.reveal_delay_ms = self.reveal_delay_ms.min(Self::REVEAL_DELAY_MAX);
         for s in self.screens.values_mut() {
+            s.hide_delay_ms = s.hide_delay_ms.map(|v| v.min(Self::HIDE_DELAY_MAX));
+            s.reveal_delay_ms = s.reveal_delay_ms.map(|v| v.min(Self::REVEAL_DELAY_MAX));
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
         }
@@ -823,6 +839,8 @@ impl Profile {
 
 impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
+    pub const HIDE_DELAY_MAX: u32 = 5000;
+    pub const REVEAL_DELAY_MAX: u32 = 1000;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GROWTH_MIN: f32 = 1.1;
@@ -1140,6 +1158,8 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            hide_delay_ms: 0,
+            reveal_delay_ms: 30,
             edge_glow: true,
             line: false,
             on_alert: false,
@@ -1797,6 +1817,19 @@ mod tests {
         assert!(c.bar.screens.is_empty());
         // One value of a newer version does not lose the others.
         assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
+    }
+    #[test]
+    fn bar_delays_follow_the_other_screens_unless_set_separately() {
+        let mut c = Config::parse("[bar]\nhide = 'covered'");
+        assert_eq!(c.bar.delays_on("desk"), (0, 30));
+        c.bar.hide_delay_ms = 650;
+        c.bar.reveal_delay_ms = 250;
+        c.bar.on_screen("desk", |s| s.reveal_delay_ms = Some(0));
+        c.bar.on_screen("tv", |s| s.hide_delay_ms = Some(9000));
+        let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c.bar.delays_on("desk"), (650, 0));
+        assert_eq!(c.bar.delays_on("tv"), (5000, 250));
+        assert_eq!(c.bar.delays_on("new"), (650, 250));
     }
     #[test]
     fn a_size_with_a_name_is_understood() {
