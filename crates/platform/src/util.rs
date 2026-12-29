@@ -1,11 +1,15 @@
 //! Small helpers shared by the other modules.
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::*;
+use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWindowsDirectoryW};
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::HiDpi::*;
@@ -22,6 +26,15 @@ pub fn id(h: HWND) -> isize {
 /// Text of a fixed-size, zero-terminated buffer.
 pub fn text(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
+}
+/// A file that another program keeps. Nobody promises how long it is, and one that is far too long is as good as none.
+pub fn read(path: impl AsRef<Path>) -> Option<String> {
+    read_up_to(path.as_ref(), 8 << 20)
+}
+fn read_up_to(path: &Path, most: u64) -> Option<String> {
+    let mut b = vec![];
+    std::fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut b).ok()?;
+    (b.len() as u64 <= most).then(|| String::from_utf8_lossy(&b).into_owned())
 }
 /// Take over a string allocated by COM.
 pub fn take(p: PWSTR) -> String {
@@ -97,8 +110,11 @@ pub fn reg_keys(root: HKEY, path: &str) -> Vec<String> {
     out
 }
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
-    let b = reg_bytes(root, path, name)?;
-    Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
+    Some(utf16(&reg_bytes(root, path, name)?))
+}
+/// Text the way Windows keeps it, up to the first zero.
+pub fn utf16(b: &[u8]) -> String {
+    text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>())
 }
 /// Live host backdrop blur requires Windows 11 (build 22000+).
 pub fn win11() -> bool {
@@ -110,6 +126,9 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 }
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
+}
+pub fn reg_set_bytes(root: HKEY, path: &str, name: &str, value: &[u8]) -> Result<()> {
+    unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_BINARY.0, Some(value.as_ptr() as _), value.len() as u32).ok() }
 }
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
@@ -139,6 +158,19 @@ pub fn short_path(p: &std::path::Path) -> String {
 pub fn decimal_comma() -> bool {
     reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sDecimal").is_some_and(|d| d == ",")
 }
+/// Whether points part the thousands of a number there.
+pub fn thousand_points() -> bool {
+    reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sThousand").is_some_and(|d| d == ".")
+}
+
+/// A date the way Windows writes it on its own taskbar, with the changes the user made to that.
+pub fn short_date(d: smooth_core::date::Date) -> String {
+    use windows::Win32::Globalization::{GetDateFormatEx, DATE_SHORTDATE};
+    let day = SYSTEMTIME { wYear: d.y as u16, wMonth: d.m as u16, wDay: d.d as u16, ..Default::default() };
+    let mut b = [0u16; 128];
+    unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&day), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
+    text(&b)
+}
 
 /// Choices the user made in Windows that the shell follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,15 +199,28 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
+const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+/// Whether Windows and the apps are dark, and not only one of them.
+pub fn all_dark() -> bool {
+    ["SystemUsesLightTheme", "AppsUseLightTheme"].iter().all(|v| reg_u32(HKEY_CURRENT_USER, PERSONALIZE, v) == Some(0))
+}
+/// Make Windows and the apps dark or light, and tell them. That waits for each of them, so it needs a thread.
+pub fn set_all_dark(dark: bool) {
+    for v in ["SystemUsesLightTheme", "AppsUseLightTheme"] {
+        let _ = reg_set_u32(HKEY_CURRENT_USER, PERSONALIZE, v, !dark as u32);
+    }
+    unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").as_ptr() as isize), SMTO_ABORTIFHUNG, 1000, None) };
+}
+
 pub fn system_look() -> SystemLook {
-    const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
         let mut anim = BOOL(1);
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut anim as *mut _ as _), Default::default());
         let h24 = reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortTime").is_none_or(|f| f.contains('H'));
         SystemLook {
-            dark: reg_u32(HKEY_CURRENT_USER, P, "SystemUsesLightTheme") != Some(1),
-            transparency: reg_u32(HKEY_CURRENT_USER, P, "EnableTransparency") != Some(0),
+            dark: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "SystemUsesLightTheme") != Some(1),
+            transparency: reg_u32(HKEY_CURRENT_USER, PERSONALIZE, "EnableTransparency") != Some(0),
             animations: anim.as_bool(),
             h24,
             language: smooth_core::i18n::detect(&ui_language()),
@@ -227,6 +272,53 @@ pub fn monitors() -> Vec<Monitor> {
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
     v
 }
+/// What a monitor is called.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonitorName {
+    /// Names the device and where it is plugged in. Unlike `Monitor::name` it survives a restart.
+    pub path: String,
+    /// The one it gives itself. Empty when it does not, as with many built-in ones.
+    pub label: String,
+}
+/// By `Monitor::name`. Those that Windows says nothing about are missing.
+pub fn monitor_names() -> HashMap<String, MonitorName> {
+    let mut out = HashMap::new();
+    unsafe {
+        let mut paths = vec![];
+        // One may be plugged in between the two calls.
+        for _ in 0..3 {
+            let (mut np, mut nm) = (0, 0);
+            if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).is_err() {
+                return out;
+            }
+            paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+            let e = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None);
+            paths.truncate(if e.is_ok() { np as usize } else { 0 });
+            if e != ERROR_INSUFFICIENT_BUFFER {
+                break;
+            }
+        }
+        for p in &paths {
+            let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            s.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            s.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            (s.header.adapterId, s.header.id) = (p.sourceInfo.adapterId, p.sourceInfo.id);
+            let mut t = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            t.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            t.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+            (t.header.adapterId, t.header.id) = (p.targetInfo.adapterId, p.targetInfo.id);
+            if DisplayConfigGetDeviceInfo(&mut s.header) == 0 && DisplayConfigGetDeviceInfo(&mut t.header) == 0 {
+                let path = text(&t.monitorDevicePath);
+                if !path.is_empty() {
+                    // Of two that show the same picture the first speaks for both.
+                    out.entry(text(&s.viewGdiDeviceName)).or_insert(MonitorName { path, label: text(&t.monitorFriendlyDeviceName).trim().to_owned() });
+                }
+            }
+        }
+    }
+    out
+}
 pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {
@@ -257,9 +349,27 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
+/// The full path of a program that comes with Windows. By its name alone Windows would look next to our own file first,
+/// and that may still be in the folder for downloads.
+pub fn system(name: &str) -> String {
+    let mut b = [0u16; 260];
+    unsafe { GetSystemDirectoryW(Some(&mut b)) };
+    format!("{}\\{name}", text(&b))
+}
+/// Explorer is the one that lies elsewhere.
+pub fn explorer() -> String {
+    let mut b = [0u16; 260];
+    unsafe { GetSystemWindowsDirectoryW(Some(&mut b)) };
+    format!("{}\\explorer.exe", text(&b))
+}
+/// The full path of a program the user has installed, if it is in one of the folders for that.
+pub fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| p.is_file())
+}
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
-    run("explorer.exe", &format!("/select,\"{path}\""), false);
+    run(&explorer(), &format!("/select,\"{path}\""), false);
 }
 
 /// Bring a window to the front and give it the keyboard.
@@ -270,7 +380,7 @@ pub fn foreground(w: HWND) {
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
         if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
             let _ = SetForegroundWindow(w);
-        } else {
+        } else if !SetForegroundWindow(w).as_bool() {
             SwitchToThisWindow(w, true);
         }
     }
@@ -328,13 +438,16 @@ pub fn user_name() -> String {
 }
 
 pub mod session {
-    //! Lock, sleep, sign out, restart, shut down.
+    //! Lock, sleep, hibernate, sign out, restart, shut down.
     use windows::core::*;
     use windows::Win32::Foundation::*;
     use windows::Win32::Security::*;
     use windows::Win32::System::Power::*;
     use windows::Win32::System::Shutdown::*;
     use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    const HIBERFILE_REDUCED: u8 = 1;
 
     pub fn lock() {
         unsafe {
@@ -358,14 +471,46 @@ pub mod session {
             r
         }
     }
+    /// Whether the computer sleeps in Modern Standby. Such a one refuses to be suspended: it sleeps as soon as its screens
+    /// are off.
+    fn modern_standby() -> bool {
+        let mut can = SYSTEM_POWER_CAPABILITIES::default();
+        unsafe { GetPwrCapabilities(&mut can) && can.AoAc && !can.SystemS3 }
+    }
     pub fn sleep() {
         let _ = allow();
-        std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+        std::thread::spawn(|| unsafe {
+            if !modern_standby() {
+                SetSuspendState(false, false, false);
+                return;
+            }
+            // The hand is still on the mouse, and moving it would switch the screens on again.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            // Any window that leaves the answer to Windows will do.
+            if let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) {
+                SendMessageW(h, WM_SYSCOMMAND, Some(WPARAM(SC_MONITORPOWER as usize)), Some(LPARAM(2)));
+                let _ = DestroyWindow(h);
+            }
+        });
     }
-    pub fn restart() {
+    pub fn hibernate() {
         let _ = allow();
+        std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
+    }
+    /// Whether Windows can do it, and nobody has taken it out of the power menu of Windows.
+    pub fn can_hibernate() -> bool {
+        const MENU: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
+        let mut c = SYSTEM_POWER_CAPABILITIES::default();
+        // The small file is only good for a fast start.
+        let able = unsafe { GetPwrCapabilities(&mut c) } && c.SystemS4 && c.HiberFilePresent && c.HiberFileType != HIBERFILE_REDUCED;
+        able && super::reg_u32(super::HKEY_LOCAL_MACHINE, MENU, "ShowHibernateOption") != Some(0)
+    }
+    /// With `recovery`, Windows shows its recovery options before it starts again.
+    pub fn restart(recovery: bool) {
+        let _ = allow();
+        let how = EWX_REBOOT | EWX_RESTARTAPPS;
         unsafe {
-            let _ = ExitWindowsEx(EWX_REBOOT | EWX_RESTARTAPPS, SHTDN_REASON_FLAG_PLANNED);
+            let _ = ExitWindowsEx(if recovery { how | EWX_BOOTOPTIONS } else { how }, SHTDN_REASON_FLAG_PLANNED);
         }
     }
     pub fn shut_down() {
@@ -389,9 +534,25 @@ pub fn give_back() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_file_that_is_too_long_is_not_read() {
+        let p = std::env::temp_dir().join(format!("smooth-read-{}", std::process::id()));
+        std::fs::write(&p, "12345").unwrap();
+        assert_eq!((super::read_up_to(&p, 5).as_deref(), super::read_up_to(&p, 4)), (Some("12345"), None));
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(super::read(&p), None);
+    }
+    #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
+    }
+    #[test]
+    fn programs_of_windows_are_where_they_should_be() {
+        for f in ["cmd.exe", "taskmgr.exe", "DisplaySwitch.exe", r"WindowsPowerShell\v1.0\powershell.exe"].map(super::system).into_iter().chain([super::explorer()]) {
+            assert!(std::path::Path::new(&f).is_absolute() && std::path::Path::new(&f).is_file(), "{f}");
+        }
+        assert_eq!(super::on_path("cmd.exe").and_then(|p| p.file_name().map(|n| n.to_os_string())), Some("cmd.exe".into()));
+        assert_eq!(super::on_path("no-such-program.exe"), None);
     }
     #[test]
     fn sums() {

@@ -3,6 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
 use smooth_core::layout::land;
+use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -47,7 +49,7 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
-fn class(h: HWND) -> String {
+pub fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
@@ -69,30 +71,33 @@ pub fn title(h: isize) -> String {
 fn click_through(ex: WINDOW_EX_STYLE) -> bool {
     ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED)
 }
-/// Overlays that never take focus or clicks do not count as full-screen apps.
+/// Overlays that never take focus or clicks do not count as full-screen apps, nor do see-through tools that keep off the
+/// taskbar. Such a tool may well be in front, when the program before it was minimised.
 fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
-    click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
+    click_through(ex) || ex.contains(WS_EX_NOACTIVATE) || ex.contains(WS_EX_TOOLWINDOW | WS_EX_LAYERED) && !ex.contains(WS_EX_APPWINDOW)
 }
 
-/// Would the taskbar show it?
-fn on_taskbar(h: HWND) -> bool {
+/// A window that is there to stay, and not a menu or the like?
+pub fn stays(h: isize) -> bool {
+    on_taskbar(hwnd(h)) == Some(None)
+}
+/// Would the taskbar show it? `None` for what is no window of an app at all, otherwise whether something speaks against it.
+fn on_taskbar(h: HWND) -> Option<Option<Aside>> {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
-            return false;
+            return None;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
-        if click_through(ex) {
-            return false;
-        }
         let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
-            return false;
+            return None;
         }
-        // Apps may ask the taskbar to leave a window out.
-        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || cloaked(h) {
-            return false;
+        if cloaked(h) || matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return None;
         }
-        !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        // Apps may ask the taskbar to leave a window out (`ITaskbarList::DeleteTab`), and the mark for it may stay behind.
+        let asked = !GetPropW(h, w!("ITaskList_Deleted")).is_invalid();
+        Some(if asked { Some(Aside::Asked) } else { click_through(ex).then_some(Aside::ClickThrough) })
     }
 }
 
@@ -128,31 +133,23 @@ fn owner_of(h: HWND) -> Owner {
 }
 
 impl Lister {
-    /// Front to back.
-    pub fn list(&self) -> Vec<Win> {
-        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
-            unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
-            true.into()
-        }
-        let mut all: Vec<HWND> = Vec::with_capacity(256);
-        unsafe {
-            let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
-        }
+    /// Front to back, with those that are to be left out and why.
+    pub fn list(&self) -> Vec<(Win, Option<Aside>)> {
         let mut owners = self.owners.borrow_mut();
-        let out: Vec<Win> = all
+        let out: Vec<(Win, Option<Aside>)> = all()
             .into_iter()
-            .filter(|h| on_taskbar(*h))
-            .filter_map(|h| {
+            .filter_map(|h| Some((h, on_taskbar(h)?)))
+            .filter_map(|(h, aside)| {
                 let t = title(id(h));
                 if t.is_empty() {
                     return None;
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
-                let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
-                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
+                let monitor = monitor_of(id(h));
+                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor }, aside))
             })
             .collect();
-        let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
+        let live: std::collections::HashSet<isize> = out.iter().map(|w| w.0.hwnd).collect();
         owners.retain(|h, _| live.contains(h));
         out
     }
@@ -173,6 +170,9 @@ pub fn icon(h: isize) -> Option<Pixels> {
     own.or_else(|| [GCLP_HICON, GCLP_HICONSM].into_iter().find_map(|i| read(of_class(i)))).map(image::trim)
 }
 
+pub fn monitor_of(h: isize) -> isize {
+    id_of(unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) })
+}
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
@@ -193,6 +193,18 @@ pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }
 }
+/// Every top-level window, seen or not.
+pub fn all() -> Vec<HWND> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
 pub fn pid(h: HWND) -> u32 {
     let mut p = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
@@ -200,6 +212,9 @@ pub fn pid(h: HWND) -> u32 {
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+pub fn minimized(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() }
 }
 pub fn activate(h: isize) {
     unsafe {
@@ -317,6 +332,20 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+/// Show one window as it is and the others as glass, without touching any of them. `target`: the
+/// window, and ours that stays above it; `None` ends it. Windows gives this away only by its number.
+pub fn peek(target: Option<(isize, isize)>) -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Preview = unsafe extern "system" fn(BOOL, HWND, HWND, u32, *const RECT) -> HRESULT;
+    let (window, above) = target.unwrap_or_default();
+    unsafe {
+        // DwmpActivateLivePreview
+        let Some(entry) = GetModuleHandleW(w!("dwmapi.dll")).ok().and_then(|m| GetProcAddress(m, PCSTR(113 as _))) else { return false };
+        let preview = std::mem::transmute::<unsafe extern "system" fn() -> isize, Preview>(entry);
+        preview(target.is_some().into(), hwnd(window), hwnd(above), 3, std::ptr::null()).is_ok()
+    }
+}
+
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
@@ -380,8 +409,23 @@ pub fn elevated(pid: u32) -> bool {
     }
 }
 
-fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT, q: RECT) -> bool {
-    if matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow" | "IslandWindow" | "Windows.UI.Core.CoreWindow" | "ForegroundStaging" | "MultitaskingViewFrame") {
+/// `exclusive`: Windows says that this window has the screen to itself. Asked only when the frame says otherwise.
+fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT, q: RECT, exclusive: impl FnOnce() -> bool) -> bool {
+    if matches!(
+        class,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "XamlExplorerHostIslandWindow"
+            | "IslandWindow"
+            | "Windows.UI.Core.CoreWindow"
+            | "ForegroundStaging"
+            | "MultitaskingViewFrame"
+    ) {
+        return false;
+    }
+    if r.left > q.left || r.top > q.top || r.right < q.right || r.bottom < q.bottom {
         return false;
     }
     // Programs that draw their own title bar clear `WS_CAPTION`, or resize to `rcWork` without
@@ -390,17 +434,24 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     // screen, but it has taken its frame off.
     let resizable = style.contains(WS_THICKFRAME);
     let maximised = zoomed || style.contains(WS_MAXIMIZE);
-    if maximised && (resizable || style.contains(WS_CAPTION)) || resizable && !style.contains(WS_POPUP) {
-        return false;
-    }
-    r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
+    let framed = maximised && (resizable || style.contains(WS_CAPTION)) || resizable && !style.contains(WS_POPUP);
+    // Some games keep the frame of their window when they take the screen for themselves.
+    !framed || exclusive()
+}
+
+/// Windows behind the desktop. There are none, until Win+D raises it over a game that does not let itself be minimised.
+pub fn behind_desktop() -> Vec<isize> {
+    let below = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDNEXT).ok() };
+    let desktop = Some(unsafe { GetShellWindow() }).filter(|h| !h.is_invalid());
+    std::iter::successors(desktop, below).skip(1).take(1000).map(id).collect()
 }
 
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
         let w = hwnd(h);
-        if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
+        // The property is how a window says itself that it is not one in full screen.
+        if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) || !GetPropW(w, w!("NonRudeHWND")).is_invalid() {
             return None;
         }
         let mut pid = 0;
@@ -420,7 +471,7 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
@@ -431,24 +482,52 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         if IsZoomed(w).as_bool() && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != monitor {
             return false;
         }
-        let mut q = RECT::default();
-        // Without the invisible edges that are there to be grabbed.
-        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() && GetWindowRect(w, &mut q).is_err() {
+        seen(w).is_some_and(|q| q.left < r && q.right > l && q.top < b && q.bottom > t)
+    }
+}
+/// Where a window is, without the invisible edges that are there to be grabbed.
+fn seen(w: HWND) -> Option<RECT> {
+    let mut q = RECT::default();
+    unsafe {
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(w, &mut q).ok()?;
+        }
+    }
+    Some(q)
+}
+fn covers(r: RECT, q: RECT) -> bool {
+    r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
+}
+/// Does a window take all the room there is for windows on a monitor? Most are maximised then, but some that draw their own
+/// title bar only make themselves that large.
+pub fn fills(h: isize, monitor: isize) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        if m.0 as isize != monitor || IsIconic(w).as_bool() {
             return false;
         }
-        q.left < r && q.right > l && q.top < b && q.bottom > t
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        IsZoomed(w).as_bool() || GetMonitorInfoW(m, &mut i).as_bool() && seen(w).is_some_and(|r| covers(r, i.rcWork))
     }
 }
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
     if matches!(class, "MultitaskingViewFrame" | "XamlExplorerHostIslandWindow" | "ForegroundStaging") {
         return true;
     }
-    let name = file_stem(exe);
-    name.eq_ignore_ascii_case("StartMenuExperienceHost")
-        || name.eq_ignore_ascii_case("SearchHost")
-        || name.eq_ignore_ascii_case("SearchApp")
-        || name.eq_ignore_ascii_case("SearchUI")
-        || name.eq_ignore_ascii_case("ShellExperienceHost")
+    is_start_host(exe) || file_stem(exe).eq_ignore_ascii_case("ShellExperienceHost")
+}
+fn is_start_host(exe: &str) -> bool {
+    ["StartMenuExperienceHost", "SearchHost", "SearchApp", "SearchUI"].iter().any(|n| file_stem(exe).eq_ignore_ascii_case(n))
+}
+/// Does this window belong to the Start menu of Windows, or to its search? While Start is open, the search has the keyboard.
+pub fn start_host(h: isize) -> bool {
+    h != 0 && process_path(pid(hwnd(h))).is_some_and(|p| is_start_host(&p))
+}
+/// Is the Start menu of Windows open?
+pub fn start_open() -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    unsafe { CoCreateInstance::<_, IAppVisibility>(&AppVisibility, None, CLSCTX_ALL).and_then(|v| v.IsLauncherVisible()) }.is_ok_and(|v| v.as_bool())
 }
 
 /// Whether `h` belongs to a native Windows shell overlay (Start menu, Search, Task View, etc.).
@@ -477,6 +556,31 @@ pub fn shell_overlay(h: isize) -> bool {
 /// Windows itself says a full-screen game is running.
 pub fn game_running() -> bool {
     unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
+}
+/// Says whether Windows is in Xbox mode, the full screen experience for games: now, and whenever that changes.
+/// Says nothing on a Windows that does not have it.
+pub fn watch_xbox(post: Post<bool>) {
+    type Active = unsafe extern "system" fn() -> BOOL;
+    type Changed = unsafe extern "system" fn(*const Watch);
+    type Register = unsafe extern "system" fn(Changed, *const Watch, *mut isize) -> HRESULT;
+    struct Watch(Active, Post<bool>);
+    unsafe extern "system" fn changed(w: *const Watch) {
+        let w = unsafe { &*w };
+        (w.1)(unsafe { (w.0)() }.as_bool());
+    }
+    unsafe {
+        // Older versions of Windows have no such library, so it cannot be linked.
+        let Ok(m) = LoadLibraryExW(w!("api-ms-win-gaming-experience-l1-1-0.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
+        let Some(active) = GetProcAddress(m, s!("IsGamingFullScreenExperienceActive")) else { return };
+        let Some(register) = GetProcAddress(m, s!("RegisterGamingFullScreenExperienceChangeNotification")) else { return };
+        let active = std::mem::transmute::<unsafe extern "system" fn() -> isize, Active>(active);
+        let register = std::mem::transmute::<unsafe extern "system" fn() -> isize, Register>(register);
+        // Watched until the program ends, so it is never given back.
+        let watch: *const Watch = Box::leak(Box::new(Watch(active, post)));
+        let mut registration = 0;
+        let _ = register(changed, watch, &mut registration);
+        changed(watch);
+    }
 }
 /// Windows keeps a list of the games it has seen, for its Game Bar and Game Mode. It knows those that come from no shop
 /// and those that fill the screen with an ordinary window. `exe` is a full path in small letters.
@@ -582,6 +686,8 @@ pub fn watch(post: Post<Change>) {
                     return;
                 }
                 SHOWN.set(Some(now));
+                // Here already: the interface may be busy with the same change of windows.
+                crate::taskbar::cover();
                 Change::Taskbar
             }
             _ => Change::List,
@@ -672,6 +778,28 @@ mod tests {
         }
     }
     #[test]
+    fn a_window_left_out_says_why() {
+        unsafe {
+            let window = |ex| CreateWindowExW(ex, w!("STATIC"), w!("aside"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let mark = w!("ITaskList_Deleted");
+            let plain = window(WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
+            assert_eq!(on_taskbar(plain), Some(None));
+            SetPropW(plain, mark, Some(HANDLE(1 as _))).unwrap();
+            assert_eq!(on_taskbar(plain), Some(Some(Aside::Asked)));
+            RemovePropW(plain, mark).unwrap();
+            assert_eq!(on_taskbar(plain), Some(None));
+            let glass = window(WS_EX_APPWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+            assert_eq!(on_taskbar(glass), Some(Some(Aside::ClickThrough)));
+            let tool = window(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            SetPropW(tool, mark, Some(HANDLE(1 as _))).unwrap();
+            assert_eq!(on_taskbar(tool), None, "a helper, and nobody is asked about it");
+            RemovePropW(tool, mark).unwrap();
+            for w in [plain, glass, tool] {
+                DestroyWindow(w).unwrap();
+            }
+        }
+    }
+    #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {
         assert!(!listed_game(""));
         assert!(!listed_game(r"c:\windows\explorer.exe"));
@@ -690,14 +818,25 @@ mod tests {
     fn borderless_maximised_windows_are_not_full_screen() {
         let screen = RECT { left: 0, top: 0, right: 2560, bottom: 1600 };
         let over = RECT { left: -7, top: -7, right: 2567, bottom: 1607 };
-        assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP, false, screen, screen));
-        assert!(is_fullscreen_window("UnityWndClass", WINDOW_STYLE(0), false, screen, screen));
-        assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_MAXIMIZE | WS_SYSMENU, true, screen, screen), "a video in a browser that was maximised");
-        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE, true, over, screen));
-        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE, true, screen, screen));
-        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
-        assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
-        assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
+        assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP, false, screen, screen, || false));
+        assert!(is_fullscreen_window("UnityWndClass", WINDOW_STYLE(0), false, screen, screen, || false));
+        assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_MAXIMIZE | WS_SYSMENU, true, screen, screen, || false), "a video in a browser that was maximised");
+        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE, true, over, screen, || false));
+        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE, true, screen, screen, || false));
+        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen, || false));
+        assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen, || false));
+        assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen, || false));
+    }
+    #[test]
+    fn a_game_that_keeps_its_frame_is_full_screen_when_windows_says_so() {
+        let screen = RECT { left: 0, top: 0, right: 2304, bottom: 1440 };
+        let part = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        for (style, zoomed) in [(WS_CAPTION | WS_THICKFRAME, false), (WS_CAPTION | WS_MAXIMIZE, true), (WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE, true)] {
+            assert!(is_fullscreen_window("UnityWndClass", style, zoomed, screen, screen, || true));
+            assert!(!is_fullscreen_window("UnityWndClass", style, zoomed, screen, screen, || false));
+            assert!(!is_fullscreen_window("UnityWndClass", style, zoomed, part, screen, || true), "a window next to the game");
+        }
+        assert!(!is_fullscreen_window("WorkerW", WS_POPUP, false, screen, screen, || true), "the desktop");
     }
     #[test]
     fn a_bubble_is_small() {
@@ -716,11 +855,16 @@ mod tests {
         assert!(!click_through(WINDOW_EX_STYLE(0)));
         assert!(overlay_style(WS_EX_TRANSPARENT | WS_EX_LAYERED));
         assert!(overlay_style(WS_EX_NOACTIVATE));
-        assert!(!overlay_style(WS_EX_TOOLWINDOW));
+        assert!(overlay_style(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST));
+        assert!(!overlay_style(WS_EX_TOOLWINDOW | WS_EX_TOPMOST), "some players show a film in one");
+        assert!(!overlay_style(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_APPWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
     }
     #[test]
     fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {
+        // Notifications are no Start, nor is a folder.
+        assert!(is_start_host(r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\searchhost.exe"));
+        assert!(!is_start_host(r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe") && !is_start_host(r"C:\Windows\explorer.exe"));
         assert!(is_shell_overlay("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"));
         assert!(is_shell_overlay("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"));
         assert!(is_shell_overlay("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe"));

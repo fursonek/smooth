@@ -1,30 +1,68 @@
 //! What a notification says and shows, taken from its original text (XML).
 
-/// The words in it, one entry for each piece of text that is not empty.
-pub fn lines(xml: &str) -> Vec<String> {
+/// The words in it, one entry for each piece of text that is not empty. `values` are the names and words
+/// that Windows keeps beside the text, for the places where it only says `{name}`.
+pub fn lines(xml: &str, values: &[(String, String)]) -> Vec<String> {
+    texts(xml, values).into_iter().filter(|(_, source)| !source).map(|(t, _)| t).collect()
+}
+/// Where it comes from, if it says so apart from the message. Browsers put the address of the website there.
+pub fn source(xml: &str, values: &[(String, String)]) -> Option<String> {
+    let (t, _) = texts(xml, values).into_iter().find(|(_, source)| *source)?;
+    Some(t.strip_prefix("www.").unwrap_or(&t).to_string())
+}
+/// Each piece of text, and whether it is the source.
+fn texts(xml: &str, values: &[(String, String)]) -> Vec<(String, bool)> {
     let mut out = vec![];
     // Buttons and fields come after the visible part.
-    let mut rest = &xml[..xml.find("</visual").unwrap_or(xml.len())];
-    while let Some(i) = rest.find("<text") {
-        rest = &rest[i + 5..];
+    let mut rest = xml;
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i + 1..];
+        if rest.starts_with("/visual") {
+            break;
+        }
+        let Some(tag) = rest.strip_prefix("text") else { continue };
+        rest = tag;
         let Some(end) = end_of_tag(rest) else { break };
         let (tag, after) = (&rest[..end], &rest[end + 1..]);
         rest = after;
         if tag.ends_with('/') || !tag.is_empty() && !tag.starts_with(char::is_whitespace) {
             continue;
         }
-        let Some(n) = after.find("</text") else { break };
-        let words = match after[..n].trim().strip_prefix("<![CDATA[").and_then(|t| t.strip_suffix("]]>")) {
-            Some(t) => t.trim().to_string(),
-            None => plain(&after[..n]).trim().to_string(),
-        };
-        rest = &after[n..];
+        let Some((text, tail)) = text_content(after) else { break };
+        rest = tail;
+        let words = value(text.trim(), values).unwrap_or(text.trim());
         if !words.is_empty() {
             // However a file ends its lines, XML has only one way.
-            out.push(words.replace("\r\n", "\n"));
+            let source = attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("attribution"));
+            out.push((words.replace("\r\n", "\n"), source));
         }
     }
     out
+}
+/// What a piece of text says, and what follows it. In CDATA everything is meant as it stands, also what looks like a tag.
+fn text_content(mut s: &str) -> Option<(String, &str)> {
+    let mut out = String::new();
+    loop {
+        let (words, tag) = s.split_once('<')?;
+        out.push_str(&plain(words));
+        if let Some(tail) = tag.strip_prefix("/text") {
+            return Some((out, tail));
+        }
+        s = if let Some(comment) = tag.strip_prefix("!--") {
+            comment.split_once("-->")?.1
+        } else if let Some(literal) = tag.strip_prefix("![CDATA[") {
+            let (literal, tail) = literal.split_once("]]>")?;
+            out.push_str(literal);
+            tail
+        } else {
+            &tag[end_of_tag(tag)? + 1..]
+        };
+    }
+}
+/// What `{name}` stands for. A name without a value is no name, but something in braces.
+fn value<'a>(words: &str, values: &'a [(String, String)]) -> Option<&'a str> {
+    let name = words.strip_prefix('{')?.strip_suffix('}')?;
+    values.iter().find(|(k, _)| k == name).map(|(_, v)| v.trim())
 }
 /// A `>` inside of quotes does not end a tag.
 fn end_of_tag(s: &str) -> Option<usize> {
@@ -52,7 +90,7 @@ pub fn face(xml: &str) -> Option<Face> {
     let mut rest = xml;
     while let Some(i) = rest.find("<image") {
         rest = &rest[i + 6..];
-        let tag = &rest[..rest.find('>')?];
+        let tag = &rest[..end_of_tag(rest)?];
         if attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")) {
             let path = file(&attr(tag, "src")?)?;
             return Some(Face { path, round: attr(tag, "hint-crop").is_some_and(|c| c.eq_ignore_ascii_case("circle")) });
@@ -70,6 +108,14 @@ pub fn link(xml: &str) -> Option<String> {
         return None;
     }
     attr(tag, "launch").filter(|l| is_link(l))
+}
+/// The same for a sender that says it only in the group of its notifications: the desktop app of Claude keeps
+/// those of one session together, and has an address for every session.
+pub fn session(aumid: &str, group: &str) -> Option<String> {
+    let id = group.strip_prefix("session-").filter(|_| aumid.starts_with("Claude_"))?;
+    let rest = id.strip_prefix("local_")?;
+    let fine = (1..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    fine.then(|| format!("claude://code/continue?session={id}"))
 }
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
@@ -152,10 +198,46 @@ mod tests {
             <image src="x"/><group><subgroup><text id='2' lang="a>b">1 &lt; 2 &#380;&#x142;&nbsp;</text></subgroup></group><text><![CDATA[a & b]]></text><text>c{end}d</text></binding></visual>
             <actions><input id="r" type="text"/><action content="x"/><text>no</text></actions></toast>"#
             .replace("{end}", "\r\n");
-        assert_eq!(lines(xml), ["Ola & Jan", "1 < 2 żł&nbsp;", "a & b", "c\nd"]);
+        assert_eq!(lines(xml, &[]), ["Ola & Jan", "1 < 2 żł&nbsp;", "a & b", "c\nd"]);
         for x in ["", "<text", "<text>", "<text>ą", "<texts>a</texts>", "<text a=\"", "<toast><visual/></toast>", "&", "<text>&</text"] {
-            assert!(lines(x).iter().all(|l| l == "&"), "{x}");
+            assert!(lines(x, &[]).iter().all(|l| l == "&"), "{x}");
         }
+    }
+    /// As Chromium writes them.
+    #[test]
+    fn keeps_the_website_apart_from_the_message() {
+        let of =
+            |site: &str| format!(r#"<toast><visual><binding template="ToastGeneric"><text>Instagram</text><text>Yoo</text><text placement="Attribution">{site}</text></binding></visual></toast>"#);
+        assert_eq!(lines(&of("www.instagram.com"), &[]), ["Instagram", "Yoo"]);
+        assert_eq!(source(&of("www.instagram.com"), &[]).as_deref(), Some("instagram.com"));
+        assert_eq!(source(&of("example.com:8080"), &[]).as_deref(), Some("example.com:8080"));
+        assert_eq!(source(&of(""), &[]), None);
+        // Other programs name a source this way too.
+        let sms = "<text placement = 'Attribution'>Via SMS</text><text>a</text>";
+        assert_eq!((lines(sms, &[]), source(sms, &[]).as_deref()), (vec!["a".to_string()], Some("Via SMS")));
+        assert_eq!(lines(r#"<text hint-placement="attribution">a</text><text placement="">b</text>"#, &[]), ["a", "b"]);
+        // What a website writes itself is no source.
+        assert_eq!(source("<toast><visual><text>a</text><text>placement=\"attribution\"</text></visual></toast>", &[]), None);
+    }
+    #[test]
+    fn literal_tags_do_not_end_a_notification() {
+        let xml = "<visual><text>A &amp; <![CDATA[</text> &amp; </visual>]]> B</text><text>Next</text></visual><text>Action</text>";
+        assert_eq!(lines(xml, &[]), ["A & </text> &amp; </visual> B", "Next"]);
+        assert_eq!(lines("<text>One<!-- two --> three</text>", &[]), ["One three"]);
+        assert_eq!(lines("<text>One <b>two</b></text><text>Next</text>", &[]), ["One two", "Next"]);
+        assert!(lines("<text><![CDATA[unfinished</text>", &[]).is_empty());
+    }
+    #[test]
+    fn puts_the_values_in() {
+        let of = |words: &[&str]| words.iter().map(|w| format!("<text>{w}</text>")).collect::<String>();
+        let values = [("title", "Ola & {body}"), ("body", " 1 &lt; 2\r\n3 "), ("none", "")].map(|(k, v)| (k.to_string(), v.to_string()));
+        // They are not XML, and nothing in them is a name again.
+        assert_eq!(lines(&of(&["{title}", " {body} ", "{none}"]), &values), ["Ola & {body}", "1 &lt; 2\n3"]);
+        // Braces that somebody wrote stay.
+        let own = ["{other}", "{Title}", "a {title}", "{}", "{", "}"];
+        assert_eq!(lines(&of(&own), &values), own);
+        assert_eq!(lines(&of(&["{title}"]), &[]), ["{title}"]);
+        assert_eq!(source(r#"<text placement="attribution">{title}</text>"#, &values).as_deref(), Some("Ola & {body}"));
     }
     #[test]
     fn finds_who_wrote() {
@@ -163,6 +245,7 @@ mod tests {
         assert_eq!(face(r#"<toast><image placement="hero" src="C:\a.png"/><image placement="appLogoOverride" hint-crop="circle" src="C:\b &amp; c.png"/></toast>"#), f(r"C:\b & c.png", true));
         assert_eq!(face("<image src='file:///C%3A%5CTemp%5Cz%C4%85b.png' placement = 'appLogoOverride'/>"), f(r"C:\Temp\ząb.png", false));
         assert_eq!(face(r#"<image id="1" placement="appLogoOverride" src="C:\Temp/x"/>"#), f(r"C:\Temp\x", false));
+        assert_eq!(face(r#"<image alt="Ola > Jan" placement="appLogoOverride" src="C:\x.png"/>"#), f(r"C:\x.png", false));
     }
     #[test]
     fn finds_where_a_click_leads() {
@@ -192,6 +275,16 @@ mod tests {
         ] {
             assert_eq!(link(x), None, "{x}");
         }
+    }
+    #[test]
+    fn leads_to_the_session() {
+        let app = "Claude_pzs8sxrjxfjjc!Claude";
+        assert_eq!(session(app, "session-local_f2b0-1a").as_deref(), Some("claude://code/continue?session=local_f2b0-1a"));
+        for g in ["", "session-", "session-local_", "session-other", "local_f2b0", "session-local_a&b=c", "session-local_a b", "session-local_ą"] {
+            assert_eq!(session(app, g), None, "{g}");
+        }
+        assert_eq!(session(app, &format!("session-local_{}", "a".repeat(65))), None);
+        assert_eq!(session("Other_app!App", "session-local_f2b0"), None);
     }
     #[test]
     fn leaves_the_rest_alone() {

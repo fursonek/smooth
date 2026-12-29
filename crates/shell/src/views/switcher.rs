@@ -12,15 +12,19 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
     let n = n.max(1);
     let room = (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD);
     let tile = |cols: usize| (room.0 / cols as f32).min(330.0).min((room.1 / n.div_ceil(cols) as f32 - HEAD) * 1.6);
-    // As big as possible while everything fits. Several ways to do that: rather wide than tall, and full rows.
+    // Allow a small reduction in tile width to avoid an unnecessarily tall grid.
+    // E.g. nine windows on a 1920x1080 screen fit 5+4 almost as large as 3+3+3.
     let most = (1..=n.min(9)).map(tile).fold(0.0, f32::max);
     let shape = |cols: usize| {
         let rows = n.div_ceil(cols);
-        let wide = cols as f32 * most / (rows as f32 * (most / 1.6 + HEAD));
-        (wide / 2.2).ln().abs() + 0.3 * (cols * rows - n) as f32
+        let w = tile(cols);
+        let wide = cols as f32 * w / (rows as f32 * (w / 1.6 + HEAD));
+        let empty = (cols * rows - n) as f32 / cols as f32;
+        (wide / 2.6).ln().abs() + 0.75 * empty
     };
-    let cols = (1..=n.min(9)).filter(|c| tile(*c) > most - 0.5).min_by(|a, b| shape(*a).total_cmp(&shape(*b))).unwrap_or(1);
-    (cols, most, most / 1.6 + HEAD)
+    let cols = (1..=n.min(9)).filter(|c| tile(*c) >= most * 0.95).min_by(|a, b| shape(*a).total_cmp(&shape(*b))).unwrap_or(1);
+    let w = tile(cols);
+    (cols, w, w / 1.6 + HEAD)
 }
 
 /// Column and row of the `i`th of `n` windows. A last row that is not full stands in the middle.
@@ -86,31 +90,48 @@ pub fn draw(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn minimized_windows_have_a_picture_too() {
+    /// Draw the windows given as (window, app, minimized), and say which have a live picture.
+    fn drawn(st: &mut State, windows: &[(isize, &str, bool)]) -> Vec<isize> {
         use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        let mut st = State::new(Default::default(), look);
-        for (hwnd, minimized) in [(1, false), (2, true)] {
-            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 0 });
+        for &(hwnd, id, minimized) in windows {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized, monitor: 0 });
+            st.owner.insert(hwnd, id.into());
             st.switch.push(hwnd);
         }
+        let st = &*st;
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
-        let (w, h) = size(&st, ctx);
+        let (w, h) = size(st, ctx);
         let mut shown = vec![];
         let gfx = smooth_compose::Gfx::new().unwrap();
         gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
             p.inner(rect(0.0, 0.0, w, h), |p| {
-                let mut ui = Ui::new(p, &st, ctx);
+                let mut ui = Ui::new(p, st, ctx);
                 draw(&mut ui);
                 shown = ui.out.thumbs.iter().map(|t| t.0).collect();
             })
         })
         .unwrap();
-        assert_eq!(shown, [1, 2]);
+        shown
+    }
+    fn state() -> State {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        State::new(Default::default(), look)
+    }
+    #[test]
+    fn minimized_windows_have_a_picture_too() {
+        assert_eq!(drawn(&mut state(), &[(1, "", false), (2, "", true)]), [1, 2]);
+    }
+    #[test]
+    fn a_chosen_icon_is_shown_here_too() {
+        let mut st = state();
+        st.cfg.bar.icons.insert("a".into(), r"C:\a.png".into());
+        drawn(&mut st, &[(1, "a", false), (2, "b", false)]);
+        let mut asked: Vec<String> = st.wanted.borrow_mut().drain().collect();
+        asked.sort();
+        assert_eq!(asked, [r"C:\a.png", "b"]);
     }
 
     #[test]
@@ -134,10 +155,25 @@ mod tests {
     }
 
     #[test]
+    fn nine_windows_use_two_centered_rows_on_landscape_screens() {
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (2560.0, 1440.0), (3840.0, 2160.0)] {
+            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            assert_eq!(grid(8, ctx).0, 4);
+            let (cols, tw, th) = grid(9, ctx);
+            assert_eq!(cols, 5);
+            assert_eq!(cell(5, 9, cols), (0.5, 1.0));
+            assert_eq!(cell(8, 9, cols), (3.5, 1.0));
+            assert!(cols as f32 * tw + 2.0 * PAD <= w * 0.86 + 0.01);
+            assert!(2.0 * th + 2.0 * PAD <= h * 0.74 + 0.01);
+            assert_eq!(grid(10, ctx).0, 5);
+        }
+    }
+
+    #[test]
     fn wide_rather_than_tall() {
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let cols = |n| grid(n, ctx).0;
         assert_eq!((cols(1), cols(2), cols(3), cols(4)), (1, 2, 3, 2));
-        assert_eq!((cols(5), cols(6), cols(7), cols(8), cols(9)), (3, 3, 4, 4, 3));
+        assert_eq!((cols(5), cols(6), cols(7), cols(8), cols(9)), (3, 3, 4, 4, 5));
     }
 }
