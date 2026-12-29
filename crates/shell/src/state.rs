@@ -1113,9 +1113,8 @@ impl State {
         muted.contains(&n.aumid) || !muted.is_empty() && muted.contains(&self.sender(n))
     }
     pub fn sender_of(&self, id: &str, name: &str) -> String {
-        let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
-        let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
-        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).to_string()
+        let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
+        smooth_core::toast::sender(id, name, &apps).to_string()
     }
     /// The list of notifications: the newest of each sender with the others behind it. With one sender there is nothing
     /// to keep apart.

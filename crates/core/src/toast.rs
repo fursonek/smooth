@@ -171,6 +171,14 @@ fn is_link(s: &str) -> bool {
     named && !["file", "shell", "search", "search-ms", "ms-msdt"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
+/// The app id behind a notification, matching exact id, dotted child id, or display name regardless of letter case.
+pub fn sender<'a>(id: &'a str, name: &str, apps: &[(&'a str, &'a str)]) -> &'a str {
+    let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
+    let app = apps.iter().find(|(a, _)| *a == id).or_else(|| apps.iter().filter(|(a, _)| under(a)).max_by_key(|(a, _)| a.len()));
+    let name = (!name.is_empty()).then(|| name.to_lowercase());
+    app.or_else(|| name.as_deref().and_then(|want| apps.iter().find(|(_, n)| n.to_lowercase() == want))).map_or(id, |(a, _)| *a)
+}
+
 /// Those of one sender together, as places in the list, which has the newest first. Whoever sent something last comes first.
 pub fn groups<K: PartialEq>(from: &[K]) -> Vec<Vec<usize>> {
     let mut out: Vec<Vec<usize>> = vec![];
@@ -427,6 +435,16 @@ mod tests {
         }
         assert_eq!(session(app, &format!("session-local_{}", "a".repeat(65))), None);
         assert_eq!(session("Other_app!App", "session-local_f2b0"), None);
+    }
+    #[test]
+    fn finds_the_sender_regardless_of_case() {
+        let apps = [(r"C:\Apps\limusic.exe", "limusic"), ("Example.App", "Example"), ("Example.App.Child", "Example Child")];
+        assert_eq!(sender("Example.App", "Other", &apps), "Example.App");
+        assert_eq!(sender("Example.App.Sub", "Other", &apps), "Example.App");
+        assert_eq!(sender("Example.App.Child.Sub", "Other", &apps), "Example.App.Child");
+        assert_eq!(sender("com.limusic.native", "Limusic", &apps), r"C:\Apps\limusic.exe");
+        assert_eq!(sender("com.limusic.native", "", &apps), "com.limusic.native");
+        assert_eq!(sender("com.unknown.app", "Unknown", &apps), "com.unknown.app");
     }
     #[test]
     fn leaves_the_rest_alone() {
