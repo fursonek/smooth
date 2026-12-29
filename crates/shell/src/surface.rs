@@ -122,6 +122,7 @@ fn hover(cx: &Cx, area: (f32, f32)) -> Result<Frame> {
     let pal = &cx.st.pal;
     match pal.edge {
         Some(_) => Frame::new(cx.gfx, area, (2.0 * cx.scale).round(), pal.accent),
+        None if pal.liquid => Frame::liquid(cx.gfx, area, cx.scale, pal),
         None => Frame::new(cx.gfx, area, 0.0, pal.glow),
     }
 }
@@ -464,6 +465,7 @@ pub struct Page {
     /// The list of the day, which scrolls apart from the other one.
     day: Option<Body>,
     hover: Option<Frame>,
+    menu_glass: Option<Rc<smooth_compose::Bitmap>>,
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
@@ -500,6 +502,7 @@ impl Page {
             body: None,
             day: None,
             hover: None,
+            menu_glass: None,
             ring: None,
             focus: None,
             caret: None,
@@ -577,6 +580,7 @@ impl Page {
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
+        self.menu_glass = if matches!(w, What::Menu(_)) { glass.lens_source() } else { None };
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
@@ -790,16 +794,17 @@ impl Page {
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
+                    let new_anchor = fresh || s.draw.turns() != live.sprite.draw.turns();
+                    if new_anchor {
                         // It stands on the edge of the screen; the mark turns around its middle.
                         let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
                         l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                     }
-                    if fresh && s.magnify {
-                        let ground = edge.anchor();
+                    if new_anchor && s.magnify {
+                        let (ground, growth) = icon_zoom(edge, cx.st.cfg.bar.grows(), s.r.w, s.draw.turns(), cx.st.pal.liquid);
                         holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
+                            cx.lens.attach(&holder.cast()?, 92.0 * k, growth, edge.upright())?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -1005,8 +1010,15 @@ impl Page {
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
+        let lens = |page: &Page, f: &Frame, place: Place, radius: f32| -> Result<()> {
+            if let (Some(b), Some(r)) = (&page.menu_glass, page.place(place)) {
+                let shape = Shape { rect: px(r, k), radius: radius * k };
+                f.lens(cx.gfx, b, shape, k, &cx.st.pal)?;
+            }
+            Ok(())
+        };
         match glow {
-            Some((Place::Chrome(_), r, q)) => {
+            Some((place @ Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
                     let f = hover(cx, (self.size.w, self.size.h))?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
@@ -1014,11 +1026,17 @@ impl Page {
                 }
                 let f = self.hover.as_ref().unwrap();
                 let r = px(r, k);
+                if f.at() != Some(r) {
+                    lens(self, f, place, q)?;
+                }
                 f.go(r, q * k, near(f, r), time)?;
             }
             Some((p, r, q)) => {
                 if let Some(b) = self.part(p) {
                     let r = px(r, k);
+                    if b.hover.at() != Some(r) {
+                        lens(self, &b.hover, p, q)?;
+                    }
                     b.hover.go(r, q * k, near(&b.hover, r), time)?;
                 }
             }
@@ -1312,6 +1330,16 @@ impl Surface {
     }
 }
 
+// Liquid draws a fixed highlight around the icon. Scale about its centre.
+// The built-in Start mark has transparent padding, unlike custom pictures.
+fn icon_zoom(edge: Edge, growth: f32, size: f32, mark: bool, liquid: bool) -> ((f32, f32), f32) {
+    if !liquid {
+        return (edge.anchor(), growth);
+    }
+    let limit = if mark { 40.0 } else { 30.0 };
+    ((0.5, 0.5), growth.min((limit / size).max(1.0)))
+}
+
 fn hover_neighbors(a: Rect, r: Rect) -> bool {
     // Rounding both edges in px can give equal logical slots widths one pixel apart.
     let dx = (a.cx() - r.cx()).abs();
@@ -1322,6 +1350,21 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn liquid_zoom_keeps_start_and_custom_icons_centred() {
+        for &edge in Edge::ALL {
+            for size in [20., 26., 32.] {
+                for mark in [false, true] {
+                    let (origin, zoom) = icon_zoom(edge, 1.4, size, mark, true);
+                    assert_eq!(origin, (0.5, 0.5));
+                    let drawn = if mark { size * 0.57 + 2. } else { size };
+                    assert!(zoom >= 1. && drawn * zoom <= 32.);
+                    assert_eq!(icon_zoom(edge, 1.4, size, mark, false), (edge.anchor(), 1.4));
+                }
+            }
+        }
+    }
+
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));

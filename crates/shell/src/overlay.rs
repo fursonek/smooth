@@ -376,7 +376,15 @@ impl Overlay {
     }
     /// How strong the shadows are, and how round.
     fn shadow(st: &State) -> (f32, f32) {
-        (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
+        // The nine-grid shadow also covers the centre, visible through thin glass.
+        let strength = if st.pal.edge.is_some() {
+            0.0
+        } else if st.pal.liquid {
+            0.64
+        } else {
+            1.0
+        };
+        (strength * st.cfg.look.shadows / 100.0 * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
     }
     fn glow(st: &State) -> Color {
         st.pal.accent.alpha(0.55)
@@ -417,10 +425,16 @@ impl Overlay {
         (x, y, RECT { left, top, right, bottom })
     }
 
-    /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
+    /// Full-size wallpaper for the lens, downsampled wallpaper for frost.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+        self.wall = None;
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
+            Some(b) if st.pal.liquid && !st.saving() && (b.w, b.h) == (self.m.w as u32, self.m.h as u32) => {
+                let windows = (st.cfg.look.liquid_windows && smooth_platform::util::live_glass()).then(Default::default);
+                Backdrop::Liquid(b.clone(), self.scale, windows)
+            }
+            Some(b) if b.w == self.m.w as u32 => Backdrop::Live,
             Some(b) => {
                 let l = self.gfx.layer()?;
                 l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
@@ -447,6 +461,30 @@ impl Overlay {
             self.bars.Children()?.Remove(&l.visual)?;
         }
         done.and(self.touch.tint(Self::glow(st)))
+    }
+
+    /// Update the shared mask for existing surfaces and those created later.
+    pub fn window_frames(&self, frames: &[RECT]) {
+        let Backdrop::Liquid(_, _, Some(shared)) = &self.style.backdrop else {
+            return;
+        };
+        let m = &self.m;
+        let local: Vec<_> = frames
+            .iter()
+            .filter(|r| r.left < m.x + m.w && r.right > m.x && r.top < m.y + m.h && r.bottom > m.y)
+            .map(|r| rect((r.left - m.x) as f32, (r.top - m.y) as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32))
+            .collect();
+        if *shared.borrow() == local {
+            return;
+        }
+        shared.replace(local);
+        let panels = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo];
+        for s in self.bar.iter().map(|b| &b.1).chain(panels.into_iter().flatten()) {
+            let _ = s.glass.refresh_windows();
+        }
+        if let Some(b) = &self.band {
+            let _ = b.refresh_windows();
+        }
     }
 
     /// Keep maximised windows off the bar.
@@ -504,7 +542,7 @@ impl Overlay {
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
     fn feel(&self, st: &State) -> Result<()> {
-        let live = matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here;
+        let live = self.style.backdrop.live() && self.side == Side::Here;
         if live {
             let (all, off) = (self.whole_screen(), (layout::strip(st) + REACH - 2.0) * self.scale);
             let r = self.edge.place(all, Seat { at: self.edge.turn(all).0 / 2.0, off, ..Default::default() });
@@ -1430,7 +1468,7 @@ impl Overlay {
 
     /// What was open is gone, but the blur of the islands may still be the one from before.
     fn freshen(&self) {
-        if matches!(self.style.backdrop, Backdrop::Live) {
+        if self.style.backdrop.live() {
             for (_, s) in &self.bar {
                 let _ = s.glass.freshen();
             }

@@ -91,11 +91,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, width, GAP, margin);
     }
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+        let height = match p.kind {
+            Island::Pill if edge.upright() => bar::PILL_H,
+            Island::Pill => bar::pill_height(st, ctx.monitor),
+            _ => bar::H,
+        };
+        let rest = height.min(bar::PILL_H);
         let deep = match grown {
             Some((i, s)) if i == p.kind => s.1,
-            _ if p.kind == Island::Pill && !edge.upright() => bar::pill_height(st, ctx.monitor),
-            _ => rest,
+            _ => height,
         };
         // Panels grow away from the edge.
         (p.kind, edge.place((ctx.w, ctx.h), Seat { at: p.x, len: p.w, off: margin + (bar::PILL_H - rest) / 2.0, deep }))

@@ -141,6 +141,7 @@ pub struct Contrast {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
+    pub liquid: bool,
     pub dark: bool,
     pub text: Color,
     pub dim: Color,
@@ -170,6 +171,24 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Keep a little more pigment in light glass so dark text survives dark backgrounds.
+    pub fn apply_liquid(&mut self, strength: f32) {
+        if self.edge.is_some() {
+            return;
+        }
+        self.liquid = true;
+        let a = strength.clamp(0.3, 0.95) * if self.dark { 0.49 } else { 0.62 };
+        self.tint = (self.tint.0.mix(Color::WHITE, 0.18).alpha(a), self.tint.1.alpha(a + 0.09));
+        self.rim = (Color::WHITE.alpha(0.63), Color::WHITE.alpha(0.25));
+        self.glow = if self.dark { Color::WHITE.alpha(0.14) } else { Color::BLACK.alpha(0.09) };
+        self.line = self.line.alpha(0.18);
+    }
+
+    pub fn liquid_stops(&self) -> [(f32, Color); 5] {
+        let (top, bottom) = self.tint;
+        [(0.0, top), (0.055, top.mix(Color::WHITE, 0.27).alpha(top.a)), (0.30, top), (0.92, bottom), (1.0, bottom.mix(Color::WHITE, 0.15).alpha(bottom.a))]
+    }
+
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
@@ -178,6 +197,7 @@ impl Palette {
             let base = Color::from_hsl(h, 0.16, 0.075);
             let deep = Color::from_hsl(h, 0.20, 0.055);
             Self {
+                liquid: false,
                 dark,
                 text: rgb(0xf6f6f8),
                 dim: Color::WHITE.alpha(0.66),
@@ -207,6 +227,7 @@ impl Palette {
                 accent = accent.mix(Color::BLACK, 0.06);
             }
             Self {
+                liquid: false,
                 dark,
                 text: rgb(0x16161a),
                 dim: Color::BLACK.alpha(0.68),
@@ -236,6 +257,7 @@ impl Palette {
         let warn = if c.link.contrast(c.window) >= 4.5 { c.link } else { c.text };
         Self {
             dark: c.window.luminance() < c.text.luminance(),
+            liquid: false,
             text: c.text,
             dim: c.text,
             faint: c.text,
@@ -309,6 +331,21 @@ mod tests {
         }
     }
     #[test]
+    fn liquid_preserves_tint_control_in_both_themes() {
+        for dark in [true, false] {
+            let mut last = 0.0;
+            for strength in [0.3, 0.62, 0.95] {
+                let mut p = Palette::new(dark, rgb(0xff943b), strength);
+                let live = p.tint.0.a;
+                p.apply_liquid(strength);
+                assert!(p.liquid && last < p.tint.0.a && p.tint.0.a < live);
+                last = p.tint.0.a;
+                assert!(p.liquid_stops().windows(2).all(|s| s[0].0 < s[1].0));
+            }
+        }
+    }
+
+    #[test]
     fn a_contrast_theme_stays_readable() {
         let theme = |[window, text, highlight, highlight_text, link]: [u32; 5]| Contrast {
             window: rgb(window),
@@ -324,7 +361,9 @@ mod tests {
             [0x202020, 0xffffff, 0x8ee3f0, 0x263b50, 0x75e9fc],
             [0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0x1c5e75],
         ] {
-            let p = Palette::contrast(theme(t));
+            let mut p = Palette::contrast(theme(t));
+            p.apply_liquid(0.3);
+            assert!(!p.liquid);
             assert_eq!((p.text, p.solid, p.accent), (rgb(t[1]), rgb(t[0]), rgb(t[2])), "colours of the theme, not ours");
             for ink in [p.text, p.dim, p.faint, p.good, p.warn, p.bad] {
                 assert!(ink.contrast(p.solid) >= 4.5, "{t:x?}: {}", ink.contrast(p.solid));

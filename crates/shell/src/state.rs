@@ -998,8 +998,12 @@ impl State {
         }
         let look = &self.cfg.look;
         self.pal = Palette::new(dark, accent, look.tint);
+        if look.glass == smooth_core::config::Glass::Liquid && self.look.transparency {
+            self.pal.apply_liquid(look.tint);
+        }
         let line = match look.border {
             Border::Normal => return,
+            Border::Clear if self.pal.liquid => Color::WHITE.alpha(0.90),
             Border::Clear if dark => Color::WHITE.alpha(0.45),
             Border::Clear => Color::BLACK.alpha(0.30),
             Border::Off => Color::WHITE.alpha(0.0),
