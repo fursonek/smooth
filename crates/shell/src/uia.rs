@@ -170,7 +170,7 @@ pub fn announce(a: &App, text: &str) {
     if text.is_empty() || !listening() {
         return;
     }
-    if let Some(s) = a.screens.iter().find(|s| s.m.id == a.st.monitor) {
+    if let Some(s) = a.screens.iter().find(|s| s.id == a.st.monitor) {
         let root: IRawElementProviderSimple = Root { win: s.input }.into();
         unsafe {
             let _ = UiaRaiseNotificationEvent(&root, NotificationKind_Other, NotificationProcessing_ImportantMostRecent, &BSTR::from(text), &BSTR::from("smooth"));

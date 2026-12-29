@@ -371,7 +371,7 @@ impl App {
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
         if self.dropping {
-            let to = hit.zip(spot).and_then(|((w, slot, _), s)| reach(&self.st, self.screens[self.index(w)?].m.id, slot, &s.0));
+            let to = hit.zip(spot).and_then(|((w, slot, _), s)| reach(&self.st, self.screens[self.index(w)?].id, slot, &s.0));
             if to.is_some() {
                 self.after(Tick::Tip, 450);
             }
@@ -421,7 +421,7 @@ impl App {
             return;
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
-        let mon = self.screens[n].m.id;
+        let mon = self.screens[n].id;
         if self.dropping {
             // It comes forward, so that the file can be dropped there. Nothing is started or put away.
             match reach(&self.st, mon, slot, &s.act) {
@@ -487,7 +487,7 @@ impl App {
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
             if self.screens[n].on_band(&self.st, x, y) {
                 if button == Button::Right {
-                    self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                    self.open_menu(What::Menu(Menu::Bar), self.screens[n].id, x, y);
                 } else if !self.panel().is_some_and(in_the_middle) {
                     self.close(true);
                 }
@@ -512,7 +512,7 @@ impl App {
             }
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
-                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                self.open_menu(What::Menu(Menu::Bar), self.screens[n].id, x, y);
             } else {
                 self.set_field(self.home_field().filter(|f| *f != Field::Find));
                 if let (Slot::Bar(i), Button::Left, true) = (slot, button, self.is_island(n, slot)) {
@@ -586,7 +586,7 @@ impl App {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let monitor = self.screens[n].m.id;
+        let monitor = self.screens[n].id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
@@ -642,7 +642,7 @@ impl App {
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
-        if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) {
+        if let Some(n) = self.screens.iter().position(|s| s.id == monitor) {
             self.point(n, Some((x, y)));
         }
     }
@@ -777,7 +777,7 @@ impl App {
     }
     /// The island is held with its middle at `x`, and the others make room where it would go.
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((self.screens[n].m.id, i, x));
+        self.shown.held = Some((self.screens[n].id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
         let Some(held) = s.island(i).map(|r| Item { kind: i, w: r.w }) else { return };
@@ -1130,15 +1130,15 @@ impl App {
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
-        let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Pill).or_else(|| s.island(Island::Status))).unwrap_or_default();
+        let r = self.screens.iter().find(|s| s.id == monitor).and_then(|s| s.island(Island::Pill).or_else(|| s.island(Island::Status))).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
-        let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
+        let n = self.screens.iter().position(|s| s.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
-        Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
+        Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, self.screens[n].ctx.role, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {
@@ -1223,7 +1223,7 @@ impl App {
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
-        self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
+        self.act(act, At { monitor: self.screens[n].id, slot, from: r, x, y });
     }
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
@@ -1524,7 +1524,7 @@ impl App {
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
+                    if let (m, Some(r)) = (self.screens[n].id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }
                 }
@@ -1564,14 +1564,14 @@ impl App {
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }
-            _ => self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() }),
+            _ => self.act(s.act, At { monitor: self.screens[n].id, slot, from: r, x: r.x, y: r.bottom() }),
         }
     }
 
     /// Beside the pointer, far enough for its shadow not to change the colour being picked.
     pub fn cursor_tip(&mut self, text: String, x: i32, y: i32) {
         let id = util::monitor_at(x, y);
-        let Some(s) = self.screens.iter().find(|s| s.m.id == id) else { return };
+        let Some(s) = self.screens.iter().find(|s| s.id == id) else { return };
         let (ux, uy) = s.point(x - s.m.x, y - s.m.y);
         let side = if ux + 180.0 > s.ctx.w { -90.0 } else { 90.0 };
         self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });

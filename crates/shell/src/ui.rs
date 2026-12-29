@@ -207,6 +207,8 @@ pub struct Ui<'a, 'p> {
 pub struct Ctx {
     /// How many app buttons fit in the bar.
     pub apps: usize,
+    /// Which of the bars of the screen this is about.
+    pub role: smooth_core::config::BarKind,
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
@@ -528,7 +530,7 @@ pub mod tests {
         State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
     pub fn screen(h: f32) -> Ctx {
-        Ctx { apps: 0, monitor: 0, w: 1920.0, h }
+        Ctx { role: Default::default(), apps: 0, monitor: 0, w: 1920.0, h }
     }
 
     #[test]

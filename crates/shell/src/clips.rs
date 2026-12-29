@@ -423,7 +423,7 @@ impl App {
             None => ((self.gfx.shared.measure(&clips::title(&item), 13.0, 400, None).0 + 62.0).clamp(90.0, 280.0), 44.0),
         };
         let (pw, ph) = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
-        let (st, monitor) = (&self.st, self.st.monitor);
+        let (st, monitor) = (&self.st, crate::overlay::screen_of(self.st.monitor));
         let drawn = self.gfx.offscreen(pw, ph, scale, |p| {
             let a = p.area();
             match &face {
@@ -432,7 +432,7 @@ impl App {
                     p.stroke(a, 12.0, 1.0, st.pal.line);
                 }
                 None => {
-                    let mut ui = Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w, h });
+                    let mut ui = Ui::new(p, st, crate::ui::Ctx { role: Default::default(), apps: 0, monitor, w, h });
                     let c = ui.c;
                     ui.p.fill(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);

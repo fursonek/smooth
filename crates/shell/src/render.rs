@@ -7,6 +7,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::config::BarKind;
 use smooth_core::config::{Agents, Backing, Config, Island, Layout};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
@@ -398,7 +399,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { role: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -546,9 +547,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { role: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        None => (1920.0, if st.cfg.bar.menubar { 220.0 } else { 130.0 }),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -562,20 +563,31 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, scroll: f32) -> R
         }
         match list.first() {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
-                let whole = st.cfg.bar.backing == Backing::Always;
-                if whole {
-                    let r = rect(-4.0, h - layout::strip(st), w + 8.0, layout::strip(st) + 4.0);
-                    p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-                    p.stroke(r, 0.0, 1.0, st.pal.rim);
-                }
-                for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h + if whole { layout::sink(st) } else { 0.0 });
-                    let what = What::Island(i);
-                    if !whole {
-                        glass(p, st, r, views::radius(&what, r.h));
+                // With a menu bar and a dock, both go into one picture.
+                let roles: &[BarKind] = if st.cfg.bar.menubar { &[BarKind::Menubar, BarKind::Dock] } else { &[BarKind::Bar] };
+                for role in roles {
+                    ctx.role = *role;
+                    let all = layout::islands(st, sh, &mut ctx, None);
+                    let whole = st.cfg.bar.backing_of(ctx.role) == Backing::Always;
+                    if whole {
+                        let high = layout::strip(st, ctx.role);
+                        let top = st.cfg.bar.edge_of(ctx.role) == smooth_core::config::Edge::Top;
+                        let r = rect(-4.0, if top { -4.0 } else { h - high }, w + 8.0, high + 4.0);
+                        p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+                        p.stroke(r, 0.0, 1.0, st.pal.rim);
                     }
-                    view(p, st, ctx, &what, r, 0.0);
+                    for (i, r) in all {
+                        let r = match st.cfg.bar.edge_of(ctx.role) {
+                            // The top of the picture is the top of the screen.
+                            smooth_core::config::Edge::Top if st.cfg.bar.menubar => r,
+                            _ => r.offset(0.0, h - ctx.h + if whole { layout::sink(st) } else { 0.0 }),
+                        };
+                        let what = What::Island(i);
+                        if !whole {
+                            glass(p, st, r, views::radius(&what, r.h));
+                        }
+                        view(p, st, ctx, &what, r, 0.0);
+                    }
                 }
             }
             Some(x) => {

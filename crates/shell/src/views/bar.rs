@@ -6,6 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
+use smooth_core::config::BarKind;
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Percentage, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
@@ -14,6 +15,16 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
+/// Everything on the menu bar, which is no higher than this.
+pub const MENU_H: f32 = 30.0;
+/// How high an island is while nothing is open on it.
+pub fn resting(role: BarKind, i: Island) -> f32 {
+    match (role, i) {
+        (BarKind::Menubar, _) => MENU_H,
+        (_, Island::Pill) => PILL_H,
+        _ => H,
+    }
+}
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
@@ -64,15 +75,15 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = if i == Island::Pill { pill_height(st, ctx.role) } else { resting(ctx.role, i) };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
-pub fn pill_height(st: &State) -> f32 {
+pub fn pill_height(st: &State, role: BarKind) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
-        _ => PILL_H,
+        _ => resting(role, Island::Pill),
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -123,6 +134,7 @@ fn detail(st: &State, i: Island) -> String {
 fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
+        Island::Menu => None,
         Island::Pill => Some(match st.pill() {
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
@@ -315,8 +327,32 @@ fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().flat_map(|key| st.tray.iter().enumerate().filter(move |(_, t)| t.available() && t.pin_key == *key).map(|(i, _)| i))
 }
 
+/// Start, and the name of the app in front, as at the left end of the menu bar of a Mac.
+fn menu_of_the_bar(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.gap(4.0);
+    f.add(34.0, |ui, r| {
+        let mark = r.center(15.0, 15.0);
+        let start = Sprite { key: START.into(), r: mark, draw: Drawn::Mark, magnify: false, badge: 0 };
+        draw_sprite(ui.p, &st.pal, &start, mark);
+        let s = ui.spot(r.center(32.0, 22.0), tr("Start"), 6.0, Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::Power));
+    });
+    if let Some(app) = st.owner.get(&st.active) {
+        let name = st.app_name(app);
+        f.gap(6.0);
+        let w = f.wide(&name, 13.0, 700).ceil() + 2.0;
+        f.add(w.min(220.0), |ui, r| ui.text(&name, r, 13.0, 700, c.text));
+    }
+    f.gap(8.0);
+}
+
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let pins: Vec<_> = pinned_tray(st).collect();
+    // The menu bar has them all, a bar only those that were pinned to it.
+    let pins: Vec<_> = match ctx.role {
+        BarKind::Menubar => (0..st.tray.len()).filter(|i| !st.tray[*i].hidden).collect(),
+        _ => pinned_tray(st).collect(),
+    };
     if pins.is_empty() {
         return;
     }
@@ -341,6 +377,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
+        Island::Menu => return menu_of_the_bar(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -600,13 +637,16 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true, badge: 0 });
-        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
-        s.pic = Some(START.into());
-    });
+    // On a dock Start is left to the menu bar.
+    if ctx.role != BarKind::Dock {
+        f.add(SLOT, |ui, r| {
+            let a = r.center(36.0, 32.0);
+            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true, badge: 0 });
+            let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+            s.alt = Act::Open(What::Menu(Menu::Power));
+            s.pic = Some(START.into());
+        });
+    }
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
@@ -620,7 +660,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = st.cfg.bar.labels.then(|| name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let (icon, dot) = places(r, icon, st.cfg.bar.edge);
+            let (icon, dot) = places(r, icon, st.cfg.bar.edge_of(ctx.role));
             let draw = match st.app_icon(&t.id) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
@@ -988,7 +1028,7 @@ mod tests {
         assert_eq!(says(&st), "Recorder is listening");
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { role: Default::default(), apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         st.cfg.status.date = smooth_core::config::DateShows::Off;
         st.cfg.status.hidden = vec![Symbol::Clock];
         let whole = size(&st, &sh, ctx, Island::Status).0;

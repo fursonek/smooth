@@ -122,6 +122,20 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// Start and the name of the app in front. Only on the menu bar, and in no list of islands.
+    Menu,
+}
+
+/// What a bar on a screen is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarKind {
+    /// The one bar with everything on it.
+    #[default]
+    Bar,
+    /// Across the top, as on a Mac.
+    Menubar,
+    /// The apps at the bottom, as on a Mac.
+    Dock,
 }
 
 impl Island {
@@ -142,7 +156,7 @@ impl Island {
     ];
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Menu)
     }
 }
 
@@ -308,6 +322,8 @@ pub struct Bar {
     pub labels: bool,
     /// The pill in the middle. Without it the clock is where the home panel opens.
     pub pill: bool,
+    /// A menu bar at the top and a dock at the bottom instead of the one bar.
+    pub menubar: bool,
     /// An app says on its icon how many of its notifications nobody has seen.
     pub badges: bool,
     /// One click on a tray icon opens its app, as from Start.
@@ -394,6 +410,60 @@ impl Bar {
     /// Every island that is switched on, from left to right.
     pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
         Self::ZONES.into_iter().flat_map(|z| self.row(z).iter().copied())
+    }
+    /// The islands of one of the bars of a screen, from left to right.
+    pub fn islands_for(&self, role: BarKind, screen: &str) -> Vec<Island> {
+        let on = |i: &Island| self.is_on(*i, screen) && (*i != Island::Pill || self.pill);
+        let there = |i: Island| self.zone(i).is_some() && on(&i);
+        match role {
+            BarKind::Bar => self.islands().filter(|i| on(i)).collect(),
+            BarKind::Dock => [Island::Apps, Island::ShowDesktop].into_iter().filter(|i| there(*i)).collect(),
+            // The places are fixed: Start, the pill, the icons of programs, the figures and the clock at the end.
+            BarKind::Menubar => {
+                let mine = [Island::Status, Island::Apps, Island::Pill, Island::Tray, Island::ShowDesktop];
+                let figures = self.islands().filter(|i| !mine.contains(i) && on(i));
+                let pill = Some(Island::Pill).filter(|i| there(*i));
+                [Island::Menu].into_iter().chain(pill).chain([Island::Tray]).chain(figures).chain([Island::Status]).collect()
+            }
+        }
+    }
+    /// The row an island is in on one of the bars.
+    pub fn zone_on(&self, role: BarKind, i: Island) -> Option<Zone> {
+        match role {
+            BarKind::Bar => self.zone(i),
+            BarKind::Dock => Some(Zone::Middle),
+            BarKind::Menubar => Some(match i {
+                Island::Menu => Zone::Left,
+                Island::Pill => Zone::Middle,
+                _ => Zone::Right,
+            }),
+        }
+    }
+    pub fn edge_of(&self, role: BarKind) -> Edge {
+        match role {
+            BarKind::Bar => self.edge,
+            BarKind::Menubar => Edge::Top,
+            BarKind::Dock => Edge::Bottom,
+        }
+    }
+    /// The menu bar lies right against the edge.
+    pub fn distance_of(&self, role: BarKind) -> f32 {
+        if role == BarKind::Menubar {
+            0.0
+        } else {
+            self.distance
+        }
+    }
+    /// Whether panels open beside their bar instead of growing out of an island.
+    pub fn floats(&self, role: BarKind) -> bool {
+        self.floating_panels || role != BarKind::Bar
+    }
+    pub fn backing_of(&self, role: BarKind) -> Backing {
+        match role {
+            BarKind::Bar => self.backing,
+            BarKind::Menubar => Backing::Always,
+            BarKind::Dock => Backing::Off,
+        }
     }
     /// Which row an island is in, if it is on the bar at all.
     pub fn zone(&self, i: Island) -> Option<Zone> {
@@ -712,6 +782,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             pill: true,
+            menubar: false,
             badges: false,
             tray_opens: false,
             peek: false,
@@ -1165,6 +1236,19 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn a_menu_bar_and_a_dock_share_the_islands() {
+        let mut bar = Bar::default();
+        bar.tray_pins.clear();
+        let menu = bar.islands_for(BarKind::Menubar, "");
+        assert_eq!((menu.first(), menu.last()), (Some(&Island::Menu), Some(&Island::Status)));
+        assert!(menu.contains(&Island::Tray) && menu.contains(&Island::Pill) && !menu.contains(&Island::Apps));
+        assert_eq!(bar.islands_for(BarKind::Dock, ""), [Island::Apps]);
+        bar.pill = false;
+        assert!(!bar.islands_for(BarKind::Menubar, "").contains(&Island::Pill));
+        assert!(!bar.islands_for(BarKind::Bar, "").contains(&Island::Menu));
+        assert_eq!((bar.edge_of(BarKind::Menubar), bar.edge_of(BarKind::Dock), bar.distance_of(BarKind::Menubar)), (Edge::Top, Edge::Bottom, 0.0));
     }
     #[test]
     fn values_are_clamped() {

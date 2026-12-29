@@ -40,6 +40,10 @@ Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
 
+With a menu bar and a dock a screen has two such pairs. `BarKind` says which one a pair is: it decides the edge, the islands and
+whether it leaves by itself. The dock goes by an id of its own (`overlay::screen_of` gives the screen back), so that panels, menus and
+the pointer can tell the two apart.
+
 What differs between screens is in `bar.screens`, by the path of the device (`util::monitor_names`), because the names and numbers of Windows
 change with a restart. Only the difference is kept, so whatever is set for all of them still reaches every screen. A screen
 on its own follows the settings for all, and when none of those connected should have a bar, the main one has it.
