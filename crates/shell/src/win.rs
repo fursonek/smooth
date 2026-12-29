@@ -214,6 +214,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         let [shell, explorer, call] = IDS.get();
         match m {
             WM_MOUSEMOVE => {
+                let_click_take_front(h);
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
@@ -260,7 +261,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 return LRESULT(1);
             }
-            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_MOUSEACTIVATE => return LRESULT(if takes_front(h) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
             // Answered here, a finger does not come back as a mouse that stays where it was lifted.
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP if finger(w) => {
                 let flags = (w.0 >> 16) as u32;
@@ -529,6 +530,18 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
         Ok((id(show), id(input)))
+    }
+}
+fn takes_front(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 == 0 }
+}
+/// Over some Store apps Windows gives the front to nobody but a window that is clicked. So there ours has to be one that a
+/// click activates, or nothing on the bar could bring another program forward. Windows looks at this before it tells us of
+/// the click.
+fn let_click_take_front(h: HWND) {
+    let wanted = smooth_platform::wins::front_is_locked();
+    if wanted != takes_front(h) {
+        unsafe { SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) ^ WS_EX_NOACTIVATE.0 as i32) };
     }
 }
 /// Move and resize a window without activating or redrawing it.

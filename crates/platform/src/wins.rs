@@ -100,10 +100,9 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 fn store_app_above(h: HWND) -> bool {
     WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST) && class(h) == "ApplicationFrameWindow"
 }
-/// Windows lets no other program take the place of a Store app in full screen; only its own Alt+Tab can.
+/// Windows lets no other program take the front from such an app; only its own Alt+Tab can, or a click on another window.
 pub fn front_is_locked() -> bool {
-    let h = foreground();
-    store_app_above(hwnd(h)) && fullscreen(h).is_some()
+    store_app_above(hwnd(foreground()))
 }
 /// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
 /// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
