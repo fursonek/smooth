@@ -19,8 +19,8 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
-    /// The calendar whose days stand below those of the month.
-    Lunar { Off, Vietnamese, Chinese }
+    /// Another calendar, whose days stand below those of the month.
+    SecondCalendar { Off, Vietnamese, Chinese, Korean, Persian }
 );
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
@@ -408,7 +408,7 @@ pub struct General {
     pub search_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
-    pub lunar: Lunar,
+    pub second_calendar: SecondCalendar,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
@@ -1032,7 +1032,7 @@ impl Default for General {
             search_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
-            lunar: Lunar::Off,
+            second_calendar: SecondCalendar::Off,
             welcomed: false,
             updates: true,
         }

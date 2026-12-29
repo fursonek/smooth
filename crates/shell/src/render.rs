@@ -442,6 +442,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-letters" => What::Menu(Menu::Letters),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-calendars" => What::Menu(Menu::Calendars),
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),

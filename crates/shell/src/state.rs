@@ -89,6 +89,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The calendars to choose a second one from.
+    Calendars,
     /// The typefaces to choose from.
     Fonts,
     /// The screens to change the settings for.

@@ -267,6 +267,16 @@ macro_rules! picks {
     };
 }
 
+pub fn second_calendars() -> [(SecondCalendar, &'static str); 5] {
+    [
+        (SecondCalendar::Off, tr("Off")),
+        (SecondCalendar::Vietnamese, tr("Vietnamese lunar calendar")),
+        (SecondCalendar::Chinese, tr("Chinese lunar calendar")),
+        (SecondCalendar::Korean, tr("Korean lunar calendar")),
+        (SecondCalendar::Persian, tr("Persian calendar")),
+    ]
+}
+
 /// A way to show the date is called what it looks like today.
 pub fn date_name(st: &State, d: DateShows) -> String {
     if d == DateShows::Off {
@@ -316,7 +326,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.size",
             "general.clock",
             "general.week_starts_monday",
-            "general.lunar",
+            "general.second_calendar",
             "general.replace_taskbar",
             "games.step_aside",
             "tools.task_manager",
@@ -508,11 +518,10 @@ fn general(l: &mut List) {
     l.amount(tr("Size"), &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
     l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
-    l.pick(
-        tr("Lunar calendar"),
-        tr("Its days stand below those of the month"),
-        picks!(cfg.general.lunar, general.lunar; tr("Off") => Lunar::Off, tr("Vietnamese") => Lunar::Vietnamese, tr("Chinese") => Lunar::Chinese),
-    );
+    let calendars = second_calendars();
+    let label = calendars.iter().find(|x| x.0 == cfg.general.second_calendar).map_or("", |x| x.1);
+    let widest = calendars.iter().map(|x| l.ui.p.measure(x.1, 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Second calendar"), tr("Its days stand below those of the month"), label, widest, Menu::Calendars);
     l.section("Windows");
     if !st.installed {
         l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);

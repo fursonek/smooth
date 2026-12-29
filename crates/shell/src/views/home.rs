@@ -602,7 +602,7 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
-    let moons = smooth_core::lunar::days(first, weeks * 7, st.cfg.general.lunar);
+    let second = smooth_core::calendars::days(first, weeks * 7, st.cfg.general.second_calendar);
     for week in 0..weeks {
         for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
@@ -620,24 +620,23 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
             } else {
                 c.text
             };
-            // The day of the moon goes between the number and the dots, so that the month needs no more room.
-            let moon = moons.get(week * 7 + i);
-            let (number, dots) = if moon.is_some() { (rect(q.x, q.y + 1.0, q.w, 19.0), q.bottom() - 4.0) } else { (rect(q.x, q.y - 1.0, q.w, q.h - 4.0), q.bottom() - 6.5) };
+            // The day of the second calendar goes between the number and the dots, so that the month needs no more room.
+            let other = second.get(week * 7 + i);
+            let (number, dots) = if other.is_some() { (rect(q.x, q.y + 1.0, q.w, 19.0), q.bottom() - 4.0) } else { (rect(q.x, q.y - 1.0, q.w, q.h - 4.0), q.bottom() - 6.5) };
             ui.center(&d.d.to_string(), number, 13.5, 600, col);
-            if let Some(m) = moon {
-                // The new and the full moon are the days people look for.
-                let col = match m.day {
+            if let Some(o) = other {
+                let col = match o.marked() {
                     _ if on || col == c.faint => col,
-                    1 | 15 => c.accent,
-                    _ => c.dim,
+                    true => c.accent,
+                    false => c.dim,
                 };
-                ui.center(&m.short(), rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, col);
+                ui.center(&o.short(), rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, col);
             }
             let n = st.count(d, 3);
             for k in 0..n {
                 ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
             }
-            let name = moon.map_or_else(|| long_date(d), |m| format!("{}, {}: {}", long_date(d), tr("Lunar calendar"), m.long()));
+            let name = other.map_or_else(|| long_date(d), |o| format!("{}, {}: {}", long_date(d), tr("Second calendar"), o.long()));
             ui.spot(q, &name, 12.0, Act::Day(d)).role = Role::Radio(on);
         }
     }

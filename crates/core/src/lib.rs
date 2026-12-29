@@ -5,6 +5,7 @@ pub mod banner;
 pub mod bluetooth;
 pub mod bubble;
 pub mod calc;
+pub mod calendars;
 pub mod codes;
 pub mod config;
 pub mod counters;
