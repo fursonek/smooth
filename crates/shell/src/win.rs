@@ -63,6 +63,7 @@ pub enum Ev {
     Key(u16),
     Char(char),
     Ime(Ime),
+    Touchpad(smooth_core::touchpad::TouchFrame),
     Active(isize, bool),
     /// The shell hook: code and window.
     Shell(u32, isize),
@@ -147,6 +148,7 @@ thread_local! {
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
     /// Tells us about the keyboard on the screen while we want it there.
     static PANE: RefCell<Option<(IFrameworkInputPane, u32)>> = const { RefCell::new(None) };
+    static TOUCHPAD: RefCell<smooth_platform::touchpad::Parser> = const { RefCell::new(smooth_platform::touchpad::Parser::new()) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -256,6 +258,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_CAPTURECHANGED => push(Ev::Lost),
             WM_MOUSEWHEEL => {
                 push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
+            }
+            WM_INPUT => {
+                TOUCHPAD.with_borrow_mut(|p| p.parse_each(l.0, |f| push(Ev::Touchpad(f))));
+                return DefWindowProcW(h, m, w, l);
             }
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {

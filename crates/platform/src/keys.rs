@@ -491,6 +491,13 @@ impl Drop for Right {
         }
     }
 }
+/// Press Win+Tab to open Windows Task View.
+pub fn task_view() {
+    // SAFETY: Passes a valid, stack-allocated 4-element `INPUT` slice with its element size to `SendInput`.
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_TAB, false), press(VK_TAB, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V])

@@ -157,6 +157,7 @@ impl App {
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
+            Ev::Touchpad(frame) => self.touchpad_frame(frame),
             _ => {}
         }
     }
@@ -1846,6 +1847,10 @@ impl App {
             }
             Key::Lock(num, on) => self.hint(g::KEYBOARD, if num { "Num Lock" } else { "Caps Lock" }, if on { tr("On") } else { tr("Off") }),
             Key::Switch(back) | Key::SwitchApp(back) => {
+                if self.touchpad_switching {
+                    self.touchpad_switching = false;
+                    self.touchpad.cancel();
+                }
                 // Not the list that is left while typing: nothing may match that.
                 if self.switch_all.is_empty() {
                     self.begin_switch(back, matches!(k, Key::SwitchApp(_)));
@@ -1855,13 +1860,52 @@ impl App {
             }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
-            Key::SwitchDone => {
-                let to = self.st.switch.get(self.st.selected).copied();
-                self.end_switch(to.is_none());
-                if let Some(h) = to {
-                    wins::activate(h);
+            Key::SwitchDone => self.commit_switch(),
+        }
+    }
+    fn commit_switch(&mut self) {
+        let to = self.st.switch.get(self.st.selected).copied();
+        self.end_switch(to.is_none());
+        if let Some(h) = to {
+            wins::activate(h);
+        }
+    }
+    fn touchpad_frame(&mut self, frame: smooth_core::touchpad::TouchFrame) {
+        if !self.touchpad_on {
+            return;
+        }
+        if self.game || keys::SWITCHING.load(Relaxed) || (!self.switch_all.is_empty() && !self.touchpad_switching) {
+            self.touchpad.cancel();
+            return;
+        }
+        use smooth_core::touchpad::TouchAction;
+        match self.touchpad.feed(frame) {
+            TouchAction::None => {}
+            TouchAction::Step(dir) => {
+                if !self.touchpad_switching {
+                    self.gather_switch(dir < 0, false);
+                    if self.switch_all.is_empty() {
+                        self.touchpad.cancel();
+                        return;
+                    }
+                    self.touchpad_switching = true;
+                    self.open(What::Switcher, Some(self.switch_on), None);
+                } else {
+                    self.choose(dir as isize);
                 }
             }
+            TouchAction::Commit => {
+                if self.touchpad_switching {
+                    self.commit_switch();
+                }
+            }
+            TouchAction::Cancel => {
+                if self.touchpad_switching {
+                    self.end_switch(true);
+                }
+            }
+            TouchAction::Up => keys::task_view(),
+            TouchAction::Down => self.show_desktop(),
         }
     }
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
@@ -1891,7 +1935,7 @@ impl App {
         util::thread("open", move || crate::acts::launch(&tools, &program));
     }
     /// Gather the windows to choose from. `same`: only those of the app in front.
-    fn begin_switch(&mut self, back: bool, same: bool) {
+    fn gather_switch(&mut self, back: bool, same: bool) {
         use smooth_core::tasks::{begin, by_use, nearby};
         self.windows();
         self.switch_on = self.here();
@@ -1910,6 +1954,9 @@ impl App {
         st.switch = list.clone();
         self.switch_all = list;
         st.drafts.remove(&Field::Filter);
+    }
+    fn begin_switch(&mut self, back: bool, same: bool) {
+        self.gather_switch(back, same);
         // A quick press switches at once, without showing anything.
         self.after(Tick::Switcher, 90);
     }
@@ -1925,7 +1972,7 @@ impl App {
             self.open(What::Switcher, Some(self.switch_on), None);
         }
     }
-    fn end_switch(&mut self, back: bool) {
+    pub(crate) fn end_switch(&mut self, back: bool) {
         if self.panel() == Some(&What::Switcher) {
             self.close(back);
         } else {
@@ -1935,6 +1982,10 @@ impl App {
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
+        if self.touchpad_switching {
+            self.touchpad_switching = false;
+            self.touchpad.cancel();
+        }
         self.st.switch.clear();
         self.st.pointed = None;
         self.switch_all.clear();

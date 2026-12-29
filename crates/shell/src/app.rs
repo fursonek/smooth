@@ -377,6 +377,9 @@ pub struct App {
     /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
     /// are on another virtual desktop.
     pub recent: Vec<isize>,
+    pub touchpad: smooth_core::touchpad::Detector,
+    pub touchpad_on: bool,
+    pub touchpad_switching: bool,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -548,6 +551,9 @@ impl App {
             starting: vec![],
             switch_all: vec![],
             recent: vec![],
+            touchpad: smooth_core::touchpad::Detector::default(),
+            touchpad_on: false,
+            touchpad_switching: false,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -2242,7 +2248,22 @@ impl App {
             self.volume_shown();
         }
     }
-    fn take_keys(&self) {
+    fn sync_touchpad(&mut self, want: bool) {
+        if self.touchpad_on == want {
+            return;
+        }
+        if want {
+            self.touchpad_on = smooth_platform::touchpad::register(self.host, true);
+        } else {
+            let _ = smooth_platform::touchpad::register(self.host, false);
+            self.touchpad_on = false;
+            if self.touchpad_switching {
+                self.end_switch(true);
+            }
+        }
+        self.touchpad.reset();
+    }
+    fn take_keys(&mut self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
@@ -2265,6 +2286,8 @@ impl App {
         } else {
             keys::stop();
         }
+        // Keep touchpad registered across fullscreen games; `touchpad_frame` guards `self.game`.
+        self.sync_touchpad(!self.run.trial && self.st.cfg.general.alt_tab && self.st.cfg.general.touchpad_switch);
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
@@ -3518,7 +3541,7 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
+            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.touchpad_switch, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
@@ -3710,6 +3733,7 @@ impl App {
         self.save_now();
         audio::stop_listening();
         keys::stop();
+        self.sync_touchpad(false);
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
