@@ -213,6 +213,20 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+
+        // The same pins and overflow counter take exactly the same space inside the clock.
+        let clock = bar::size(&st, &sh, ctx, Island::Status).0;
+        st.cfg.bar.tray_in_status = true;
+        let inline = islands(&st, &sh, &mut ctx, None);
+        assert!(!inline.iter().any(|(i, _)| *i == Island::Tray));
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Status).0, clock + width);
+        st.cfg.bar.on_screen("", |s| s.without = vec![Island::Tray]);
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Status).0, clock);
+        st.cfg.bar.on_screen("", |s| s.without = vec![Island::Status]);
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Tray).0, width);
+        st.cfg.bar.on_screen("", |s| s.without.clear());
+        st.tray.clear();
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
     }
 
     #[test]

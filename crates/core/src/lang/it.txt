@@ -413,7 +413,6 @@ Reset the layout = Ripristina la disposizione
 The islands you see at the start come back to their places = Le isole iniziali tornano al loro posto
 Reset = Ripristina
 Islands = Isole
-Drag islands along the bar to arrange them. = Trascina le isole lungo la barra per ordinarle.
 Left = Sinistra
 Middle = Centro
 Right = Destra

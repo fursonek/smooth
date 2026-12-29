@@ -247,6 +247,74 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// The parts of the status island as they stand on the bar, to be put in another order.
+    fn parts(&mut self) {
+        const GAP: f32 = 6.0;
+        if !self.wanted(tr("Clock and status"), tr("Tray icons")) {
+            return;
+        }
+        let r = self.a.cut_top(66.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let (st, c) = (self.ui.st, self.ui.c);
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        let line = r.inset(ROW_PAD, 12.0);
+        let sh = self.ui.p.shared();
+        let all: Vec<_> = super::bar::parts(st).into_iter().map(|p| (p, super::bar::part_width(st, sh, p))).collect();
+        let n = all.len();
+        let gaps = GAP * n.saturating_sub(1) as f32;
+        let bare = all.iter().map(|p| p.1).sum::<f32>() + gaps;
+        // A long date, device batteries and a full tray can be wider than the settings page.
+        let compact = bare + 8.0 * n as f32 > line.w;
+        let bare = if compact { gaps + 18.0 * n as f32 } else { bare };
+        let pad = ((line.w - bare) / (2.0 * n.max(1) as f32)).clamp(0.0, 12.0);
+        let draw = |ui: &mut Ui, p: Part, r: Rect| {
+            if !compact {
+                return super::bar::draw_part(ui, p, r.inset(pad, 0.0));
+            }
+            let glyph = match p {
+                Part::Weather => g::SUN,
+                Part::Tray => g::PIN,
+                Part::Keyboard => g::KEYBOARD,
+                Part::Devices => g::BLUETOOTH,
+                Part::Microphone => g::MIC,
+                Part::Camera => g::CAMERA,
+                Part::Network => super::bar::net_glyph(st),
+                Part::Volume => super::bar::volume_glyph(st),
+                Part::Battery => g::BATTERY[8],
+                Part::Date => g::CALENDAR,
+                Part::Clock => g::CLOCK,
+            };
+            ui.p.icon(glyph, r, 15.0, c.text);
+        };
+        let end = line.x + bare + 2.0 * pad * all.len() as f32;
+        let (mut x, mut held) = (line.x, None);
+        for (i, (p, w)) in all.into_iter().enumerate() {
+            let w = if compact { 18.0 } else { w };
+            let slot = rect(x, line.y, w + 2.0 * pad, line.h);
+            x = slot.right() + GAP;
+            let s = self.ui.spot(slot, part_name(p), 12.0, Act::Arrange(p));
+            s.tip = Some(part_name(p).into());
+            s.detail = format!("{} / {n}", i + 1);
+            match st.arranging {
+                // The one on the pointer lies over the others, and its place stays open.
+                Some((h, at)) if h == p => {
+                    self.ui.p.fill(slot, 12.0, c.well);
+                    held = Some((p, rect((at - slot.w / 2.0).clamp(line.x, (end - slot.w).max(line.x)), slot.y, slot.w, slot.h)));
+                }
+                _ => {
+                    self.ui.p.fill(slot, 12.0, c.track);
+                    draw(self.ui, p, slot);
+                }
+            }
+        }
+        if let Some((p, r)) = held {
+            self.ui.p.fill(r, 12.0, c.solid);
+            self.ui.p.stroke(r, 12.0, 1.5, c.accent);
+            draw(self.ui, p, r);
+        }
+    }
     fn note(&mut self, s: &str) {
         if self.find.is_some() {
             return;
@@ -289,6 +357,22 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+    }
+}
+
+fn part_name(p: Part) -> &'static str {
+    match p {
+        Part::Weather => tr("Weather"),
+        Part::Tray => tr("Tray icons"),
+        Part::Keyboard => tr("Keyboard language"),
+        Part::Devices => tr("Batteries of devices"),
+        Part::Microphone => tr("Microphone in use"),
+        Part::Camera => tr("Camera in use"),
+        Part::Network => tr("Network"),
+        Part::Volume => tr("Volume"),
+        Part::Battery => tr("Battery"),
+        Part::Date => tr("Date"),
+        Part::Clock => tr("Clock"),
     }
 }
 
@@ -464,28 +548,38 @@ fn islands(l: &mut List) {
         return;
     }
     l.section(tr("On the bar"));
-    if !cfg.bar.locked {
-        l.note(tr("Drag islands along the bar to arrange them."));
-    }
-    for i in Island::ALL.iter().copied() {
+    // Put the tray placement beside the clock whose row it can join.
+    let others = Island::ALL.iter().copied().filter(|i| !matches!(i, Island::Status | Island::Tray));
+    for i in [Island::Status, Island::Tray].into_iter().chain(others) {
         let now = cfg.bar.zone(i);
         let places = [(tr("Off"), None), (tr("Left"), Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (tr("Right"), Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
         let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
-        let places: Vec<_> = places
+        let mut places: Vec<_> = places
             .map(|(name, z)| {
-                (*name, now == *z, {
+                (*name, now == *z && !(i == Island::Tray && cfg.bar.tray_in_status), {
                     let z = *z;
-                    Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
+                    Rc::new(move |c: &mut Config| {
+                        if i == Island::Tray {
+                            c.bar.tray_in_status = false;
+                        }
+                        c.bar.put(i, z)
+                    }) as Change
                 })
             })
             .collect();
+        if i == Island::Tray {
+            places.push((tr("Clock"), cfg.bar.tray_in_status, Rc::new(|c| c.bar.tray_in_status = true)));
+        }
         match i {
             Island::Tray if cfg.bar.tray_pins.is_empty() => {}
             _ => {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
             }
+        }
+        if i == Island::Status {
+            l.parts();
         }
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));

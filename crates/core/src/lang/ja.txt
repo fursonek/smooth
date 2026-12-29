@@ -417,7 +417,6 @@ Reset the layout = 配置をリセット
 The islands you see at the start come back to their places = 最初にあったアイランドが元の位置に戻ります
 Reset = リセット
 Islands = アイランド
-Drag islands along the bar to arrange them. = アイランドはバーの上でドラッグして並べ替えられます。
 Left = 左
 Middle = 中央
 Right = 右

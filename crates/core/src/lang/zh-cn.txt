@@ -417,7 +417,6 @@ Reset the layout = 重置布局
 The islands you see at the start come back to their places = 最初的组件会回到原来的位置
 Reset = 重置
 Islands = 任务栏组件
-Drag islands along the bar to arrange them. = 在任务栏上拖动组件即可调整顺序。
 Left = 左侧
 Middle = 中间
 Right = 右侧

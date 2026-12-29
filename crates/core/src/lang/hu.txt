@@ -416,7 +416,6 @@ Reset the layout = Elrendezés visszaállítása
 The islands you see at the start come back to their places = A kezdeti szigetek visszakerülnek a helyükre
 Reset = Visszaállítás
 Islands = Szigetek
-Drag islands along the bar to arrange them. = Húzd a szigeteket a sáv mentén a rendezéshez.
 Left = Balra
 Middle = Középen
 Right = Jobbra

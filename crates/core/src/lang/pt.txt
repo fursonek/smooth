@@ -418,7 +418,6 @@ Reset the layout = Redefinir a disposição
 The islands you see at the start come back to their places = As ilhas do início voltam ao seu lugar
 Reset = Redefinir
 Islands = Ilhas
-Drag islands along the bar to arrange them. = Arraste as ilhas pela barra para organizá-las.
 Left = Esquerda
 Middle = Meio
 Right = Direita

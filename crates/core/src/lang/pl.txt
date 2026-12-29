@@ -413,7 +413,6 @@ Reset the layout = Przywróć układ
 The islands you see at the start come back to their places = Początkowe wyspy wracają na swoje miejsca
 Reset = Przywróć
 Islands = Wyspy
-Drag islands along the bar to arrange them. = Przeciągaj wyspy wzdłuż paska, żeby je ułożyć.
 Left = Lewo
 Middle = Środek
 Right = Prawo

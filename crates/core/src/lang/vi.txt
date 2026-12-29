@@ -419,7 +419,6 @@ Reset the layout = Đặt lại bố cục
 The islands you see at the start come back to their places = Các tiện ích ban đầu trở về chỗ cũ
 Reset = Đặt lại
 Islands = Tiện ích
-Drag islands along the bar to arrange them. = Kéo các tiện ích dọc thanh ứng dụng để sắp xếp.
 Left = Trái
 Middle = Giữa
 Right = Phải

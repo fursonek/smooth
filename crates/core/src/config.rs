@@ -146,6 +146,11 @@ impl Island {
     }
 }
 
+choice!(
+    /// The parts of the island with the clock, in the order they have until somebody arranges them.
+    Part { Weather, Tray, Keyboard, Devices, Microphone, Camera, Network, Volume, Battery, Date, Clock }
+);
+
 /// A tile of quick settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -284,6 +289,10 @@ pub struct Bar {
     pub right: Vec<Island>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
+    /// The parts of the status island from left to right; always all of them.
+    pub status: Vec<Part>,
+    /// Use the saved tray position only on screens without the status island.
+    pub tray_in_status: bool,
     pub all_screens: bool,
     /// What is different on single screens, by a name that stays the same when the computer starts again.
     pub screens: BTreeMap<String, OnScreen>,
@@ -443,6 +452,8 @@ impl Bar {
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        self.status = new.status;
+        self.tray_in_status = false;
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -480,8 +491,34 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        self.place_tray();
+        let mut parts = Vec::new();
+        for p in &self.status {
+            if !parts.contains(p) {
+                parts.push(*p);
+            }
+        }
+        // Insert missing parts after their usual neighbour without moving the others.
+        for (i, p) in Part::ALL.iter().enumerate() {
+            if !parts.contains(p) {
+                let at = i.checked_sub(1).and_then(|i| parts.iter().position(|x| *x == Part::ALL[i])).map_or(0, |i| i + 1);
+                parts.insert(at, *p);
+            }
+        }
+        self.status = parts;
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+    }
+
+    /// Put the parts that can be seen in this order. Those that cannot, such as the battery of a computer
+    /// without one, keep their places.
+    pub fn arrange_status(&mut self, shown: &[Part]) {
+        let mut next = shown.iter();
+        for p in self.status.iter_mut().filter(|p| shown.contains(p)) {
+            if let Some(n) = next.next() {
+                *p = *n;
+            }
+        }
     }
 }
 
@@ -689,6 +726,8 @@ impl Default for Bar {
             left: vec![],
             right: vec![],
             locked: false,
+            status: Part::ALL.to_vec(),
+            tray_in_status: false,
             all_screens: true,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
@@ -984,6 +1023,39 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn the_parts_of_the_status_island_can_be_arranged() {
+        use Part::*;
+        assert_eq!(Config::parse("[bar]\nmagnify = false").bar.status, Part::ALL);
+        // Missing ones come back, doubled ones go.
+        let mut c = Config::parse("[bar]\nstatus = [\"clock\", \"date\", \"clock\", \"network\"]");
+        assert_eq!(c.bar.status, [Weather, Tray, Keyboard, Devices, Microphone, Camera, Clock, Date, Network, Volume, Battery]);
+        c.bar.status = Part::ALL.to_vec();
+        // Without weather and battery: they stay where they were, also when the same order is asked for twice.
+        for _ in 0..2 {
+            c.bar.arrange_status(&[Clock, Network, Volume, Date]);
+            assert_eq!(c.bar.status, [Weather, Tray, Keyboard, Devices, Microphone, Camera, Clock, Network, Battery, Volume, Date]);
+        }
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn moving_the_tray_group_preserves_pin_order_and_separate_position() {
+        use Part::*;
+        let mut c = Config::parse("[bar]\nleft = ['tray']\ntray_pins = ['a', 'b']");
+        assert!(!c.bar.tray_in_status);
+        c.bar.tray_in_status = true;
+        c.bar.arrange_status(&[Network, Tray, Volume]);
+        let mut saved = Config::parse(&c.text().unwrap()).bar;
+        assert!(saved.tray_in_status);
+        let visible: Vec<_> = saved.status.iter().copied().filter(|p| matches!(p, Network | Tray | Volume)).collect();
+        assert_eq!(visible, [Network, Tray, Volume]);
+        assert_eq!(saved.tray_pins, ["a", "b"]);
+        saved.tray_in_status = false;
+        assert_eq!(saved.zone(Island::Tray), Some(Zone::Left));
+        saved.reset_layout();
+        assert_eq!(saved.status, Part::ALL);
+        assert_eq!(saved.tray_pins, ["a", "b"]);
     }
     #[test]
     fn an_island_is_in_one_row_only() {

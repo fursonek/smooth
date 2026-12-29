@@ -415,7 +415,6 @@ Reset the layout = Сбросить расположение
 The islands you see at the start come back to their places = Первоначальные островки вернутся на свои места
 Reset = Сбросить
 Islands = Островки
-Drag islands along the bar to arrange them. = Перетаскивайте островки вдоль панели, чтобы изменить порядок
 Left = Слева
 Middle = По центру
 Right = Справа

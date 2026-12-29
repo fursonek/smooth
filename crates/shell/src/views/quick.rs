@@ -33,12 +33,13 @@ pub(super) fn toggle_pin(key: String) -> Act {
     Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
 }
 
-pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
+pub(super) fn tray_icon<'a>(ui: &'a mut Ui, i: usize, q: Rect) -> &'a mut Spot {
     let tip = tray_label(ui.st, i);
+    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    s
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     let all = || st.screens.first().filter(|_| st.cfg.quick.all_screens);

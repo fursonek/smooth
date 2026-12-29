@@ -421,7 +421,6 @@ Reset the layout = Restablecer la disposición
 The islands you see at the start come back to their places = Las islas del principio vuelven a su sitio
 Reset = Restablecer
 Islands = Islas
-Drag islands along the bar to arrange them. = Arrastra las islas a lo largo de la barra para ordenarlas.
 Left = Izquierda
 Middle = Centro
 Right = Derecha

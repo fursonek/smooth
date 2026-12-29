@@ -66,7 +66,7 @@ impl App {
         }
         let done = chosen && brings_nothing(&a);
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Arrange(_) => {}
             Act::Open(What::Menu(m)) => {
                 let mut x = at.x;
                 // A menu of the bar has nothing to do with the panel that is open next to it.

@@ -414,7 +414,6 @@ Reset the layout = Obnovit rozvržení
 The islands you see at the start come back to their places = Původní ostrůvky se vrátí na svá místa
 Reset = Obnovit
 Islands = Ostrůvky
-Drag islands along the bar to arrange them. = Přetahováním ostrůvků po liště je uspořádáte.
 Left = Vlevo
 Middle = Uprostřed
 Right = Vpravo

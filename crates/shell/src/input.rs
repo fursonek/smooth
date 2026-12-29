@@ -9,7 +9,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, General, Island};
+use smooth_core::config::{Bar, General, Island, Part};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_at, drop_index, move_item, Item};
@@ -41,10 +41,14 @@ pub enum Grab {
     Scroll(Slot, f32),
     /// An app being moved along the bar.
     App(String, isize),
+    /// A pinned notification icon within its group, on either island.
+    Pin(String, Slot),
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
     /// An island being moved, and how far from its middle it is held.
     Island(Island, f32),
+    /// A part of the status island in the settings, and how far from its middle it is held.
+    Part(Part, Slot, f32),
     /// A window hanging on the pointer by its picture.
     Window,
     /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
@@ -74,6 +78,7 @@ fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
+const PART_DRAG: f32 = 4.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 
@@ -163,11 +168,29 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (Slot::Bar(i @ (Island::Status | Island::Tray)), Some(key)) if far > APP_DRAG && self.can_drag(n, *i) => {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.point(n, None);
+                        self.grab = Grab::Pin(key, slot);
+                        self.drag_pin(n, x);
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.can_drag(n, *i) => {
                         let (i, place, px) = (*i, *place, *px);
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.take_island(n, i, px, x);
+                    }
+                    (_, None) if far > PART_DRAG && self.part_at(n, *slot, *place).is_some() => {
+                        let (slot, place, px) = (*slot, *place, *px);
+                        let Some((p, r)) = self.part_at(n, slot, place) else { return };
+                        self.hide_tip();
+                        self.feel(n, slot, place, None);
+                        self.point(n, None);
+                        self.grab = Grab::Part(p, slot, px - r.cx());
+                        self.drag_part(n, x);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -197,7 +220,9 @@ impl App {
                 let (slot, d) = (*slot, *d);
                 self.scroll_to(n, slot, y - d);
             }
+            Grab::Part(..) => self.drag_part(n, x),
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Pin(..) => self.drag_pin(n, x),
             Grab::Rim(i, px, py) => {
                 if (x - px).hypot(y - py) > ISLAND_DRAG && self.can_drag(n, *i) {
                     self.take_island(n, *i, *px, x);
@@ -638,6 +663,7 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Part(..) => self.drop_part(),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -666,11 +692,12 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Part(..) => self.drop_part(),
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Pin(..) => {}
         }
     }
 
@@ -790,6 +817,58 @@ impl App {
             let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
             self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
         }
+    }
+
+    fn drag_pin(&mut self, n: usize, x: f32) {
+        let Grab::Pin(key, slot) = &self.grab else { return };
+        let Some(s) = self.screens[n].surface(*slot) else { return };
+        let pins: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, p.r.cx() + s.rect.x))).collect();
+        let Some(from) = pins.iter().position(|p| p.0 == key) else { return };
+        let to = drop_index(&pins.iter().map(|p| p.1).collect::<Vec<_>>(), from, x);
+        if pins[to].0 != key {
+            // Several icons can share a pin. Move their saved identity once, even before the next repaint.
+            let index = |k| self.st.cfg.bar.tray_pins.iter().position(|p| p == k);
+            if let (Some(a), Some(b)) = (index(key), index(pins[to].0)) {
+                if (a < b) == (from < to) {
+                    self.set(|c| move_item(&mut c.bar.tray_pins, a, b));
+                }
+            }
+        }
+    }
+
+    /// The part of the status island at a place in the settings, and where it is on the screen.
+    fn part_at(&self, n: usize, slot: Slot, place: Place) -> Option<(Part, Rect)> {
+        let (s, r) = self.screens[n].spot(slot, place)?;
+        match s.act {
+            Act::Arrange(p) => Some((p, r)),
+            _ => None,
+        }
+    }
+    /// All of them, from left to right.
+    fn parts(&self, n: usize, slot: Slot) -> Vec<(Part, Place, Rect)> {
+        let Some(s) = self.screens[n].surface(slot) else { return vec![] };
+        s.page.order().into_iter().filter_map(|p| self.part_at(n, slot, p).map(|(k, r)| (k, p, r))).collect()
+    }
+    /// The bar follows at once, so one sees what one gets.
+    fn drag_part(&mut self, n: usize, x: f32) {
+        let Grab::Part(part, slot, grip) = self.grab else { return };
+        let all = self.parts(n, slot);
+        let Some(from) = all.iter().position(|a| a.0 == part) else { return };
+        // The page counts from its own left edge.
+        let left = self.screens[n].spot(slot, all[from].1).map_or(0.0, |(s, r)| r.x - s.r.x);
+        self.st.arranging = Some((part, x - grip - left));
+        self.dirty |= topic::VIEW;
+        let to = drop_index(&all.iter().map(|a| a.2.cx()).collect::<Vec<_>>(), from, x - grip);
+        self.arrange(&all, from, to);
+    }
+    fn drop_part(&mut self) {
+        self.st.arranging = None;
+        self.dirty |= topic::VIEW;
+    }
+    fn arrange(&mut self, all: &[(Part, Place, Rect)], from: usize, to: usize) {
+        let mut order: Vec<Part> = all.iter().map(|a| a.0).collect();
+        move_item(&mut order, from, to);
+        self.set(|c| c.bar.arrange_status(&order));
     }
 
     fn scroll_to(&mut self, n: usize, slot: Slot, y: f32) {
@@ -1225,10 +1304,19 @@ impl App {
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
-    /// Arrow keys on a slider change it.
+    /// Arrow keys on a slider change it, and on a part of the status island they move that.
     fn nudge(&mut self, by: f32) -> bool {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
+        if self.part_at(n, slot, p).is_some() {
+            let all = self.parts(n, slot);
+            let Some(from) = all.iter().position(|a| a.1 == p) else { return false };
+            let to = if by < 0.0 { from.saturating_sub(1) } else { (from + 1).min(all.len() - 1) };
+            self.arrange(&all, from, to);
+            // The focus goes along; the frame follows after the repaint.
+            self.focus = Some((w, slot, all[to].1));
+            return true;
+        }
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
         self.slide_to(&s, (v + by).clamp(0.0, 1.0));
         self.slide_end(&s);
