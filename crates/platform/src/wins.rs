@@ -37,6 +37,8 @@ pub struct Win {
     pub pid: u32,
     pub minimized: bool,
     pub monitor: isize,
+    /// Not a taskbar window: included only because it is always on top, for Alt+Tab.
+    pub topmost: bool,
 }
 
 #[derive(Clone)]
@@ -109,6 +111,23 @@ pub fn front_is_locked() -> bool {
 fn set_aside(h: HWND) -> bool {
     let ask = || unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).and_then(|m| m.IsWindowOnCurrentVirtualDesktop(h)) };
     store_app_above(h) && ask().is_ok_and(|here| here.as_bool())
+}
+
+/// Whether the style alone lets Alt+Tab show it: always on top, and neither a tool window,
+/// nor one that takes no activation, nor one clicks pass through.
+fn alt_tab_style(ex: WINDOW_EX_STYLE) -> bool {
+    ex.contains(WS_EX_TOPMOST) && !click_through(ex) && !ex.contains(WS_EX_TOOLWINDOW) && !ex.contains(WS_EX_NOACTIVATE)
+}
+/// Would Alt+Tab show it, though the taskbar would not? An owned always-on-top dialog is the
+/// usual case (#1454): no taskbar button, but the switcher can still reach it.
+fn alt_tab_only(h: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || cloaked(h) || pid(h) == GetCurrentProcessId() {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        alt_tab_style(ex) && !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Shell_SystemDialogProxy" | "SmoothShell" | "SmoothShellHost")
+    }
 }
 
 /// A window that is there to stay, and not a menu or the like?
@@ -207,15 +226,19 @@ impl Lister {
         self.away.borrow_mut().retain(|h| elsewhere(*h));
         let out: Vec<(Win, Option<Aside>)> = all()
             .into_iter()
-            .filter_map(|h| Some((h, on_taskbar(h, || all_desktops && self.away(h))?)))
-            .filter_map(|(h, aside)| {
+            .filter_map(|h| match on_taskbar(h, || all_desktops && self.away(h)) {
+                Some(aside) => Some((h, aside, false)),
+                // No taskbar place, but Alt+Tab reaches it: always on top, on this desktop.
+                None => alt_tab_only(h).then_some((h, None, true)),
+            })
+            .filter_map(|(h, aside, topmost)| {
                 let t = title(id(h));
                 if t.is_empty() {
                     return None;
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
                 let monitor = monitor_of(id(h));
-                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor }, aside))
+                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor, topmost }, aside))
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.0.hwnd).collect();
@@ -1033,6 +1056,16 @@ pub fn says(exe: &str, what: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_an_always_on_top_window_without_tool_or_click_through_style_is_for_alt_tab() {
+        let style = |bits: u32| WINDOW_EX_STYLE(bits);
+        assert!(alt_tab_style(style(WS_EX_TOPMOST.0)));
+        assert!(alt_tab_style(style(WS_EX_TOPMOST.0 | 0x00080000))); // WS_EX_DLGMODALFRAME, as dialogs carry
+        assert!(!alt_tab_style(style(0)), "not always on top");
+        assert!(!alt_tab_style(style(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0)));
+        assert!(!alt_tab_style(style(WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0)));
+        assert!(!alt_tab_style(style(WS_EX_TOPMOST.0 | WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0)), "clicks go through it");
+    }
     #[test]
     fn a_banner_is_wider_than_the_notification_centre() {
         // As measured at 175 %.
