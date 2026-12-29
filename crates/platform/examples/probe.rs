@@ -74,13 +74,12 @@ fn main() {
                 let one = |d: &net::Bluetooth| println!("  {:?}, connected: {}, battery: {:?}", d.kind, d.connected, d.battery);
                 let t = Instant::now();
                 let list = std::sync::Arc::new(move |n: net::Net| {
-                    println!("{} devices after {:?}", n.devices.len(), t.elapsed());
-                    n.devices.iter().for_each(one);
+                    println!("{} devices after {:?}", n.battery_devices().count(), t.elapsed());
+                    n.battery_devices().for_each(one);
                 });
                 let tx = net::start(list, show("one came or left"));
-                let _ = tx.send(net::Cmd::Devices);
-                wait(3000);
                 let _ = tx.send(net::Cmd::WatchDevices(true));
+                let _ = tx.send(net::Cmd::Devices);
                 wait(3000);
             }
             "power" => {

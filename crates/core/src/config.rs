@@ -852,7 +852,7 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
-    /// A ring for the battery of each Bluetooth device that is connected.
+    /// Battery rings for connected Bluetooth devices and supported wireless mice.
     pub devices: bool,
     pub keyboard: Shows,
     /// The pill names the new language when it changes.

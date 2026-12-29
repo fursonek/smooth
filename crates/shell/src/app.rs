@@ -117,6 +117,7 @@ pub enum Tick {
     Night,
     /// Read the batteries of the devices with a ring.
     Devices,
+    Receivers,
     Weather,
     Calendars,
     Github,
@@ -213,7 +214,7 @@ fn replace_pictures(have: &mut HashMap<isize, Rc<Bitmap>>, new: Vec<(isize, os::
     !same
 }
 
-/// About the batteries of Bluetooth devices.
+/// About the batteries of wireless devices.
 struct Devices {
     /// Whether Windows tells about those that come and go.
     watched: bool,
@@ -1078,9 +1079,14 @@ impl App {
             }
             Tick::Devices => {
                 let _ = self.to.net.send(net::Cmd::Devices);
+                self.cancel(Tick::Receivers);
                 // A headset only tells its battery some time after it has connected.
                 let secs = if std::mem::take(&mut self.devices.fresh) { 15 } else { 600 };
                 self.devices.next = Instant::now() + Duration::from_secs(secs);
+                self.look_at_devices();
+            }
+            Tick::Receivers => {
+                let _ = self.to.net.send(net::Cmd::Receivers);
                 self.look_at_devices();
             }
             Tick::Weather => {
@@ -1389,10 +1395,17 @@ impl App {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        let shown = on && self.shows(|i| i == Island::Status) && !self.game;
+        if shown {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);
+        }
+        // A USB receiver stays present when its mouse goes to sleep and wakes up.
+        if shown && !self.st.net.receivers.is_empty() {
+            self.after(Tick::Receivers, if self.st.net.receivers.iter().any(|d| !d.connected) { 15_000 } else { 60_000 });
+        } else {
+            self.cancel(Tick::Receivers);
         }
     }
     /// See what is plugged in, if anybody wants to know.

@@ -195,8 +195,11 @@ method writes (あ or A) has to be asked of the other window; that waits 100 ms 
 Windows keeps the battery of a headset, and of anything with the battery service of Bluetooth, as a property of a device that its driver has made.
 Reading it asks nothing of the device itself. `core/bluetooth.rs` finds out which device that belongs to: both carry the same container number, and only
 without one the names decide. It is read when the quick settings open. While there are rings on the bar, Windows also tells when a device comes or
-goes, and the levels are read then and every ten minutes. Without the rings nothing listens. What makers send in their own way, mostly
-to a receiver in a USB port, is not known to Windows and not shown.
+goes, and the levels are read then and every ten minutes. Without the rings nothing listens.
+
+With the rings enabled, `platform/atk.rs` asks supported ATK USB receivers for the mouse battery over HID. Windows can tell when a
+receiver is plugged in, but the mouse can sleep or switch off while the receiver stays put. While the rings are visible, Smooth
+checks the receiver every minute and retries after 15 seconds if the mouse did not answer. Only a valid reply gets a ring.
 
 ## Sticks and disks
 

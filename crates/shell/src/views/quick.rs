@@ -648,12 +648,13 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let foot = a.cut_bottom(36.0);
     ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url(DEVICES.into()));
     a.cut_bottom(10.0);
-    if !on {
+    let mice = st.net.mice().count();
+    if mice == 0 && !on {
         ui.empty(a, g::BLUETOOTH, tr("Bluetooth is off"), "");
-    } else if st.net.devices.is_empty() {
+    } else if mice == 0 && st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+        ui.out.body = Some((a, (mice + st.net.devices.len()) as f32 * 48.0));
     }
 }
 
@@ -786,6 +787,10 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Bluetooth => {
+            for d in st.net.mice() {
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, ("USB · 2.4 GHz", c.dim), true, d.battery, None);
+            }
             for d in &st.net.devices {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let (sub, col) = match st.net.asked(d) {

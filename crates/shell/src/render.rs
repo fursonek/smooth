@@ -61,6 +61,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
+        if st.cfg.status.devices {
+            st.net.receivers.push(os::net::Bluetooth { name: "ATK Mouse".into(), connected: true, kind: DeviceKind::Mouse, battery: Some(95), ..Default::default() });
+        }
         if has("contrast") {
             // Two that come with Windows: Desert and Night sky.
             let [window, text, highlight, highlight_text, link] =

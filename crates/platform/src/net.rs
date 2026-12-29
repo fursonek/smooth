@@ -1,6 +1,6 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::vpn::{self, Vpn};
-use crate::{headset, hotspot, Post};
+use crate::{atk, headset, hotspot, Post};
 pub use smooth_core::bluetooth::Bluetooth;
 use smooth_core::bluetooth::{devices, kind, Level, Paired};
 use smooth_core::hush::{out, Hush};
@@ -67,12 +67,21 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Mice on USB receivers, independent of the Bluetooth switch. A sleeping mouse has no reading.
+    pub receivers: Vec<Bluetooth>,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
     /// How many times something was switched on or off here. What was read before the last of them is out of date.
     pub switched: u32,
 }
 impl Net {
+    /// Battery rings and their tooltips include the USB mice even with Bluetooth off.
+    pub fn battery_devices(&self) -> impl Iterator<Item = &Bluetooth> {
+        self.devices.iter().chain(self.mice())
+    }
+    pub fn mice(&self) -> impl Iterator<Item = &Bluetooth> {
+        self.receivers.iter().filter(|d| d.connected)
+    }
     /// Leave the switches as they are shown, because this was read before one of them was used.
     pub fn keep_switches(&mut self, shown: &Net) {
         (self.wifi, self.bluetooth) = (shown.wifi, shown.bluetooth);
@@ -148,8 +157,10 @@ pub enum Cmd {
     /// Look around for Wi-Fi networks.
     Scan,
     Scanned(Instant),
-    /// List paired Bluetooth devices.
+    /// List paired Bluetooth devices and, while watching batteries, read USB receivers.
     Devices,
+    /// Check whether a mouse is awake without re-reading all Bluetooth devices.
+    Receivers,
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -471,10 +482,9 @@ fn levels() -> Result<Vec<Level>> {
     };
     Ok(all.into_iter().filter_map(one).collect())
 }
-/// Says when a paired device connects or leaves, for as long as the watchers are kept.
+/// Says when a paired device connects or leaves, or a receiver is plugged in or removed.
 fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {
-    let start = |selector: Result<HSTRING>| -> Result<DeviceWatcher> {
-        let w = DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED]))?;
+    let start = |w: DeviceWatcher| -> Result<DeviceWatcher> {
         let (added, updated, removed) = (changed.clone(), changed.clone(), changed.clone());
         w.Added(&TypedEventHandler::new(move |w: windows::core::Ref<DeviceWatcher>, _| {
             // It begins with everything that is there already.
@@ -497,7 +507,9 @@ fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {
         w.Start()?;
         Ok(w)
     };
-    sorts().into_iter().filter_map(|(_, s)| start(s).ok()).collect()
+    let paired = sorts().into_iter().map(|(_, s)| DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&s?, &names(&[CONNECTED])));
+    let receivers = atk::selector().and_then(|s| DeviceInformation::CreateWatcherAqsFilter(&s));
+    paired.chain([receivers]).filter_map(|w| w.and_then(start).ok()).collect()
 }
 
 /// Tells apart the attempts to join a network: the looks after an older one go on while there is a newer one.
@@ -545,7 +557,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut hush = Hush::default();
         let mut flight = false;
         let mut watch = Watch::default();
-        let mut watchers: Vec<DeviceWatcher> = vec![];
+        let mut watchers: Option<Vec<DeviceWatcher>> = None;
         let mut net = Net::default();
         let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
@@ -616,12 +628,17 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         devices = true;
                     }
                 }
+                Cmd::Devices | Cmd::Receivers if watchers.is_some() => {
+                    net.receivers = atk::receivers().unwrap_or_default();
+                }
                 Cmd::WatchDevices(on) => {
-                    for w in std::mem::take(&mut watchers) {
+                    for w in watchers.take().into_iter().flatten() {
                         let _ = w.Stop();
                     }
                     if on {
-                        watchers = watch_devices(&changed);
+                        watchers = Some(watch_devices(&changed));
+                    } else {
+                        net.receivers.clear();
                     }
                 }
                 Cmd::Connect(ssid, pw) => {
@@ -856,6 +873,20 @@ mod tests {
         for auth in [DOT11_AUTH_ALGO_RSNA_PSK, DOT11_AUTH_ALGO_WPA_PSK, DOT11_AUTH_ALGO_WPA3_SAE] {
             assert!(profile_for("home", "", auth, DOT11_CIPHER_ALGO_CCMP).is_none());
         }
+    }
+    #[test]
+    fn a_receiver_has_its_own_battery_even_with_bluetooth_off() {
+        use smooth_core::bluetooth::{rings, DeviceKind};
+        let mouse = Bluetooth { name: "ATK Mouse".into(), connected: true, battery: Some(95), kind: DeviceKind::Mouse, ..Default::default() };
+        let mut net = Net { bluetooth: Some(true), receivers: vec![mouse], ..Default::default() };
+        let levels = |n: &Net| rings(n.battery_devices()).into_iter().map(|(d, v)| (d.kind, v)).collect::<Vec<_>>();
+        net.listed(vec![Bluetooth { kind: DeviceKind::Headphones, connected: true, battery: Some(80), ..Default::default() }]);
+        assert_eq!(levels(&net), [(DeviceKind::Headphones, 80), (DeviceKind::Mouse, 95)]);
+        net.bluetooth = Some(false);
+        net.listed(vec![]);
+        assert_eq!(levels(&net), [(DeviceKind::Mouse, 95)]);
+        net.receivers[0].connected = false;
+        assert!(net.mice().next().is_none() && levels(&net).is_empty());
     }
     #[test]
     fn a_device_is_asked_until_it_has_done_it() {
