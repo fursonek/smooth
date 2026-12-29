@@ -85,7 +85,7 @@ While Windows saves energy, Smooth does too: calmer, with glass made from the wa
 If you use a contrast theme in Windows, Smooth takes on its colours, with plain backgrounds instead of glass and outlines around cards,
 buttons and fields.
 
-**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
+**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, हिन्दी, 日本語,
 简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
 or another language is [a small change](CONTRIBUTING.md#languages).
 
