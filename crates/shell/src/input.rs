@@ -1260,6 +1260,9 @@ impl App {
 
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
+        if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Fonts)) {
+            return Some(Field::Font);
+        }
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
@@ -1387,7 +1390,7 @@ impl App {
         if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if let Some(m) = &self.shown.menu {
+        if let Some(m) = self.shown.menu.as_ref().filter(|m| m.what != What::Menu(Menu::Fonts)) {
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
             let l = c.to_uppercase().next().unwrap_or(c);
             if letters && crate::views::start::letters(&self.st).iter().any(|x| x.0 == l) {
@@ -1447,7 +1450,16 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
-            VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if menu => {
+                if self.st.field == Some(Field::Font) && !self.st.draft(Field::Font).is_empty() {
+                    self.st.drafts.insert(Field::Font, TextBox::default());
+                    self.dirty |= topic::EDIT;
+                    self.edited(Field::Font);
+                } else {
+                    self.leave_menu();
+                }
+                return;
+            }
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);

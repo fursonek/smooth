@@ -213,18 +213,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             };
             Calendar::ALL.iter().filter(|of| **of != st.cfg.general.calendar).map(|of| line(*of)).collect()
         }
-        Menu::Fonts => {
-            let now = st.cfg.look.font.as_str();
-            let line = |font: &str, label: &str| {
-                let chosen = font.to_string();
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.font = chosen.clone()));
-                i(if now.eq_ignore_ascii_case(font) { g::CHECK } else { NONE }, label, act)
-            };
-            // The one in use comes first, even if it is not installed any more.
-            let used = Some(now).filter(|n| !n.is_empty()).map(|n| line(n, n));
-            let others = st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| line(f, f));
-            [line("", tr("Like Windows"))].into_iter().chain(used).chain([None]).chain(others).collect()
-        }
+        Menu::Fonts => vec![],
         Menu::Engine => {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| i(if now == e { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e)));
@@ -395,8 +384,32 @@ fn letters(ui: &mut Ui) {
 
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
-fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+const FONTS_W: f32 = 280.0;
+const FONT_FIND: f32 = 34.0;
+const FONT_GAP: f32 = 6.0;
+
+fn font_entries(st: &State) -> Vec<Option<(&str, &str, bool)>> {
+    let q = st.draft(Field::Font).trim().to_lowercase();
+    let now = st.cfg.look.font.as_str();
+    let like = tr("Like Windows");
+    let mut out = vec![];
+    if q.is_empty() {
+        out.push(Some(("", like, now.is_empty())));
+        if !now.is_empty() {
+            out.push(Some((now, now, true)));
+        }
+        out.push(None);
+        out.extend(st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| Some((f.as_str(), f.as_str(), false))));
+    } else {
+        if like.to_lowercase().contains(&q) || "like windows".contains(&q) {
+            out.push(Some(("", like, now.is_empty())));
+        }
+        if !now.is_empty() && now.to_lowercase().contains(&q) {
+            out.push(Some((now, now, true)));
+        }
+        out.extend(st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now) && f.to_lowercase().contains(&q)).map(|f| Some((f.as_str(), f.as_str(), false))));
+    }
+    out
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {
@@ -427,6 +440,11 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         let n = crate::views::start::letters(st).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
+    if *m == Menu::Fonts {
+        let rows = 1 + usize::from(!st.cfg.look.font.is_empty()) + st.fonts.len();
+        let h = (rows as f32 * ROW + GAP).min(SEEN);
+        return (FONTS_W, h + FONT_FIND + FONT_GAP + 14.0);
+    }
     let v = items(st, ctx, m);
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
@@ -436,7 +454,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let cols = columns(m);
     let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let first = &v[..v.len().div_ceil(cols)];
-    let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(first, row_height(ctx, first)) };
+    let h = height(first, row_height(ctx, first));
     ((w.ceil() + 54.0) * cols as f32 + 14.0, h + 14.0)
 }
 
@@ -444,12 +462,17 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     if *m == Menu::Letters {
         return letters(ui);
     }
-    let mut a = ui.p.area().inset(7.0, 7.0);
-    let mut items = items(ui.st, ui.ctx, m);
-    if scrolls(m) {
-        ui.out.body = Some((a, height(&items, ROW)));
+    if *m == Menu::Fonts {
+        let mut a = ui.p.area().inset(7.0, 7.0);
+        ui.field(a.cut_top(FONT_FIND), Field::Font, tr("Search"), Some(g::SEARCH), 13.0);
+        a.cut_top(FONT_GAP);
+        let entries = font_entries(ui.st);
+        let total: f32 = if entries.is_empty() { ROW } else { entries.iter().map(|e| if e.is_some() { ROW } else { GAP }).sum() };
+        ui.out.body = Some((a, total));
         return;
     }
+    let mut a = ui.p.area().inset(7.0, 7.0);
+    let mut items = items(ui.st, ui.ctx, m);
     let (n, w) = (items.len().div_ceil(columns(m)), a.w / columns(m) as f32);
     let row = row_height(ui.ctx, &items[..n]);
     while !items.is_empty() {
@@ -459,6 +482,34 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
 }
 /// The rows of a menu that scrolls.
 pub fn body(ui: &mut Ui, m: &Menu) {
+    if *m == Menu::Fonts {
+        let mut a = ui.p.area();
+        let c = ui.c;
+        let entries = font_entries(ui.st);
+        if entries.is_empty() {
+            ui.text(tr("Nothing"), a.cut_top(ROW).inset(11.0, 0.0), 13.0, 400, c.dim);
+            return;
+        }
+        for e in entries {
+            let Some((font, label, active)) = e else {
+                let r = a.cut_top(GAP);
+                ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
+                continue;
+            };
+            let r = a.cut_top(ROW);
+            let chosen = font.to_string();
+            let act = Act::Set(std::rc::Rc::new(move |cfg: &mut Config| cfg.look.font = chosen.clone()));
+            ui.spot(r, label, 11.0, act);
+            let mut q = r.inset(11.0, 0.0);
+            let place = q.cut_left(16.0);
+            if active {
+                ui.p.icon(g::CHECK, place, 14.0, c.dim);
+            }
+            q.cut_left(12.0);
+            ui.text(label, q, 13.0, 400, c.text);
+        }
+        return;
+    }
     rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW);
 }
 fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
@@ -498,12 +549,38 @@ mod tests {
         st.fonts = ["Arial", "Consolas", "Georgia"].map(String::from).into();
         let mut list = |font: &str| {
             st.cfg.look.font = font.into();
-            let all = items(&st, crate::ui::tests::screen(1080.0), &Menu::Fonts);
-            let chosen: Vec<_> = all.iter().flatten().filter(|i| i.glyph == g::CHECK).map(|i| i.label.clone()).collect();
-            (chosen, all.into_iter().flatten().skip(1).map(|i| i.label).collect::<Vec<_>>())
+            let all = font_entries(&st);
+            let chosen: Vec<_> = all.iter().flatten().filter(|e| e.2).map(|e| e.1.to_string()).collect();
+            (chosen, all.into_iter().flatten().skip(1).map(|e| e.1.to_string()).collect::<Vec<_>>())
         };
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+
+    #[test]
+    fn typeface_search_filters_case_insensitively_and_keeps_size_stable() {
+        let mut st = crate::ui::tests::state();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::tests::screen(1080.0);
+        st.fonts = ["Arial", "Consolas", "Georgia", "Vazirmatn"].map(String::from).into();
+        st.cfg.look.font = "Georgia".into();
+
+        let base = size(&st, &sh, ctx, &Menu::Fonts);
+        let names = |st: &State| font_entries(st).into_iter().flatten().map(|e| e.1.to_string()).collect::<Vec<_>>();
+
+        st.drafts.insert(Field::Font, smooth_core::edit::TextBox::new("vazir"));
+        assert_eq!(names(&st), vec!["Vazirmatn"]);
+        assert_eq!(size(&st, &sh, ctx, &Menu::Fonts), base);
+
+        st.drafts.insert(Field::Font, smooth_core::edit::TextBox::new("GEO"));
+        assert_eq!(names(&st), vec!["Georgia"]);
+        assert_eq!(size(&st, &sh, ctx, &Menu::Fonts), base);
+
+        st.drafts.insert(Field::Font, smooth_core::edit::TextBox::new("windows"));
+        assert_eq!(names(&st), vec!["Like Windows"]);
+
+        st.drafts.insert(Field::Font, smooth_core::edit::TextBox::new("nope"));
+        assert!(names(&st).is_empty());
     }
 }

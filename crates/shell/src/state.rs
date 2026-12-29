@@ -185,6 +185,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// The search in the typeface list.
+    Font,
 }
 
 #[derive(Clone, Debug, PartialEq)]
