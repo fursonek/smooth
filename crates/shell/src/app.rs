@@ -2468,8 +2468,9 @@ impl App {
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
-        // Start takes focus from the game. Keep checking the window it will return to.
-        let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        // Start and the switcher take focus from the game. Keep checking the window it will return to.
+        let open = self.panel().is_some() || self.waiting(Tick::Switcher);
+        let front = if self.game && open && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
@@ -2726,25 +2727,41 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
+        if what != What::Switcher {
+            return self.take_keyboard(monitor);
+        }
+        self.take_from_game(monitor);
         // A game can keep recentering the pointer until it loses foreground focus.
-        let switcher = what == What::Switcher;
-        if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                let front = wins::foreground();
-                if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
-                        self.before = front;
-                    }
-                    win::focus(h);
-                } else if self.before == 0 {
-                    // The click that opened it brought us forward already.
-                    self.before = self.st.active;
-                }
-                if switcher && wins::foreground() == h {
-                    win::release_cursor();
-                    self.switch_cursor = Some(self.pointer());
-                }
+        if self.has_keyboard() {
+            win::release_cursor();
+            self.switch_cursor = Some(self.pointer());
+        }
+    }
+    fn has_keyboard(&self) -> bool {
+        let front = wins::foreground();
+        self.screens.iter().any(|s| s.input == front)
+    }
+    /// Take the keyboard, and remember whose it was.
+    fn take_keyboard(&mut self, monitor: isize) {
+        let Some(h) = self.screen(monitor).map(|s| s.input).filter(|_| !self.run.hands_off) else { return };
+        let front = wins::foreground();
+        if front != h {
+            if !self.screens.iter().any(|s| s.input == front) {
+                self.before = front;
             }
+            win::focus(h);
+        } else if self.before == 0 {
+            // The click that opened it brought us forward already.
+            self.before = self.st.active;
+        }
+    }
+    /// The switcher hears the keys without the keyboard. But a game has to lose it as soon as somebody wants to leave: some are on top
+    /// until they notice, and then put themselves in front of all ordinary windows. The chosen one has to come after that.
+    pub fn take_from_game(&mut self, monitor: isize) {
+        if !self.has_keyboard() && (self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
+            // A hidden window cannot have it.
+            self.leave_to_game();
+            self.take_keyboard(monitor);
         }
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
@@ -2878,11 +2895,21 @@ impl App {
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
+        self.let_keyboard_go(back);
+    }
+    /// `back`: return it to whoever had it.
+    pub fn let_keyboard_go(&mut self, back: bool) {
         if back {
             self.hand_back();
         }
         self.before = 0;
         self.leave_to_game();
+    }
+    /// Go to a window, and only then close what is open. Without our window a game would have the keyboard back in between, see
+    /// `take_from_game`.
+    pub fn go_to(&mut self, h: isize) {
+        wins::activate(h);
+        self.close(false);
     }
     /// While the switcher is open a click anywhere is about it, on every screen. It has no focus to lose that would tell of
     /// a click beside it.
@@ -2896,7 +2923,7 @@ impl App {
     /// still does: a click that went through it would hit whatever is behind, and take the game's screen for nothing.
     fn leave_to_game(&self) {
         for s in &self.screens {
-            let called = !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id);
+            let called = !self.soft && self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id) || self.waiting(Tick::Switcher) && self.switch_on == s.m.id;
             s.vanish(self.game && !called && taken(&self.covered, s.m.id));
         }
     }
@@ -2957,20 +2984,7 @@ impl App {
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
-        if !self.run.hands_off {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                let front = wins::foreground();
-                if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
-                        self.before = front;
-                    }
-                    win::focus(h);
-                } else if self.before == 0 {
-                    // The click that opened it brought us forward already.
-                    self.before = self.st.active;
-                }
-            }
-        }
+        self.take_keyboard(monitor);
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {

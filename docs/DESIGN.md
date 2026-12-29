@@ -151,6 +151,11 @@ fails, Windows never hears that Win is down, and what it would have done with Wi
 Win on its own and Alt+Tab are taken, everything else stays with Windows. A Store app in full screen, or a small one kept on top, gives way to nobody but Windows,
 so there Alt+Tab is left to it, too.
 
+Some games are on top of everything while they have the keyboard, and put themselves in front of all ordinary windows when they notice that it is gone. Those
+with SDL up to 2.0.20 do. A window that came to the front before that has the keyboard, but nobody sees it. So over a game Alt+Tab takes the keyboard at once,
+even if the press turns out to be a quick one that shows nothing (`App::take_from_game`). And the chosen window comes to the front before what is open closes
+(`App::go_to`), or else the game would have the keyboard back in between.
+
 The hook hears nothing at all while a program that runs as administrator is in front, and some games have the same effect. There Windows opens its own
 Start, whatever we do. But it also tells everybody which window comes to the front. When that is its Start, and the key is ours, theirs is closed with the
 command its button has, and ours opens (`shell/start.rs`). While theirs is open, Windows gives the keyboard to nobody else, so it has to go first. If

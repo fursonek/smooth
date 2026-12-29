@@ -1857,10 +1857,11 @@ impl App {
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
-                self.end_switch(to.is_none());
+                // Before our window is gone, see `go_to`.
                 if let Some(h) = to {
                     wins::activate(h);
                 }
+                self.end_switch(to.is_none());
             }
         }
     }
@@ -1912,6 +1913,7 @@ impl App {
         st.drafts.remove(&Field::Filter);
         // A quick press switches at once, without showing anything.
         self.after(Tick::Switcher, 90);
+        self.take_from_game(self.switch_on);
     }
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
@@ -1927,9 +1929,11 @@ impl App {
     }
     fn end_switch(&mut self, back: bool) {
         if self.panel() == Some(&What::Switcher) {
-            self.close(back);
-        } else {
-            self.clear_switch();
+            return self.close(back);
+        }
+        self.clear_switch();
+        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+            self.let_keyboard_go(back);
         }
     }
     pub fn clear_switch(&mut self) {

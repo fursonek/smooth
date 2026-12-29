@@ -276,10 +276,7 @@ impl App {
                 }
                 self.later(Tick::Stats, 200);
             }
-            Act::Window(h) => {
-                self.close(false);
-                wins::activate(h);
-            }
+            Act::Window(h) => self.go_to(h),
             Act::ShowDesktop => self.show_desktop(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
@@ -804,15 +801,13 @@ impl App {
                 wins::minimize(w[i]);
             }
             Some(_) => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.go_to(*w.last().unwrap());
+                self.poke(id, Poke::Hop(STEP));
             }
             None => {
-                self.close(false);
+                self.go_to(w[0]);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(w[0]);
             }
         }
     }
@@ -872,9 +867,8 @@ impl App {
         let Some(w) = window else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.go_to(w);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
-        wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
