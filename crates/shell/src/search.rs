@@ -167,11 +167,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let score = |name: &str| search::score(q, name).max(mistaken(name));
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
+    let used = st.screen.used(st.today());
     for a in &st.apps {
         if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, a, s + known + habit(&a.id)));
+            v.push(app_hit(st, a, s + known + used.lift(&a.id, &a.name, &a.place) + habit(&a.id)));
         }
     }
     let commands: [(&'static str, char, Act); 18] = [
@@ -333,6 +334,22 @@ mod tests {
         st.habits.learn("not", habit(&chosen).unwrap(), 1);
         assert_eq!((first(&st, "not"), first(&st, "no"), first(&st, "noti")), ("Notepad".into(), "Notepad".into(), "Notion".into()));
         assert!(results(&st, "zzzz").iter().all(|h| habit(h).is_none()), "the web is not remembered");
+    }
+    #[test]
+    fn what_is_used_most_comes_first_among_equals() {
+        let mut st = state();
+        let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..Default::default() };
+        st.apps = vec![app("zoom", "Zoom"), app("rooms", "Zoom Rooms"), app("racers", "Zombie Racers"), app("viewer", "Racers Viewer")];
+        let first = |st: &State, q: &str| results(st, q)[0].title.clone();
+        assert_eq!((first(&st, "zo"), first(&st, "zoo")), ("Zoom".into(), "Zoom".into()), "the shorter name");
+        let day = st.today();
+        // What is in the list only starts the game.
+        st.screen.add(day.add(-3), r"D:\Games\Zombie Racers\Game\Zombie Racers.exe", 7200);
+        st.screen.add(day, "rooms", 600);
+        assert_eq!((first(&st, "zo"), first(&st, "zoo")), ("Zombie Racers".into(), "Zoom Rooms".into()));
+        assert_eq!(first(&st, "racers"), "Racers Viewer", "a better match stays in front");
+        st.habits.learn("zo", "zoom", 1);
+        assert_eq!(first(&st, "zo"), "Zoom", "and so does what was chosen");
     }
     #[test]
     fn settings_answer_to_what_people_call_them() {

@@ -449,7 +449,9 @@ changes there the same way.
 
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters
 with gaps, and least of all one slip of the fingers. Accents do not count in any language. Commands that end a session and the titles of windows
-only match what was typed right. `core/habits.rs` lifts what was chosen before for the same letters.
+only match what was typed right. `core/habits.rs` lifts what was chosen before for the same letters. Less than that, and only among names that match
+equally well, counts how long an app was in front during the last two weeks. That is the screen time, which is kept anyway. A game that a launcher
+started is in no list of apps, so its time goes to the app that is called like its file or one of its folders (`ScreenTime::used`).
 
 Pages of the settings and tools of Windows are one short table in `shell/search.rs`, with more words for each in every language. Windows keeps a
 longer list for its own search, but it took 17 seconds to read the first time and is full of things this computer does not have.
