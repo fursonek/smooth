@@ -40,6 +40,38 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+fn due_reminders(st: &State, last: i64, now_utc: i64) -> Vec<(notify::Note, Option<String>)> {
+    let before = st.cfg.home.remind_minutes * 60;
+    if before == 0 {
+        return vec![];
+    }
+    let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str(), e.place.as_str(), e.link.as_deref()));
+    // Without a time they are kept at midnight.
+    let own = st.own.iter().filter(|e| smooth_core::date::minutes(e.start) != 0).map(|e| (e.start, e.title.as_str(), "", None));
+    let mut due: Vec<_> = events.chain(own).filter(|e| smooth_core::date::soon(e.0, before, last, st.now)).collect();
+    due.sort_by_key(|e| e.0);
+    due.into_iter()
+        .map(|(start, title, place, link)| {
+            let link = link.map(str::to_owned);
+            let body = [&st.clock(smooth_core::date::minutes(start)), place].join("  ").trim_end().to_owned();
+            let note = notify::Note {
+                id: 0,
+                app: smooth_core::APP.into(),
+                aumid: String::new(),
+                title: title.into(),
+                body,
+                at: now_utc,
+                face: None,
+                click: link.clone().map(smooth_core::toast::Click::Open),
+                source: None,
+                tray: None,
+                asks: false,
+            };
+            (note, link)
+        })
+        .collect()
+}
+
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
 fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
     match () {
@@ -2988,7 +3020,7 @@ impl App {
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
-                self.st.notes = v;
+                self.st.set_windows_notes(v);
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3435,18 +3467,25 @@ impl App {
     }
 
     /// Tell about what will begin, for whoever wants that.
+    /// Events whose reminder moment falls between `last` and `st.now`.
     fn remind(&mut self, last: i64) {
-        let (st, before) = (&self.st, self.st.cfg.home.remind_minutes * 60);
-        if before == 0 || self.shared() {
+        let due = due_reminders(&self.st, last, util::now());
+        if due.is_empty() {
             return;
         }
-        let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, &e.title, e.place.as_str(), &e.link));
-        // Without a time they are kept at midnight.
-        let own = st.own.iter().filter(|e| smooth_core::date::minutes(e.start) != 0).map(|e| (e.start, &e.title, "", &None));
-        let due = events.chain(own).filter(|e| smooth_core::date::soon(e.0, before, last, st.now)).min_by_key(|e| e.0);
-        let Some((title, link, when)) = due.map(|(start, title, place, link)| (title.clone(), link.clone(), [&st.clock(smooth_core::date::minutes(start)), place].join("  "))) else { return };
-        let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
-        self.say_long(&title, when.trim_end(), To::Event(link));
+        let mut first = None;
+        for (note, link) in due {
+            let filed = self.st.push_own_note(note);
+            first.get_or_insert((filed, link));
+        }
+        self.dirty |= topic::NOTES;
+        if let Some((note, link)) = first.filter(|_| !self.shared()) {
+            let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
+            self.say_long(&note.title, &note.body, To::Event(link));
+            if let Some(t) = &mut self.st.toast {
+                t.note = note;
+            }
+        }
     }
     /// Say something that somebody who has just left the desk should still find.
     fn say_long(&mut self, title: &str, body: &str, to: To) {
@@ -3563,7 +3602,7 @@ impl App {
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
-            self.st.notes.clear();
+            self.st.set_windows_notes(vec![]);
             self.st.notes_denied = false;
         }
         self.banners();
@@ -3863,5 +3902,27 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn due_reminders_collects_events_and_own_entries() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.now = 10_000;
+        st.events.push(smooth_core::ics::Event { start: 10_600, end: 11_000, all_day: false, title: "Sync".into(), place: "Room 2".into(), link: Some("https://meet.example/sync".into()) });
+        st.own.push(smooth_core::store::OwnEvent { start: 10_540, title: "Call".into() });
+        assert!(due_reminders(&st, 9_940, 500).is_empty());
+
+        st.cfg.home.remind_minutes = 10;
+        let due = due_reminders(&st, 9_939, 500);
+        assert_eq!(due.len(), 2);
+        assert_eq!(due[0].0.title, "Call");
+        assert_eq!(due[0].0.app, smooth_core::APP);
+        assert!(due[0].0.aumid.is_empty());
+        assert_eq!(due[0].0.click, None);
+        assert_eq!(due[0].1, None);
+        assert_eq!(due[1].0.title, "Sync");
+        assert!(due[1].0.body.ends_with("Room 2"));
+        assert_eq!(due[1].0.click, Some(smooth_core::toast::Click::Open("https://meet.example/sync".into())));
+        assert_eq!(due[1].1.as_deref(), Some("https://meet.example/sync"));
     }
 }
