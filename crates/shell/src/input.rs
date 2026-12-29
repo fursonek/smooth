@@ -61,7 +61,7 @@ pub enum Grab {
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
     /// An island being moved, and how far from its middle it is held.
-    Island(Island, f32),
+    Island(Island, (f32, f32)),
     /// A window hanging on the pointer by its picture.
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
@@ -247,15 +247,15 @@ impl App {
                         self.drag_tray();
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.can_drag(n, *i) => {
-                        let (i, place, from) = (*i, *place, along((*px, *py)));
+                        let (i, place, from) = (*i, *place, (*px, *py));
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
-                        self.take_island(n, i, from, at);
+                        self.take_island(n, i, from, (x, y));
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
-                        let home = self.screens[n].nest().unwrap_or_default();
+                        let home = self.screens[n].nest(&self.st).unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
                         self.close(false);
                         self.point(n, None);
@@ -284,10 +284,10 @@ impl App {
             Grab::Start { .. } => self.drag_pin(n, x, y),
             Grab::Rim(i, px, py) => {
                 if (x - px).hypot(y - py) > ISLAND_DRAG && self.can_drag(n, *i) {
-                    self.take_island(n, *i, along((*px, *py)), at);
+                    self.take_island(n, *i, (*px, *py), (x, y));
                 }
             }
-            Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
+            Grab::Island(i, grip) => self.drag_island(n, *i, (x - grip.0, y - grip.1)),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(from, was) => {
@@ -785,7 +785,7 @@ impl App {
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         // A fast drag can arrive as a press and a release without an intervening move.
-        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Island(..) | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -855,10 +855,7 @@ impl App {
                     }
                 }
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(),
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
             _ => {}
@@ -892,10 +889,7 @@ impl App {
                     self.point(n, None);
                 }
             }
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(),
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
@@ -1044,10 +1038,10 @@ impl App {
     fn can_drag(&self, n: usize, i: Island) -> bool {
         !self.st.cfg.bar.locked && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
     }
-    /// Take an island that was pressed at `px`; it stays under the pointer the way it was taken.
-    fn take_island(&mut self, n: usize, i: Island, px: f32, x: f32) {
+    /// Take an island that was pressed at `from`; it stays under the pointer the way it was taken.
+    fn take_island(&mut self, n: usize, i: Island, from: (f32, f32), at: (f32, f32)) {
         let Some(r) = self.screens[n].island(i) else { return };
-        let grip = px - self.screens[n].seat(r).middle();
+        let grip = (from.0 - r.cx(), from.1 - r.cy());
         self.hide_tip();
         // On an upright bar it is carried in short.
         self.st.keys = None;
@@ -1055,26 +1049,52 @@ impl App {
             self.close(false);
         }
         self.grab = Grab::Island(i, grip);
-        self.drag_island(n, i, x - grip);
+        self.drag_island(n, i, (at.0 - grip.0, at.1 - grip.1));
     }
-    /// The island is held with its middle at `x`, and the others make room where it would go.
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((self.screens[n].m.id, i, x));
+    /// The island is held with its middle at `at`. Along the bar the others make room where it would go; pulled off the bar it
+    /// goes wherever the pointer does.
+    fn drag_island(&mut self, n: usize, i: Island, at: (f32, f32)) {
+        self.shown.held = Some((self.screens[n].m.id, i, at));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
+        let own = bar.free(i).is_some();
+        if crate::layout::pulled_off(&self.st, s.ctx, at, own) {
+            if !own {
+                self.place_island(n, i, at);
+            }
+            return;
+        }
+        let x = s.edge.turn(at).0;
         let item = |i: Island, r: Rect| match i {
             Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
             _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
         // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
+        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z) && (b.0 == i || bar.free(b.0).is_none())).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
+        // One that comes back was in none of these places.
+        let now = if own { (usize::MAX, 0) } else { now };
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, s.edge.turn((s.ctx.w, s.ctx.h)).0, GAP, bar.distance);
         if to != now {
             let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
             self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
+        }
+    }
+    /// Remember that an island lies there with its middle.
+    fn place_island(&mut self, n: usize, i: Island, at: (f32, f32)) {
+        let s = &self.screens[n];
+        let Some(r) = s.island(i) else { return };
+        let to = crate::layout::share(s.ctx, rect(at.0 - r.w / 2.0, at.1 - r.h / 2.0, r.w, r.h));
+        self.set(|c| c.bar.set_free(i, Some(to)));
+    }
+    /// It was let go. One on its own stays where it is.
+    fn drop_island(&mut self) {
+        let Some((monitor, i, at)) = self.shown.held.take() else { return };
+        self.dirty |= topic::VIEW;
+        if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor).filter(|_| self.st.cfg.bar.free(i).is_some()) {
+            self.place_island(n, i, at);
         }
     }
 

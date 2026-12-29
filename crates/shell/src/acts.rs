@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -56,7 +56,6 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::CloseApp(_)
             | Act::EndTask(_)
             | Act::EndProcess(_)
-            | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Only(_)
             | Act::RestartExplorer
@@ -266,12 +265,6 @@ impl App {
                 if !wins::end_task(pid) {
                     self.say(tr("Windows did not allow it"), "");
                 }
-            }
-            Act::EndProgram(p) => {
-                if !stats::end(&p) {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&p.exe));
-                }
-                self.later(Tick::Stats, 200);
             }
             Act::Window(h) => {
                 self.close(false);
@@ -879,7 +872,7 @@ impl App {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             let mut point = (at.x, at.y);
-            if screen.edge.upright() && matches!(at.slot, Slot::Bar(_)) {
+            if screen.edge.upright() && matches!(at.slot, Slot::Bar(i) if self.st.cfg.bar.free(i).is_none()) {
                 // Programs open their menus at that point, above or below it. This way it is beside the bar.
                 let s = Seat { off: crate::layout::strip(&self.st), ..screen.seat(rect(at.x, at.y, 0.0, 0.0)) };
                 let r = screen.edge.place((screen.ctx.w, screen.ctx.h), s);

@@ -8,7 +8,9 @@ use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, GetDriveTypeW, GetLogicalDrives, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
 
 /// Somebody watches a folder for as long as this is kept.
@@ -57,12 +59,20 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
     let Some((home, names)) = home().zip(names(query)) else { return vec![] };
     let filter = format!("{names} AND NOT System.ItemPathDisplay:~<\"{home}\\\"");
     let mut out = vec![];
-    for disk in crate::stats::fixed() {
+    for disk in fixed() {
         if out.len() < max {
             out.extend(find(&format!("{disk}:\\"), &filter, max - out.len()).unwrap_or_default());
         }
     }
     out
+}
+
+/// The letters of the disks that are built in, or behave like it.
+fn fixed() -> Vec<char> {
+    const FIXED: u32 = 3;
+    let mask = unsafe { GetLogicalDrives() };
+    let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
+    letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
 }
 
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.

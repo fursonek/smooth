@@ -67,7 +67,6 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     Downloaded(os::downloads::Download),
     /// Can Windows read words in pictures?
@@ -262,34 +261,6 @@ pub fn reads(link: &Link) {
 pub fn words(link: &Link, path: String) {
     let link = link.clone();
     thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
-}
-
-/// Measures the computer when asked. `None`: nobody looks any more.
-pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
-    let (tx, rx) = channel::<Option<os::stats::Ask>>();
-    let link = link.clone();
-    thread("stats", move || {
-        let mut s = os::stats::Sampler::default();
-        while let Ok(mut ask) = rx.recv() {
-            while let Ok(next) = rx.try_recv() {
-                ask = next;
-            }
-            let Some(ask) = ask else {
-                s.rest();
-                continue;
-            };
-            let now = s.sample(&ask);
-            let list = match &ask.top {
-                Some((by, windows)) => Some(s.top(6, *by, windows)),
-                None => {
-                    s.clear_top();
-                    None
-                }
-            };
-            link.send(Msg::Stats(now, list));
-        }
-    });
-    tx
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);

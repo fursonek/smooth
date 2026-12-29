@@ -9,6 +9,8 @@ Not released yet. This is what is in so far; more is on its way.
 
 ### New
 
+- Any island can lie anywhere on the screen. Pull it off the bar and drop it where you like; its panel opens next to it. Push it back into the
+  bar, or choose "Put all islands back" in the menu of the bar, and it is where it was.
 - The settings have a search field, and what stood on long pages has pages of its own.
 - Settings can be kept in a file and loaded from one, under Settings → Privacy. A change you make to `config.toml` yourself is taken over at
   once.
@@ -136,14 +138,6 @@ Not released yet. This is what is in so far; more is on its way.
 - The typeface is picked from a list of those installed.
 - White is among the accent colours.
 - Live glass on Windows 10, from version 2004 on.
-- An island for the graphics card, whoever made it: its load with a small curve, its video memory or its temperature. The panel shows the
-  model, all three, and which apps use it most. With two cards it shows the one that is busier. (Settings → Islands, off)
-- Choose how much memory, processor, graphics card, disks and network show on the bar: everything, a compact form, or only the number.
-- Choose which drive the disk island is about, or all of them together.
-- Choose which network adapter the network island measures, and see speeds in Mbps instead of MB/s.
-- End a program from the lists in the panels of memory, processor and graphics card: click it, choose "End task" and confirm. The same menu
-  shows it in its folder.
-- A button in the panels of memory, processor, graphics card, disks and network opens the Task Manager.
 - A recycle bin at the end of the apps: click to open it, drop files on it, empty it from its menu. (Settings → Apps and windows, off)
 - A page of the settings, or all of them, can be put back to how they were at first. What you pinned, hid or named stays.
 - AI limits can show the session and the week of each account together: one ring around the other, two numbers beside them (Settings → AI
@@ -238,13 +232,14 @@ Not released yet. This is what is in so far; more is on its way.
   Windows.
 - The settings say why the glass is solid when transparency is switched off in Windows.
 - Buttons with nothing but an icon say what they do when you point at them.
-- The lists of the hungriest programs count the helpers of an app to that app, so a browser is one line with all it really uses. Programs
-  Windows keeps closed to others, such as the virus scanner, are counted now too.
-- The panel of the processor tells how long Windows has been running.
 - The GitHub panel shows what you did in the last 7 and the last 30 days.
 - A file with limits of your own is read again as soon as it changes, not only every few minutes.
 - A click on a notification goes where the program wants it to, such as to the conversation, and not only to its window. Programs that name
   nobody to tell are brought forward as before.
+
+### Removed
+
+- The islands for memory, processor, graphics card, disks and network, with their panels. The Task Manager is a right-click on the bar away.
 
 ### Fixed
 
@@ -282,7 +277,6 @@ Not released yet. This is what is in so far; more is on its way.
 - A timer of ".5h" takes half an hour and not five.
 - "1h 30" and "1:30:00" work as timers too, and a button starts what you typed.
 - Networks whose key has 64 hexadecimal digits can be joined, and a second attempt to join is no longer undone by the first.
-- The memory of programs is counted as in Task Manager, and the network shows no false peak after it was away.
 - AI limits: the limits of Claude are right when the Claude app comes as a package of Windows, the newest reading of Codex counts, and readings
   that make no sense are left out.
 - The calculator takes capital letters and `ln(e)`, and gives no answer to sums that divide by zero on the way.
@@ -310,7 +304,6 @@ Not released yet. This is what is in so far; more is on its way.
 - A second click on the button that opened Start or a panel closes it, also when the panel has grown over that button.
 - An app that is hidden from the bar shows again when you pin it from Start or the search.
 - File Explorer can be pinned and started also where Windows leaves it out of its list of apps.
-- On versions of Windows before 24H2 the load of the processor was a few percent below what the Task Manager shows.
 - A timer goes on after you sign out, restart Windows or Smooth ends in another way.
 - The words next to the pointer follow what they tell about, such as the speed in the tray icon of a VPN.
 

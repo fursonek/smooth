@@ -92,18 +92,6 @@ choice!(
     Showing { Bar, Panel, Hidden }
 );
 choice!(
-    /// What the disk island tells: the space that is left, or how busy the drive is.
-    DiskShows { Free, Activity }
-);
-choice!(
-    /// What the island of the graphics card tells.
-    GpuShows { Load, Memory, Temperature }
-);
-choice!(
-    /// How much the meters say: all, a ring with one number, or only the number.
-    Meters { Full, Compact, Number }
-);
-choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
     /// the bar until there is something to say.
     AtRest { Greeting, Date, Weather, Words, Dot, Nothing }
@@ -203,11 +191,6 @@ pub enum Island {
     Status,
     Pill,
     Apps,
-    Memory,
-    Cpu,
-    Gpu,
-    Disk,
-    Network,
     Ai,
     Github,
     ScreenTime,
@@ -218,27 +201,8 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ALL: &'static [Island] = &[
-        Island::Status,
-        Island::Pill,
-        Island::Apps,
-        Island::Memory,
-        Island::Cpu,
-        Island::Gpu,
-        Island::Disk,
-        Island::Network,
-        Island::Ai,
-        Island::Github,
-        Island::ScreenTime,
-        Island::Wallpaper,
-        Island::Tray,
-        Island::Desktops,
-        Island::ShowDesktop,
-    ];
-    /// Those that measure the computer.
-    pub fn meter(self) -> bool {
-        matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
-    }
+    pub const ALL: &'static [Island] =
+        &[Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray, Island::Desktops, Island::ShowDesktop];
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -457,6 +421,9 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Islands that were taken off their row and lie somewhere on the screen. They keep their place in the row, to go back to.
+    #[serde(deserialize_with = "known")]
+    pub free: Vec<Free>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -503,17 +470,8 @@ pub struct Bar {
     pub previews: Previews,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
-    pub meters: Meters,
-    pub disk: DiskShows,
-    /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
-    pub drive: String,
-    /// The id of the network adapter to measure. Empty is the one that leads to the internet.
-    pub adapter: String,
-    /// Speeds as those who sell connections tell them, in bits.
-    pub bits: bool,
     pub desktops: Desks,
     pub scrolling: Scrolling,
-    pub gpu: GpuShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -535,6 +493,15 @@ pub struct Bar {
     pub tray_arrow: bool,
 }
 
+/// Where an island lies that is not in its row: 0–1 of the way it can go, from the left and from the top. So what is at
+/// an edge or in a corner is there on every screen, however large the screen or the island is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Free {
+    pub island: Island,
+    pub x: f32,
+    pub y: f32,
+}
+
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -544,20 +511,11 @@ pub struct OnScreen {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
     /// Islands that are left out there.
+    #[serde(deserialize_with = "known")]
     pub without: Vec<Island>,
 }
 
 impl Bar {
-    pub const ALL_DRIVES: &'static str = "all";
-    /// The drives the disk island is about. One that is not there may come back; until then it is the first.
-    pub fn drives<'a, T>(&self, all: &'a [T], letter: impl Fn(&T) -> char) -> &'a [T] {
-        let one = |d: &T| self.drive.len() == 1 && self.drive.starts_with(letter(d));
-        match all.iter().find(|d| one(d)) {
-            Some(d) => std::slice::from_ref(d),
-            None if self.drive == Self::ALL_DRIVES => all,
-            None => &all[..all.len().min(1)],
-        }
-    }
     /// Which of the screens have a bar, by their place in the list; the main one comes first in it. There is always a
     /// bar, for without any nobody could get to the settings, and which screens are connected changes.
     pub fn bars(&self, all: &[&str]) -> Vec<usize> {
@@ -618,9 +576,19 @@ impl Bar {
     pub fn zone(&self, i: Island) -> Option<Zone> {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
     }
+    /// Where an island lies on its own, if it does.
+    pub fn free(&self, i: Island) -> Option<Free> {
+        self.free.iter().find(|f| f.island == i).copied()
+    }
+    /// Put an island anywhere on the screen, or back into its row.
+    pub fn set_free(&mut self, i: Island, to: Option<(f32, f32)>) {
+        self.free.retain(|f| f.island != i);
+        self.free.extend(to.map(|(x, y)| Free { island: i, x, y }));
+    }
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
+        self.set_free(i, None);
         if self.zone(i) == to {
             return;
         }
@@ -633,6 +601,7 @@ impl Bar {
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
+        self.set_free(i, None);
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
@@ -642,6 +611,9 @@ impl Bar {
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
+        if !self.free.is_empty() {
+            return None;
+        }
         if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
             return Some(Layout::Middle);
         }
@@ -650,6 +622,7 @@ impl Bar {
     }
     /// Put the islands that are there into the places of a ready-made layout. Nothing changes if it is this one already.
     pub fn arrange(&mut self, to: Layout) {
+        self.free.clear();
         if self.layout() == Some(to) {
             return;
         }
@@ -670,6 +643,7 @@ impl Bar {
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        self.free.clear();
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -721,6 +695,11 @@ impl Bar {
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
             self.row_mut(z).retain(|i| seen.insert(*i));
+        }
+        let mut once = std::collections::HashSet::new();
+        self.free.retain(|f| seen.contains(&f.island) && f.x.is_finite() && f.y.is_finite() && once.insert(f.island));
+        for f in &mut self.free {
+            (f.x, f.y) = (f.x.clamp(0.0, 1.0), f.y.clamp(0.0, 1.0));
         }
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
@@ -1079,9 +1058,10 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            free: vec![],
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1110,14 +1090,8 @@ impl Default for Bar {
             badges: true,
             previews: Previews::Always,
             peek: false,
-            meters: Meters::Full,
-            disk: DiskShows::Free,
-            drive: String::new(),
-            adapter: String::new(),
-            bits: false,
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
-            gpu: GpuShows::Load,
             pins: None,
             hidden_apps: vec![],
             always_show: vec![],
@@ -1465,15 +1439,6 @@ mod tests {
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
     }
     #[test]
-    fn a_drive_that_is_gone_can_come_back() {
-        let shown = |bar: &str, all: &'static str| {
-            let bar = Config::parse(&format!("[bar]\ndrive = '{bar}'")).bar;
-            bar.drives(&all.chars().collect::<Vec<_>>(), |d| *d).iter().collect::<String>()
-        };
-        assert_eq!([shown("", "ACD"), shown("D", "ACD"), shown("all", "ACD")], ["A", "D", "ACD"]);
-        assert_eq!([shown("X", "ACD"), shown("Data", "CD"), shown("D", ""), shown("", "")], ["A", "C", "", ""]);
-    }
-    #[test]
     fn a_program_stands_in_for_one_of_windows() {
         let all = [Tool::TaskManager, Tool::Files, Tool::Settings];
         assert!(all.iter().all(|t| Config::default().tools.chosen(*t).is_none()));
@@ -1613,26 +1578,61 @@ mod tests {
     #[test]
     fn an_island_is_in_one_row_only() {
         use Island::*;
-        let mut c = Config::parse("[bar]\nleft = ['disk', 'disk', 'tray']\nright = ['tray', 'status']\norder = ['disk', 'pill', 'status', 'apps', 'cpu']").bar;
-        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Disk, Tray][..], &[Pill, Apps, Cpu][..], &[Status][..]));
-        assert_eq!(c.islands().collect::<Vec<_>>(), [Disk, Tray, Pill, Apps, Cpu, Status]);
+        let mut c = Config::parse("[bar]\nleft = ['wallpaper', 'wallpaper', 'tray']\nright = ['tray', 'status']\norder = ['wallpaper', 'pill', 'status', 'apps', 'screen-time']").bar;
+        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Wallpaper, Tray][..], &[Pill, Apps, ScreenTime][..], &[Status][..]));
+        assert_eq!(c.islands().collect::<Vec<_>>(), [Wallpaper, Tray, Pill, Apps, ScreenTime, Status]);
         c.put(Github, Some(Zone::Right));
         c.put(ShowDesktop, Some(Zone::Right));
-        c.put(Memory, Some(Zone::Right));
-        assert_eq!(c.right, [Memory, Github, Status, ShowDesktop], "the corner keeps what is in it");
-        c.put(Disk, Some(Zone::Middle));
-        c.put(Disk, Some(Zone::Middle));
-        c.put(Cpu, None);
-        assert_eq!((&c.left[..], &c.order[..], c.zone(Cpu)), (&[Tray][..], &[Pill, Apps, Disk][..], None));
+        c.put(Desktops, Some(Zone::Right));
+        assert_eq!(c.right, [Desktops, Github, Status, ShowDesktop], "the corner keeps what is in it");
+        c.put(Wallpaper, Some(Zone::Middle));
+        c.put(Wallpaper, Some(Zone::Middle));
+        c.put(ScreenTime, None);
+        assert_eq!((&c.left[..], &c.order[..], c.zone(ScreenTime)), (&[Tray][..], &[Pill, Apps, Wallpaper][..], None));
         c.move_to(Pill, Zone::Left, None);
         c.move_to(Apps, Zone::Left, Some(Tray));
-        assert_eq!((&c.left[..], &c.order[..]), (&[Pill, Tray, Apps][..], &[Disk][..]));
+        assert_eq!((&c.left[..], &c.order[..]), (&[Pill, Tray, Apps][..], &[Wallpaper][..]));
         // What the bar cannot do without comes back into the middle.
         c.left.clear();
         c.repair();
-        assert_eq!(c.order, [Pill, Disk, Apps]);
+        assert_eq!(c.order, [Pill, Wallpaper, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
+    }
+    #[test]
+    fn an_island_can_lie_anywhere_and_goes_back() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\norder = ['github', 'pill', 'status', 'apps']");
+        c.bar.set_free(Github, Some((0.25, 0.5)));
+        c.bar.set_free(Github, Some((1.0, 0.0)));
+        assert_eq!(c.bar.free, [Free { island: Github, x: 1.0, y: 0.0 }]);
+        assert_eq!((c.bar.zone(Github), c.bar.layout()), (Some(Zone::Middle), None), "its row still knows it");
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        assert_eq!(c.reset(&["bar.free"]).bar.free, []);
+        // A layout, a row and taking it off the bar all end it, even where it was in that row.
+        let after = |f: fn(&mut Bar)| {
+            let mut b = c.bar.clone();
+            f(&mut b);
+            b.free.len()
+        };
+        assert_eq!([after(|b| b.put(Github, Some(Zone::Middle))), after(|b| b.put(Github, None)), after(|b| b.move_to(Github, Zone::Left, None))], [0; 3]);
+        assert_eq!([after(|b| b.arrange(Layout::Middle)), after(Bar::reset_layout)], [0; 2]);
+    }
+    #[test]
+    fn a_free_place_stays_sane() {
+        let one = |s: &str| Config::parse(&format!("[bar]\norder = ['pill', 'github']\nfree = [{s}]")).bar.free;
+        assert_eq!(one("{ island = 'github', x = 7.0, y = -1.0 }"), [Free { island: Island::Github, x: 1.0, y: 0.0 }]);
+        assert_eq!(one("{ island = 'github', x = 0.5, y = 0.5 }, { island = 'github', x = 0.1, y = 0.1 }").len(), 1);
+        for bad in ["{ island = 'github', x = nan, y = 0.5 }", "{ island = 'wallpaper', x = 0.5, y = 0.5 }", "{ island = 'from-tomorrow', x = 0.5, y = 0.5 }", "7"] {
+            assert_eq!(one(bad), [], "{bad}");
+        }
+    }
+    /// Up to 0.6 there were islands for the processor, the memory and the like.
+    #[test]
+    fn meters_of_an_older_version_cost_nothing_else() {
+        let c = Config::parse("[bar]\nedge = 'top'\nmeters = 'compact'\ngpu = 'load'\norder = ['disk', 'memory', 'cpu', 'status', 'pill', 'apps', 'github']\nright = ['network']\n[bar.screens.tv]\noff = true\nwithout = ['cpu', 'github']");
+        assert_eq!((c.bar.edge, &c.bar.order[..], c.bar.right.len()), (Edge::Top, &[Island::Status, Island::Pill, Island::Apps, Island::Github][..], 0));
+        assert_eq!(c.bar.screens["tv"], OnScreen { off: true, hide: None, without: vec![Island::Github] });
     }
     #[test]
     fn the_button_for_the_desktop_keeps_its_corner() {
@@ -1652,17 +1652,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Ai, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
-        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
+        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Github));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Tray, Status, Pill, Apps, Ai][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {
@@ -1686,12 +1686,12 @@ mod tests {
     fn a_screen_differs_only_where_it_was_told_to() {
         let mut c = Config::parse("[bar]\nhide = 'covered'");
         c.bar.on_screen("tv", |s| s.hide = Some(Hide::Always));
-        c.bar.on_screen("desk", |s| s.without = vec![Island::Disk, Island::Pill]);
+        c.bar.on_screen("desk", |s| s.without = vec![Island::Github, Island::Pill]);
         c.repair();
         let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         c.bar.hide = Hide::Never;
         assert_eq!((c.bar.hide_on("tv"), c.bar.hide_on("desk"), c.bar.hide_on("new")), (Hide::Always, Hide::Never, Hide::Never));
-        assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, true, true));
+        assert_eq!((c.bar.is_on(Island::Github, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Github, "tv")), (false, true, true));
         c.bar.on_screen("tv", |s| s.hide = None);
         assert!(!c.bar.screens.contains_key("tv"));
         c.bar.reset_layout();
@@ -1718,9 +1718,9 @@ mod tests {
     #[test]
     fn the_tray_starts_next_to_the_clock() {
         use Island::*;
-        let mut b = Config::parse("[bar]\nright = ['cpu', 'status', 'show-desktop']").bar;
+        let mut b = Config::parse("[bar]\nright = ['github', 'status', 'show-desktop']").bar;
         b.toggle_tray_pin("app:chat:1");
-        assert_eq!(b.right, [Cpu, Tray, Status, ShowDesktop]);
+        assert_eq!(b.right, [Github, Tray, Status, ShowDesktop]);
         b.put(Tray, Some(Zone::Left));
         b.toggle_tray_pin("app:mail:1");
         assert_eq!(b.zone(Tray), Some(Zone::Left), "moved away later, it stays there");

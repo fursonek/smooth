@@ -6,7 +6,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 
 1. **The taskbar can always be brought back.** Everything that touches it is written so that the program may die on the next line.
 2. **Nothing runs when nothing happens.** The program sleeps in `GetMessageW`. There are no frames, no polling for things that can
-   announce themselves, and what must be polled (processor load, for example) is polled only while it is on screen.
+   announce themselves, and what must be polled is polled only while it is on screen.
 3. **What moves is moved by the compositor.** The program says where things should end up; Windows' own compositor gets them
    there, on its own thread and at the refresh rate of each screen. A busy program does not make a movement stutter.
 4. **What can be decided without Windows is decided in `core`** and has tests.
@@ -330,6 +330,17 @@ one of them at most). `core/layout.rs` places them.
   bar looks like in the meantime, or a wide island would jump to and fro.
 - Out in a corner of the screen a click means the island next to it.
 
+## An island on its own
+
+An island that is pulled off the bar lies anywhere (`bar.free`). It keeps its place in its row, which closes up in the meantime, so that it can go back.
+
+- The place is a share of the way it can go, from the left and from the top, so it is on the screen at any size and on all screens alike.
+- It has to be pulled off a little and pushed back in further (`layout::pulled_off`), or it would go to and fro between the two.
+- It never grows into a panel. The panel opens above or below it, wherever there is more room, or at its side (`layout::beside`).
+- It belongs to the bar all the same: when the bar hides, it goes too.
+- The window that shows the bar reaches as far as the furthest island. A program that asks Windows which window lies at a point may therefore find
+  Smooth over a larger part of the screen, though clicks beside the islands go through as before.
+
 ## An upright bar
 
 At the left or the right edge the bar is as narrow as it is high elsewhere, and its rows stand below each other. There is one translator for this,
@@ -337,7 +348,7 @@ At the left or the right edge the bar is as narrow as it is high elsewhere, and 
 these words and turned into `x` and `y` at the end, so there is one bar and not four. Another edge begins all windows anew (`App::start_over`).
 
 - Text is never turned. `Flow` in `views/bar.rs` puts the parts of an island next to each other or below each other, and where that is not enough
-  the upright form stands next to the lying one. Meters are always compact there, and names next to icons are left out.
+  the upright form stands next to the lying one. Names next to icons are left out there.
 - The pill has a short form in the column. When it has something to tell it lies down into the screen, in the form it has everywhere, over the
   windows (`State::pill_lies`), and none of its neighbours moves. What lasts, such as music or a timer, lies there for 3.5 seconds when it is new and
   while the pointer is on it. Where a panel is open, the short form has to do.
@@ -473,32 +484,6 @@ A stopwatch is a timer that counts up, and a break after focus is an ordinary ti
 so they also outlive an update and a restart. The sound at the end is the alarm of Windows, played once. Reminders go with the minute of the clock too,
 and one that was slept through is still told while its event has not begun. An event only gets a button to join when its text holds an `https` address
 of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
-
-## Meters
-
-One thread measures the computer, and only while a meter or its panel can be seen: every two seconds for the bar, every second for a panel, every
-five next to a game. Hidden, it holds nothing open.
-
-The load of the processor is the number the Task Manager of the same Windows shows. Since Windows 11 24H2 that is the part of the time in which it was
-at work. Before, it was how much it got done compared with its normal clock (`% Processor Utility`), which is more when it runs faster than that.
-
-Windows counts for every engine of every graphics card how long it ran for which program (`GPU Engine`), whoever made the card. `platform/counters.rs`
-asks for these counters directly. The library that is meant for it (PDH) gives the same numbers, but takes a third of a second and 6 MB to begin with; a
-reading takes less than a millisecond either way. `core/gpu.rs` adds up the programs on each engine, and the busiest engine stands for the card. With
-several cards the busiest one is shown, and it stays until another has clearly more to do. The temperature comes from the driver through Windows
-(`D3DKMT_ADAPTER_PERFDATA`), where it tells one, and is asked for only of the card that is shown: a card that sleeps in a laptop would wake up for it.
-
-The traffic is that of one adapter, the one that leads to the internet or the one that was chosen: what goes through a VPN goes through the real one too
-and would count twice. Neither an adapter nor a drive that was chosen is forgotten while it is away. The disk island shows the first drive in the meantime,
-the network island nothing, as the numbers of another connection would only mislead.
-
-The list of programs in a panel comes from one answer of Windows about all processes, also those that nobody may open, such as the virus scanner.
-`core/stats.rs` counts each to the app it works for, going from parent to parent. A window of its own makes it an app, and so does being started by the
-desktop, by a service or by Smooth. The number of a process that ended is given to a new one, so a parent has to be older than its child.
-
-A click on one of them offers to end it, after a question. By then the list may be old, so a process is ended only if its number still belongs to the one
-that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
-Windows, unless it has a window.
 
 ## Uninstalling
 
