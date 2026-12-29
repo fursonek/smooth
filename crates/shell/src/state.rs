@@ -787,13 +787,20 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if self.keyboard_until.is_some_and(|t| t > now) && self.keyboard.layout().is_some() {
             Pill::Keyboard
-        } else if shot.is_some() && shot > toast {
+        } else {
+            self.pill_base()
+        }
+    }
+    /// What the pill shows when neither the temporary volume nor keyboard indicator is covering it.
+    pub fn pill_base(&self) -> Pill {
+        let now = Instant::now();
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {

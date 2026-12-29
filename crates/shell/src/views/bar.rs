@@ -691,9 +691,71 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+fn pill_base_width(f: &Flow, st: &State, fallback: f32) -> f32 {
+    let mut base = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: PILL_H };
+    pill_body(&mut base, st, st.pill_base());
+    if base.x > 0.0 {
+        base.x.ceil()
+    } else {
+        fallback
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct VolumeLayout {
+    pad: f32,
+    gap: f32,
+    track: f32,
+    text_w: f32,
+}
+fn volume_layout(target: f32, icon_w: f32, fixed_w: f32, actual_w: f32) -> VolumeLayout {
+    let room = |pad: f32, gap: f32| target - 2.0 * pad - 2.0 * gap - icon_w - fixed_w;
+    if room(16.0, 12.0) >= 60.0 {
+        return VolumeLayout { pad: 16.0, gap: 12.0, track: room(16.0, 12.0), text_w: fixed_w };
+    }
+    if room(12.0, 8.0) >= 24.0 {
+        return VolumeLayout { pad: 12.0, gap: 8.0, track: room(12.0, 8.0), text_w: fixed_w };
+    }
+    let gap = 6.0;
+    let text_w = actual_w.min((target - icon_w - gap).max(0.0));
+    let pad = ((target - icon_w - gap - text_w) / 2.0).max(0.0);
+    VolumeLayout { pad, gap, track: 0.0, text_w }
+}
+
+#[derive(Debug, PartialEq)]
+struct KeyboardLayout {
+    pad: f32,
+    gap: f32,
+    text_w: f32,
+    use_short: bool,
+}
+fn keyboard_layout(target: f32, icon_w: f32, name_w: f32, short_w: f32) -> KeyboardLayout {
+    if 32.0 + icon_w + 11.0 + name_w <= target {
+        let gap = 11.0;
+        let pad = (target - icon_w - gap - name_w) / 2.0;
+        return KeyboardLayout { pad, gap, text_w: name_w, use_short: false };
+    }
+    if 24.0 + icon_w + 9.0 + name_w <= target {
+        let gap = 9.0;
+        let pad = (target - icon_w - gap - name_w) / 2.0;
+        return KeyboardLayout { pad, gap, text_w: name_w, use_short: false };
+    }
+    let room = target - 24.0 - icon_w - 9.0;
+    if room >= 48.0 {
+        return KeyboardLayout { pad: 12.0, gap: 9.0, text_w: room, use_short: false };
+    }
+    let gap = 6.0;
+    let text_w = short_w.min((target - icon_w - gap).max(0.0));
+    let pad = ((target - icon_w - gap - text_w) / 2.0).max(0.0);
+    KeyboardLayout { pad, gap, text_w, use_short: true }
+}
+
 fn pill(f: &mut Flow, st: &State) {
+    pill_body(f, st, st.pill());
+}
+fn pill_body(f: &mut Flow, st: &State, which: Pill) {
     let c = f.c;
-    match st.pill() {
+    match which {
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
@@ -845,27 +907,48 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
+            let target = pill_base_width(f, st, 242.0);
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };
-            f.gap(16.0);
+            let label = percent(v);
+            let actual_w = f.wide(&label, 13.0, 600).ceil() + 1.0;
+            let fixed_w = actual_w.max(f.wide("100%", 13.0, 600).ceil() + 1.0);
+            let layout = volume_layout(target, 18.0, fixed_w, actual_w);
+            f.gap(layout.pad);
             f.icon(volume_glyph(st), 16.0, c.text);
-            f.gap(12.0);
-            f.add(130.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
-            });
-            f.gap(12.0);
-            f.sized(&percent(v), "100%", 13.0, 600, c.text);
-            f.gap(16.0);
+            f.gap(layout.gap);
+            if layout.track > 0.0 {
+                f.add(layout.track, |ui, r| {
+                    let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+                    ui.p.fill(b, 3.0, c.track);
+                    ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+                });
+                f.gap(layout.gap);
+                f.add(layout.text_w, |ui, r| ui.right(&label, r, 13.0, 600, c.text));
+            } else {
+                f.add(layout.text_w, |ui, r| ui.text(&label, r, 13.0, 600, c.text));
+            }
+            f.gap(layout.pad);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
-            f.gap(16.0);
-            f.icon(g::KEYBOARD, 16.0, c.dim);
-            f.gap(11.0);
-            let w = f.wide(&l.name, 13.5, 600).min(230.0).ceil() + 1.0;
-            f.add(w, |ui, r| ui.text(&l.name, r, 13.5, 600, c.text));
-            f.gap(18.0);
+            let name_w = f.wide(&l.name, 13.5, 600).min(230.0).ceil() + 1.0;
+            let target = pill_base_width(f, st, 0.0);
+            if target > 0.0 {
+                let short_w = f.wide(&l.short, 13.5, 600).ceil() + 1.0;
+                let layout = keyboard_layout(target, 18.0, name_w, short_w);
+                let label = if layout.use_short { &l.short } else { &l.name };
+                f.gap(layout.pad);
+                f.icon(g::KEYBOARD, 16.0, c.dim);
+                f.gap(layout.gap);
+                f.add(layout.text_w, |ui, r| ui.text(label, r, 13.5, 600, c.text));
+                f.gap(layout.pad);
+            } else {
+                f.gap(16.0);
+                f.icon(g::KEYBOARD, 16.0, c.dim);
+                f.gap(11.0);
+                f.add(name_w, |ui, r| ui.text(&l.name, r, 13.5, 600, c.text));
+                f.gap(18.0);
+            }
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
@@ -1015,5 +1098,56 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn volume_layout_matches_target_width_across_wide_narrow_and_compact_pills() {
+        let (icon_w, fixed_w, actual_w) = (18.0, 36.0, 20.0);
+        let total = |l: &super::VolumeLayout| 2.0 * l.pad + icon_w + l.text_w + if l.track > 0.0 { 2.0 * l.gap + l.track } else { l.gap };
+
+        let wide = super::volume_layout(280.0, icon_w, fixed_w, actual_w);
+        assert_eq!(wide.pad, 16.0);
+        assert_eq!(wide.gap, 12.0);
+        assert_eq!(wide.text_w, fixed_w);
+        assert_eq!(total(&wide), 280.0);
+
+        let narrow = super::volume_layout(145.0, icon_w, fixed_w, actual_w);
+        assert_eq!(narrow.pad, 12.0);
+        assert_eq!(narrow.gap, 8.0);
+        assert!(narrow.track >= 24.0);
+        assert_eq!(narrow.text_w, fixed_w);
+        assert_eq!(total(&narrow), 145.0);
+
+        let compact = super::volume_layout(105.0, icon_w, fixed_w, actual_w);
+        assert_eq!(compact.track, 0.0);
+        assert_eq!(compact.text_w, actual_w);
+        assert_eq!(total(&compact), 105.0);
+    }
+
+    #[test]
+    fn keyboard_layout_matches_target_width_across_wide_truncated_and_short_pills() {
+        let (icon_w, name_w, short_w) = (18.0, 120.0, 22.0);
+        let total = |l: &super::KeyboardLayout| 2.0 * l.pad + icon_w + l.gap + l.text_w;
+
+        let wide = super::keyboard_layout(280.0, icon_w, name_w, short_w);
+        assert!(!wide.use_short);
+        assert_eq!(wide.text_w, name_w);
+        assert_eq!(total(&wide), 280.0);
+
+        let snug = super::keyboard_layout(175.0, icon_w, name_w, short_w);
+        assert!(!snug.use_short);
+        assert_eq!(snug.gap, 9.0);
+        assert_eq!(snug.text_w, name_w);
+        assert_eq!(total(&snug), 175.0);
+
+        let truncated = super::keyboard_layout(130.0, icon_w, name_w, short_w);
+        assert!(!truncated.use_short);
+        assert!(truncated.text_w >= 48.0 && truncated.text_w < name_w);
+        assert_eq!(total(&truncated), 130.0);
+
+        let short = super::keyboard_layout(88.0, icon_w, name_w, short_w);
+        assert!(short.use_short);
+        assert_eq!(short.text_w, short_w);
+        assert_eq!(total(&short), 88.0);
     }
 }
