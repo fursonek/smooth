@@ -370,7 +370,7 @@ impl App {
                     } else {
                         // Other file managers are told the folder; none of them agree on a way to pick a file in it.
                         let folder = std::path::Path::new(&p).parent().filter(|d| d.is_dir()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone());
-                        util::run(&program, &format!("\"{folder}\""), false);
+                        util::run(&program, &util::quote_arg(&folder), false);
                     }
                 });
             }

@@ -253,6 +253,31 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// One argument quoted for a Windows command line (`CommandLineToArgvW` rules). Paths ending in a backslash, such as
+/// `C:\`, would otherwise escape the closing quote.
+pub fn quote_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut slashes = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', slashes));
+                out.push(c);
+                slashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', slashes * 2));
+    out.push('"');
+    out
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
@@ -396,5 +421,19 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn one_argument_survives_the_command_line() {
+        for arg in [r"C:\Users\rohan", r"C:\", r"C:\\", r"\\server\share\dir\", r"C:\My Folder\বাংলা", r#"say "hi""#] {
+            let cmd = windows::core::HSTRING::from(format!("app {}", super::quote_arg(arg)));
+            let mut n = 0;
+            let argv = unsafe { windows::Win32::UI::Shell::CommandLineToArgvW(&cmd, &mut n) };
+            assert!(!argv.is_null(), "{arg}");
+            let got: Vec<String> = (0..n as usize).map(|i| unsafe { (*argv.add(i)).to_string().unwrap_or_default() }).collect();
+            unsafe {
+                windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(argv as _)));
+            }
+            assert_eq!(got, vec!["app".to_string(), arg.to_string()]);
+        }
     }
 }
