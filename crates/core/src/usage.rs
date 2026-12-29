@@ -273,6 +273,159 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
+/// The readings Orca keeps in `orca-usage-readings.json`: series named `host|provider|account|window`,
+/// with points of `[seen, used, resets_at]`. For each provider only the account read last is kept, and
+/// Antigravity's model pools become separate plans so each can be placed on the bar on its own.
+pub fn orca(json: &str) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    let Some(series) = v.get("series").and_then(Value::as_object) else { return vec![] };
+    struct Reading<'a> {
+        host: &'a str,
+        provider: &'a str,
+        account: &'a str,
+        window: &'a str,
+        seen: i64,
+        win: Window,
+    }
+    let read: Vec<Reading<'_>> = series
+        .iter()
+        .filter_map(|(key, s)| {
+            let mut parts = key.split('|');
+            let (host, provider, account, window) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+            if parts.next().is_some() || provider.is_empty() || account.is_empty() || window.is_empty() {
+                return None;
+            }
+            let (seen, used, resets_at) = s.get("points")?.as_array()?.iter().rev().find_map(|p| {
+                let arr = p.as_array()?;
+                let seen = moment(arr.first()?)?;
+                let used = arr.get(1).and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok())).filter(|n| n.is_finite())?;
+                let resets_at = arr.get(2).and_then(moment).unwrap_or(0);
+                Some((seen, used.clamp(0.0, 100.0) as f32, resets_at))
+            })?;
+            let length = num(s, &["windowMinutes"]).map(|m| length(Some(m))).unwrap_or_else(|| orca_length(window));
+            Some(Reading { host, provider, account, window, seen, win: Window { label: String::new(), used, resets_at, length } })
+        })
+        .collect();
+    let mut providers: Vec<&str> = vec![];
+    for r in &read {
+        if !providers.contains(&r.provider) {
+            providers.push(r.provider);
+        }
+    }
+    providers.sort_by_key(|p| match *p {
+        "claude" | "claudeAgent" => (0, *p),
+        "codex" => (1, *p),
+        "antigravity" => (2, *p),
+        other => (3, other),
+    });
+    let mut out = vec![];
+    for provider in providers {
+        let Some(newest) = read.iter().filter(|r| r.provider == provider).max_by_key(|r| (r.seen, r.host == "local")) else { continue };
+        let active: Vec<&Reading<'_>> = read.iter().filter(|r| r.provider == provider && r.host == newest.host && r.account == newest.account).collect();
+        let account_seen = newest.seen;
+        if provider == "antigravity" {
+            let mut pools: Vec<&str> = vec![];
+            for r in &active {
+                let pool = orca_pool(r.window).0;
+                if !pools.contains(&pool) {
+                    pools.push(pool);
+                }
+            }
+            pools.sort_by_key(|p| match *p {
+                "" | "gemini" => (0, *p),
+                "3p" => (1, *p),
+                other => (2, other),
+            });
+            for pool in pools {
+                let mut windows: Vec<(i64, Window)> = vec![];
+                for r in active.iter().filter(|r| orca_pool(r.window).0 == pool) {
+                    let mut w = r.win.clone();
+                    w.label = orca_label(orca_pool(r.window).1);
+                    push_window(&mut windows, r.seen, w);
+                }
+                let windows = finish_windows(windows);
+                if windows.is_empty() {
+                    continue;
+                }
+                let (id, name) = match pool {
+                    "" => ("antigravity".into(), "Antigravity".into()),
+                    "gemini" => ("antigravity:gemini".into(), "Gemini".into()),
+                    "3p" => ("antigravity:3p".into(), "Claude & GPT".into()),
+                    other => (format!("antigravity:{other}"), crate::i18n::capital(other)),
+                };
+                out.push(Plan { id, name, maker: "Antigravity".into(), windows, seen: account_seen, spare: 0 });
+            }
+        } else {
+            let mut windows: Vec<(i64, Window)> = vec![];
+            for r in &active {
+                let mut w = r.win.clone();
+                w.label = orca_label(r.window);
+                push_window(&mut windows, r.seen, w);
+            }
+            let windows = finish_windows(windows);
+            if windows.is_empty() {
+                continue;
+            }
+            let (id, maker) = match provider {
+                "claude" | "claudeAgent" => ("claude", "Claude".into()),
+                "codex" => ("codex", "Codex".into()),
+                "opencode" => ("opencode", "OpenCode".into()),
+                p => (p, crate::i18n::capital(p)),
+            };
+            out.push(Plan { id: id.into(), name: maker.clone(), maker, windows, seen: account_seen, spare: 0 });
+        }
+    }
+    out
+}
+
+fn orca_pool(window: &str) -> (&str, &str) {
+    match window.split_once('-') {
+        Some((pool, period)) if !pool.is_empty() && !period.is_empty() => (pool, period),
+        _ => ("", window),
+    }
+}
+
+fn orca_label(window: &str) -> String {
+    match window {
+        "" | "5h" | "fiveHour" | "five_hour" | "session" | "weekly" | "week" | "7d" | "sevenDay" | "seven_day" | "daily" | "monthly" | "overall" | "primary" | "secondary" => String::new(),
+        "fableWeekly" | "fable" => "Fable".into(),
+        "sonnetWeekly" | "sonnet" => "Sonnet".into(),
+        "opusWeekly" | "opus" => "Opus".into(),
+        other => {
+            let base = other.strip_suffix("Weekly").or_else(|| other.strip_suffix("-weekly")).or_else(|| other.strip_suffix("-5h")).unwrap_or(other);
+            crate::i18n::capital(base)
+        }
+    }
+}
+
+fn orca_length(window: &str) -> i64 {
+    let w = window.to_ascii_lowercase();
+    if w.ends_with("5h") || w.ends_with("fivehour") || w.ends_with("five_hour") || w == "session" || w == "primary" {
+        5 * 3600
+    } else if w.ends_with("weekly") || w.ends_with("week") || w.ends_with("7d") || w.ends_with("sevenday") || w.ends_with("seven_day") || w == "secondary" {
+        7 * DAY
+    } else if w.ends_with("daily") {
+        DAY
+    } else if w.ends_with("monthly") {
+        30 * DAY
+    } else {
+        0
+    }
+}
+
+fn push_window(windows: &mut Vec<(i64, Window)>, seen: i64, win: Window) {
+    match windows.iter_mut().find(|(_, w)| w.label == win.label && w.length == win.length) {
+        Some((s, w)) if seen >= *s => (*s, *w) = (seen, win),
+        Some(_) => {}
+        None => windows.push((seen, win)),
+    }
+}
+
+fn finish_windows(mut windows: Vec<(i64, Window)>) -> Vec<Window> {
+    windows.sort_by(|(_, a), (_, b)| (!a.label.is_empty()).cmp(&(!b.label.is_empty())).then(a.length.cmp(&b.length)).then(a.label.cmp(&b.label)));
+    windows.into_iter().map(|(_, w)| w).collect()
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
@@ -329,6 +482,41 @@ mod tests {
         let p = t3(t3_json).unwrap();
         assert_eq!(p.windows.len(), 1);
         assert_eq!(p.windows[0].used, 20.0);
+    }
+    #[test]
+    fn reads_orca() {
+        let json = r#"{"version":1,"series":{
+            "local|claude|old|weekly":{"windowMinutes":10080,"points":[[5,90,900]]},
+            "local|claude|me|weekly":{"windowMinutes":10080,"points":[[1,10,900],[20,41,900]]},
+            "local|claude|me|fableWeekly":{"windowMinutes":10080,"points":[[10,1,900]]},
+            "local|codex|default|weekly":{"windowMinutes":10080,"points":[]},
+            "local|antigravity|default|gemini-weekly":{"windowMinutes":10080,"points":[[100,12,8000]]},
+            "local|antigravity|default|gemini-5h":{"windowMinutes":300,"points":[[120,34.5,2000]]},
+            "local|antigravity|default|3p-5h":{"windowMinutes":300,"points":[[50,0,null]]},
+            "local|antigravity|default|3p-weekly":{"windowMinutes":10080,"points":[[50,0,null]]}
+        }}"#;
+        let p = orca(json);
+        assert_eq!(
+            p.iter().map(|x| (x.id.as_str(), x.name.as_str(), x.maker.as_str(), x.seen)).collect::<Vec<_>>(),
+            [("claude", "Claude", "Claude", 20), ("antigravity:gemini", "Gemini", "Antigravity", 120), ("antigravity:3p", "Claude & GPT", "Antigravity", 120),]
+        );
+        // Whole-plan windows come before model-specific ones, shortest first.
+        assert_eq!(p[0].windows, [win(41.0, 900, 7 * DAY), Window { label: "Fable".into(), used: 1.0, resets_at: 900, length: 7 * DAY }]);
+        assert_eq!(p[0].main(Number::Fullest, 0).unwrap(), win(41.0, 900, 7 * DAY));
+        assert_eq!(p[1].windows, [win(34.5, 2000, 5 * 3600), win(12.0, 8000, 7 * DAY)]);
+        assert_eq!(p[2].windows, [win(0.0, 0, 5 * 3600), win(0.0, 0, 7 * DAY)]);
+        // Gemini gets the bar seat for Antigravity; Claude & GPT waits in the panel.
+        assert_eq!(seats(&Ai::default(), &p), [Seat::Bar, Seat::Bar, Seat::Panel]);
+        for bad in ["", "nope", "{}", r#"{"series":[]}"#, r#"{"series":{"too|few|parts":{"points":[[1,2,3]]}}}"#, r#"{"series":{"local|claude|a|weekly":{"points":[[1,"NaN",900]]}}}"#] {
+            assert!(orca(bad).is_empty(), "{bad}");
+        }
+    }
+    #[test]
+    fn orca_merges_with_other_sources() {
+        let from_orca = orca(r#"{"series":{"local|codex|default|weekly":{"windowMinutes":10080,"points":[[200,25,9000]]}}}"#);
+        let from_session = codex(r#"{"timestamp":100,"payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":10,"window_minutes":10080,"resets_at":9000}}}}"#, 100).unwrap();
+        let merged = merge([vec![from_session], from_orca].concat());
+        assert_eq!((merged.len(), merged[0].id.as_str(), merged[0].seen, merged[0].windows[0].used), (1, "codex", 200, 25.0));
     }
     #[test]
     fn reads_claude() {

@@ -506,6 +506,8 @@ pub struct Found {
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Accounts Orca knows; `None` when it is not on this PC.
+    pub orca: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
     /// Accounts in each source of one's own.
@@ -541,9 +543,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let orca = orca_file().map(orca);
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), orca: orca.as_ref().map(Vec::len), claude, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
+        }
+        if cfg.orca {
+            all.extend(orca.into_iter().flatten());
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
@@ -596,6 +602,25 @@ fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> St
     text
 }
 type Dated = (std::time::SystemTime, PathBuf);
+type Stamped = (std::time::SystemTime, u64, PathBuf);
+/// The usage readings Orca keeps in `%APPDATA%\orca\orca-usage-readings.json`.
+fn orca_file() -> Option<Stamped> {
+    orca_file_in(std::env::var_os("APPDATA").map(PathBuf::from).as_deref())
+}
+fn orca_file_in(roaming: Option<&Path>) -> Option<Stamped> {
+    let f = roaming?.join(r"orca\orca-usage-readings.json");
+    let m = f.metadata().ok()?;
+    Some((m.modified().ok()?, m.len(), f))
+}
+fn orca(f: Stamped) -> Vec<Plan> {
+    static KEPT: Mutex<Option<(Stamped, Vec<Plan>)>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    if kept.as_ref().is_none_or(|k| k.0 != f) {
+        let plans = os::util::read(&f.2).map(|t| usage::orca(&t)).unwrap_or_default();
+        *kept = Some((f, plans));
+    }
+    kept.as_ref().map(|k| k.1.clone()).unwrap_or_default()
+}
 /// In the folder of the Claude app: there is one for each edition of it, including MSIX packages.
 fn claude_app_file() -> Option<Dated> {
     let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
@@ -759,6 +784,33 @@ mod tests {
         assert_eq!(found, Some(expected));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn orca_file_reads_from_roaming_appdata() {
+        let base = std::env::temp_dir().join(format!("smooth-orca-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let roaming = base.join("Roaming");
+        assert_eq!(orca_file_in(Some(&roaming)), None);
+        let dir = roaming.join("orca");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("orca-usage-readings.json");
+        std::fs::write(&file, r#"{"series":{"local|antigravity|default|gemini-5h":{"windowMinutes":300,"points":[[100,15,500]]}}}"#).unwrap();
+
+        let stamped = orca_file_in(Some(&roaming)).unwrap();
+        assert_eq!(stamped.2, file);
+        let plans = orca(stamped);
+        assert_eq!((plans.len(), plans[0].id.as_str(), plans[0].windows[0].used), (1, "antigravity:gemini", 15.0));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    #[ignore = "needs Orca on this PC"]
+    fn limits_come_out_of_orca() {
+        let plans = orca(orca_file().expect("no Orca readings file"));
+        assert!(!plans.is_empty());
+        for p in &plans {
+            println!("{}: {} ({}) seen={} windows={:?}", p.id, p.name, p.maker, p.seen, p.windows);
+        }
     }
     #[test]
     fn a_slow_server_holds_up_nobody_else() {

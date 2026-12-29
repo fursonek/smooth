@@ -451,7 +451,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.number", "ai.count", "ai.detail", "ai.warn"],
+        Page::Ai => &["ai.t3", "ai.orca", "ai.claude", "ai.codex", "ai.number", "ai.count", "ai.detail", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1124,6 +1124,15 @@ fn ai(l: &mut List) {
         }
         None => {
             l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
+        }
+    }
+    match st.found.orca {
+        Some(n) => {
+            let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits"));
+            l.toggle("Orca", &sub, cfg.ai.orca, |c| c.ai.orca ^= true)
+        }
+        None => {
+            l.row("Orca", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
         }
     }
     let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {

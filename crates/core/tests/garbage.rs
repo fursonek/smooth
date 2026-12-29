@@ -111,6 +111,12 @@ fn plan_limits() {
         ],
         |t| drop(usage::codex(t, 0)),
     );
+    feed(
+        &[
+            r#"{"version":1,"series":{"local|antigravity|default|gemini-5h":{"windowMinutes":300,"points":[[1782289000,12,1782300000]]},"local|antigravity|default|3p-weekly":{"windowMinutes":10080,"points":[[1782280000,0,null]]},"local|codex|default|weekly":{"windowMinutes":10080,"points":[[1782289500,45,1782900000]]}}}"#,
+        ],
+        |t| usage::orca(t).into_iter().for_each(look),
+    );
 }
 
 #[test]
