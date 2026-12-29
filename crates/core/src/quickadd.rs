@@ -746,6 +746,11 @@ mod tests {
             ("de", "Kino Sa 20 Uhr", "Kino", 2, Some(1200)),
             ("de", "Film heute Abend um 8:30", "Film", 0, Some(1230)),
             ("de", "Was tun", "Was tun", 0, None),
+            // Arabic says the time of day with the article: "3 العصر" is three in the afternoon.
+            ("ar", "اجتماع الخميس 3 العصر", "اجتماع", 7, Some(900)),
+            ("ar", "تمرين بكرة الساعة 7 الصبح", "تمرين", 1, Some(420)),
+            ("ar", "قهوة 11 الصبح", "قهوة", 0, Some(660)),
+            ("ar", "عشاء 8 بالليل", "عشاء", 0, Some(1200)),
             ("ru", "Фильм сегодня вечером в 8:30", "Фильм", 0, Some(1230)),
             ("pl", "Film dziś wieczorem o 8:30", "Film", 0, Some(1230)),
             ("fr", "Dentiste demain à 15h30", "Dentiste", 1, Some(930)),
