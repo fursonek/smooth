@@ -951,3 +951,5 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Show on alert = Εμφάνιση σε ειδοποίηση
+Only while memory stays above 85% for 10 seconds = Μόνο όσο η μνήμη παραμένει πάνω από 85% για 10 δευτερόλεπτα

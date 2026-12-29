@@ -952,3 +952,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Show on alert = Показувати при попередженні
+Only while memory stays above 85% for 10 seconds = Лише поки пам’ять тримається вище 85% протягом 10 секунд

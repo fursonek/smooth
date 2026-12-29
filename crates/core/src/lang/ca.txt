@@ -955,3 +955,5 @@ km/h = km/h
 20 s = 20 s
 Auto = Auto
 Every app = Totes
+Show on alert = Mostra en alerta
+Only while memory stays above 85% for 10 seconds = Només mentre la memòria es mantingui per sobre del 85% durant 10 segons

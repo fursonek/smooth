@@ -952,3 +952,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Show on alert = แสดงเมื่อแจ้งเตือน
+Only while memory stays above 85% for 10 seconds = เฉพาะเมื่อหน่วยความจำอยู่เกิน 85% นาน 10 วินาที

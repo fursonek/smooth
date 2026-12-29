@@ -1722,12 +1722,24 @@ impl App {
                 if let Some(t) = top {
                     st.top = t;
                 }
+                let was_mem = st.memory_alert.visible();
+                if st.cfg.bar.memory_alert {
+                    let sample = (st.stats.mem_total > 0).then(|| views::bar::part(st.stats.mem_used, st.stats.mem_total));
+                    let hold = matches!(self.hover, Some((_, Slot::Bar(Island::Memory), _))) || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(Island::Memory)));
+                    st.memory_alert.update(st.started.elapsed().as_millis() as u64, sample, hold, smooth_core::alert::Rule::MEMORY);
+                } else {
+                    st.memory_alert.reset();
+                }
+                let alert_changed = st.memory_alert.visible() != was_mem;
                 // A curve always moves on, and a panel shows more than the bar.
                 self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
                 };
+                if alert_changed {
+                    self.dirty |= topic::VIEW | topic::MEMORY;
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),

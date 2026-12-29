@@ -952,3 +952,5 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apper
+Show on alert = Vis ved varsel
+Only while memory stays above 85% for 10 seconds = Bare mens minnet holder seg over 85 % i 10 sekunder

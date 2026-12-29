@@ -524,6 +524,8 @@ pub struct Bar {
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub meters: Meters,
+    /// Only show the memory meter while usage stays above the alert threshold.
+    pub memory_alert: bool,
     pub disk: DiskShows,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
@@ -1164,6 +1166,7 @@ impl Default for Bar {
             previews: Previews::Always,
             peek: false,
             meters: Meters::Full,
+            memory_alert: false,
             disk: DiskShows::Free,
             drive: String::new(),
             adapter: String::new(),

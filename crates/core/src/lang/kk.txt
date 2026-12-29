@@ -952,3 +952,5 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Show on alert = Ескерту кезінде көрсету
+Only while memory stays above 85% for 10 seconds = Жад 10 секунд бойы 85%-дан жоғары болғанда ғана

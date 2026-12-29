@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Show on alert = Tampilkan saat peringatan
+Only while memory stays above 85% for 10 seconds = Hanya selama memori tetap di atas 85% selama 10 detik

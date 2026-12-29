@@ -947,3 +947,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Show on alert = चेतावनी पर दिखाएँ
+Only while memory stays above 85% for 10 seconds = केवल जब मेमोरी 10 सेकंड तक 85% से ऊपर रहे

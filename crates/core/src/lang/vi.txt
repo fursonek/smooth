@@ -952,3 +952,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Show on alert = Hiện khi cảnh báo
+Only while memory stays above 85% for 10 seconds = Chỉ khi bộ nhớ duy trì trên 85% trong 10 giây

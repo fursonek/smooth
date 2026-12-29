@@ -948,3 +948,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Show on alert = Megjelenítés riasztáskor
+Only while memory stays above 85% for 10 seconds = Csak amíg a memória 10 másodpercig 85% felett marad

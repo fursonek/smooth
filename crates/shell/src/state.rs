@@ -683,6 +683,8 @@ pub struct State {
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
+    pub memory_alert: smooth_core::alert::Alert,
+    pub started: Instant,
     pub cpu: VecDeque<f32>,
     /// The load of the graphics card that is shown.
     pub gpu: smooth_core::gpu::Past,
@@ -899,6 +901,8 @@ impl State {
             keyboard: Default::default(),
             keyboard_until: None,
             stats: Default::default(),
+            memory_alert: smooth_core::alert::Alert::new(),
+            started: Instant::now(),
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),
@@ -1204,7 +1208,8 @@ impl State {
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        let hide_mem = self.cfg.bar.memory_alert && !self.memory_alert.visible();
+        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key) && (*i != Island::Memory || !hide_mem))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -1633,6 +1638,19 @@ pub mod tests {
         // The same one twice says nothing.
         st.cfg.general.second_calendar = Calendar::Persian;
         assert_eq!(st.second(st.day), None);
+    }
+    #[test]
+    fn memory_alert_gates_memory_island_without_overriding_off_screens() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let has_mem = |st: &State| st.islands_on(0).any(|i| i == Island::Memory);
+        assert!(has_mem(&st));
+        st.cfg.bar.memory_alert = true;
+        assert!(!has_mem(&st));
+        st.memory_alert.update(0, Some(0.90), false, smooth_core::alert::Rule::MEMORY);
+        st.memory_alert.update(10_000, Some(0.90), false, smooth_core::alert::Rule::MEMORY);
+        assert!(has_mem(&st));
+        st.cfg.bar.put(Island::Memory, None);
+        assert!(!has_mem(&st));
     }
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {

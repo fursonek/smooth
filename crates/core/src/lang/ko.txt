@@ -949,3 +949,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Show on alert = 경고 시 표시
+Only while memory stays above 85% for 10 seconds = 메모리가 10초 동안 85% 이상을 유지할 때만

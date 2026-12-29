@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Show on alert = Uyarıda göster
+Only while memory stays above 85% for 10 seconds = Yalnızca bellek 10 saniye boyunca %85 üzerinde kaldığında

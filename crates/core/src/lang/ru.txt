@@ -948,3 +948,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Show on alert = Показывать при предупреждении
+Only while memory stays above 85% for 10 seconds = Только пока память держится выше 85% в течение 10 секунд

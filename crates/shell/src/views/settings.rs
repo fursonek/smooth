@@ -384,6 +384,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.left",
             "bar.right",
             "bar.meters",
+            "bar.memory_alert",
             "bar.disk",
             "bar.drive",
             "bar.adapter",
@@ -759,6 +760,9 @@ fn islands(l: &mut List) {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
             }
+        }
+        if i == Island::Memory && now.is_some() {
+            l.toggle(tr("Show on alert"), tr("Only while memory stays above 85% for 10 seconds"), cfg.bar.memory_alert, |c| c.bar.memory_alert ^= true);
         }
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));

@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Show on alert = Mostrar em alerta
+Only while memory stays above 85% for 10 seconds = Apenas enquanto a memória permanecer acima de 85% por 10 segundos

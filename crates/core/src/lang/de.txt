@@ -947,3 +947,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Show on alert = Bei Warnung anzeigen
+Only while memory stays above 85% for 10 seconds = Nur solange der Speicher 10 Sekunden lang über 85 % bleibt

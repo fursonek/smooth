@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Show on alert = 警报时显示
+Only while memory stays above 85% for 10 seconds = 仅当内存连续 10 秒高于 85% 时

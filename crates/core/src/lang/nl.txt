@@ -952,3 +952,5 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Show on alert = Tonen bij waarschuwing
+Only while memory stays above 85% for 10 seconds = Alleen zolang het geheugen 10 seconden boven 85% blijft

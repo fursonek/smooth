@@ -956,3 +956,5 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Show on alert = إظهار عند التنبيه
+Only while memory stays above 85% for 10 seconds = فقط عندما تبقى الذاكرة أعلى من 85% لمدة 10 ثوانٍ
