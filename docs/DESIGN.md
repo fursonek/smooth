@@ -335,6 +335,7 @@ reaches it), whether the pointer called it back, whether something of it is open
 - In Xbox mode every screen counts as covered by a game, and the bar reserves no space. Windows says when that mode begins and ends.
 - Pointing at “Show desktop” shows the desktop by the same effect of Windows as the preview of a window, if peeking is on.
 - “Show desktop” puts the desktop in front of a program in full screen without minimising it. What is behind the desktop covers nothing.
+- Nor does a window that has the size of the screen but cannot be seen: wholly see-through, or cut to a smaller shape.
 - The window of a screenshot tool lies over everything, the bar too, and the taskbar would not show it. The bar stays where it is below it, instead of
   leaving and coming back for every screenshot.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,

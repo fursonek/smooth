@@ -217,7 +217,7 @@ fn cover_one(h: HWND) -> bool {
     }
     seen
 }
-fn alpha(h: HWND) -> Option<u8> {
+pub(crate) fn alpha(h: HWND) -> Option<u8> {
     let (mut a, mut how) = (255, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
     unsafe { GetLayeredWindowAttributes(h, None, Some(&mut a), Some(&mut how)) }.ok()?;
     how.contains(LWA_ALPHA).then_some(a)
