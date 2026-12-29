@@ -276,6 +276,10 @@ can put a limit on the bar:
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again as soon as it changes, an address every five minutes.
 
+An optional `id` lets an account keep its place on the bar when its `name` changes. Use a different ID for each account in the same
+source, up to 128 ASCII letters, digits, hyphens or underscores. It is not a password or an account token. Without it, the name still
+identifies the account as before. Adding an ID to an existing account may require choosing where to show it once again.
+
 Where you pay by use there is no share, only what is left. Give that instead, or next to the windows:
 
 ```json
