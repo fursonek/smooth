@@ -2,7 +2,9 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::bluetooth::is_galaxy_buds3_pro;
+use smooth_core::config::{Config, Count, Island, Seat};
+use smooth_core::galaxy_buds::{EqPreset, NoiseControl};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
@@ -29,6 +31,12 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Devices => {
+                let has_buds = st.buds.connected || st.net.devices.iter().any(|d| d.connected && is_galaxy_buds3_pro(&d.name));
+                let buds_h = if has_buds { 198.0 } else { 0.0 };
+                let list_h = (st.net.devices.len().max(1) as f32 * 48.0).min(240.0);
+                (380.0, (PAD * 2.0 + 34.0 + buds_h + list_h).min(max))
+            }
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -88,6 +96,70 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
             top(ui, a, false);
+        }
+        Island::Devices => {
+            let connected_count = st.net.devices.iter().filter(|d| d.connected).count();
+            title(ui, &mut a, tr("Devices"), &format!("{connected_count} {}", tr("connected")));
+            let has_buds = st.buds.connected || st.net.devices.iter().any(|d| d.connected && is_galaxy_buds3_pro(&d.name));
+            if has_buds {
+                let mut card = a.cut_top(186.0);
+                a.cut_top(12.0);
+                ui.card(card);
+                card = card.inset(14.0, 12.0);
+
+                let mut head = card.cut_top(22.0);
+                card.cut_top(8.0);
+                let status_str = if st.buds.connected { tr("Connected") } else { tr("Connecting...") };
+                let sw = ui.p.measure(status_str, 11.5, 400) + 4.0;
+                ui.right(status_str, head.cut_right(sw), 11.5, 400, if st.buds.connected { c.good } else { c.dim });
+                ui.text("Galaxy Buds3 Pro", head, 13.5, 600, c.text);
+
+                let bat_row = card.cut_top(22.0);
+                card.cut_top(10.0);
+                let fmt_bat = |lbl: &str, v: Option<u8>, chg: bool| -> String {
+                    let pct = v.map_or_else(|| "–".into(), smooth_core::i18n::percent);
+                    if chg { format!("{lbl}: {pct} ⚡") } else { format!("{lbl}: {pct}") }
+                };
+                let bats = format!(
+                    "{}   {}   {}",
+                    fmt_bat("L", st.buds.battery_l, st.buds.charging_l),
+                    fmt_bat("R", st.buds.battery_r, st.buds.charging_r),
+                    fmt_bat("Case", st.buds.battery_case, st.buds.charging_case),
+                );
+                ui.text(&bats, bat_row, 12.5, 400, c.dim);
+
+                let nc_lbl = card.cut_top(18.0);
+                card.cut_top(4.0);
+                ui.text(tr("Noise control"), nc_lbl, 11.5, 600, c.dim);
+                let nc_row = card.cut_top(30.0);
+                card.cut_top(8.0);
+                let nc_items = [
+                    (tr("Off").to_string(), st.buds.noise_control == NoiseControl::Off, Act::BudsNoise(NoiseControl::Off)),
+                    ("ANC".to_string(), st.buds.noise_control == NoiseControl::Anc, Act::BudsNoise(NoiseControl::Anc)),
+                    (tr("Ambient").to_string(), st.buds.noise_control == NoiseControl::Ambient, Act::BudsNoise(NoiseControl::Ambient)),
+                    (tr("Adaptive").to_string(), st.buds.noise_control == NoiseControl::Adaptive, Act::BudsNoise(NoiseControl::Adaptive)),
+                ];
+                ui.segments(nc_row, &nc_items);
+
+                let eq_lbl = card.cut_top(18.0);
+                card.cut_top(4.0);
+                ui.text("Equalizer", eq_lbl, 11.5, 600, c.dim);
+                let eq_row = card.cut_top(30.0);
+                let eq_items = [
+                    (tr("Normal").to_string(), st.buds.eq_preset == EqPreset::Normal, Act::BudsEq(EqPreset::Normal)),
+                    ("Bass".to_string(), st.buds.eq_preset == EqPreset::BassBoost, Act::BudsEq(EqPreset::BassBoost)),
+                    ("Soft".to_string(), st.buds.eq_preset == EqPreset::Soft, Act::BudsEq(EqPreset::Soft)),
+                    ("Dyn".to_string(), st.buds.eq_preset == EqPreset::Dynamic, Act::BudsEq(EqPreset::Dynamic)),
+                    ("Clear".to_string(), st.buds.eq_preset == EqPreset::Clear, Act::BudsEq(EqPreset::Clear)),
+                    ("Treble".to_string(), st.buds.eq_preset == EqPreset::TrebleBoost, Act::BudsEq(EqPreset::TrebleBoost)),
+                ];
+                ui.segments(eq_row, &eq_items);
+            }
+            if st.net.devices.is_empty() {
+                ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
+            } else {
+                ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+            }
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
@@ -554,6 +626,49 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
+    }
+    if *w == What::Widget(Island::Devices) {
+        for d in &st.net.devices {
+            let mut r = a.cut_top(44.0);
+            a.cut_top(4.0);
+            ui.card(r);
+            r = r.inset(12.0, 0.0);
+            let icon_r = r.cut_left(24.0);
+            let col = if let Some(v) = d.battery.filter(|_| d.connected) {
+                device_color(v, &ui.c)
+            } else if d.connected {
+                ui.c.text
+            } else {
+                ui.c.dim
+            };
+            ui.p.icon(device_glyph(d.kind), icon_r, 15.0, col);
+            r.cut_left(8.0);
+
+            let shown = !st.cfg.devices.is_hidden(&d.name);
+            let name = d.name.clone();
+            let toggle_r = r.cut_right(44.0);
+            ui.toggle(
+                rect(toggle_r.x - 10.0, r.y, 54.0, r.h),
+                0.0,
+                10.0,
+                shown,
+                &d.name,
+                Act::Set(std::rc::Rc::new(move |c: &mut Config| c.devices.toggle(&name))),
+            );
+            r.cut_right(8.0);
+
+            let sub = if let Some(v) = d.battery.filter(|_| d.connected) {
+                smooth_core::i18n::percent(v)
+            } else if d.connected {
+                tr("Connected").to_string()
+            } else {
+                tr("Paired").to_string()
+            };
+            let sub_w = ui.p.measure(&sub, 12.0, 400) + 4.0;
+            ui.right(&sub, r.cut_right(sub_w), 12.0, 400, col);
+            ui.text(&d.name, r, 13.0, 400, if d.connected { ui.c.text } else { ui.c.dim });
+        }
+        return;
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;

@@ -90,6 +90,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Cpu) => CPU,
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
+        What::Island(I::Devices) | What::Widget(I::Devices) => NET | VIEW,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,

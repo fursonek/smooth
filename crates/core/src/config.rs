@@ -116,6 +116,7 @@ pub enum Island {
     Cpu,
     Disk,
     Network,
+    Devices,
     Ai,
     Github,
     ScreenTime,
@@ -133,6 +134,7 @@ impl Island {
         Island::Cpu,
         Island::Disk,
         Island::Network,
+        Island::Devices,
         Island::Ai,
         Island::Github,
         Island::ScreenTime,
@@ -217,6 +219,35 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub devices: DevicesCfg,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DevicesCfg {
+    /// Device names hidden from the Devices island on the bar.
+    pub hidden: Vec<String>,
+    /// Show battery percentage next to each device icon on the bar.
+    pub show_percent: bool,
+}
+
+impl Default for DevicesCfg {
+    fn default() -> Self {
+        Self { hidden: vec![], show_percent: true }
+    }
+}
+
+impl DevicesCfg {
+    pub fn is_hidden(&self, name: &str) -> bool {
+        self.hidden.iter().any(|h| h.eq_ignore_ascii_case(name))
+    }
+    pub fn toggle(&mut self, name: &str) {
+        if self.is_hidden(name) {
+            self.hidden.retain(|h| !h.eq_ignore_ascii_case(name));
+        } else {
+            self.hidden.push(name.to_owned());
+        }
+    }
 }
 
 /// Up to 0.6 there were four sizes, and they had names.
@@ -403,6 +434,24 @@ impl Bar {
         let Some(z) = to else { return };
         let row = self.row_mut(z);
         row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+    }
+    /// Move an island earlier (`-1`) or later (`+1`) within its current row.
+    pub fn move_island(&mut self, i: Island, delta: isize) {
+        let Some(z) = self.zone(i) else { return };
+        let row = self.row_mut(z);
+        let Some(pos) = row.iter().position(|x| *x == i) else { return };
+        let target = pos as isize + delta;
+        if target >= 0 && (target as usize) < row.len() {
+            row.swap(pos, target as usize);
+        }
+    }
+    /// Whether an island can move earlier (`-1`) or later (`+1`) within its current row.
+    pub fn can_move_island(&self, i: Island, delta: isize) -> bool {
+        let Some(z) = self.zone(i) else { return false };
+        let row = self.row(z);
+        let Some(pos) = row.iter().position(|x| *x == i) else { return false };
+        let target = pos as isize + delta;
+        target >= 0 && (target as usize) < row.len()
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {

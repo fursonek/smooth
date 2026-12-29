@@ -46,6 +46,7 @@ pub enum Msg {
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
     Net(os::net::Net),
+    Buds(smooth_core::galaxy_buds::BudsState),
     /// A Bluetooth device has connected or left.
     Device,
     Screens(Vec<os::power::Screen>),

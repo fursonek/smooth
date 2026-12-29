@@ -459,7 +459,7 @@ fn paired() -> Vec<Bluetooth> {
     devices(all, &levels, &sound)
 }
 /// What Windows knows about batteries hangs on the devices its drivers have made: of headsets, and of what has the battery
-/// service, which it reads by itself. Nothing is asked of the device.
+/// service, which it reads by itself. Also queries BLE GATT Battery Service (0x180F) for connected BLE peripherals.
 fn levels() -> Result<Vec<Level>> {
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     const DEVICE: &HSTRING = h!("System.Devices.ContainerId");
@@ -469,7 +469,54 @@ fn levels() -> Result<Vec<Level>> {
         let p = d.Properties().ok()?;
         Some(Level { percent: property(&p, BATTERY)?, name: d.Name().ok()?.to_string(), container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()) })
     };
-    Ok(all.into_iter().filter_map(one).collect())
+    let mut out: Vec<Level> = all.into_iter().filter_map(one).collect();
+    out.extend(ble_gatt_levels());
+    Ok(out)
+}
+
+/// Read standard BLE GATT Battery Service (0x180F -> characteristic 0x2A19) for connected BLE devices.
+fn ble_gatt_levels() -> Vec<Level> {
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattCharacteristicUuids, GattCommunicationStatus, GattDeviceService, GattServiceUuids,
+    };
+    use windows::Storage::Streams::DataReader;
+    const DEVICE: &HSTRING = h!("System.Devices.ContainerId");
+    let Ok(selector) = GattDeviceService::GetDeviceSelectorFromUuid(GattServiceUuids::Battery().unwrap_or_default()) else {
+        return vec![];
+    };
+    let Ok(op) = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&selector, &names(&[DEVICE]), DeviceInformationKind::DeviceInterface) else {
+        return vec![];
+    };
+    let Ok(all) = op.join() else { return vec![] };
+    let mut out = Vec::new();
+    for info in all {
+        let Ok(id) = info.Id() else { continue };
+        let Ok(svc_op) = GattDeviceService::FromIdAsync(&id) else { continue };
+        let Ok(svc) = svc_op.join() else { continue };
+        let Ok(char_op) = svc.GetCharacteristicsForUuidAsync(GattCharacteristicUuids::BatteryLevel().unwrap_or_default()) else {
+            continue;
+        };
+        let Ok(chars_res) = char_op.join() else { continue };
+        if chars_res.Status().ok() != Some(GattCommunicationStatus::Success) {
+            continue;
+        }
+        let Ok(chars) = chars_res.Characteristics() else { continue };
+        let Some(ch) = chars.GetAt(0).ok() else { continue };
+        let Ok(read_op) = ch.ReadValueAsync() else { continue };
+        let Ok(val) = read_op.join() else { continue };
+        if val.Status().ok() != Some(GattCommunicationStatus::Success) {
+            continue;
+        }
+        let Ok(buf) = val.Value() else { continue };
+        let Ok(reader) = DataReader::FromBuffer(&buf) else { continue };
+        let Ok(pct) = reader.ReadByte() else { continue };
+        if pct <= 100 {
+            let container = info.Properties().ok().and_then(|p| property::<GUID>(&p, DEVICE)).map_or(0, |g| g.to_u128());
+            let name = info.Name().map(|n| n.to_string()).unwrap_or_default();
+            out.push(Level { percent: pct, name, container });
+        }
+    }
+    out
 }
 /// Says when a paired device connects or leaves, for as long as the watchers are kept.
 fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {

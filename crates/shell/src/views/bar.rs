@@ -4,7 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::bluetooth::{rings, DeviceKind};
+use smooth_core::bluetooth::{bar_devices, rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island, Percentage, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
@@ -110,6 +110,14 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Devices => {
+            let devs = bar_devices(&st.net.devices, &st.cfg.devices.hidden);
+            if devs.is_empty() {
+                tr("Devices").to_string()
+            } else {
+                devs.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect::<Vec<_>>().join(", ")
+            }
+        }
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used))).collect();
             all.join(", ")
@@ -148,6 +156,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
+        Island::Devices => w("Devices"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
@@ -503,6 +512,25 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(4.0);
                 f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            }
+        }
+        Island::Devices => {
+            let devs = bar_devices(&st.net.devices, &st.cfg.devices.hidden);
+            if devs.is_empty() {
+                f.icon(g::BLUETOOTH, 15.0, c.dim);
+            } else {
+                for (n, (d, v)) in devs.iter().enumerate() {
+                    f.gap(if n > 0 { 8.0 } else { 0.0 });
+                    f.add(20.0, |ui, r| {
+                        let col = device_color(*v, &c);
+                        ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
+                        ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                    });
+                    if st.cfg.devices.show_percent {
+                        f.gap(4.0);
+                        f.text(&smooth_core::i18n::percent(*v), 12.5, 600, device_color(*v, &c));
+                    }
+                }
             }
         }
         Island::Ai => {

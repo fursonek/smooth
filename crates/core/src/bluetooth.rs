@@ -119,6 +119,20 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
     all
 }
 
+/// Connected devices with a known battery level, excluding any hidden by the user.
+pub fn bar_devices<'a>(devices: &'a [Bluetooth], hidden: &[String]) -> Vec<(&'a Bluetooth, u8)> {
+    devices
+        .iter()
+        .filter(|d| d.connected && !hidden.iter().any(|h| h.eq_ignore_ascii_case(&d.name)))
+        .filter_map(|d| Some((d, d.battery?)))
+        .collect()
+}
+
+pub fn is_galaxy_buds3_pro(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("buds3 pro") || lower.contains("buds 3 pro")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

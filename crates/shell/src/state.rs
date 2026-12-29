@@ -238,6 +238,8 @@ pub enum Act {
     AllDark(bool),
     /// Connect a paired device, or let it go.
     Device(u128, bool),
+    BudsNoise(smooth_core::galaxy_buds::NoiseControl),
+    BudsEq(smooth_core::galaxy_buds::EqPreset),
     Connect(String, bool),
     /// Shows what can be done with the network in use, or hides it.
     Network(String),
@@ -428,6 +430,7 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    pub buds: smooth_core::galaxy_buds::BudsState,
     pub battery: Option<os::power::Battery>,
     pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,

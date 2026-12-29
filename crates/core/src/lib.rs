@@ -9,6 +9,7 @@ pub mod date;
 pub mod edit;
 pub mod feeds;
 pub mod flow;
+pub mod galaxy_buds;
 pub mod habits;
 pub mod hush;
 pub mod i18n;

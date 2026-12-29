@@ -284,6 +284,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
+        Island::Devices => tr("Devices"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
@@ -489,6 +490,41 @@ fn islands(l: &mut List) {
         }
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+        }
+        if i == Island::Devices && now.is_some() {
+            l.toggle(tr("Show battery percentage"), "", cfg.devices.show_percent, |c| c.devices.show_percent ^= true);
+            l.button(tr("Wireless devices"), tr("Choose which devices appear on the bar"), tr("Choose"), Act::Open(What::Widget(Island::Devices)));
+        }
+    }
+    l.section(tr("Order on the bar"));
+    let active: Vec<Island> = cfg.bar.islands().collect();
+    for i in active {
+        let can_left = cfg.bar.can_move_island(i, -1);
+        let can_right = cfg.bar.can_move_island(i, 1);
+        let z_name = match cfg.bar.zone(i) {
+            Some(Zone::Left) => tr("Left"),
+            Some(Zone::Middle) => tr("Middle"),
+            Some(Zone::Right) => tr("Right"),
+            None => "",
+        };
+        if let Some(q) = l.row(island_name(i), z_name, 72.0) {
+            let r_btn = rect(q.right() - 32.0, q.cy() - 15.0, 32.0, 30.0);
+            let l_btn = rect(r_btn.x - 38.0, q.cy() - 15.0, 32.0, 30.0);
+            let c = l.ui.c;
+            if can_left {
+                l.ui.p.fill(l_btn, 8.0, c.card);
+                l.ui.p.icon(g::LEFT, l_btn, 12.0, c.text);
+                l.ui.spot(l_btn, tr("Move left"), 8.0, Act::Set(Rc::new(move |c| c.bar.move_island(i, -1))));
+            } else {
+                l.ui.p.icon(g::LEFT, l_btn, 12.0, c.faint);
+            }
+            if can_right {
+                l.ui.p.fill(r_btn, 8.0, c.card);
+                l.ui.p.icon(g::RIGHT, r_btn, 12.0, c.text);
+                l.ui.spot(r_btn, tr("Move right"), 8.0, Act::Set(Rc::new(move |c| c.bar.move_island(i, 1))));
+            } else {
+                l.ui.p.icon(g::RIGHT, r_btn, 12.0, c.faint);
+            }
         }
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));

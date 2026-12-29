@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keyboard, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, buds, keyboard, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -186,6 +186,7 @@ pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
+    pub buds: Sender<buds::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
@@ -376,6 +377,7 @@ impl App {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
+            buds: buds::start(link.post(Msg::Buds)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             keyboard: None,
             light: power::brightness(link.post(Msg::Screens)),
@@ -1128,12 +1130,12 @@ impl App {
     }
     /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
     fn look_at_devices(&mut self) {
-        let on = self.st.cfg.status.devices && self.visible;
+        let on = (self.st.cfg.status.devices || self.st.cfg.bar.zone(Island::Devices).is_some()) && self.visible;
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        if on && self.shows(|i| matches!(i, Island::Status | Island::Devices)) && !self.game {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);
@@ -1324,6 +1326,12 @@ impl App {
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
+                }
+            }
+            Msg::Buds(b) => {
+                if st.buds != b {
+                    st.buds = b;
+                    self.dirty |= topic::NET | topic::VIEW;
                 }
             }
             Msg::Screens(v) => {
@@ -2215,6 +2223,10 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Devices) => {
+                let _ = self.to.net.send(net::Cmd::Devices);
+                let _ = self.to.buds.send(buds::Cmd::Refresh);
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;

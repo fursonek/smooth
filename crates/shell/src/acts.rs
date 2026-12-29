@@ -12,7 +12,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{feeds, quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, buds, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -379,6 +379,12 @@ impl App {
             }
             Act::Device(id, connect) => {
                 let _ = self.to.net.send(net::Cmd::Ask(id, connect));
+            }
+            Act::BudsNoise(mode) => {
+                let _ = self.to.buds.send(buds::Cmd::SetNoiseControl(mode));
+            }
+            Act::BudsEq(preset) => {
+                let _ = self.to.buds.send(buds::Cmd::SetEqualizer(preset));
             }
             Act::Connect(ssid, ask) => {
                 (self.st.wifi_open, self.st.wifi_forget, self.st.wifi_show) = (None, None, false);
