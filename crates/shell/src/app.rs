@@ -173,6 +173,8 @@ const HABITS: &str = "habits.json";
 /// Where the agents of a program come from.
 #[derive(Default)]
 struct AgentsOf {
+    /// Only while the standalone sessions are enabled and the screen is on.
+    monitor: Option<os::agents::Monitor>,
     /// When these were last written.
     at: Vec<Option<(u64, SystemTime)>>,
     /// The files that tell about the sessions of GitHub Copilot.
@@ -406,6 +408,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// Saved placement of the T3 Code window while snapped into compact always-on-top mode.
+    t3_saved: Option<(isize, wins::SavedWin)>,
     quit: bool,
 }
 
@@ -565,6 +569,7 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            t3_saved: None,
             quit: false,
         };
         a.tidy();
@@ -1115,7 +1120,7 @@ impl App {
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
-                if self.st.cfg.alerts.any_agents() {
+                if self.st.cfg.reads_agents() {
                     self.after(Tick::Agents, self.pause());
                 }
             }
@@ -1256,12 +1261,18 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                let outside = &mut self.agents[Maker::Standalone as usize];
+                if on {
+                    outside.looked = None;
+                } else {
+                    outside.monitor = None;
+                }
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
-                    if self.st.cfg.alerts.any_agents() {
+                    if self.st.cfg.reads_agents() {
                         self.after(Tick::Agents, 0);
                     }
                 }
@@ -1657,6 +1668,10 @@ impl App {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
             }
+            Msg::NoteOpened(0, true) => {}
+            Msg::NoteOpened(id, true) => self.dismiss(id),
+            Msg::NoteOpened(_, false) => self.say(tr("Notifications"), tr("That did not work")),
+            Msg::CodexOpenFailed => self.say("Codex", tr("That did not work")),
             Msg::Xbox(on) => {
                 if self.xbox != on {
                     self.xbox = on;
@@ -1909,7 +1924,7 @@ impl App {
                 self.dirty |= topic::UPDATE;
             }
             Msg::Agents(by, now, files) => {
-                if st.cfg.alerts.of(by) != Agents::Off {
+                if st.cfg.follows(by) {
                     self.agents[by as usize].files = files;
                     self.agents(by, now);
                 }
@@ -2403,6 +2418,13 @@ impl App {
         owner.retain(|h, _| list.iter().any(|w| w.hwnd == *h));
         st.away = list.iter().map(|w| w.hwnd).filter(|h| !on_bar && wins::elsewhere(*h)).collect();
         let pairs: Vec<(isize, String)> = list.iter().filter(|w| !st.away.contains(&w.hwnd)).map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
+        if let Some((h, _)) = self.t3_saved {
+            if !list.iter().any(|w| w.hwnd == h) || !wins::is_topmost(h) {
+                self.t3_saved = None;
+                st.t3_mini = false;
+                self.dirty |= topic::AGENTS;
+            }
+        }
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
@@ -2826,7 +2848,11 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
-            What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Ai) => {
+                self.after(Tick::Limits, 0);
+                self.agents[Maker::Standalone as usize].looked = None;
+                self.after(Tick::Agents, 0);
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -2970,6 +2996,59 @@ impl App {
                     self.before = self.st.active;
                 }
             }
+        }
+    }
+    /// Locate an open top-level T3 Code desktop window, if one is running.
+    pub fn t3_window(&self) -> Option<isize> {
+        self.st
+            .wins
+            .iter()
+            .find(|w| {
+                let stem = std::path::Path::new(&w.exe).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+                stem.starts_with("t3 code") || stem == "t3"
+            })
+            .map(|w| w.hwnd)
+    }
+    /// Focus T3 Code if open, otherwise launch it via its protocol link.
+    pub fn open_t3(&mut self, at: crate::acts::At) {
+        if let Some(h) = self.t3_window() {
+            self.close(false);
+            wins::activate(h);
+        } else {
+            self.act(Act::Url("t3code://".into()), at);
+        }
+    }
+    /// Snap T3 Code into a compact always-on-top sidecar window, or restore its previous placement.
+    pub fn toggle_mini_t3(&mut self, monitor: isize) {
+        if let Some((h, saved)) = self.t3_saved.take() {
+            if wins::exists(h) {
+                wins::restore_win(h, &saved);
+            }
+            self.st.t3_mini = false;
+            self.dirty |= topic::AGENTS;
+            return;
+        }
+        let Some(h) = self.t3_window() else {
+            self.act(Act::Url("t3code://".into()), crate::acts::At { monitor, slot: Slot::Pop, from: rect(0.0, 0.0, 0.0, 0.0), x: 0.0, y: 0.0 });
+            return;
+        };
+        let Some(saved) = wins::placement(h) else { return };
+        let screen = self.screen(monitor).or_else(|| self.screens.first());
+        let Some(s) = screen else { return };
+        let edge = self.st.cfg.bar.edge;
+        let strip = crate::layout::strip(&self.st);
+        let width = s.ctx.w - if edge.upright() { strip } else { 0.0 };
+        let height = s.ctx.h - if edge.upright() { 0.0 } else { strip };
+        let w = (width * 0.48).clamp(420.0, 560.0).min(width - 28.0);
+        let h_ui = 700.0f32.min(height - 28.0);
+        let x_ui = width - w - 14.0 + if edge == Edge::Left { strip } else { 0.0 };
+        let y_ui = if edge == Edge::Top { strip + 14.0 } else { height - h_ui - 14.0 };
+        let target = rect(s.m.x as f32 + x_ui * s.scale, s.m.y as f32 + y_ui * s.scale, w * s.scale, h_ui * s.scale);
+        self.close(false);
+        if wins::snap_mini(h, target, true) {
+            self.t3_saved = Some((h, saved));
+            self.st.t3_mini = true;
+            self.dirty |= topic::AGENTS;
         }
     }
     /// Whether this is already open, in any of its variants.
@@ -3287,8 +3366,8 @@ impl App {
         /// How often to look without a sign. A session of GitHub Copilot may be new, and one of any program may have died without a word.
         const AGAIN: Duration = Duration::from_secs(15);
         let of = &mut self.agents[by as usize];
-        if self.st.cfg.alerts.of(by) == Agents::Off {
-            if of.looked.is_some() {
+        if !self.st.cfg.follows(by) {
+            if of.looked.is_some() || of.known || of.monitor.is_some() {
                 *of = Default::default();
                 self.agents(by, None);
             }
@@ -3297,11 +3376,19 @@ impl App {
         let at = match by {
             Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
             Maker::Copilot => os::copilot::stamp(&of.files),
+            Maker::Standalone => vec![],
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
         };
-        if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > AGAIN) {
+        let interval = if by == Maker::Standalone { Duration::from_secs(3) } else { AGAIN };
+        if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() >= interval) {
             (of.at, of.looked) = (at, Some(Instant::now()));
-            jobs::agents(&self.link, by);
+            let copilot = self.st.cfg.alerts.copilot == Agents::Off;
+            if by == Maker::Standalone && self.visible {
+                let monitor = of.monitor.get_or_insert_with(|| os::agents::Monitor::start(self.link.post(|rows| Msg::Agents(Maker::Standalone, Some(rows), vec![]))));
+                monitor.refresh(copilot);
+            } else {
+                jobs::agents(&self.link, by, copilot);
+            }
         }
     }
     /// Agents have moved on. What matters most is told, unless the user is looking at it anyway.
@@ -3309,13 +3396,13 @@ impl App {
         let known = std::mem::replace(&mut self.agents[by as usize].known, now.is_some());
         let now = now.unwrap_or_default();
         let all = self.st.agents.get_or_insert_default();
-        let was: Vec<Agent> = all.extract_if(.., |a| a.by == by).collect();
+        let was: Vec<Agent> = all.extract_if(.., |a| a.by() == by).collect();
         all.extend(now.iter().cloned());
-        all.sort_by_key(|a| a.by as u8);
+        all.sort_by_key(|a| a.by() as u8);
         if was == now {
             return;
         }
-        self.dirty |= topic::APPS | topic::PILL;
+        self.dirty |= topic::APPS | topic::PILL | topic::AGENTS;
         // What was there at the first look is no news.
         if !known {
             return;
@@ -3581,7 +3668,8 @@ impl App {
             self.apps_at = None;
             self.refresh_apps();
         }
-        if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) {
+        if Maker::ALL.iter().any(|m| was.follows(*m) != now.follows(*m) || was.alerts.of(*m) != now.alerts.of(*m)) {
+            self.agents[Maker::Standalone as usize].looked = None;
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
@@ -3702,6 +3790,9 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        if let Some((h, saved)) = self.t3_saved.take() {
+            wins::restore_win(h, &saved);
+        }
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

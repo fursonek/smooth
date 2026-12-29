@@ -27,7 +27,7 @@ s AS (SELECT *, COALESCE(time_busy > COALESCE(time_idle, 0), 0) AND time_updated
 SELECT id, title, directory, parent_id, time_busy,
   CASE WHEN busy THEN 'running' WHEN idle_outcome = 'succeeded' THEN 'completed' WHEN idle_outcome = 'failed' THEN 'failed' END,
   CASE WHEN busy AND EXISTS (SELECT 1 FROM session_part p WHERE p.session_id = s.id AND p.type = 'tool'
-    AND json_extract(p.data, '$.name') = 'question' AND json_extract(p.data, '$.state.status') = 'running') THEN 'user_input' END
+    AND json_extract(p.data, '$.name') = 'question' AND json_extract(p.data, '$.state.status') = 'running') THEN 'user_input' END, time_updated
 FROM s";
 /// Before that only its last message tells. One that ends with the use of a tool is followed by another. After half an hour without a word
 /// nothing goes on any more, but a question can wait for half a day.
@@ -41,7 +41,7 @@ SELECT id, title, directory, parent_id, last,
     WHEN json_extract(data, '$.time.completed') IS NOT NULL AND COALESCE(json_extract(data, '$.finish'), '') NOT IN ('tool-calls', 'unknown') THEN 'completed'
     WHEN heard > ?1 - 1800000 THEN 'running' END,
   CASE WHEN heard > ?1 - 43200000 AND EXISTS (SELECT 1 FROM part p WHERE p.message_id = last
-    AND json_extract(p.data, '$.tool') = 'question' AND json_extract(p.data, '$.state.status') = 'running') THEN 'user_input' END
+    AND json_extract(p.data, '$.tool') = 'question' AND json_extract(p.data, '$.state.status') = 'running') THEN 'user_input' END, time_updated
 FROM s";
 
 /// `None` when there is no such database, or one of a version this does not understand.
@@ -54,10 +54,10 @@ fn sessions(db: &Db, tables: &str, now: i64) -> Option<Vec<Row>> {
     // After an update both are there, but only one is still written to.
     let rows = ask(SESSIONS).filter(|r| !r.is_empty()).or_else(|| ask(OLDER))?;
     let row = |v: Vec<String>| {
-        let [id, title, directory, parent, run, status, request] = <[String; 7]>::try_from(v).ok()?;
+        let [id, title, directory, parent, run, status, request, updated] = <[String; 8]>::try_from(v).ok()?;
         let project = directory.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string();
         let title = if title.trim().is_empty() { "OpenCode".into() } else { title };
-        Some(Row { id, title, project, parent, run, status, request, ..Default::default() })
+        Some(Row { id, title, project, parent, run, status, request, updated_at: updated.parse::<i64>().unwrap_or_default() / 1000, ..Default::default() })
     };
     rows.into_iter().map(row).collect()
 }

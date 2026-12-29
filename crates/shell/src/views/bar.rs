@@ -3,9 +3,9 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
-use smooth_core::agents::{Maker, Phase};
+use smooth_core::agents::{summary as agent_summary, Maker, Phase, ServiceStatus};
 use smooth_core::bluetooth::{rings, DeviceKind};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
@@ -194,6 +194,43 @@ pub fn offered(st: &State) -> Option<u64> {
     st.stash.items.iter().find(|i| matches!(&i.kind, StashKind::Files(f) if f[..] == [p.clone()])).map(|i| i.id)
 }
 
+pub(super) fn ai_note_summary(st: &State) -> Option<String> {
+    let mut counts = std::collections::BTreeMap::new();
+    for (name, _) in st.ai_notes() {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    if counts.is_empty() {
+        return None;
+    }
+    let by_app = counts.into_iter().map(|(name, n)| format!("{name} {n}")).collect::<Vec<_>>().join(" · ");
+    Some(by_app)
+}
+
+pub(super) fn unread_dot(ui: &Ui, x: f32, y: f32) {
+    ui.p.circle(x, y, 4.0, if ui.c.dark { rgb(0x2196ff) } else { rgb(0x0075db) });
+}
+
+fn unread_summary(count: usize) -> String {
+    format!("{}  {count}", tr("Unread results"))
+}
+
+fn agent_badges(st: &State) -> [(Phase, usize); 3] {
+    let count = |phase| st.agents.iter().flatten().filter(|a| a.phase == phase).count();
+    [(Phase::Approval, count(Phase::Approval)), (Phase::Question, count(Phase::Question)), (Phase::Done, st.unread_completions())]
+}
+
+fn badge_summary(badges: &[(Phase, usize)]) -> String {
+    badges.iter().filter(|(_, n)| *n > 0).map(|&(phase, n)| if phase == Phase::Done { unread_summary(n) } else { format!("{}  {n}", doing(phase)) }).collect::<Vec<_>>().join(" · ")
+}
+
+pub(super) fn prompt_icon(phase: Phase) -> char {
+    if phase == Phase::Approval {
+        g::SHIELD
+    } else {
+        g::HELP
+    }
+}
+
 /// What an island says, in words.
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
@@ -216,13 +253,18 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         }),
         Island::Network => format!("{} {}{}{} {}", tr("Download"), speed(&st.cfg.bar, s.down), comma(), tr("Upload"), speed(&st.cfg.bar, s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st)
+            let mut lines: Vec<_> = on_bar(st)
                 .flat_map(|(p, all)| {
                     let b = p.balance.as_ref().filter(|_| all.is_empty()).map(|b| pair(&p.name, tr("{} left").replace("{}", &b.text())));
                     all.into_iter().map(|w| pair(format!("{} {}", p.name, super::widgets::window_name(&w)), limit(&st.cfg.ai, w.used))).chain(b)
                 })
                 .collect();
-            all.join(comma())
+            for s in agent_summary(st.agents.as_deref().unwrap_or(&[]), utc(st)).iter().filter(|s| s.phase.active() || s.phase == Phase::Failed) {
+                lines.push(format!("{}: {}", s.label, service_state(s)));
+            }
+            lines.push(badge_summary(&agent_badges(st)));
+            lines.retain(|line| !line.is_empty());
+            lines.join(" · ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
@@ -241,7 +283,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
+                [a, ..] if a.by() != Maker::T3 => (a.by().name().into(), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
@@ -887,9 +929,35 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&b.text(), 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
                 }
             }
-            if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
+            let badges = agent_badges(st);
+            let show_badges = badges.iter().any(|(_, n)| *n > 0);
+            if !show_badges && quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
                 f.x += edge;
                 return;
+            }
+            if show_badges {
+                f.gap(9.0);
+                let from = f.x;
+                let down = f.down;
+                f.add(1.0, |ui, r| ui.p.fill(if down { r.center(16.0, 1.0) } else { r.center(1.0, 16.0) }, 0.5, c.track));
+                for (phase, n) in badges.into_iter().filter(|(_, n)| *n > 0) {
+                    f.gap(9.0);
+                    if phase.waits() {
+                        f.icon(prompt_icon(phase), 14.0, phase_color(&c, phase));
+                        f.gap(4.0);
+                    } else {
+                        f.add(8.0, |ui, r| unread_dot(ui, r.cx(), r.cy()));
+                        f.gap(6.0);
+                    }
+                    f.sized(&n.to_string(), "8", 13.0, 600, c.text);
+                }
+                if let Some(ui) = &mut f.ui {
+                    let area = if down { rect(3.0, from, f.h - 6.0, f.x - from + 5.0) } else { rect(from, 3.0, f.x - from + 11.0, f.h - 6.0) };
+                    let s = ui.spot(area, tr("Agents"), 16.0, Act::AiTab(AiTab::Agents));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = badge_summary(&badges);
+                    s.tip = Some(s.detail.clone());
+                }
             }
         }
         // The week is a line below the number.
@@ -1143,6 +1211,45 @@ pub fn doing(p: Phase) -> &'static str {
         Phase::Working | Phase::Idle => tr("At work"),
     }
 }
+/// Colour for an agent or service phase.
+pub fn phase_color(c: &Palette, p: Phase) -> Color {
+    match p {
+        Phase::Approval => {
+            if c.dark {
+                c.good
+            } else {
+                c.good.mix(c.text, 0.32)
+            }
+        }
+        Phase::Question => {
+            if c.dark {
+                c.warn
+            } else {
+                c.warn.mix(c.text, 0.18)
+            }
+        }
+        Phase::Working => c.accent,
+        Phase::Failed => c.bad,
+        Phase::Done => c.good,
+        Phase::Idle => c.faint.alpha(0.45),
+    }
+}
+/// Short status summary for one service across its agents.
+pub fn service_state(s: &ServiceStatus) -> String {
+    if s.waiting > 0 && s.working > 0 {
+        format!("{} · {}", tr("{} waiting").replace("{}", &s.waiting.to_string()), tr("{} at work").replace("{}", &s.working.to_string()))
+    } else if s.waiting > 0 {
+        tr("{} waiting").replace("{}", &s.waiting.to_string())
+    } else if s.working > 0 {
+        tr("{} at work").replace("{}", &s.working.to_string())
+    } else if s.phase == Phase::Failed {
+        tr("Stopped by an error").to_string()
+    } else if s.phase == Phase::Done {
+        tr("Finished").to_string()
+    } else {
+        tr("Idle").to_string()
+    }
+}
 pub fn greeting(st: &State) -> String {
     let hello = match minutes(st.now) / 60 {
         5..=11 => tr("Good morning"),
@@ -1257,9 +1364,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let Some(a) = list.first() else { return };
             let waits = a.phase.waits();
             f.gap(11.0);
-            f.add(26.0, |ui, r| match st.app_by(a.by) {
+            f.add(26.0, |ui, r| match st.app_by(a.by()) {
                 Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None if a.by != Maker::T3 => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
+                None if a.by() != Maker::T3 => super::marks::draw(ui.p, a.by().name(), r.center(20.0, 20.0), c.text),
                 None => ui.p.icon(g::CODE, r, 16.0, c.dim),
             });
             f.gap(10.0);
@@ -1275,7 +1382,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
                 ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+                let sub = if a.provider.is_empty() { doing(a.phase).to_string() } else { format!("{} · {}", a.provider, doing(a.phase)) };
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }
@@ -1699,6 +1807,71 @@ mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
     }
+    #[test]
+    fn ai_notes_tab_counts_windows_notifications_separately() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let note = |id, app: &str| smooth_platform::notify::Note {
+            id,
+            app: app.into(),
+            aumid: app.into(),
+            title: "Codex".into(),
+            body: String::new(),
+            at: 1,
+            click: None,
+            tray: None,
+            source: None,
+            asks: false,
+            face: None,
+        };
+        st.notes = vec![note(1, "Codex"), note(2, "Mail"), note(3, "Claude"), note(4, "Codex")];
+        st.toast = Some(Toast { note: st.notes[0].clone(), until: std::time::Instant::now(), to: To::Sender });
+        assert_eq!(st.unread_completions(), 0);
+        assert!(detail(&st, Island::Ai, 1).is_empty());
+        assert_eq!(st.ai_notes().count(), 3);
+        assert_eq!(ai_note_summary(&st).as_deref(), Some("Claude 1 · Codex 2"));
+        st.notes.retain(|n| n.id != 1);
+        assert_eq!(st.ai_notes().count(), 2);
+        st.notes.retain(|n| n.id == 2);
+        assert!(ai_note_summary(&st).is_none());
+    }
+
+    #[test]
+    fn ai_island_counts_only_finished_unread_chats() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let task = |id: &str, phase, unread| {
+            let mut a = smooth_core::agents::codex_session(r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#, id, 100, 101, 42).unwrap();
+            a.phase = phase;
+            a.unread = unread;
+            a
+        };
+        st.agents = Some(vec![
+            task("old", Phase::Done, Some(true)),
+            task("new", Phase::Done, Some(true)),
+            task("opened", Phase::Done, Some(false)),
+            task("unknown", Phase::Done, None),
+            task("working", Phase::Working, Some(true)),
+            task("approval", Phase::Approval, Some(true)),
+            task("question", Phase::Question, None),
+            task("failed", Phase::Failed, Some(true)),
+        ]);
+        assert_eq!(agent_badges(&st), [(Phase::Approval, 1), (Phase::Question, 1), (Phase::Done, 2)]);
+        for phase in [Phase::Approval, Phase::Question] {
+            assert!(detail(&st, Island::Ai, 1).contains(doing(phase)));
+        }
+        assert_eq!(st.unread_completions(), 2);
+        assert!(detail(&st, Island::Ai, 1).contains(&unread_summary(2)));
+        st.agents.as_mut().unwrap()[0].unread = Some(false);
+        assert_eq!(st.unread_completions(), 1);
+        st.agents.as_mut().unwrap()[1].unread = Some(false);
+        assert_eq!(st.unread_completions(), 0);
+        assert!(!detail(&st, Island::Ai, 1).contains(tr("Unread results")));
+        assert_eq!(agent_badges(&st), [(Phase::Approval, 1), (Phase::Question, 1), (Phase::Done, 0)]);
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

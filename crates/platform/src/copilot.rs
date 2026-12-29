@@ -1,7 +1,7 @@
 //! The sessions of GitHub Copilot, its app and its command line alike, from the folder where it keeps
 //! them on this computer. Nothing is written there.
 use crate::util::{ancestry, started};
-use smooth_core::agents::{Agent, Maker};
+use smooth_core::agents::{Agent, Maker, Service, Source};
 use smooth_core::copilot::{about, Session};
 use std::collections::HashMap;
 use std::fs::File;
@@ -49,7 +49,7 @@ pub fn read(root: &Path) -> (Vec<Agent>, Vec<PathBuf>) {
     let (mut agents, mut files) = (vec![], vec![]);
     for dir in std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()) {
         let file = dir.join("events.jsonl");
-        let Some((len, _)) = moved(&file).filter(|(_, at)| at.elapsed().unwrap_or_default() < RECENT) else { continue };
+        let Some((len, at)) = moved(&file).filter(|(_, at)| at.elapsed().unwrap_or_default() < RECENT) else { continue };
         let Some(k) = follow(&file, len, kept.remove(&file)) else { continue };
         let pid = runner(&dir);
         let within = match pid {
@@ -59,7 +59,20 @@ pub fn read(root: &Path) -> (Vec<Agent>, Vec<PathBuf>) {
         };
         let (title, project) = about(&std::fs::read_to_string(dir.join("workspace.yaml")).unwrap_or_default());
         let id = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        agents.push(Agent { id, title, project, run: k.session.run().into(), phase: k.session.phase(pid.is_some()), by: Maker::Copilot, within: within.clone() });
+        agents.push(Agent {
+            id,
+            title,
+            project,
+            run: k.session.run().into(),
+            phase: k.session.phase(pid.is_some()),
+            source: Source::Program(Maker::Copilot),
+            within: within.clone(),
+            service: Service::Copilot,
+            provider: Service::Copilot.name().into(),
+            unread: None,
+            detail: String::new(),
+            updated_at: at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs() as i64,
+        });
         kept.insert(file.clone(), Kept { within, ..k });
         files.push(file);
     }

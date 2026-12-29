@@ -6,7 +6,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::painter::Shared;
 use smooth_compose::{Bitmap, Gfx, Painter};
-use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::agents::{Agent, Maker, Phase, Service, Source};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
@@ -140,9 +140,36 @@ fn over(st: &State) -> Toast {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
+    if matches!(name, "bar-ai-icons" | "agents-bar" | "agents-dots" | "widget-ai" | "widget-agents" | "compact-agents" | "ai-notes") {
+        let now = views::bar::utc(st);
+        for (id, app, title, body) in
+            [(3, "Claude", "Design review", "Ready for review"), (4, "Codex", "Fix SQLite WAL timestamp check", "Tests passed"), (5, "Codex", "Update the launcher", "Changes are ready")]
+        {
+            st.notes.insert(
+                0,
+                os::notify::Note {
+                    id,
+                    app: app.into(),
+                    aumid: if app == "Codex" { smooth_core::toast::CODEX_APP.into() } else { app.into() },
+                    title: title.into(),
+                    body: body.into(),
+                    at: now - (6 - id as i64) * 55,
+                    click: None,
+                    tray: None,
+                    source: None,
+                    asks: false,
+                    face: None,
+                },
+            );
+        }
+    }
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "bar-ai-icons" => {
+            st.cfg.ai.detail = smooth_core::config::Detail::Marks;
+            return Some(vec![]);
+        }
         "bar" => return Some(vec![]),
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
@@ -393,6 +420,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Quick(Quick::Tray),
             }
         }
+        "widget-agents" | "compact-agents" | "ai-notes" => {
+            st.ai_tab = if name == "ai-notes" { AiTab::Notes } else { AiTab::Agents };
+            st.agents_compact = name == "compact-agents";
+            st.t3_mini = st.agents_compact;
+            What::Widget(Island::Ai)
+        }
+        "agents-bar" | "agents-dots" => {
+            st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps, Island::Ai];
+            st.cfg.ai.detail = if name == "agents-dots" { smooth_core::config::Detail::Rings } else { smooth_core::config::Detail::Marks };
+            st.code = None;
+            return Some(vec![]);
+        }
         "wifi" | "wifi-refreshing" => {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
@@ -545,7 +584,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
-                    "agent-copilot" => st.agents = Some(vec![Agent { by: Maker::Copilot, ..agent("Dark theme for the settings", Phase::Approval) }]),
+                    "agent-copilot" => {
+                        st.agents = Some(vec![Agent {
+                            source: Source::Program(Maker::Copilot),
+                            service: Service::Copilot,
+                            provider: "Copilot".into(),
+                            ..agent("Dark theme for the settings", Phase::Approval)
+                        }])
+                    }
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
                     "music-lyrics" => sing(st),
@@ -777,7 +823,20 @@ fn new_version(newer: bool) -> Update {
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
+    Agent {
+        id: title.into(),
+        title: title.into(),
+        project: "Notes".into(),
+        detail: String::new(),
+        run: String::new(),
+        phase,
+        service: Service::Claude,
+        provider: "Claude".into(),
+        unread: None,
+        within: vec![],
+        source: Source::Program(Maker::T3),
+        updated_at: 0,
+    }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
@@ -1189,6 +1248,78 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
+    st.agents = Some(vec![
+        Agent {
+            id: "t3-claude-1".into(),
+            title: "Dark theme for the settings".into(),
+            project: "smooth".into(),
+            detail: "Run cargo test --workspace before committing?".into(),
+            run: "1".into(),
+            phase: Phase::Approval,
+            service: Service::Claude,
+            provider: "Claude".into(),
+            unread: None,
+            within: vec![],
+            source: Source::Program(Maker::T3),
+            updated_at: utc - 12,
+        },
+        Agent {
+            id: "t3-claude-2".into(),
+            title: "Audit bar layout overflow".into(),
+            project: "smooth".into(),
+            detail: "Checking wide German and Russian header strings…".into(),
+            run: "2".into(),
+            phase: Phase::Working,
+            service: Service::Claude,
+            provider: "Claude".into(),
+            unread: None,
+            within: vec![],
+            source: Source::Program(Maker::T3),
+            updated_at: utc - 4,
+        },
+        Agent {
+            id: "12345678-1234-1234-1234-123456789abc".into(),
+            title: "Fix SQLite WAL timestamp check".into(),
+            project: "t3code".into(),
+            detail: String::new(),
+            run: String::new(),
+            phase: Phase::Question,
+            service: Service::OpenAi,
+            provider: "OpenAI".into(),
+            unread: None,
+            within: vec![],
+            source: Source::Standalone { tool: "Codex".into(), pid: 0, codex: true },
+            updated_at: utc - 8,
+        },
+        Agent {
+            id: "12345678-1234-1234-1234-123456789abd".into(),
+            title: "Add folder animations".into(),
+            project: "smooth".into(),
+            detail: String::new(),
+            run: String::new(),
+            phase: Phase::Done,
+            unread: Some(true),
+            service: Service::OpenAi,
+            provider: "OpenAI".into(),
+            within: vec![],
+            source: Source::Standalone { tool: "Codex".into(), pid: 0, codex: true },
+            updated_at: utc - 1200,
+        },
+        Agent {
+            id: "t3-copilot-1".into(),
+            title: "Add unit tests for provider map".into(),
+            project: "smooth".into(),
+            detail: "All 142 core unit tests pass with zero warnings.".into(),
+            run: "3".into(),
+            phase: Phase::Done,
+            service: Service::Copilot,
+            provider: "Copilot".into(),
+            unread: None,
+            within: vec![],
+            source: Source::Program(Maker::T3),
+            updated_at: utc - 240,
+        },
+    ]);
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

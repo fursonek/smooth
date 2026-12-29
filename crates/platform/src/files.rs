@@ -8,7 +8,9 @@ use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
 
 /// Somebody watches a folder for as long as this is kept.
@@ -21,11 +23,17 @@ impl Drop for Watch {
     }
 }
 /// Reports whenever something in a folder is written, renamed or deleted; sleeps in between.
-pub fn watch(dir: &std::path::Path, mut post: impl FnMut() + Send + 'static) -> Option<Watch> {
+pub fn watch(dir: &std::path::Path, post: impl FnMut() + Send + 'static) -> Option<Watch> {
+    watch_changes(dir, false, post)
+}
+
+/// Session and log files can be appended to under a different day at any time.
+pub(crate) fn watch_changes(dir: &std::path::Path, tree: bool, mut post: impl FnMut() + Send + 'static) -> Option<Watch> {
     let end = Arc::new(unsafe { OwnedHandle::from_raw_handle(CreateEventW(None, true, false, None).ok()?.0) });
     let (dir, kept) = (HSTRING::from(dir.as_os_str()), Watch(end.clone()));
     crate::util::thread("files-watch", move || unsafe {
-        let Ok(h) = FindFirstChangeNotificationW(&dir, false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE) else { return };
+        let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+        let Ok(h) = FindFirstChangeNotificationW(&dir, tree, flags) else { return };
         while WaitForMultipleObjects(&[HANDLE(end.as_raw_handle()), h], false, INFINITE).0 == WAIT_OBJECT_0.0 + 1 {
             // Asked for again first, so that nothing is missed in between.
             let more = FindNextChangeNotification(h).is_ok();

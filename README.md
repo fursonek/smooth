@@ -72,6 +72,11 @@ with the week. With many accounts the panel can put those of one service togethe
 permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
 under *Notifications*.
 
+On the **AI limits** island, a shield counts tasks waiting for approval, a question mark counts those waiting for an
+answer, and a blue dot counts unread results. Click the counts to see the tasks in **Agents**. You answer in the
+original app. With *Outside T3 Code* on, Smooth also checks local session files and reads request and response events
+from Codex Desktop logs while a turn is running.
+
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,

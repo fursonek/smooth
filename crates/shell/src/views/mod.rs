@@ -52,6 +52,7 @@ pub mod topic {
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
     pub const SECOND: u32 = 1 << 29;
+    pub const AGENTS: u32 = 1 << 31;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -103,7 +104,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
         What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
-        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Island(I::Ai) => LIMITS | AGENTS | CLOCK,
+        What::Widget(I::Ai) => LIMITS | NOTES | AGENTS | ICONS | CLOCK | VIEW,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
@@ -186,6 +188,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
+        What::Widget(I::Ai) => ("ai".into(), format!("{:?}", st.ai_tab)),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
@@ -305,6 +308,13 @@ mod tests {
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home, 0);
         assert_eq!(change(&home, &todo), Change::Content);
+        let ai = What::Widget(smooth_core::config::Island::Ai);
+        let limits = key(&st, &ai, 0);
+        st.ai_tab = AiTab::Agents;
+        let agents = key(&st, &ai, 0);
+        assert_eq!(change(&limits, &agents), Change::Content);
+        st.ai_tab = AiTab::Notes;
+        assert_eq!(change(&agents, &key(&st, &ai, 0)), Change::Content);
         st.month = true;
         assert_eq!(change(&todo, &key(&st, &What::Home, 0)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General), 0), &key(&st, &What::Settings(Page::Look), 0)), Change::Content);

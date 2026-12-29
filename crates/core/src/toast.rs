@@ -85,6 +85,89 @@ fn end_of_tag(s: &str) -> Option<usize> {
     })
 }
 
+pub const CODEX_APP: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
+
+pub(crate) fn valid_thread_id(id: &str) -> bool {
+    id.len() == 36 && id.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
+/// Both rollouts and notification titles resolve to the same desktop route.
+pub fn codex_url(id: &str) -> Option<String> {
+    valid_thread_id(id).then(|| format!("codex://threads/{id}"))
+}
+
+/// Match the sender, never a mention in the title or body of an unrelated notification.
+pub fn ai_sender(aumid: &str, app: &str) -> Option<&'static str> {
+    if aumid.eq_ignore_ascii_case(CODEX_APP) {
+        return Some("Codex");
+    }
+    let known = |s: &str| match s.trim().to_ascii_lowercase().as_str() {
+        "codex" | "openai.codex" => Some("Codex"),
+        "chatgpt" | "openai.chatgpt" => Some("ChatGPT"),
+        "claude" | "claude code" | "com.anthropic.claudefordesktop" | "com.squirrel.claude.claude" => Some("Claude"),
+        "gemini" | "google gemini" | "gemini cli" => Some("Gemini"),
+        "copilot" | "microsoft copilot" | "microsoft.copilot" | "github copilot" => Some("Copilot"),
+        "antigravity" | "google antigravity" => Some("Antigravity"),
+        "t3 code" | "t3code" => Some("T3 Code"),
+        "opencode" => Some("OpenCode"),
+        "cursor" => Some("Cursor"),
+        _ => None,
+    };
+    let package = aumid.split_once('!').and_then(|(p, _)| p.rsplit_once('_')).map_or(aumid, |(name, _)| name);
+    known(package).or_else(|| known(app))
+}
+
+/// Electron sends an opaque click tag, not a thread id. Resolve only exact, unique
+/// local titles, respecting renames in the append-only session index.
+pub fn codex_thread(index: &str, title: &str) -> Option<String> {
+    let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = normalize(title);
+    if title.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut found = None;
+    for line in index.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(id) = entry["id"].as_str() else { continue };
+        if !valid_thread_id(id) {
+            continue;
+        }
+        if seen.insert(id.to_owned()) && entry["thread_name"].as_str().is_some_and(|s| normalize(s) == title) {
+            if found.is_some() {
+                return None;
+            }
+            found = codex_url(id);
+        }
+    }
+    found
+}
+
+#[test]
+fn ai_notifications_match_only_known_senders() {
+    assert_eq!(ai_sender(CODEX_APP, "ChatGPT"), Some("Codex"));
+    assert_eq!(ai_sender("Microsoft.Copilot_8wekyb3d8bbwe!App", ""), Some("Copilot"));
+    assert_eq!(ai_sender("", "Claude Code"), Some("Claude"));
+    assert_eq!(ai_sender("Google.Chrome", "Chrome"), None);
+    assert_eq!(ai_sender("Microsoft.WindowsTerminal", "Codex notes"), None);
+}
+
+#[test]
+fn thread_activation_rejects_duplicate_titles_and_non_ids() {
+    let id = "12345678-1234-1234-1234-123456789abc";
+    let index = format!(
+        r#"{{"id":"{id}","thread_name":"old"}}
+{{"id":"{id}","thread_name":"Build report"}}
+{{"id":"file:///x","thread_name":"unsafe"}}
+{{"partial":"#
+    );
+    assert_eq!(codex_thread(&index, "Build  report"), Some(format!("codex://threads/{id}")));
+    for title in ["", "old", "Build", "unsafe"] {
+        assert_eq!(codex_thread(&index, title), None);
+    }
+    assert!(codex_thread(&format!("{index}\n{}", index.replace("9abc", "9abd")), "Build report").is_none());
+}
+
 /// A picture shown beside the words, usually whoever wrote them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {

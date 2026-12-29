@@ -78,6 +78,7 @@ pub mod g {
     pub const BAR: char = '\u{E90E}';
     pub const ISLANDS: char = '\u{F246}';
     pub const INFO: char = '\u{E946}';
+    pub const HELP: char = '\u{E897}';
     pub const LINK: char = '\u{E71B}';
     pub const SHIELD: char = '\u{EA18}';
     pub const PICTURE: char = '\u{E8B9}';
@@ -90,6 +91,8 @@ pub mod g {
     pub const SEE: char = '\u{E7B3}';
     pub const HIDE: char = '\u{ED1A}';
     pub const WINDOW: char = '\u{E8A7}';
+    pub const COMPACT: char = '\u{E73F}';
+    pub const EXPAND: char = '\u{E740}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
     pub const STASH: char = '\u{F0E3}';

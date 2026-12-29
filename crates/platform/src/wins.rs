@@ -316,6 +316,59 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
+/// A running Codex instance can accept a thread link while remaining minimized.
+/// Give its original process permission to raise the correct window first. If
+/// neither focus nor input has changed, restore the known sender ourselves.
+pub fn open_thread(target: &str, h: isize, expected_pid: u32) -> bool {
+    if expected_pid == 0 || pid(hwnd(h)) != expected_pid {
+        return crate::util::open(target);
+    }
+    let front = foreground();
+    let stamp = crate::util::last_input();
+    unsafe {
+        let _ = AllowSetForegroundWindow(expected_pid);
+    }
+    if !crate::util::open(target) {
+        return bring_sender(h, expected_pid);
+    }
+    if front == 0 || stamp.is_none() || pid(hwnd(front)) == expected_pid {
+        return true;
+    }
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(50));
+        if foreground() != front || crate::util::last_input() != stamp || pid(hwnd(h)) != expected_pid {
+            // The link chose a different window, or the user moved on.
+            return true;
+        }
+    }
+    bring_sender(h, expected_pid)
+}
+
+/// For notification clicks, check that a restore actually reached the intended
+/// process. A stale HWND or a refused foreground switch must not swallow a click.
+/// Called only on the click worker as restoring a minimized app is asynchronous.
+pub fn bring_sender(h: isize, expected_pid: u32) -> bool {
+    if expected_pid == 0 || pid(hwnd(h)) != expected_pid {
+        return false;
+    }
+    let stamp = crate::util::last_input();
+    activate(h);
+    for _ in 0..20 {
+        let front = foreground();
+        if pid(hwnd(h)) != expected_pid {
+            return false;
+        }
+        if (front == h || root_owner(front) == h) && unsafe { IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool() } {
+            return true;
+        }
+        if stamp != crate::util::last_input() {
+            // Don't launch over another app the user has already switched to.
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    false
+}
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.
@@ -446,6 +499,78 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         true
     }
 }
+/// Saved placement of a window before snapping it into a compact always-on-top sidecar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SavedWin {
+    pub rect: Rect,
+    pub maximized: bool,
+}
+
+/// Read a window's current placement (normal rectangle and whether it is maximised).
+pub fn placement(h: isize) -> Option<SavedWin> {
+    unsafe {
+        let w = hwnd(h);
+        if h == 0 || !IsWindow(Some(w)).as_bool() {
+            return None;
+        }
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(w, &mut p).ok()?;
+        let hidden = IsIconic(w).as_bool();
+        let maximized = IsZoomed(w).as_bool() || hidden && p.flags.contains(WPF_RESTORETOMAXIMIZED);
+        let r = if !hidden && !maximized {
+            let mut cur = RECT::default();
+            if GetWindowRect(w, &mut cur).is_ok() {
+                cur
+            } else {
+                p.rcNormalPosition
+            }
+        } else {
+            p.rcNormalPosition
+        };
+        Some(SavedWin { rect: rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32), maximized })
+    }
+}
+
+/// Whether the window is currently pinned always-on-top (`WS_EX_TOPMOST`).
+pub fn is_topmost(h: isize) -> bool {
+    h != 0 && unsafe { WINDOW_EX_STYLE(GetWindowLongW(hwnd(h), GWL_EXSTYLE) as u32).contains(WS_EX_TOPMOST) }
+}
+
+/// Snap a window into a compact floating rectangle, optionally pinned always-on-top.
+pub fn snap_mini(h: isize, r: Rect, topmost: bool) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if h == 0 || !IsWindow(Some(w)).as_bool() {
+            return false;
+        }
+        if IsIconic(w).as_bool() || IsZoomed(w).as_bool() {
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+        let after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let ok = SetWindowPos(w, Some(after), r.x as i32, r.y as i32, r.w as i32, r.h as i32, SWP_SHOWWINDOW).is_ok();
+        if ok {
+            activate(h);
+        }
+        ok
+    }
+}
+
+/// Clear always-on-top and restore a window's previous rectangle and maximised state.
+pub fn restore_win(h: isize, saved: &SavedWin) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if h == 0 || !IsWindow(Some(w)).as_bool() {
+            return false;
+        }
+        let r = saved.rect;
+        let ok = SetWindowPos(w, Some(HWND_NOTOPMOST), r.x as i32, r.y as i32, r.w as i32, r.h as i32, SWP_SHOWWINDOW).is_ok();
+        if ok && saved.maximized {
+            let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+        }
+        ok
+    }
+}
+
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }

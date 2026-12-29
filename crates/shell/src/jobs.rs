@@ -65,6 +65,8 @@ pub enum Msg {
     Keyboard(os::keyboard::Now),
     Desks(os::desks::Desks),
     Notes(os::notify::Event),
+    NoteOpened(u32, bool),
+    CodexOpenFailed,
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
@@ -567,10 +569,11 @@ pub struct Found {
     pub asked: [Outcome; 2],
 }
 
-pub fn agents(link: &Link, by: Maker) {
+pub fn agents(link: &Link, by: Maker, scan_copilot: bool) {
     let link = link.clone();
     thread("agents", move || {
         let (all, files) = match by {
+            Maker::Standalone => (Some(os::agents::outside(scan_copilot)), vec![]),
             Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
             Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
@@ -613,7 +616,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         all.extend(app.and_then(claude_app));
         all.extend(ask::known(Who::Claude).0.filter(|_| cfg.ask_claude));
     }
-    let home = cfg.codex.then(codex_home).flatten();
+    let home = cfg.codex.then(os::agents::codex_home).flatten();
     let since = || age(&home.as_ref()?.join("auth.json"));
     let codex_since = since();
     if let Some(home) = &home {
@@ -741,9 +744,27 @@ fn claude_app(f: Dated) -> Option<Plan> {
     }
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
 }
-fn codex_home() -> Option<PathBuf> {
-    std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
+/// Called on a worker so waiting for the Codex window never blocks the bar.
+pub fn open_codex_thread(url: &str, window: Option<(isize, u32)>) -> bool {
+    match window {
+        Some((h, pid)) => os::wins::open_thread(url, h, pid),
+        None => os::util::open(url),
+    }
 }
+/// Resolve a click off the UI thread. Never pass arbitrary notification arguments
+/// to an executable. Only consult the local title index for the Codex app id
+/// when reading Codex data is enabled.
+pub fn open_note(link: &Link, note: os::notify::Note, sender: String, window: Option<(isize, u32)>, read_codex: bool) {
+    let link = link.clone();
+    thread("open-note", move || {
+        let codex = note.aumid.eq_ignore_ascii_case(smooth_core::toast::CODEX_APP);
+        let thread = (codex && read_codex).then(|| smooth_core::toast::codex_thread(&os::agents::codex_index()?, &note.title)).flatten();
+        let opened = thread.as_deref().is_some_and(|url| open_codex_thread(url, window)) || window.is_some_and(|(h, pid)| os::wins::bring_sender(h, pid));
+        let opened = opened || os::apps::open_sender(&sender);
+        link.send(Msg::NoteOpened(note.id, opened));
+    });
+}
+
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
     // Year, month, day: the newest folders are the last ones by name.

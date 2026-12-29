@@ -220,6 +220,7 @@ pub enum Island {
     Gpu,
     Disk,
     Network,
+    #[serde(alias = "agents")]
     Ai,
     Github,
     ScreenTime,
@@ -525,6 +526,8 @@ pub struct Bar {
     pub peek: bool,
     pub meters: Meters,
     pub disk: DiskShows,
+    /// Also watch standalone Claude, Codex, Gemini and Copilot sessions outside T3 Code.
+    pub standalone_agents: bool,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
     /// The id of the network adapter to measure. Empty is the one that leads to the internet.
@@ -1165,6 +1168,7 @@ impl Default for Bar {
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,
+            standalone_agents: true,
             drive: String::new(),
             adapter: String::new(),
             bits: false,
@@ -1268,6 +1272,7 @@ impl Alerts {
             Maker::T3 => self.agents,
             Maker::Copilot => self.copilot,
             Maker::OpenCode => self.opencode,
+            Maker::Standalone => Agents::Off,
         }
     }
     pub fn any_agents(&self) -> bool {
@@ -1340,7 +1345,7 @@ impl Ai {
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
-        let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
+        let Ok(mut t) = text.parse::<toml::Table>() else { return Config::default() };
         fn section<T: for<'a> Deserialize<'a> + Default + Serialize>(t: &toml::Table, k: &str) -> T {
             let Some(v) = t.get(k) else { return T::default() };
             if let Ok(x) = v.clone().try_into() {
@@ -1366,6 +1371,10 @@ impl Config {
                 good.insert(key.clone(), val);
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
+        }
+        // Earlier versions of the AI island called the symbols layout "icons".
+        if let Some(detail) = t.get_mut("ai").and_then(|a| a.get_mut("detail")).filter(|v| v.as_str() == Some("icons")) {
+            *detail = toml::Value::String("marks".into());
         }
         let mut c = Config {
             general: section(&t, "general"),
@@ -1401,7 +1410,20 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.zone(Island::Ai).is_some()
+    }
+    /// Does anything show or announce agents? If not, nothing watches them.
+    pub fn reads_agents(&self) -> bool {
+        self.alerts.any_agents() || self.bar.zone(Island::Ai).is_some()
+    }
+    pub fn follows(&self, by: Maker) -> bool {
+        self.alerts.of(by) != Agents::Off
+            || (self.bar.zone(Island::Ai).is_some()
+                && match by {
+                    Maker::T3 => true,
+                    Maker::Standalone => self.bar.standalone_agents,
+                    _ => false,
+                })
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -1634,9 +1656,47 @@ mod tests {
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
+        c.bar.standalone_agents = false;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.pins = Some(vec![]);
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");
+    }
+
+    #[test]
+    fn ai_on_either_side_follows_the_same_sources_and_respects_the_pill() {
+        let mut cfg = Config::parse("[ai]\ndetail = 'icons'");
+        assert_eq!(cfg.ai.detail, Detail::Marks);
+        for zone in Bar::ZONES {
+            cfg.bar.put(Island::Ai, Some(zone));
+            cfg.bar.standalone_agents = true;
+            assert!(cfg.follows(Maker::Standalone) && cfg.follows(Maker::T3));
+            assert!(!cfg.follows(Maker::Copilot) && !cfg.follows(Maker::OpenCode));
+            cfg.bar.standalone_agents = false;
+            assert!(cfg.follows(Maker::T3) && !cfg.follows(Maker::Standalone));
+        }
+        cfg.bar.put(Island::Ai, None);
+        cfg.alerts.opencode = Agents::Needed;
+        assert!(cfg.reads_agents() && cfg.follows(Maker::OpenCode) && !cfg.follows(Maker::T3));
+    }
+
+    #[test]
+    fn legacy_agents_island_moves_into_ai_without_losing_other_islands() {
+        for order in [r#""ai", "agents""#, r#""agents""#, r#""ai""#] {
+            let mut cfg = Config::parse(&format!(
+                r#"[bar]
+order = ["tray", "status", "pill", "apps", {order}, "network"]
+standalone_agents = false"#
+            ));
+            assert_eq!(cfg.bar.order, [Island::Tray, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Network]);
+            assert!(!cfg.bar.standalone_agents);
+            cfg.home.notifications = false;
+            cfg.alerts.in_pill = false;
+            cfg.alerts.codes = false;
+            cfg.alerts.agents = Agents::Off;
+            assert!(cfg.reads_notifications() && cfg.reads_agents());
+            cfg.bar.order.retain(|i| *i != Island::Ai);
+            assert!(!cfg.reads_notifications() && !cfg.reads_agents());
+        }
     }
 
     #[test]
