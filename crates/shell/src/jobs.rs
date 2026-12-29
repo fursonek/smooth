@@ -92,7 +92,7 @@ pub enum Msg {
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
-    Apps(Vec<os::apps::App>),
+    Apps(Vec<os::apps::App>, Option<String>),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// Something was written in our own folder, by us or by somebody else.
@@ -325,6 +325,7 @@ pub fn apps(link: &Link, folders: bool) {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
+        let arke = os::files::arke::program(&v);
         if folders {
             os::apps::sort_into_folders(&mut v);
         }
@@ -347,7 +348,7 @@ pub fn apps(link: &Link, folders: bool) {
         v.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
-            link.send(Msg::Apps(v));
+            link.send(Msg::Apps(v, arke));
         }
     });
 }
@@ -424,15 +425,18 @@ pub fn wallpapers(link: &Link) {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-/// `everything`: ask the program of that name first, if it runs.
-pub fn files(link: &Link, query: String, everything: bool) {
+pub fn files(link: &Link, query: String, arke: bool, everything: bool) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
-        if let Some(hits) = everything.then(|| os::files::everything(&query, MAX)).flatten() {
+        let hits = arke.then(|| os::files::arke::search(&query, MAX, current)).flatten();
+        if !current() {
+            return;
+        }
+        if let Some(hits) = hits.or_else(|| everything.then(|| os::files::everything(&query, MAX)).flatten()) {
             if current() {
                 link.send(Msg::Files(query, hits));
             }

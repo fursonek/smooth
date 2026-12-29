@@ -585,6 +585,7 @@ This is not an address with %s in it = ที่อยู่นี้ไม่�
 Find files = ค้นหาไฟล์
 Uses the index Windows already keeps = ใช้ดัชนีที่ Windows เก็บไว้แล้ว
 While that program is running, it finds the files, on all disks = ขณะที่โปรแกรมนั้นทำงาน จะใช้ค้นหาไฟล์บนทุกดิสก์
+Search all drives indexed by Arke = ค้นหาในทุกไดรฟ์ที่ Arke จัดทำดัชนีไว้
 Show recent files = แสดงไฟล์ล่าสุด
 Folders beside the power button = โฟลเดอร์ข้างปุ่มเปิดปิดเครื่อง
 Documents, downloads and pictures = เอกสาร ดาวน์โหลด และรูปภาพ

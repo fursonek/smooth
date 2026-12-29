@@ -585,6 +585,7 @@ This is not an address with %s in it = Bu, içinde %s olan bir adres değil
 Find files = Dosyaları bul
 Uses the index Windows already keeps = Windows’un mevcut arama dizinini kullanır
 While that program is running, it finds the files, on all disks = Bu program çalışırken dosyaları o bulur, tüm disklerde
+Search all drives indexed by Arke = Arke'nin dizine eklediği tüm sürücülerde ara
 Show recent files = Son dosyaları göster
 Folders beside the power button = Güç düğmesinin yanında klasörler
 Documents, downloads and pictures = Belgeler, indirilenler ve resimler

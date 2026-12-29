@@ -587,6 +587,7 @@ This is not an address with %s in it = To nije adresa sa oznakom %s
 Find files = Pronađi datoteke
 Uses the index Windows already keeps = Koristi indeks koji Windows već ima
 While that program is running, it finds the files, on all disks = Dok taj program radi, on pronalazi datoteke, na svim diskovima
+Search all drives indexed by Arke = Претражи све дискове које је индексирао Arke
 Show recent files = Prikaži nedavne datoteke
 Folders beside the power button = Fascikle pored dugmeta za napajanje
 Documents, downloads and pictures = Dokumenti, preuzimanja i slike

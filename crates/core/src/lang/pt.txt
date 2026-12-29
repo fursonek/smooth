@@ -585,6 +585,7 @@ This is not an address with %s in it = Não é um endereço com %s
 Find files = Encontrar arquivos
 Uses the index Windows already keeps = Usa o índice que o Windows já mantém
 While that program is running, it finds the files, on all disks = Enquanto esse programa estiver aberto, ele busca os arquivos em todos os discos
+Search all drives indexed by Arke = Pesquisar em todas as unidades indexadas pelo Arke
 Show recent files = Mostrar arquivos recentes
 Folders beside the power button = Pastas ao lado do botão de energia
 Documents, downloads and pictures = Documentos, downloads e imagens

@@ -585,6 +585,7 @@ This is not an address with %s in it = Dette er ikke en adresse med %s i
 Find files = Finn filer
 Uses the index Windows already keeps = Bruker indeksen Windows allerede har
 While that program is running, it finds the files, on all disks = Mens det programmet kjører, finner det filene, på alle disker
+Search all drives indexed by Arke = Søk på alle stasjoner som Arke har indeksert
 Show recent files = Vis nylige filer
 Folders beside the power button = Mapper ved siden av av/på-knappen
 Documents, downloads and pictures = Dokumenter, nedlastinger og bilder

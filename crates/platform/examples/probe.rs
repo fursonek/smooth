@@ -118,6 +118,16 @@ fn main() {
                 }));
                 wait(2500);
             }
+            "arke" => {
+                println!("Arke detected: {}", files::arke::program(&apps::installed()).is_some());
+                for q in ["smooth", "Cargo.toml", "arke.exe", "smooth-taskbar-missing-123456", "ex"] {
+                    let t = Instant::now();
+                    let hits = files::arke::search(q, 8, || true);
+                    let elapsed = t.elapsed();
+                    let existing = hits.iter().flatten().filter(|h| std::path::Path::new(&h.path).exists()).count();
+                    println!("{q}: {:?}, {existing} exist, in {elapsed:?}", hits.as_ref().map(Vec::len));
+                }
+            }
             "files" => {
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();

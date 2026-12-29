@@ -584,6 +584,7 @@ This is not an address with %s in it = Αυτή δεν είναι διεύθυν
 Find files = Εύρεση αρχείων
 Uses the index Windows already keeps = Χρησιμοποιεί το ευρετήριο που έχουν ήδη τα Windows
 While that program is running, it finds the files, on all disks = Όσο εκτελείται αυτό το πρόγραμμα, βρίσκει εκείνο τα αρχεία, σε όλους τους δίσκους
+Search all drives indexed by Arke = Αναζήτηση σε όλους τους δίσκους που έχει ευρετηριάσει το Arke
 Show recent files = Εμφάνιση πρόσφατων αρχείων
 Folders beside the power button = Φάκελοι δίπλα στο κουμπί τροφοδοσίας
 Documents, downloads and pictures = Έγγραφα, λήψεις και εικόνες

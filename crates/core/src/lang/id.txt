@@ -583,6 +583,7 @@ This is not an address with %s in it = Ini bukan alamat yang berisi %s
 Find files = Cari file
 Uses the index Windows already keeps = Menggunakan indeks yang sudah disimpan Windows
 While that program is running, it finds the files, on all disks = Selama program itu berjalan, program itu yang mencari file, di semua disk
+Search all drives indexed by Arke = Cari di semua drive yang diindeks oleh Arke
 Show recent files = Tampilkan file terbaru
 Folders beside the power button = Folder di samping tombol daya
 Documents, downloads and pictures = Dokumen, unduhan, dan gambar

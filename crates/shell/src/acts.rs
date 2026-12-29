@@ -660,6 +660,14 @@ impl App {
                     util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin);
                 });
             }
+            Act::Arke(query) => {
+                let Some(exe) = self.st.arke_search().map(str::to_owned) else { return };
+                self.expect();
+                self.close(false);
+                util::thread("arke", move || {
+                    let _ = std::process::Command::new(exe).arg("--search").arg(query).spawn();
+                });
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);

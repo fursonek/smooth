@@ -377,6 +377,7 @@ pub enum Act {
     /// As administrator?
     Terminal(bool),
     Url(String),
+    Arke(String),
     Reveal(String),
     /// Take a file off the list of those opened last. The file itself stays.
     Unlist(String),
@@ -618,6 +619,7 @@ pub struct State {
     pub user_picture: Option<String>,
 
     pub apps: Vec<os::apps::App>,
+    pub arke: Option<String>,
     pub wins: Vec<os::wins::Win>,
     /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
     pub away: Vec<isize>,
@@ -854,6 +856,7 @@ impl State {
             fonts: vec![],
             user_picture: None,
             apps: vec![],
+            arke: None,
             wins: vec![],
             away: vec![],
             owner: Default::default(),
@@ -1157,6 +1160,9 @@ impl State {
             return p.name.clone();
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
+    }
+    pub fn arke_search(&self) -> Option<&str> {
+        self.arke.as_deref().filter(|_| self.cfg.search.files && self.cfg.search.arke)
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)

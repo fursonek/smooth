@@ -451,6 +451,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.engine",
             "search.files",
             "search.everything",
+            "search.arke",
             "search.windows_start",
             "search.start_at",
             "search.start_size",
@@ -1049,6 +1050,9 @@ fn search(l: &mut List) {
     l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
     if cfg.search.files {
         l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
+        if st.arke.is_some() {
+            l.toggle("Arke", tr("Search all drives indexed by Arke"), cfg.search.arke, |c| c.search.arke ^= true);
+        }
     }
     l.section(tr("Start"));
     let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));

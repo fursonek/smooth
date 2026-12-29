@@ -582,6 +582,7 @@ This is not an address with %s in it = Aceasta nu este o adresă cu %s
 Find files = Găsește fișiere
 Uses the index Windows already keeps = Folosește indexul pe care Windows îl are deja
 While that program is running, it finds the files, on all disks = Cât timp rulează acel program, el găsește fișierele, pe toate discurile
+Search all drives indexed by Arke = Caută pe toate unitățile indexate de Arke
 Show recent files = Afișează fișierele recente
 Folders beside the power button = Foldere lângă butonul de alimentare
 Documents, downloads and pictures = Documente, descărcări și imagini

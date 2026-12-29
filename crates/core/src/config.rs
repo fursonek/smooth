@@ -978,6 +978,8 @@ pub struct SearchCfg {
     pub files: bool,
     /// Ask the program Everything for them while it is running.
     pub everything: bool,
+    /// Search Arke's saved drive indexes when Arke is installed.
+    pub arke: bool,
     /// The Windows key and the button open the Start menu of Windows.
     pub windows_start: bool,
     pub start_at: StartAt,
@@ -1249,6 +1251,7 @@ impl Default for SearchCfg {
             own: String::new(),
             files: true,
             everything: false,
+            arke: false,
             windows_start: false,
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,
@@ -1881,6 +1884,13 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn arke_is_opt_in_and_remembered_separately_from_everything() {
+        let mut cfg = Config::parse("[search]\neverything = true\n");
+        assert!(!cfg.search.arke && cfg.search.everything);
+        cfg.search.arke = true;
+        assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()).search, cfg.search);
     }
     #[test]
     fn the_web_is_searched_with_what_was_chosen() {

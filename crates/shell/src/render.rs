@@ -273,6 +273,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.pin_drag = Some(d);
             What::Start
         }
+        "search-arke" => {
+            st.arke = Some(r"C:\Programs\Arke\arke.exe".into());
+            st.cfg.search.arke = true;
+            st.drafts.insert(Field::Search, TextBox::new("notes.txt"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "notes.txt");
+            st.results.insert(0, crate::search::file_hit(&smooth_platform::files::Hit { name: "Notes.txt".into(), path: r"D:\Work\Notes.txt".into(), folder: false }));
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -465,6 +474,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-limits" => What::Menu(Menu::Limits),
         "menu-engine" => What::Menu(Menu::Engine),
         "search-settings" => {
+            st.arke = Some(r"C:\Programs\Arke\arke.exe".into());
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);
             What::Settings(Page::Search)
         }

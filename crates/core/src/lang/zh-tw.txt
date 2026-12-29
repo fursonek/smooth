@@ -584,6 +584,7 @@ This is not an address with %s in it = 這不是包含 %s 的網址
 Find files = 尋找檔案
 Uses the index Windows already keeps = 使用 Windows 現有的索引
 While that program is running, it finds the files, on all disks = 該程式執行時由它尋找檔案，涵蓋所有磁碟
+Search all drives indexed by Arke = 搜尋 Arke 已建立索引的所有磁碟機
 Show recent files = 顯示最近使用的檔案
 Folders beside the power button = 在電源按鈕旁顯示資料夾
 Documents, downloads and pictures = 文件、下載和圖片

@@ -582,6 +582,7 @@ This is not an address with %s in it = Ez nem olyan cím, amelyben %s van
 Find files = Fájlok keresése
 Uses the index Windows already keeps = A Windows által már vezetett indexet használja
 While that program is running, it finds the files, on all disks = Amíg ez a program fut, az keresi a fájlokat, minden lemezen
+Search all drives indexed by Arke = Keresés az Arke által indexelt összes meghajtón
 Show recent files = Legutóbbi fájlok megjelenítése
 Folders beside the power button = Mappák a főkapcsoló gomb mellett
 Documents, downloads and pictures = Dokumentumok, letöltések és képek

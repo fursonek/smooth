@@ -588,6 +588,7 @@ This is not an address with %s in it = Això no és una adreça amb %s
 Find files = Cerca fitxers
 Uses the index Windows already keeps = Fa servir l'índex que Windows ja manté
 While that program is running, it finds the files, on all disks = Mentre aquest programa funciona, troba els fitxers de tots els discs
+Search all drives indexed by Arke = Cerca a totes les unitats indexades per Arke
 Show recent files = Mostra els fitxers recents
 Folders beside the power button = Carpetes al costat del botó d'engegada
 Documents, downloads and pictures = Documents, baixades i imatges

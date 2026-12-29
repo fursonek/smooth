@@ -584,6 +584,7 @@ This is not an address with %s in it = %s を含むアドレスではありま�
 Find files = ファイルを検索する
 Uses the index Windows already keeps = Windows の検索インデックスを使います
 While that program is running, it finds the files, on all disks = このプログラムの実行中は、すべてのディスクのファイルを検索します
+Search all drives indexed by Arke = Arke がインデックスを作成したすべてのドライブを検索
 Show recent files = 最近使ったファイルを表示
 Folders beside the power button = 電源ボタンの横にフォルダーを表示
 Documents, downloads and pictures = ドキュメント、ダウンロード、ピクチャ

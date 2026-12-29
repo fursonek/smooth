@@ -234,6 +234,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(u) = search::as_url(q) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
+    if st.arke_search().is_some() {
+        v.push(hit(q, &tr("Search with {}").replace("{}", "Arke"), IconRef::Glyph(g::SEARCH), tr("Search"), Act::Arke(q.into()), 50));
+    }
     let (name, url) = st.cfg.search.web(q);
     v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
     sort(&mut v);
@@ -269,6 +272,19 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn arke_requires_detection_and_both_switches() {
+        let mut st = state();
+        let offered = |st: &State| results(st, "tax return").iter().any(|h| matches!(&h.act, Act::Arke(q) if q == "tax return"));
+        st.cfg.search.arke = true;
+        assert!(!offered(&st));
+        st.arke = Some(r"F:\Programs\Arke\arke.exe".into());
+        assert!(offered(&st));
+        st.cfg.search.files = false;
+        assert!(!offered(&st));
+        st.cfg.search = Default::default();
+        assert!(!offered(&st));
     }
     #[test]
     fn the_obvious_answer_comes_first() {

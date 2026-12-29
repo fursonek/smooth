@@ -1,4 +1,5 @@
 //! Finding files through an index that is there already. Nothing is indexed here.
+pub mod arke;
 mod everything;
 pub use everything::search as everything;
 

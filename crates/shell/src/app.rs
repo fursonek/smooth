@@ -1051,7 +1051,7 @@ impl App {
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q, self.st.cfg.search.everything);
+                    jobs::files(&self.link, q, self.st.arke_search().is_some(), self.st.cfg.search.everything);
                 }
             }
             Tick::Towns => {
@@ -1763,8 +1763,11 @@ impl App {
                 });
                 self.say(tr("The pins are in Start now"), "");
             }
-            Msg::Apps(v) => {
-                if st.apps == v {
+            Msg::Apps(v, arke) => {
+                if st.arke != arke {
+                    st.arke = arke;
+                    self.dirty |= topic::VIEW;
+                } else if st.apps == v {
                     return;
                 }
                 let gone = st.apps.iter().filter(|a| !v.iter().any(|b| b.id == a.id));

@@ -1,6 +1,7 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
 pub mod agents;
 pub mod applist;
+pub mod arke;
 pub mod banner;
 pub mod blink;
 pub mod bluetooth;

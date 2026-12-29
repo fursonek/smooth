@@ -590,6 +590,7 @@ This is not an address with %s in it = این نشانی نیست یا %s در �
 Find files = جستجوی فایل‌ها
 Uses the index Windows already keeps = از نمایه جستجوی ویندوز استفاده می‌کند
 While that program is running, it finds the files, on all disks = تا وقتی آن برنامه در حال اجراست، فایل‌ها را در همه دیسک‌ها پیدا می‌کند
+Search all drives indexed by Arke = جستجو در همهٔ درایوهایی که Arke نمایه‌سازی کرده است
 Show recent files = نمایش فایل‌های اخیر
 Folders beside the power button = پوشه‌ها کنار دکمه خاموش
 Documents, downloads and pictures = اسناد، دانلودها و تصاویر

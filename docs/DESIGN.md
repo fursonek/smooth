@@ -456,6 +456,10 @@ longer list for its own search, but it took 17 seconds to read the first time an
 Files come from the index of Windows. If wanted, they come from Everything instead while that program runs: it is asked with a message to its window and
 answers with one (`platform/files/everything.rs`). We never start it, and when it does not answer, the index does.
 
+When Smooth detects Arke, an optional switch below Everything gives Arke first choice. Smooth reads the saved indexes of local
+drives and their change logs while typing (`core/arke.rs`, `platform/files/arke.rs`). If no compatible index is available,
+Smooth tries Everything if enabled, then Windows. Choosing *Search with Arke* opens the full search in Arke with `--search`.
+
 Shortcuts on the desktop count as apps when they start a program and the Start menu does not have it. The names of files that programs keep for
 themselves, such as `node_modules`, are left out.
 

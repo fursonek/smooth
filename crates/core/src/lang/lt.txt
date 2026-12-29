@@ -586,6 +586,7 @@ This is not an address with %s in it = Tai nėra adresas su %s
 Find files = Ieškoti failų
 Uses the index Windows already keeps = Naudoja „Windows“ jau turimą rodyklę
 While that program is running, it finds the files, on all disks = Kol ši programa veikia, failus randa ji, visuose diskuose
+Search all drives indexed by Arke = Ieškoti visuose „Arke“ indeksuotuose diskuose
 Show recent files = Rodyti paskutinius failus
 Folders beside the power button = Aplankai prie maitinimo mygtuko
 Documents, downloads and pictures = Dokumentai, atsisiuntimai ir paveikslėliai

@@ -583,6 +583,7 @@ This is not an address with %s in it = %s가 들어 있는 주소가 아닙니�
 Find files = 파일 검색
 Uses the index Windows already keeps = Windows에서 만든 검색 색인을 사용합니다.
 While that program is running, it finds the files, on all disks = 이 프로그램이 실행 중이면 모든 디스크에서 파일을 찾습니다
+Search all drives indexed by Arke = Arke가 색인한 모든 드라이브 검색
 Show recent files = 최근 파일 표시
 Folders beside the power button = 전원 단추 옆에 폴더 표시
 Documents, downloads and pictures = 문서, 다운로드, 사진

@@ -580,6 +580,7 @@ This is not an address with %s in it = यह %s वाला पता नह�
 Find files = फ़ाइलें खोजें
 Uses the index Windows already keeps = Windows के मौजूदा इंडेक्स का उपयोग करता है
 While that program is running, it finds the files, on all disks = जब तक यह प्रोग्राम चलता है, फ़ाइलें यही ढूँढता है, सभी डिस्क पर
+Search all drives indexed by Arke = Arke द्वारा अनुक्रमित सभी ड्राइव में खोजें
 Show recent files = हाल की फ़ाइलें दिखाएँ
 Folders beside the power button = पावर बटन के पास फ़ोल्डर
 Documents, downloads and pictures = दस्तावेज़, डाउनलोड और चित्र

@@ -481,6 +481,11 @@ fn results(ui: &mut Ui, mut a: Rect) {
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
     ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    if file && st.arke_search().is_some() && side.h >= 3.0 * LINE {
+        side.cut_top(2.0);
+        let query = st.draft(Field::Search).trim().to_owned();
+        ui.button(side.cut_top(32.0), Some(g::SEARCH), &tr("Search with {}").replace("{}", "Arke"), Kind::Quiet, Act::Arke(query));
+    }
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

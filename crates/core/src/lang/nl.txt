@@ -585,6 +585,7 @@ This is not an address with %s in it = Dit is geen adres met %s erin
 Find files = Bestanden zoeken
 Uses the index Windows already keeps = Gebruikt de index die Windows al bijhoudt
 While that program is running, it finds the files, on all disks = Zolang dat programma draait, zoekt het de bestanden, op alle schijven
+Search all drives indexed by Arke = Zoeken op alle door Arke geïndexeerde schijven
 Show recent files = Recente bestanden tonen
 Folders beside the power button = Mappen naast de aan/uit-knop
 Documents, downloads and pictures = Documenten, downloads en afbeeldingen
