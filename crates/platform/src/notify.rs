@@ -84,6 +84,33 @@ pub(crate) fn stamp() -> Option<(Stamp, Option<Stamp>)> {
     Some((of(db.clone())?, of(db.with_extension("db-wal"))))
 }
 
+/// Suppresses native Windows desktop toast banners per app while keeping notifications active in Action Center.
+pub fn mute_banners() {
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        let mut root = HKEY::default();
+        let base = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(base), None, KEY_READ, &mut root).is_err() {
+            return;
+        }
+        let zero: u32 = 0;
+        let bytes = zero.to_le_bytes();
+        for i in 0.. {
+            let (mut buf, mut len) = ([0u16; 256], 256u32);
+            if RegEnumKeyExW(root, i, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                break;
+            }
+            let name = String::from_utf16_lossy(&buf[..len as usize]);
+            let mut sub = HKEY::default();
+            if RegOpenKeyExW(root, &HSTRING::from(&name), None, KEY_SET_VALUE, &mut sub).is_ok() {
+                let _ = RegSetValueExW(sub, w!("ShowBanner"), None, REG_DWORD, Some(&bytes));
+                let _ = RegCloseKey(sub);
+            }
+        }
+        let _ = RegCloseKey(root);
+    }
+}
+
 /// Read them from the list that Windows itself keeps. Asking for it makes Windows write that list anew, many megabytes
 /// when it is long, and the official way to the words of a notification brings some builds of Windows 11 down, along with
 /// whoever asked, as soon as there are three of them. It also leaves out the pictures. `None` when the list cannot be

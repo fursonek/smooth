@@ -1240,12 +1240,15 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
             let body_txt = if body.is_empty() { n.app.as_str() } else { body.as_str() };
+            let base_title = if n.title.is_empty() { &n.app } else { &n.title };
+            let unread = st.notes.iter().filter(|x| x.aumid == n.aumid && x.title == n.title).count();
+            let head_txt = if unread > 1 { format!("{base_title} ({unread})") } else { base_title.clone() };
             let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
-            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(body_txt, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let w = (f.sh.measure(&head_txt, 13.5, 600, None).0 + site).max(f.sh.measure(body_txt, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
                 let top_y = ((r.h - 38.0) * 0.5).max(5.0);
                 let bot_y = top_y + 19.0;
-                ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, top_y, r.w, 19.0), 13.5);
+                ui.headline(&head_txt, n.source.as_deref(), rect(r.x, top_y, r.w, 19.0), 13.5);
                 let body_r = rect(r.x, bot_y, r.w, 18.0);
                 let style = Ui::style(12.5, 400, c.dim, Align::Left);
                 if ui.p.measure(body_txt, 12.5, 400) > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {

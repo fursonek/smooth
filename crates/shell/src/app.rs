@@ -1569,8 +1569,16 @@ impl App {
                 }
             }
             Msg::InUse(v) => {
+                let mut news = Vec::new();
+                if !v.location.is_empty() && st.in_use.location.is_empty() { news.push("Location active"); }
+                if !v.screen.is_empty() && st.in_use.screen.is_empty() { news.push("Screen capture active"); }
+                if !v.microphone.is_empty() && st.in_use.microphone.is_empty() { news.push("Microphone active"); }
+                if !v.camera.is_empty() && st.in_use.camera.is_empty() { news.push("Camera active"); }
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
+                if !news.is_empty() {
+                    crate::uia::announce(self, &news.join(", "));
+                }
             }
             Msg::Xbox(on) => {
                 if self.xbox != on {
@@ -2897,9 +2905,16 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
+            let spoken = format!(
+                "{}: {}",
+                if n.title.is_empty() { &n.app } else { &n.title },
+                if n.body.is_empty() { &n.app } else { &n.body }
+            );
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.st.told_on = self.teller();
             self.dirty |= topic::NOTES;
+            crate::uia::announce(self, &spoken);
+            util::thread("mute-banners", os::notify::mute_banners);
         }
     }
     /// Whoever only flashes says nothing, but can be named.
