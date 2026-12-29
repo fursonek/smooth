@@ -856,6 +856,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             }
             let edge = (f.h - size) / 2.0;
+            // Without a ring or a mark in front there are only words, and they belong in the middle.
+            let words = !f.down && !marks && all.first().is_some_and(|x| x.1.is_empty());
+            if words {
+                f.x = 12.0;
+            }
             for (i, (p, windows)) in all.iter().enumerate() {
                 let ringed = !windows.is_empty();
                 match i {
@@ -889,6 +894,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
                 f.x += edge;
+                return;
+            }
+            if words {
+                f.gap(12.0);
                 return;
             }
         }
