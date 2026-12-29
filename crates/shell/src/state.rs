@@ -143,13 +143,30 @@ pub enum Page {
     Alerts,
     Keys,
     Ai,
+    /// Wireless ones, and what is left in them.
+    Devices,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Devices,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -663,6 +680,10 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    /// Wireless devices with a battery, the emptiest first, while they are wanted.
+    pub devices: Vec<smooth_core::devices::Device>,
+    /// All that were met since the start, even asleep: id and name.
+    pub met: BTreeMap<String, String>,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
@@ -885,6 +906,8 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            devices: vec![],
+            met: Default::default(),
             battery: None,
             saver: 0,
             can_hibernate: false,

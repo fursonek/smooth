@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -117,6 +117,8 @@ pub enum Tick {
     Night,
     /// Read the batteries of the devices with a ring.
     Devices,
+    /// The same for those with a receiver of their own.
+    Receivers,
     Weather,
     Calendars,
     Github,
@@ -213,7 +215,7 @@ fn replace_pictures(have: &mut HashMap<isize, Rc<Bitmap>>, new: Vec<(isize, os::
     !same
 }
 
-/// About the batteries of Bluetooth devices.
+/// About the batteries of wireless devices.
 struct Devices {
     /// Whether Windows tells about those that come and go.
     watched: bool,
@@ -221,6 +223,12 @@ struct Devices {
     fresh: bool,
     /// When to read them again.
     next: Instant,
+    /// When to ask the receivers again, and what they said last.
+    ask: Instant,
+    receivers: Vec<smooth_core::devices::Reading>,
+    /// The last level of each device, and which ones were said to be low.
+    levels: smooth_core::devices::Memory,
+    low: HashSet<String>,
 }
 
 pub struct Services {
@@ -562,7 +570,7 @@ impl App {
             apps_at: None,
             apps_again: vec![],
             config_at,
-            devices: Devices { watched: false, fresh: false, next: Instant::now() },
+            devices: Devices { watched: false, fresh: false, next: Instant::now(), ask: Instant::now(), receivers: vec![], levels: Default::default(), low: Default::default() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -1083,6 +1091,11 @@ impl App {
                 self.devices.next = Instant::now() + Duration::from_secs(secs);
                 self.look_at_devices();
             }
+            Tick::Receivers => {
+                jobs::receivers(&self.link);
+                self.devices.ask = Instant::now() + Duration::from_secs(60);
+                self.look_at_devices();
+            }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t, self.st.cfg.weather.air);
@@ -1386,13 +1399,47 @@ impl App {
     fn look_at_devices(&mut self) {
         let on = self.st.cfg.status.devices && self.visible;
         if on != self.devices.watched {
-            (self.devices.watched, self.devices.next) = (on, Instant::now());
+            (self.devices.watched, self.devices.next, self.devices.ask) = (on, Instant::now(), Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        // A battery that runs out is told about even where no ring shows it.
+        if on && (self.shows(|i| i == Island::Status) || self.st.cfg.status.low_battery) && !self.game {
             self.at(Tick::Devices, self.devices.next);
+            self.at(Tick::Receivers, self.devices.ask);
         } else {
             self.cancel(Tick::Devices);
+            self.cancel(Tick::Receivers);
+        }
+        if !self.st.cfg.status.devices {
+            (self.devices.receivers, self.devices.levels, self.devices.low) = Default::default();
+            if !self.st.devices.is_empty() {
+                self.st.devices.clear();
+                self.dirty |= topic::NET | topic::VIEW;
+            }
+        }
+    }
+    /// Put together what is known about the batteries, and say when one is low.
+    fn levels(&mut self) {
+        let st = &mut self.st;
+        // It may have been switched off while they were asked.
+        if !st.cfg.status.devices {
+            return;
+        }
+        let readings: Vec<_> = smooth_core::devices::of_bluetooth(&st.net.devices).chain(self.devices.receivers.iter().cloned()).collect();
+        st.met.extend(readings.iter().map(|r| (r.id.clone(), r.name.clone())));
+        let now = self.devices.levels.update(readings, util::now());
+        if st.devices != now {
+            st.devices = now;
+            // The settings list them too.
+            self.dirty |= topic::NET | topic::VIEW;
+        }
+        // What is not said now is said later, if it is still low.
+        if self.st.cfg.status.low_battery && !self.game && !self.quiet() {
+            let low = smooth_core::devices::running_low(&mut self.devices.low, &self.st.devices, &self.st.cfg.status.low_battery_off);
+            let all: Vec<_> = low.iter().filter_map(|d| Some(smooth_core::i18n::pair(&d.name, smooth_core::i18n::percent(d.percent?)))).collect();
+            if !all.is_empty() {
+                self.say(tr("Battery low"), &all.join(comma()));
+            }
         }
     }
     /// See what is plugged in, if anybody wants to know.
@@ -1637,9 +1684,17 @@ impl App {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
+                    let news = st.net.devices != n.devices;
                     st.net = n;
                     self.dirty |= topic::NET;
+                    if news {
+                        self.levels();
+                    }
                 }
+            }
+            Msg::Receivers(readings) => {
+                self.devices.receivers = readings;
+                self.levels();
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {

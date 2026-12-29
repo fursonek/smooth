@@ -195,8 +195,17 @@ method writes (あ or A) has to be asked of the other window; that waits 100 ms 
 Windows keeps the battery of a headset, and of anything with the battery service of Bluetooth, as a property of a device that its driver has made.
 Reading it asks nothing of the device itself. `core/bluetooth.rs` finds out which device that belongs to: both carry the same container number, and only
 without one the names decide. It is read when the quick settings open. While there are rings on the bar, Windows also tells when a device comes or
-goes, and the levels are read then and every ten minutes. Without the rings nothing listens. What makers send in their own way, mostly
-to a receiver in a USB port, is not known to Windows and not shown.
+goes, and the levels are read then and every ten minutes. Without the rings nothing listens.
+
+What makers send in their own way, mostly to a receiver in a USB port, is not known to Windows. `platform/devices.rs` asks the receivers it
+knows, once a minute while the rings are on, and not while the screen is off or a game runs. They are found by the vendor and product in their
+path, so no other device is ever opened, and they are only asked for their state. `core/devices.rs` has the two protocols, which follow the
+drivers of [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) (GPL-3.0). It also puts them together with those of
+Bluetooth. Devices sleep after seconds, so the last level is kept for half an hour and drawn paler. After that a device stays listed without a
+number for as long as its receiver is there, but not on the bar. Low is said once, and again only after a charge.
+
+A new receiver is a line in `RECEIVERS`, a function that asks, and a test of its frames. Try it with
+`cargo run -p smooth-platform --example probe -- receivers`.
 
 ## Sticks and disks
 

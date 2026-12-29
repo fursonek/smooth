@@ -1,5 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::bar::{device_ring, device_state, limit, utc};
 use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
@@ -34,6 +34,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Devices => (g::MOUSE, tr("Devices")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -398,7 +399,6 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.calendar",
             "status.hidden",
             "status.battery_percent",
-            "status.devices",
             "status.keyboard",
             "status.keyboard_pill",
             "pill.at_rest",
@@ -481,6 +481,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Devices => &["status.devices", "status.low_battery"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -517,6 +518,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Alerts => alerts(l),
         Page::Keys => keys(l),
         Page::Ai => ai(l),
+        Page::Devices => devices(l),
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
@@ -855,9 +857,7 @@ fn islands(l: &mut List) {
             );
         }
     }
-    if st.net.bluetooth.is_some() {
-        l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
-    }
+    l.button(tr("Batteries of devices"), "", tr("Choose"), Act::Open(What::Settings(Page::Devices)));
     if !super::bar::opens_quick(st) {
         l.note(tr("Right-click the bar to open the quick settings."));
     }
@@ -1295,6 +1295,41 @@ fn ai(l: &mut List) {
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
 }
 
+fn devices(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg.status;
+    l.section(tr("On the bar"));
+    l.toggle(tr("Batteries of devices"), tr("Of wireless mice, headphones and controllers, beside the volume"), cfg.devices, |c| c.status.devices ^= true);
+    if !cfg.devices {
+        return;
+    }
+    l.section(tr("Devices"));
+    if st.devices.is_empty() {
+        l.note(tr("No wireless device with a battery is connected."));
+    }
+    for d in &st.devices {
+        if let Some(mut q) = l.row(&d.name, &device_state(d), 24.0) {
+            device_ring(l.ui, d, q.cut_right(24.0), 11.0);
+        }
+    }
+    l.section(tr("Notifications"));
+    l.toggle(tr("Say when a battery is low"), &tr("Low is {} or less").replace("{}", &percent(Status::LOW)), cfg.low_battery, |c| c.status.low_battery ^= true);
+    for (id, name) in smooth_core::devices::known(&st.met, &cfg.low_battery_off).into_iter().filter(|_| cfg.low_battery) {
+        let on = !cfg.low_battery_off.contains_key(&id);
+        let set = Act::Set(Rc::new({
+            let name = name.clone();
+            move |c| {
+                if on {
+                    c.status.low_battery_off.insert(id.clone(), name.clone());
+                } else {
+                    c.status.low_battery_off.remove(&id);
+                }
+            }
+        }));
+        l.switch(&name, "", on, set);
+    }
+}
+
 fn feeds(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1448,6 +1483,7 @@ mod tests {
             "bar.tray_order",
             "bar.by_tray",
             "bar.tray_hidden",
+            "status.low_battery_off",
             "pill.words",
             "pill.quiet",
             "search.own",

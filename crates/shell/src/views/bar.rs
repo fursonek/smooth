@@ -4,10 +4,11 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
-use smooth_core::bluetooth::{rings, DeviceKind};
+use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
+use smooth_core::devices::{rings, Device};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
 use smooth_core::stash::StashKind;
@@ -453,6 +454,26 @@ pub fn device_color(percent: u8, c: &Palette) -> Color {
     }
 }
 
+/// What is left in a wireless device, as a ring around what it is, paler while it sleeps.
+pub fn device_ring(ui: &mut Ui, d: &Device, r: Rect, radius: f32) {
+    let (c, left) = (ui.c, d.percent.unwrap_or(0));
+    let col = if d.charging { c.good } else { device_color(left, &c) };
+    let col = if d.asleep { col.mix(c.track, 0.5) } else { col };
+    ui.p.ring(r.cx(), r.cy(), radius, 2.0, left as f32 / 100.0, col, c.track);
+    ui.p.icon(device_glyph(d.kind), r, radius, if d.percent.is_none() { c.faint } else { col });
+}
+/// What there is to say about it.
+pub fn device_state(d: &Device) -> String {
+    let state = match d.percent {
+        None => tr("Asleep or off"),
+        _ if d.charging => tr("Charging"),
+        _ if d.asleep => tr("Asleep, last known level"),
+        _ => "",
+    };
+    let left = d.percent.map(smooth_core::i18n::percent).unwrap_or_default();
+    [left.as_str(), state].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(comma())
+}
+
 /// The symbols that open the quick settings, from left to right.
 fn symbols(st: &State) -> Vec<Symbol> {
     let all = [
@@ -660,17 +681,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
                 });
             }
-            let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
+            let rings = if st.cfg.status.devices { rings(&st.devices) } else { vec![] };
             if !rings.is_empty() {
-                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
-                chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
-                    for (n, (d, v)) in rings.iter().enumerate() {
+                let words: Vec<_> = rings.iter().map(|(d, _)| format!("{} {}", d.name, device_state(d))).collect();
+                // Windows only lists Bluetooth; the quick settings have all of them.
+                let lead = if rings.iter().all(|(d, _)| d.bluetooth()) { Quick::Bluetooth } else { Quick::Main };
+                chunk(f, tr("Batteries of devices"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(lead)), &mut |f| {
+                    for (n, (d, _)) in rings.iter().enumerate() {
                         f.gap(if n > 0 { 7.0 } else { 0.0 });
-                        f.add(20.0, |ui, r| {
-                            let col = device_color(*v, &c);
-                            ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
-                        });
+                        f.add(20.0, |ui, r| device_ring(ui, d, r, 9.0));
                     }
                 });
             }

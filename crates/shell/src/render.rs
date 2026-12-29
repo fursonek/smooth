@@ -11,6 +11,7 @@ use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
+use smooth_core::devices;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
 use smooth_core::i18n::tr;
@@ -1095,6 +1096,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    let said = |id: &str, name: &str, kind, answer| devices::Reading { id: id.into(), name: name.into(), kind, answer };
+    let others =
+        [said("mouse", "VXE Dragonfly R1", DeviceKind::Mouse, devices::Answer::Level { percent: 64, charging: true }), said("pad", "8BitDo Ultimate 2", DeviceKind::Gamepad, devices::Answer::Silent)];
+    st.devices = devices::Memory::default().update(devices::of_bluetooth(&st.net.devices).chain(others).collect(), 0);
+    st.cfg.status.devices = true;
+    st.met = st.devices.iter().map(|d| (d.id.clone(), d.name.clone())).collect();
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.displays = [(1, "DELL U2723QE"), (2, "LG ULTRAGEAR (1)"), (3, "LG ULTRAGEAR (2)")].map(|(monitor, name)| Display { monitor, key: name.into(), name: name.into() }).to_vec();
     st.bars = vec![1, 2, 3];

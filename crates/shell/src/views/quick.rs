@@ -1,8 +1,9 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, device_color, device_glyph, device_ring, device_state, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
+use smooth_core::devices::Device;
 use smooth_core::i18n::{pair, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::drives::Drive;
@@ -215,6 +216,11 @@ fn drives(st: &State) -> &[Drive] {
 fn drives_height(st: &State) -> f32 {
     drives(st).len() as f32 * 54.0
 }
+/// The wireless devices, two next to each other. With more of them there would be no room for the rest.
+fn levels(st: &State) -> &[Device] {
+    &st.devices[..st.devices.len().min(6)]
+}
+const LEVELS: (usize, f32) = (2, 50.0);
 /// The icons in the background, and the last row.
 fn foot_height(st: &State) -> f32 {
     match tray(st).len().div_ceil(TRAY_COLS) {
@@ -227,7 +233,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
+            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + tiles_height(levels(st).len(), LEVELS) + drives_height(st) + foot_height(st)
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
@@ -489,7 +495,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
 
     // Use the tile area so the volume control and the tray stay under the pointer.
     let all = small_height(st);
-    let mut area = a.cut_top(all.min((a.h - drives_height(st) - foot_height(st)).max(SMALL.1)));
+    let mut area = a.cut_top(all.min((a.h - tiles_height(levels(st).len(), LEVELS) - drives_height(st) - foot_height(st)).max(SMALL.1)));
     if st.mixer {
         ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         area.cut_bottom(12.0);
@@ -500,6 +506,13 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.out.body = Some((area, all - 12.0));
     } else {
         small_tiles(ui, area);
+    }
+    let mut area = a.cut_top(tiles_height(levels(st).len(), LEVELS));
+    for row in levels(st).chunks(LEVELS.0) {
+        for (d, r) in row.iter().zip(area.cut_top(LEVELS.1).columns(row.len(), 8.0)) {
+            left(ui, d, r);
+        }
+        area.cut_top(8.0);
     }
     for d in drives(st) {
         drive(ui, a.cut_top(46.0), d);
@@ -536,6 +549,23 @@ fn main(ui: &mut Ui, mut a: Rect) {
         // Next to the battery there is often only room for the name.
         ui.text(if ui.p.measure(&whole, 12.5, 400) <= foot.w { &whole } else { &name }, foot, 12.5, 400, c.dim);
     }
+}
+
+/// A wireless device and what is left in it.
+fn left(ui: &mut Ui, d: &Device, r: Rect) {
+    let c = ui.c;
+    let state = device_state(d);
+    ui.plate(r, 15.0, c.card);
+    let s = ui.spot(r, &d.name, 15.0, Act::Open(What::Settings(Page::Devices)));
+    s.tip = Some(pair(&d.name, &state));
+    s.detail = state.clone();
+    let mut a = r.inset(11.0, 0.0);
+    device_ring(ui, d, a.cut_left(24.0), 11.0);
+    a.cut_left(10.0);
+    ui.text(&d.name, rect(a.x, a.cy() - 17.0, a.w, 17.0), 12.5, 600, if d.asleep { c.dim } else { c.text });
+    // The paler ring says that it sleeps; the words are in the tip.
+    let short = d.percent.filter(|_| d.asleep).map_or(state, smooth_core::i18n::percent);
+    ui.text(&short, rect(a.x, a.cy() + 1.0, a.w, 15.0), 11.5, 400, if d.low() && !d.asleep { c.warn } else { c.dim });
 }
 
 /// A click opens it, the button lets go of it.

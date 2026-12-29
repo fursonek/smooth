@@ -79,8 +79,11 @@ hotspot, VPN, battery saver, muting the microphones, and what a second screen sh
 While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
-goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
-you do not need can be hidden, all under *Settings → Islands*.
+goes to the next. The clock can have seconds and other dates, and what you do not need can be hidden, all under *Settings → Islands*.
+
+**The batteries of wireless devices** can be small rings next to the clock, and the pill says when one is low. That works with Bluetooth devices
+that tell Windows their level, and with the receivers of the VXE Dragonfly R1 and the 8BitDo Ultimate 2. Switch it on under
+*Settings → Devices*, where you also choose which devices may say that they are low.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 

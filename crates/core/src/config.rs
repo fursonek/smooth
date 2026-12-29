@@ -852,8 +852,12 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
-    /// A ring for the battery of each Bluetooth device that is connected.
+    /// A ring for the battery of each wireless device.
     pub devices: bool,
+    /// Say when one of them is low.
+    pub low_battery: bool,
+    /// Devices that are never said to be low: id and name.
+    pub low_battery_off: BTreeMap<String, String>,
     pub keyboard: Shows,
     /// The pill names the new language when it changes.
     pub keyboard_pill: bool,
@@ -1209,6 +1213,8 @@ impl Default for Status {
             hidden: vec![],
             battery_percent: Percentage::Always,
             devices: false,
+            low_battery: true,
+            low_battery_off: BTreeMap::new(),
             keyboard: Shows::Auto,
             keyboard_pill: true,
         }

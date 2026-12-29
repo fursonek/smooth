@@ -57,6 +57,8 @@ pub enum Msg {
     Net(os::net::Net),
     /// A Bluetooth device has connected or left.
     Device,
+    /// What wireless devices said about their batteries through their receivers.
+    Receivers(Vec<smooth_core::devices::Reading>),
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
@@ -350,6 +352,11 @@ pub fn apps(link: &Link, folders: bool) {
             link.send(Msg::Apps(v));
         }
     });
+}
+/// Ask the wireless devices with a receiver of their own about their batteries.
+pub fn receivers(link: &Link) {
+    let link = link.clone();
+    thread("receivers", move || link.send(Msg::Receivers(os::devices::read())));
 }
 pub fn drives(link: &Link) {
     let link = link.clone();
