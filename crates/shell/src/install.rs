@@ -1,6 +1,7 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
+use smooth_core::autostart as startup;
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
@@ -31,18 +32,34 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
+fn approved_off() -> bool {
+    util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0))
+}
 pub fn autostart() -> bool {
-    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    !approved_off() && startup::present(util::reg_text(HKEY_CURRENT_USER, RUN, APP).as_deref(), |p| p.is_file())
 }
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &startup::command(&exe()))
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
     }
+}
+/// Point an entry that no longer names a program at this copy. An entry that works, or that names
+/// another copy which is still there, is left alone; a switch Windows or the user turned off stays off.
+pub fn repair_autostart() {
+    if approved_off() {
+        return;
+    }
+    let current = exe();
+    if current.as_os_str().is_empty() {
+        return;
+    }
+    let registered = util::reg_text(HKEY_CURRENT_USER, RUN, APP);
+    let Some(value) = startup::repair(registered.as_deref(), &current, |p| p.is_file()) else { return };
+    let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &value);
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
