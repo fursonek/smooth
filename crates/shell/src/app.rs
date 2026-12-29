@@ -1678,6 +1678,14 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
+            Msg::Diagnostics(file) => match file {
+                Some(f) => {
+                    let path = f.to_string_lossy().into_owned();
+                    self.copy(&path);
+                    self.say(tr("Diagnostics saved"), &path);
+                }
+                None => self.say(tr("That did not work"), tr("Diagnostics")),
+            },
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);

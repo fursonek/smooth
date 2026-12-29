@@ -947,3 +947,6 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Diagnostics = डायग्नोस्टिक्स
+Diagnostics saved = डायग्नोस्टिक्स सहेजा गया
+Version, settings and recent crashes in one text file, for a bug report = बग रिपोर्ट के लिए संस्करण, सेटिंग्स और हाल के क्रैश एक टेक्स्ट फ़ाइल में

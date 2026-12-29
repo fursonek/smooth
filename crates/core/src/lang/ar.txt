@@ -956,3 +956,6 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Diagnostics = التشخيص
+Diagnostics saved = تم حفظ التشخيص
+Version, settings and recent crashes in one text file, for a bug report = الإصدار والإعدادات والأعطال الأخيرة في ملف نصي واحد، لتقرير خطأ

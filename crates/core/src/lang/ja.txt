@@ -950,3 +950,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Diagnostics = 診断
+Diagnostics saved = 診断を保存しました
+Version, settings and recent crashes in one text file, for a bug report = バージョン、設定、最近のクラッシュを1つのテキストファイルに、バグ報告用に

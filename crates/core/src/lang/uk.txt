@@ -952,3 +952,6 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Diagnostics = Діагностика
+Diagnostics saved = Діагностику збережено
+Version, settings and recent crashes in one text file, for a bug report = Версія, налаштування та нещодавні збої в одному текстовому файлі, для звіту про помилку

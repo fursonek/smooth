@@ -951,3 +951,6 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Diagnostics = Tanılama
+Diagnostics saved = Tanılama kaydedildi
+Version, settings and recent crashes in one text file, for a bug report = Sürüm, ayarlar ve son çökmeler tek bir metin dosyasında, hata raporu için

@@ -950,3 +950,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Diagnostics = 診斷
+Diagnostics saved = 診斷已儲存
+Version, settings and recent crashes in one text file, for a bug report = 版本、設定和最近的當機都在一個文字檔中，供錯誤回報用

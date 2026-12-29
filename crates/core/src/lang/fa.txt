@@ -956,3 +956,6 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Diagnostics = عیب‌یابی
+Diagnostics saved = عیب‌یابی ذخیره شد
+Version, settings and recent crashes in one text file, for a bug report = نسخه، تنظیمات و خرابی‌های اخیر در یک فایل متنی، برای گزارش اشکال

@@ -89,6 +89,8 @@ pub enum Msg {
     Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
     /// A file that could not be written.
     NotSaved(PathBuf),
+    /// The diagnostics file, now written, or `None` when it could not be.
+    Diagnostics(Option<PathBuf>),
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),

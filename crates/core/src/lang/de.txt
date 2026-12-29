@@ -947,3 +947,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Diagnostics = Diagnose
+Diagnostics saved = Diagnose gespeichert
+Version, settings and recent crashes in one text file, for a bug report = Version, Einstellungen und letzte Abstürze in einer Textdatei, für einen Fehlerbericht

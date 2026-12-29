@@ -711,6 +711,16 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::Diagnostics => {
+                let post = self.link.post(jobs::Msg::Diagnostics);
+                util::thread("diagnostics", move || {
+                    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_else(util::data_dir);
+                    let folder = home.join("Desktop");
+                    let folder = if std::fs::create_dir_all(&folder).is_ok() { folder } else { util::data_dir() };
+                    let file = folder.join("Smooth-diagnostics.txt");
+                    post(std::fs::write(&file, util::diagnostics()).ok().map(|()| file));
+                });
+            }
             Act::Install => {
                 if let Err(e) = crate::install::begin() {
                     self.say(tr("That did not work"), &e.message());

@@ -948,3 +948,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Diagnostics = Диагностика
+Diagnostics saved = Диагностика сохранена
+Version, settings and recent crashes in one text file, for a bug report = Версия, настройки и недавние сбои в одном текстовом файле, для отчёта об ошибке

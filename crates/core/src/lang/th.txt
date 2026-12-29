@@ -952,3 +952,6 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Diagnostics = การวินิจฉัย
+Diagnostics saved = บันทึกการวินิจฉัยแล้ว
+Version, settings and recent crashes in one text file, for a bug report = เวอร์ชัน การตั้งค่า และเหตุขัดข้องล่าสุดในไฟล์ข้อความเดียว สำหรับรายงานข้อผิดพลาด

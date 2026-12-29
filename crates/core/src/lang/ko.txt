@@ -949,3 +949,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Diagnostics = 진단
+Diagnostics saved = 진단을 저장했습니다
+Version, settings and recent crashes in one text file, for a bug report = 버전, 설정, 최근 충돌을 텍스트 파일 하나로, 버그 보고서용

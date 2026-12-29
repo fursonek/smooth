@@ -950,3 +950,6 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Diagnostics = Diagnostik
+Diagnostics saved = Diagnostik disimpan
+Version, settings and recent crashes in one text file, for a bug report = Versi, setelan, dan crash terbaru dalam satu file teks, untuk laporan bug

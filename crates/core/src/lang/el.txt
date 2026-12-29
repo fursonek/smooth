@@ -951,3 +951,6 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Diagnostics = Διαγνωστικά
+Diagnostics saved = Τα διαγνωστικά αποθηκεύτηκαν
+Version, settings and recent crashes in one text file, for a bug report = Έκδοση, ρυθμίσεις και πρόσφατες καταρρεύσεις σε ένα αρχείο κειμένου, για αναφορά σφάλματος

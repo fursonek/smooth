@@ -952,3 +952,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Diagnostics = Chẩn đoán
+Diagnostics saved = Đã lưu chẩn đoán
+Version, settings and recent crashes in one text file, for a bug report = Phiên bản, cài đặt và sự cố gần đây trong một tệp văn bản, cho báo cáo lỗi

@@ -948,3 +948,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Diagnostics = Diagnosztika
+Diagnostics saved = Diagnosztika mentve
+Version, settings and recent crashes in one text file, for a bug report = Verzió, beállítások és legutóbbi összeomlások egy szövegfájlban, hibajelentéshez
