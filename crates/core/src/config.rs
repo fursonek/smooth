@@ -475,6 +475,11 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// The middle arrangement that was set aside when another ready-made layout was chosen. Choosing Middle again
+    /// brings it back, unless the layout was changed in the meantime.
+    #[doc(hidden)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_middle: Option<SavedLayout>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -558,6 +563,14 @@ pub struct Bar {
     pub tray_hidden: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
     pub tray_arrow: bool,
+}
+
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedLayout {
+    order: Vec<Island>,
+    right: Vec<Island>,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -674,25 +687,60 @@ impl Bar {
         (at == [Some(Zone::Left), Some(Zone::Middle), Some(Zone::Right)]).then_some(Layout::Windows)
     }
     /// Put the islands that are there into the places of a ready-made layout. Nothing changes if it is this one already.
+    /// The middle arrangement is remembered while another layout is in use, so choosing Middle again brings it back.
     pub fn arrange(&mut self, to: Layout) {
-        if self.layout() == Some(to) {
+        let from = self.layout();
+        if from == Some(to) {
             return;
+        }
+        if to == Layout::Windows {
+            let saved = (from == Some(Layout::Middle)).then(|| SavedLayout { order: self.order.clone(), right: self.right.clone() });
+            self.saved_middle = saved;
+        }
+        if to == Layout::Middle {
+            if let Some(saved) = self.saved_middle.take() {
+                // Only the places come from the saved middle layout. What was switched on or off since then
+                // stays that way, and what was switched on since joins in front of the clock.
+                let on: Vec<Island> = self.islands().collect();
+                let mut row: Vec<Island> = saved.order.iter().copied().filter(|i| *i != ShowDesktop && on.contains(i)).collect();
+                let mut right: Vec<Island> = saved.right.iter().copied().filter(|i| on.contains(i)).collect();
+                if on.contains(&ShowDesktop) && !right.contains(&ShowDesktop) {
+                    right.push(ShowDesktop);
+                }
+                for i in on.iter().copied().filter(|i| !saved.order.contains(i) && !saved.right.contains(i) && !matches!(i, ShowDesktop | Pill | Status | Apps)) {
+                    if i == Ai {
+                        row.push(i);
+                    } else {
+                        let at = row.iter().position(|x| matches!(x, Tray | Status | Pill | Apps)).unwrap_or(row.len());
+                        row.insert(at, i);
+                    }
+                }
+                self.left.clear();
+                self.order = row;
+                self.right = right;
+                self.repair();
+                self.place_tray();
+                return;
+            }
         }
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
+        let show_desktop = is(&ShowDesktop);
         let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
         let status = [Tray, Status].into_iter().filter(is);
+        let show_desktop_row = [ShowDesktop].into_iter().filter(|_| show_desktop);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
                 let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
-                (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
+                (vec![], row.collect(), show_desktop_row.collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
+            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain(show_desktop_row).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
+        self.saved_middle = None;
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
         self.place_tray();
@@ -1134,6 +1182,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            saved_middle: None,
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1750,17 +1799,67 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai, Github][..], &[][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+    }
+    #[test]
+    fn a_hidden_desktop_button_stays_hidden_in_the_windows_layout() {
+        use Island::*;
+        let mut b = Bar::default();
+        assert_eq!(b.zone(ShowDesktop), None);
+        b.arrange(Layout::Windows);
+        assert_eq!(b.zone(ShowDesktop), None, "the ready-made layout adds only what is already on the bar");
+        b.put(ShowDesktop, Some(Zone::Middle));
+        b.arrange(Layout::Middle);
+        b.arrange(Layout::Windows);
+        assert_eq!(b.zone(ShowDesktop), Some(Zone::Right), "one that is on the bar goes to its corner");
+        // Turning it off while another layout is in use keeps it off on the way back.
+        b.put(ShowDesktop, None);
+        b.arrange(Layout::Middle);
+        assert_eq!(b.zone(ShowDesktop), None);
+    }
+    #[test]
+    fn a_middle_layout_survives_a_trip_through_the_windows_layout() {
+        use Island::*;
+        let mut b = Bar::default();
+        b.put(Memory, None);
+        b.put(Ai, None);
+        // Apps in front, the status before the pill, and a meter on its other side.
+        b.order = vec![Apps, Status, Pill, Cpu, Disk];
+        let before = b.order.clone();
+        b.arrange(Layout::Windows);
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Cpu, Disk, Status][..]));
+        // The choice is saved with the configuration as well.
+        let c = Config { bar: b.clone(), ..Default::default() };
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c.bar.layout(), Some(Layout::Windows));
+        c.bar.arrange(Layout::Middle);
+        assert_eq!(c.bar.order, before);
+        b.arrange(Layout::Middle);
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &before[..], &[][..]));
+    }
+    #[test]
+    fn a_middle_layout_keeps_later_choices_of_what_is_on() {
+        use Island::*;
+        let mut b = Bar::default();
+        b.put(Memory, None);
+        b.arrange(Layout::Windows);
+        // While Windows is in use one island is turned off and another turned on.
+        b.put(Disk, None);
+        b.put(Github, Some(Zone::Right));
+        b.arrange(Layout::Middle);
+        assert_eq!(b.order, [Cpu, Github, Status, Pill, Apps, Ai], "the new one joins before the clock; the old places stay");
+        assert_eq!((b.zone(Memory), b.zone(Disk), b.zone(ShowDesktop)), (None, None, None));
+        assert_eq!(b.zone(Github), Some(Zone::Middle));
     }
     #[test]
     fn a_bar_on_some_screens() {
