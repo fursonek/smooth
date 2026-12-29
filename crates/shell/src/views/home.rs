@@ -187,9 +187,21 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
-        if on == Tab::Notes && rows > 0 {
-            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+        // Keep actions outside the scrolling body, even with a long clipboard history.
+        if rows > 0 && matches!(on, Tab::Stash | Tab::Notes) {
+            let footer = list.cut_bottom(28.0);
             list.cut_bottom(6.0);
+            let clear = tr("Clear everything");
+            if on == Tab::Stash {
+                let can_clear = st.stash.items.iter().any(|i| !i.pinned);
+                let buttons = footer.columns(if can_clear { 2 } else { 1 }, 8.0);
+                ui.button(buttons[0], None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
+                if can_clear {
+                    ui.button(buttons[1], Some(g::DELETE), clear, Kind::Normal, Act::StashClear);
+                }
+            } else {
+                ui.button(footer.center(206.0, footer.h), Some(g::DELETE), clear, Kind::Normal, Act::NotesClear);
+            }
         }
         if rows == 0 {
             match on {
@@ -204,8 +216,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Lyrics => no_words(ui, list),
             }
         } else {
-            let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            ui.out.body = Some((list, rows as f32 * row_height(on)));
         }
     }
     if st.cfg.home.calendar {
@@ -500,9 +511,6 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-            ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
@@ -722,6 +730,32 @@ mod tests {
         (1..=n)
             .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
             .collect()
+    }
+
+    #[test]
+    fn clipboard_actions_stay_in_view_and_clear_only_unpinned_items() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(768.0), state());
+        st.tab = Tab::Stash;
+        let draw_home = |st: &State| easel.draw(st, ctx, size(st, ctx), draw);
+        let clear = |out: &Out| out.spots.iter().find(|s| matches!(s.act, Act::StashClear)).map(|s| s.r);
+        assert!(clear(&draw_home(&st)).is_none());
+        for i in 0..15 {
+            st.stash.push(StashKind::Text(i.to_string()), i, None);
+        }
+        st.stash.items[0].pinned = true;
+        let out = draw_home(&st);
+        let (list, total) = out.body.unwrap();
+        assert!(total > list.h);
+        assert!(clear(&out).unwrap().y >= list.bottom());
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Clips)) && s.r.y >= list.bottom()));
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::NotesClear)));
+        assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none());
+        st.stash.clear();
+        assert_eq!(st.stash.items.len(), 1);
+        assert!(clear(&draw_home(&st)).is_none());
+        st.tab = Tab::Todo;
+        assert!(!draw_home(&st).spots.iter().any(|s| matches!(s.act, Act::StashClear | Act::NotesClear)));
     }
 
     #[test]
