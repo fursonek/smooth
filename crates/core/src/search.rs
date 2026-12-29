@@ -60,6 +60,10 @@ fn both(c: char) -> Option<[char; 2]> {
 fn accent(c: &char) -> bool {
     matches!(c, '\u{300}'..='\u{36f}' | '\u{640}' | '\u{64b}'..='\u{65f}' | '\u{670}' | '\u{200c}')
 }
+/// The nukta and virama of Hindi are inside a word, not between two.
+fn joins(c: char) -> bool {
+    matches!(c, '\u{93c}' | '\u{94d}')
+}
 fn letters(text: &str) -> Vec<char> {
     let mut out = Vec::with_capacity(text.len());
     for c in text.chars().filter(|c| !accent(c)) {
@@ -108,7 +112,8 @@ pub fn score_exact(query: &str, name: &str) -> Option<i32> {
 fn rank(query: &str, name: &str, slips: bool) -> Option<i32> {
     let name = letters(name);
     let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
-    let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
+    let start =
+        |i: usize| i == 0 || !low[i - 1].is_alphanumeric() && !joins(low[i - 1]) || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {

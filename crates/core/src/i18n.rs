@@ -136,6 +136,8 @@ pub struct Words {
     pub date_joiners: Phrases,
     /// Behind a year: `2028 года`.
     pub year: Phrases,
+    /// Stand behind a day or a time and go with it, such as the Hindi `को`.
+    pub after: Phrases,
     /// Stand before a day or a time and go with it, such as "on".
     pub joiners: Phrases,
     /// Those of them that only stand before a time.
@@ -180,6 +182,7 @@ impl Words {
             "date_joiners" => &mut self.date_joiners,
             "year" => &mut self.year,
             "joiners" => &mut self.joiners,
+            "after" => &mut self.after,
             "at" => &mut self.at,
             "am" => &mut self.am,
             "pm" => &mut self.pm,

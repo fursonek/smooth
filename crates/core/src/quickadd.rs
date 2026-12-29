@@ -427,7 +427,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
     }
     let toks: Vec<&str> = text.split_whitespace().collect();
     // The point of a large Turkish `İ` is a sign of its own when it is small.
-    let low: Vec<String> = toks.iter().map(|t| bare(&narrow(t)).to_lowercase().replace('\u{307}', "")).collect();
+    let low: Vec<String> = toks.iter().map(|t| western(&bare(t).to_lowercase().replace('\u{307}', ""))).collect();
     let mut day = None;
     let mut minutes = None;
     // The places of the words that make the title.
@@ -454,12 +454,14 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
                 minutes = Some(m);
                 drop_joiner(&mut words, false);
                 i += n;
+                i += phrase(say, |w| &w.after, &low, i).unwrap_or(0);
                 continue;
             }
         }
         if let Some((m, n)) = plain_hour(say, &low, i, beside_day, today).filter(|_| minutes.is_none()) {
             minutes = Some(m);
             i += n;
+            i += phrase(say, |w| &w.after, &low, i).unwrap_or(0);
             continue;
         }
         if day.is_none() {
@@ -477,6 +479,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
                 }
                 drop_joiner(&mut words, date);
                 i += n;
+                i += phrase(say, |w| &w.after, &low, i).unwrap_or(0);
                 continue;
             }
         }
@@ -499,7 +502,7 @@ pub fn sum(text: &str, today: Date) -> Option<Sum> {
     total(&words(), text, today)
 }
 fn total(say: Say, text: &str, today: Date) -> Option<Sum> {
-    let low: Vec<String> = narrow(text).replace('+', " + ").split_whitespace().map(|t| bare(t).to_lowercase().replace('\u{307}', "")).collect();
+    let low: Vec<String> = narrow(text).replace('+', " + ").split_whitespace().map(|t| western(&bare(t).to_lowercase().replace('\u{307}', ""))).collect();
     // Written like this it may also be over.
     let day = |at: usize| {
         let one = Date::parse(low.get(at)?).or_else(|| pointed(&low[at], today));
@@ -533,11 +536,15 @@ fn pointed(word: &str, today: Date) -> Option<Date> {
         _ => None,
     }
 }
+/// Hindi may write numbers with digits of its own: `५` is `5`.
+fn western(word: &str) -> String {
+    word.chars().map(|c| if ('\u{966}'..='\u{96f}').contains(&c) { char::from(b'0' + (c as u32 - 0x966) as u8) } else { c }).collect()
+}
 /// A word without the signs around it: `tomorrow.`, `3pm!`, `@3pm`. The points of `p.m.` and of `3.` belong to them.
 fn bare(word: &str) -> &str {
     let word = word.trim_matches([',', ';']);
     let word = word.strip_prefix('@').filter(|w| w.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(word);
-    let end = word.trim_end_matches(['.', '!', '?']);
+    let end = word.trim_end_matches(['.', '!', '?', '।']);
     if word.ends_with('.') && (end.contains('.') || end.bytes().all(|b| b.is_ascii_digit())) {
         word
     } else {
@@ -574,7 +581,7 @@ pub fn duration(text: &str) -> Option<i64> {
     length(&words(), &narrow(text))
 }
 fn length(say: Say, text: &str) -> Option<i64> {
-    let t = text.trim().to_lowercase();
+    let t = western(&text.trim().to_lowercase());
     // Reject negative lengths instead of losing a minus or reading "1:-30" as 30 seconds.
     if t.contains(['-', '−']) {
         return None;
@@ -633,7 +640,8 @@ fn length(say: Say, text: &str) -> Option<i64> {
         } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
             // "1.5h", or "2,5 min" the way it is written in Polish.
             num.push(c);
-        } else if c.is_alphabetic() {
+        } else if c.is_alphabetic() || matches!(c, '\u{93c}' | '\u{94d}') {
+            // The nukta and virama of Hindi are parts of a word, as in `सेकण्ड`.
             unit.push(c);
         } else if !c.is_whitespace() && !num.is_empty() && unit.is_empty() {
             // "5-10 min" is not 510 of them.
@@ -653,6 +661,24 @@ mod tests {
     }
     fn some() -> Vec<&'static Words> {
         say(&["en", "pl", "ru"])
+    }
+    #[test]
+    fn understands_hindi() {
+        let t = Date::new(2026, 12, 29); // Tuesday
+        let say = say(&["en", "hi"]);
+        let p = |s: &str| read(&say, s, t, t).map(|e| (e.title, e.day, e.minutes));
+        let is = |title: &str, day: Date, minutes| Some((title.to_string(), day, minutes));
+        assert_eq!(p("कल 3 बजे डेंटिस्ट"), is("डेंटिस्ट", t.add(1), Some(180)));
+        assert_eq!(p("कल ५ बजे मीटिंग।"), is("मीटिंग।", t.add(1), Some(300)));
+        assert_eq!(p("कल सुबह 9 बजे मीटिंग"), is("मीटिंग", t.add(1), Some(540)));
+        assert_eq!(p("मीटिंग शाम को 5 बजे"), is("मीटिंग", t, Some(1020)));
+        assert_eq!(p("5 जनवरी को मीटिंग"), is("मीटिंग", Date::new(2027, 1, 5), None));
+        assert_eq!(p("मीटिंग 5 फरवरी"), is("मीटिंग", Date::new(2027, 2, 5), None));
+        assert_eq!(p("सोमवार को जिम"), is("जिम", t.add(6), None));
+        // Behind a name it belongs to the name.
+        assert_eq!(p("राम को कल फोन"), is("राम को फोन", t.add(1), None));
+        assert_eq!(length(&say, "2 घंटे 5 मिनट"), Some(7500));
+        assert_eq!(length(&say, "३० सेकण्ड"), Some(30));
     }
     #[test]
     fn understands() {
