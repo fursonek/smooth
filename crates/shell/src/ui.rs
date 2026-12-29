@@ -226,6 +226,32 @@ impl PartialEq for Drawn {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lyric {
+    pub r: Rect,
+    pub text: String,
+    pub style: TextStyle,
+    pub rows: Vec<Rect>,
+    pub start: f64,
+    pub end: f64,
+}
+impl Lyric {
+    /// Sweep through wrapped rows in order, spending time in proportion to their widths.
+    pub fn timed_rows(&self) -> impl Iterator<Item = (Rect, f64, f64)> + '_ {
+        let width = self.rows.iter().map(|r| f64::from(r.w)).sum::<f64>();
+        let seconds_per_unit = (self.end - self.start) / width.max(1.0);
+        self.rows.iter().scan(self.start, move |start, &r| {
+            let end = *start + f64::from(r.w) * seconds_per_unit;
+            let row = (r, *start, end);
+            *start = end;
+            Some(row)
+        })
+    }
+    pub fn fraction(now: f64, start: f64, end: f64) -> f32 {
+        ((now - start) / (end - start)).clamp(0.0, 1.0) as f32
+    }
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
@@ -250,6 +276,8 @@ pub struct Out {
     pub verse: Option<(Rect, String, TextStyle)>,
     /// What belongs in the middle of the scrolled part.
     pub centre: Option<Rect>,
+    /// The timed highlight over the current lyric in the scrolled part.
+    pub lyric: Option<Lyric>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }
@@ -265,6 +293,10 @@ impl Out {
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
+        if let Some(l) = &mut self.lyric {
+            flip(&mut l.r);
+            l.rows.iter_mut().for_each(flip);
+        }
     }
 }
 
@@ -647,7 +679,7 @@ pub mod tests {
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
-        gfx: Rc<smooth_compose::Gfx>,
+        pub gfx: Rc<smooth_compose::Gfx>,
         _queue: DispatcherQueueController,
     }
     impl Easel {

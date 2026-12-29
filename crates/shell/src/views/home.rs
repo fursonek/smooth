@@ -2,9 +2,11 @@
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::Align;
+use smooth_compose::reading::starts_rtl;
+use smooth_compose::{Align, Painter, TextStyle};
 use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
+use smooth_core::lyrics::{self, Line};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
@@ -48,6 +50,7 @@ fn weeks(st: &State) -> usize {
 struct Parts {
     media: bool,
     timer: bool,
+    show_tabs: bool,
     /// How tall the list under the tabs is.
     list: Option<f32>,
     events: usize,
@@ -62,8 +65,7 @@ impl Parts {
             y += 52.0 + 10.0;
         }
         if let Some(list) = self.list {
-            // A single list needs no switch above it.
-            y += if tabs(st).len() > 1 { 36.0 + 10.0 } else { 0.0 } + list + 10.0;
+            y += if self.show_tabs { 36.0 + 10.0 } else { 0.0 } + list + 10.0;
         }
         if st.cfg.home.calendar {
             y += 34.0 + 22.0 + weeks as f32 * 40.0 + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0 + PAD - 4.0;
@@ -75,7 +77,9 @@ impl Parts {
 /// list gets shorter. What is above the calendar leaves only for the whole month, and is back when that is closed.
 fn parts(st: &State, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
-    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let on = tab(st);
+    let show_tabs = on != Some(Tab::Lyrics) && tabs(st).len() > 1;
+    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, show_tabs, list: on.map(|_| SHORT), events: 1 };
     if h.calendar && st.month {
         // As for the longest month, so that nothing comes and goes from one to the next.
         let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
@@ -89,9 +93,15 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
     let more = ((room - p.height(st, weeks)) / EVENT).max(0.0) as usize;
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
     let most = SHORT + room - p.height(st, weeks);
-    // A longer list leaves the bar free, and a little air above the panel.
-    let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
-    p.list = p.list.map(|_| most.min(LIST).max(roomy).max(SHORT));
+    p.list = p.list.map(|_| {
+        let compact = most.clamp(SHORT, LIST);
+        if on == Some(Tab::Lyrics) {
+            return compact;
+        }
+        // A longer list leaves the bar free, and a little air above the panel.
+        let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
+        compact.max(roomy)
+    });
     p
 }
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
@@ -116,10 +126,7 @@ pub fn draw_player(ui: &mut Ui) {
     media(ui, a.cut_top(116.0));
     a.cut_top(10.0);
     if tab(ui.st) == Some(Tab::Lyrics) {
-        match rows(ui.st, Tab::Lyrics) {
-            0 => no_words(ui, a),
-            n => ui.out.body = Some((a, n as f32 * row_height(Tab::Lyrics))),
-        }
+        lyrics_list(ui, a);
     }
 }
 fn no_words(ui: &mut Ui, list: Rect) {
@@ -164,7 +171,7 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(10.0);
     }
     if let (Some(on), Some(height)) = (tab(st), parts.list) {
-        if tabs(st).len() > 1 {
+        if parts.show_tabs {
             let items: Vec<_> = tabs(st)
                 .into_iter()
                 .map(|t| {
@@ -191,7 +198,9 @@ pub fn draw(ui: &mut Ui) {
             ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
             list.cut_bottom(6.0);
         }
-        if rows == 0 {
+        if on == Tab::Lyrics {
+            lyrics_list(ui, list);
+        } else if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
@@ -201,7 +210,7 @@ pub fn draw(ui: &mut Ui) {
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
-                Tab::Lyrics => no_words(ui, list),
+                Tab::Lyrics => unreachable!(),
             }
         } else {
             let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
@@ -456,7 +465,96 @@ fn row_height(t: Tab) -> f32 {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
-        Tab::Lyrics => 34.0,
+        Tab::Lyrics => 42.0,
+    }
+}
+
+const LYRIC_SIZE: f32 = 21.0;
+const LYRIC_WEIGHT: u16 = 700;
+const LYRIC_INSET: f32 = 12.0;
+
+fn lyric_words(line: &Line) -> &str {
+    if line.text.is_empty() {
+        "♪"
+    } else {
+        &line.text
+    }
+}
+
+fn lyric_height(p: &Painter, words: &str, width: f32) -> f32 {
+    let width = (width - 2.0 * LYRIC_INSET).max(1.0);
+    let (natural_width, natural_height) = p.shared().measure(words, LYRIC_SIZE, LYRIC_WEIGHT, None);
+    let height = if natural_width > width { p.height(words, LYRIC_SIZE, LYRIC_WEIGHT, width) } else { natural_height };
+    row_height(Tab::Lyrics).max(height.ceil() + 13.0)
+}
+
+fn lyrics_list(ui: &mut Ui, list: Rect) {
+    if let Some(lines) = ui.st.lyrics.as_deref().filter(|lines| !lines.is_empty()) {
+        let height = lines.iter().map(|line| lyric_height(ui.p, lyric_words(line), list.w)).sum();
+        ui.out.body = Some((list, height));
+    } else {
+        no_words(ui, list);
+    }
+}
+
+fn lyric_body(ui: &mut Ui, mut area: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let (Some(lines), Some(track)) = (st.lyrics.as_deref(), st.music()) else { return };
+    let now = track.now();
+    let current = lyrics::line_at(lines, now);
+    let anchor = current.unwrap_or(0);
+    let animate = st.moves() && !st.saving() && c.edge.is_none();
+    let highlight = c.text.mix(music_color(st), 0.32);
+    for (i, line) in lines.iter().enumerate() {
+        let words = lyric_words(line);
+        let row = area.cut_top(lyric_height(ui.p, words, area.w));
+        if i == anchor {
+            ui.out.centre = Some(row);
+        }
+        if track.can_seek {
+            ui.spot(row.inset(0.0, 1.0), words, 10.0, Act::Seek(line.at));
+        }
+        let active = current == Some(i);
+        if active && c.edge.is_some() {
+            ui.p.fill(rect(row.x + 2.0, row.cy() - 12.0, 3.0, 24.0), 1.5, c.text);
+        }
+        let end = lines.get(i + 1).map_or(line.at + 4.0, |next| next.at).min(track.duration);
+        let sweep = animate && active && !line.text.is_empty() && end > line.at;
+        let r = row.inset(LYRIC_INSET, 6.0);
+        let style = TextStyle { size: LYRIC_SIZE, weight: LYRIC_WEIGHT, align: Align::Left, color: c.text, wrap: true };
+        if sweep {
+            let rows = ui.p.text_rows(words, r, style);
+            if !rows.is_empty() {
+                ui.out.lyric = Some(Lyric { r, text: words.to_string(), style: TextStyle { color: highlight, ..style }, rows, start: line.at, end });
+            }
+        }
+        let color = if active && ui.out.lyric.is_none() {
+            c.text
+        } else if c.edge.is_some() {
+            c.dim
+        } else {
+            c.text.alpha(match (active, i < anchor, i.abs_diff(anchor)) {
+                (true, _, _) => 0.52,
+                (_, false, 0 | 1) => 0.45,
+                (_, true, 1) => 0.36,
+                (_, false, 2) => 0.32,
+                _ => 0.21,
+            })
+        };
+        ui.p.text(words, r, TextStyle { color, ..style });
+        // Keep the sampled progress visible in the strip and in offscreen renders. The compositor advances it between paints.
+        if let Some(lyric) = ui.out.lyric.as_ref().filter(|_| active) {
+            let from_right = starts_rtl(words) != ui.p.mirrored();
+            for (row, start, end) in lyric.timed_rows() {
+                let width = row.w * Lyric::fraction(now, start, end);
+                if width > 0.0 {
+                    let x = if from_right { row.right() - width } else { row.x };
+                    ui.p.clip(rect(x, row.y, width, row.h));
+                    ui.p.text(words, r, lyric.style);
+                    ui.p.unclip();
+                }
+            }
+        }
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -472,6 +570,10 @@ pub fn ago(st: &State, utc: i64) -> String {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = tab(st) else { return };
+    if t == Tab::Lyrics {
+        lyric_body(ui, ui.p.area());
+        return;
+    }
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {
@@ -523,22 +625,7 @@ pub fn body(ui: &mut Ui) {
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
             }
         }
-        Tab::Lyrics => {
-            let now = st.line();
-            let seek = st.track.as_ref().is_some_and(|t| t.can_seek);
-            for (i, l) in st.lyrics.iter().flat_map(|l| l.iter()).enumerate() {
-                let r = a.cut_top(h);
-                let words = if l.text.is_empty() { "♪" } else { &l.text };
-                if i == now.unwrap_or(0) {
-                    ui.out.centre = Some(r);
-                }
-                if seek {
-                    ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(l.at));
-                }
-                let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
-                ui.text(words, r.inset(12.0, 0.0), size, weight, color);
-            }
-        }
+        Tab::Lyrics => unreachable!(),
         Tab::Notes => {
             let rows = st.note_rows();
             if let Some(first) = rows.iter().position(|r| r.open) {
@@ -724,6 +811,106 @@ mod tests {
             .collect()
     }
 
+    fn song() -> smooth_platform::media::Track {
+        smooth_platform::media::Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing: false,
+            position: 0.0,
+            duration: 60.0,
+            at: std::time::Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            source: Some(0),
+            sources: 1,
+        }
+    }
+
+    #[test]
+    fn lyrics_hide_the_home_tab_buttons_until_turned_off() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.track = Some(song());
+        st.cfg.pill.lyrics = true;
+        st.cfg.home.todo = false;
+        let show = |st: &State| easel.draw(st, ctx, size(st, ctx), draw);
+        let buttons = |out: &Out| {
+            out.spots
+                .iter()
+                .filter_map(|s| match (&s.act, s.role) {
+                    (Act::Tab(t), Role::Radio(_)) => Some(*t),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let toggle = |out: &Out| {
+            out.spots
+                .iter()
+                .find_map(|s| match (&s.act, s.role) {
+                    (Act::Tab(t), Role::Toggle(_)) => Some(*t),
+                    _ => None,
+                })
+                .unwrap()
+        };
+
+        let height = size(&st, ctx).1;
+        let home = show(&st);
+        assert_eq!(buttons(&home), [Tab::Stash, Tab::Notes]);
+        st.tab = toggle(&home);
+        assert_eq!(st.tab, Tab::Lyrics);
+        let lyrics = show(&st);
+        assert!(buttons(&lyrics).is_empty());
+        assert_eq!(size(&st, ctx).1, height - 46.0);
+        st.tab = toggle(&lyrics);
+        assert_eq!(buttons(&show(&st)), [Tab::Stash, Tab::Notes]);
+        assert_eq!(size(&st, ctx).1, height);
+    }
+
+    #[test]
+    fn a_wrapped_lyric_highlights_one_row_at_a_time_and_can_be_clicked() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.tab = Tab::Lyrics;
+        st.cfg.pill.lyrics = true;
+        st.track = Some(smooth_platform::media::Track { position: 4.0, can_seek: true, ..song() });
+        st.lyrics = Some(
+            [
+                Line { at: 1.0, text: "The station lights come on".into() },
+                Line { at: 3.0, text: "Somebody is humming softly by the window as the last train rolls in".into() },
+                Line { at: 8.0, text: "The last door closes".into() },
+            ]
+            .into(),
+        );
+        let (list, height) = easel.draw(&st, ctx, player_size(&st), draw_player).body.unwrap();
+        let show = |st: &State| easel.draw(st, ctx, (list.w, height), body);
+        let out = show(&st);
+        let lyric = out.lyric.unwrap();
+        let rows: Vec<_> = lyric.timed_rows().collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].1, 3.0);
+        assert_eq!(rows[0].2, rows[1].1);
+        assert!((rows[1].2 - 8.0).abs() < 0.001);
+        assert!((0.0..1.0).contains(&Lyric::fraction(4.0, rows[0].1, rows[0].2)));
+        assert_eq!(Lyric::fraction(4.0, rows[1].1, rows[1].2), 0.0);
+        let seek = out.spots.iter().find(|s| matches!(s.act, Act::Seek(at) if at == 3.0)).unwrap();
+        assert!(out.centre.unwrap().h > row_height(Tab::Lyrics));
+        assert!(seek.r.contains(lyric.r.cx(), lyric.r.bottom() - 1.0));
+
+        let highlighted_pixels = |st: &State| {
+            let pixels = easel.gfx.offscreen(list.w.ceil() as u32, height.ceil() as u32, 1.0, |p| body(&mut Ui::new(p, st, ctx))).unwrap();
+            pixels.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] >= 240).count()
+        };
+        let early = highlighted_pixels(&st);
+        st.track.as_mut().unwrap().position = 6.0;
+        assert!(early > 0 && highlighted_pixels(&st) > early);
+
+        st.cfg.look.animations = smooth_core::config::Animations::Off;
+        assert!(show(&st).lyric.is_none());
+    }
+
     #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {
         let easel = Easel::new();
@@ -778,6 +965,25 @@ mod tests {
         assert_eq!(list(&st, 680.0), LIST, "a low screen keeps it as it was");
     }
     #[test]
+    fn hidden_tabs_do_not_make_lyrics_taller() {
+        let mut st = state();
+        st.tab = Tab::Lyrics;
+        st.track = Some(song());
+        st.cfg.pill.lyrics = true;
+        let heights = |st: &State| [1080.0, 540.0].map(|h| parts(st, screen(h)).list.unwrap());
+        let compact = heights(&st);
+        assert_eq!(compact[0], LIST);
+
+        st.notes = notes(40);
+        assert_eq!(heights(&st), compact);
+        st.notes.clear();
+        st.todos = vec![smooth_core::store::Todo { text: "Buy milk".into(), day: st.day, done: false }; 40];
+        assert_eq!(heights(&st), compact);
+
+        st.tab = Tab::Todo;
+        assert_eq!(heights(&st)[0], LIST_MOST);
+    }
+    #[test]
     fn every_event_of_a_full_day_can_be_reached() {
         let easel = Easel::new();
         let mut st = state();
@@ -814,21 +1020,7 @@ mod tests {
         // Six weeks, and more on that day than is ever shown.
         st.day = smooth_core::date::Date::new(2026, 8, 14);
         st.own = (8..14).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
-        st.track = Some(smooth_platform::media::Track {
-            app: String::new(),
-            title: "Song".into(),
-            artist: String::new(),
-            cover: None,
-            playing: false,
-            position: 0.0,
-            duration: 60.0,
-            at: std::time::Instant::now(),
-            can_next: false,
-            can_prev: false,
-            can_seek: false,
-            source: Some(0),
-            sources: 1,
-        });
+        st.track = Some(song());
         // 1080 lines at 100, 125, 150, 175 and 200 %, and a small laptop.
         for h in [1080.0, 864.0, 768.0, 720.0, 617.0, 540.0] {
             for (month, floating, edge) in [false, true].into_iter().flat_map(|m| [(m, false, Edge::Bottom), (m, true, Edge::Bottom), (m, false, Edge::Left)]) {

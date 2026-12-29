@@ -551,25 +551,57 @@ impl<'a> Painter<'a> {
             return;
         }
         let Some(b) = self.brush(t.color) else { return };
+        let Ok((l, rtl, _)) = self.text_layout(s, a, t) else { return };
+        let a = self.at(a);
+        // The marks above and below Arabic letters may stick out of a line; its sides are kept by the ellipsis.
+        let clip = if rtl && !t.wrap { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
+        unsafe { self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip) };
+    }
+    fn text_layout(&self, s: &str, a: Rect, t: TextStyle) -> Result<(IDWriteTextLayout, bool, u32)> {
+        let sh = &self.gfx.shared;
+        // The sides of a text that is read from right to left are named the other way round.
+        let rtl = self.mirrored && reads_rtl(s);
+        let shown = shown(s, self.zero(), rtl);
+        let align = match t.align {
+            Align::Left if self.mirrored != rtl => Align::Right,
+            Align::Right if self.mirrored != rtl => Align::Left,
+            a => a,
+        };
+        let utf: Vec<u16> = shown.encode_utf16().collect();
+        let length = utf.len() as u32;
         unsafe {
-            let sh = &self.gfx.shared;
-            // The sides of a text that is read from right to left are named the other way round.
-            let rtl = self.mirrored && reads_rtl(s);
-            let shown = shown(s, self.zero(), rtl);
-            let align = match t.align {
-                Align::Left if self.mirrored != rtl => Align::Right,
-                Align::Right if self.mirrored != rtl => Align::Left,
-                a => a,
-            };
-            let a = self.at(a);
-            let Ok(f) = sh.format(t.size, t.weight, align, t.wrap, false, rtl) else { return };
-            let utf: Vec<u16> = shown.encode_utf16().collect();
-            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
-            let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            // The marks above and below Arabic letters may stick out of a line; its sides are kept by the ellipsis.
-            let clip = if rtl && !t.wrap { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip);
+            let f = sh.format(t.size, t.weight, align, t.wrap, false, rtl)?;
+            let l = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h)?;
+            let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length });
+            Ok((l, rtl, length))
         }
+    }
+    /// The horizontal extent of the text on each displayed row, including mixed-direction runs.
+    pub fn text_rows(&self, s: &str, a: Rect, t: TextStyle) -> Vec<Rect> {
+        let Ok((layout, _, length)) = self.text_layout(s, a, t) else { return vec![] };
+        let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); length as usize];
+        let mut count = 0;
+        if unsafe { layout.HitTestTextRange(0, length, 0.0, 0.0, Some(&mut hits), &mut count) }.is_err() {
+            return vec![];
+        }
+        hits.truncate(count as usize);
+        hits.sort_by(|a, b| a.top.total_cmp(&b.top));
+        let a = self.at(a);
+        let mut rows: Vec<Rect> = vec![];
+        for hit in hits.into_iter().filter(|h| h.width > 0.0 && h.height > 0.0) {
+            let (left, right) = (hit.left.max(0.0), (hit.left + hit.width).min(a.w));
+            let row = rect(a.x + left, a.y + hit.top, right - left, hit.height.min(a.h - hit.top));
+            if row.w <= 0.0 || row.h <= 0.0 {
+                continue;
+            }
+            if let Some(last) = rows.last_mut().filter(|last| last.y == row.y) {
+                let x = last.x.min(row.x);
+                *last = rect(x, last.y, last.right().max(row.right()) - x, last.h.max(row.h));
+            } else {
+                rows.push(row);
+            }
+        }
+        rows.into_iter().map(|r| self.at(r)).collect()
     }
     /// What somebody has typed or copied: whole, with the digits it has, and from the side where the layout begins. It is laid
     /// out just as `caret_at` and `pieces` see it, so a space at the end counts too.

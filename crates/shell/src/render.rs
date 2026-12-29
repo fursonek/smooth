@@ -126,7 +126,15 @@ pub fn run(args: &[String]) -> Result<()> {
 
 /// Words made up for the picture.
 fn sing(st: &mut State) {
-    let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
+    let words = [
+        "Lamps along the harbour",
+        "Swaying in the rain",
+        "",
+        "Somebody is humming softly by the window as the last train rolls in",
+        "Waiting for a train",
+        "All the windows glowing",
+        "Someone waves goodbye",
+    ];
     st.lyrics = Some(words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { at: 70.0 + 6.0 * i as f64, text: w.to_string() }).collect());
     st.cfg.pill.lyrics = true;
     if let Some(t) = &mut st.track {

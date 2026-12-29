@@ -1,12 +1,12 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Act, Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Lyric, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
+use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Reveal, Verse, Wave};
 use smooth_compose::play;
-use smooth_compose::reading::reads_rtl;
+use smooth_compose::reading::{reads_rtl, starts_rtl};
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
@@ -108,6 +108,7 @@ struct Body {
     scroll: f32,
     /// What was brought into the middle last.
     centre: Option<Rect>,
+    lyric: Option<SungLine>,
     /// A finger has pushed it: when, from where, how fast, and how it comes to rest.
     pushed: Option<(Instant, f32, f32, Spring)>,
     /// Whose list it is, if it is the list of a day.
@@ -115,6 +116,12 @@ struct Body {
     /// Read from right to left, so its mark is on the left.
     rtl: bool,
     out: Out,
+}
+
+struct SungLine {
+    lyric: Lyric,
+    rows: Vec<(Reveal, f64, f64)>,
+    playback: Option<(Instant, f64, bool)>,
 }
 
 /// What shows where the pointer is: a light, or a frame in a contrast theme.
@@ -159,6 +166,7 @@ impl Body {
             total,
             scroll: 0.0,
             centre: None,
+            lyric: None,
             pushed: None,
             day,
             rtl: cx.st.rtl,
@@ -246,6 +254,60 @@ impl Body {
         }
         Ok(())
     }
+
+    fn highlight(&mut self, cx: &Cx) -> Result<()> {
+        let stale = self.lyric.as_ref().is_some_and(|s| s.rows.iter().any(|(row, _, _)| row.layer.stale()));
+        if stale || self.lyric.as_ref().map(|s| &s.lyric) != self.out.lyric.as_ref() {
+            let kids = self.scroller.Children()?;
+            if let Some(old) = self.lyric.take() {
+                for (reveal, _, _) in old.rows {
+                    kids.Remove(&reveal.layer.visual)?;
+                }
+            }
+            if let Some(lyric) = self.out.lyric.clone() {
+                let k = cx.scale;
+                let rtl = starts_rtl(&lyric.text);
+                let mut rows = Vec::new();
+                for (r, start, end) in lyric.timed_rows() {
+                    let at = px(r, k);
+                    if at.w <= 0.0 || at.h <= 0.0 {
+                        continue;
+                    }
+                    let layer = cx.gfx.layer()?;
+                    layer.paint(at.w / k, at.h / k, k, |p| {
+                        let text = lyric.r.offset(-at.x / k, -at.y / k);
+                        p.mirror(self.rtl);
+                        p.text(&lyric.text, if self.rtl { text.mirror(p.area().w) } else { text }, lyric.style);
+                    })?;
+                    layer.visual.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
+                    if self.limit() > 0.0 {
+                        soft_edges(cx.gfx, &layer, &self.scroller.cast()?, at.y, self.area.h * k, self.total * k, 26.0 * k)?;
+                    }
+                    let reveal = Reveal::new(layer, rtl)?;
+                    rows.push((reveal, start, end));
+                }
+                for (row, _, _) in &rows {
+                    kids.InsertBelow(&row.layer.visual, &self.hover.visual)?;
+                }
+                self.lyric = Some(SungLine { lyric, rows, playback: None });
+            }
+        }
+        if let (Some(sung), Some(track)) = (&mut self.lyric, cx.st.music()) {
+            let playback = (track.at, track.position, track.playing);
+            if sung.playback != Some(playback) {
+                let now = track.now();
+                for (row, start, end) in &sung.rows {
+                    let fraction = Lyric::fraction(now, *start, *end);
+                    let delay = Duration::from_secs_f64((*start - now).max(0.0));
+                    let time = if track.playing { Duration::from_secs_f64((*end - now.max(*start)).max(0.0)) } else { Duration::ZERO };
+                    row.show(fraction, delay, time)?;
+                }
+                sung.playback = Some(playback);
+            }
+        }
+        Ok(())
+    }
+
     /// Keep in the middle what belongs there. A list that has only just come begins with it.
     fn middle(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let before = std::mem::replace(&mut self.centre, self.out.centre);
@@ -560,6 +622,7 @@ impl Page {
             }
         };
         b.paint(cx, w, true)?;
+        b.highlight(cx)?;
         b.middle(cx, w)?;
         Ok(Some(b))
     }
@@ -1322,6 +1385,54 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lyric_reveal_uses_the_playback_clock_and_leaves_with_the_view() {
+        use crate::state::Tab;
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::lyrics::Line;
+        use smooth_motion::{Speed, Style};
+
+        fn context<'a>(easel: &'a Easel, lens: &'a Lens, st: &'a State) -> Cx<'a> {
+            let motion = Motion { style: Style::Calm, speed: Speed::Normal, reduced: false };
+            Cx { gfx: &easel.gfx, st, motion, ctx: screen(1080.0), scale: 1.25, lens }
+        }
+
+        let easel = Easel::new();
+        let mut st = state();
+        st.tab = Tab::Lyrics;
+        st.cfg.pill.lyrics = true;
+        st.track = Some(crate::state::tests::track("player", true));
+        st.track.as_mut().unwrap().position = 2.0;
+        st.lyrics = Some([Line { at: 1.0, text: "The station lights come on".into() }, Line { at: 8.0, text: "The last door closes".into() }].into());
+        let lens = Lens::new(&easel.gfx).unwrap();
+        let root = easel.gfx.compositor.CreateContainerVisual().unwrap();
+        let w = What::Player;
+        let cx = context(&easel, &lens, &st);
+        let size = views::size(&st, &easel.gfx.shared, cx.ctx, &w);
+        let (area, total) = easel.draw(&st, cx.ctx, size, |ui| views::draw(ui, &w)).body.unwrap();
+        let mut body = Body::new(&cx, &root, rect(0.0, 0.0, area.w, 70.0), total, None).unwrap();
+        body.paint(&cx, &w, true).unwrap();
+        body.highlight(&cx).unwrap();
+        let sung = body.lyric.as_ref().unwrap();
+        assert_eq!(sung.rows.len(), 1);
+        assert_eq!(sung.playback.map(|(_, pos, playing)| (pos, playing)), Some((2.0, true)));
+        let visual = sung.rows[0].0.layer.visual.clone();
+
+        let track = st.track.as_mut().unwrap();
+        (track.position, track.playing) = (4.0, false);
+        body.highlight(&context(&easel, &lens, &st)).unwrap();
+        let sung = body.lyric.as_ref().unwrap();
+        assert_eq!(sung.playback.map(|(_, pos, playing)| (pos, playing)), Some((4.0, false)));
+        assert!(sung.rows[0].0.layer.visual == visual);
+
+        st.tab = Tab::Stash;
+        let cx = context(&easel, &lens, &st);
+        body.paint(&cx, &What::Home, true).unwrap();
+        body.highlight(&cx).unwrap();
+        assert!(body.lyric.is_none());
+    }
+
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));

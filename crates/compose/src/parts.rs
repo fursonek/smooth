@@ -296,6 +296,38 @@ impl Verse {
     }
 }
 
+/// Reveal a painted row in reading order. The compositor keeps time until the row is fully visible.
+pub struct Reveal {
+    pub layer: Layer,
+    clip: InsetClip,
+    width: f32,
+    rtl: bool,
+}
+impl Reveal {
+    pub fn new(layer: Layer, rtl: bool) -> Result<Self> {
+        let clip = layer.visual.Compositor()?.CreateInsetClip()?;
+        let width = layer.visual.Size()?.X;
+        layer.visual.SetClip(&clip)?;
+        Ok(Self { layer, clip, width, rtl })
+    }
+
+    pub fn show(&self, fraction: f32, delay: Duration, time: Duration) -> Result<()> {
+        let inset = self.width * (1.0 - fraction);
+        let side = if self.rtl { h!("LeftInset") } else { h!("RightInset") };
+        if time < Duration::from_millis(1) {
+            return put(&self.clip, side, inset);
+        }
+        let c = self.clip.Compositor()?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, inset)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, 0.0, &c.CreateLinearEasingFunction()?)?;
+        a.SetDuration(span(time))?;
+        a.SetDelayTime(span(delay))?;
+        a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+        self.clip.StartAnimation(side, &a)
+    }
+}
+
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
 /// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
 pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
