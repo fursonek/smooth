@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::{Align, TextStyle};
-use smooth_core::gemini::{model_name, short_model_name, Message, Role};
+use smooth_core::gemini::{model_label, short_model_label, Message, Role};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 
@@ -84,7 +84,7 @@ pub fn draw(ui: &mut Ui) {
     }
 
     head.cut_right(6.0);
-    let short_model = short_model_name(&st.cfg.gemini.model);
+    let short_model = short_model_label(&st.cfg.gemini.model, &st.gemini.models);
     let mw = (ui.p.measure(short_model, 12.0, 600) + 34.0).min(head.w * 0.6).max(64.0);
     let pill_r = head.cut_right(mw).center(mw, 28.0);
     ui.plate(pill_r, 10.0, c.well);
@@ -92,7 +92,7 @@ pub fn draw(ui: &mut Ui) {
     ui.p.icon(g::DOWN, inner.cut_right(12.0), 10.0, c.dim);
     inner.cut_right(4.0);
     ui.text(short_model, inner, 12.0, 600, c.text);
-    ui.spot(pill_r, tr("Model"), 10.0, Act::Open(What::Menu(Menu::GeminiModel))).tip = Some(model_name(&st.cfg.gemini.model).into());
+    ui.spot(pill_r, tr("Model"), 10.0, Act::Open(What::Menu(Menu::GeminiModel))).tip = Some(model_label(&st.cfg.gemini.model, &st.gemini.models).into());
 
     head.cut_right(8.0);
     ui.text("Gemini", head, 15.0, 600, c.text);
@@ -145,7 +145,7 @@ pub fn draw(ui: &mut Ui) {
         super::marks::draw(ui.p, "gemini", center.cut_top(36.0).center(30.0, 30.0), c.accent.alpha(0.85));
         center.cut_top(8.0);
         ui.center(tr("Ask Gemini anything"), center.cut_top(22.0), 14.0, 600, c.text);
-        ui.center(model_name(&st.cfg.gemini.model), center.cut_top(18.0), 12.0, 400, c.faint);
+        ui.center(model_label(&st.cfg.gemini.model, &st.gemini.models), center.cut_top(18.0), 12.0, 400, c.faint);
         return;
     }
 

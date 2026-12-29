@@ -231,7 +231,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             } else if st.gemini.unread {
                 tr("New reply").into()
             } else {
-                smooth_core::gemini::model_name(&st.cfg.gemini.model).into()
+                smooth_core::gemini::model_label(&st.cfg.gemini.model, &st.gemini.models).into()
             }
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),

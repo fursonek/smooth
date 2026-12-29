@@ -1301,8 +1301,12 @@ fn ai(l: &mut List) {
         l.field(tr("API key"), tr("Saved encrypted on this PC"), Field::GeminiKey, tr("Paste API key"));
         l.button(tr("Get an API key"), "aistudio.google.com", tr("Open"), Act::Url("https://aistudio.google.com/apikey".into()));
     }
-    let cur_model = smooth_core::gemini::model_name(&cfg.gemini.model);
-    let widest = smooth_core::gemini::MODELS.iter().map(|(_, n)| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    let cur_model = smooth_core::gemini::model_label(&cfg.gemini.model, &st.gemini.models);
+    let widest = if !st.gemini.models.is_empty() {
+        st.gemini.models.iter().map(|m| l.ui.p.measure(&m.name, 13.0, 600)).fold(0.0, f32::max)
+    } else {
+        smooth_core::gemini::MODELS.iter().map(|(_, n)| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max)
+    };
     l.select(tr("Model"), "", cur_model, widest, Menu::GeminiModel);
     l.toggle(tr("Notify on replies"), tr("In the pill when the Gemini panel is closed"), cfg.gemini.notify, |c| c.gemini.notify ^= true);
     let gon = cfg.bar.zone(Island::Gemini).is_some();

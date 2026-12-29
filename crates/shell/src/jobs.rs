@@ -143,6 +143,7 @@ pub enum Msg {
     GeminiChunk(u64, String),
     GeminiDone(u64),
     GeminiError(u64, String),
+    GeminiModels(Vec<smooth_core::gemini::ModelInfo>),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -174,6 +175,20 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+/// Fetches the list of active Gemini models available for the user's API key.
+pub fn gemini_models(link: &Link, api_key: String) {
+    let link = link.clone();
+    thread("gemini-models", move || {
+        let headers = [("x-goog-api-key", api_key.as_str())];
+        if let Ok(body) = os::web::get_with_headers(smooth_core::gemini::MODELS_URL, &headers, 2 << 20) {
+            let models = smooth_core::gemini::parse_models(&body);
+            if !models.is_empty() {
+                link.send(Msg::GeminiModels(models));
+            }
+        }
+    });
 }
 
 /// Streams a reply from the Gemini API and sends deltas back as they arrive.

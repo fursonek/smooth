@@ -316,13 +316,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::GeminiModel => {
             let now = &st.cfg.gemini.model;
-            smooth_core::gemini::MODELS
-                .iter()
-                .map(|(id, label)| {
-                    let to = (*id).to_string();
-                    i(if now == id { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
-                })
-                .collect()
+            if !st.gemini.models.is_empty() {
+                st.gemini
+                    .models
+                    .iter()
+                    .map(|m| {
+                        let to = m.id.clone();
+                        i(if *now == m.id { g::CHECK } else { NONE }, &m.name, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
+                    })
+                    .collect()
+            } else {
+                smooth_core::gemini::MODELS
+                    .iter()
+                    .map(|(id, label)| {
+                        let to = (*id).to_string();
+                        i(if now == id { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.gemini.model = to.clone())))
+                    })
+                    .collect()
+            }
         }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
@@ -406,7 +417,7 @@ fn letters(ui: &mut Ui) {
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
 fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+    matches!(m, Menu::Fonts | Menu::GeminiModel)
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {

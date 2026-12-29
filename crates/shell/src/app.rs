@@ -627,6 +627,9 @@ impl App {
         }
         a.look_at_keyboard();
         a.look_for_drives();
+        if a.st.gemini.has_key {
+            jobs::gemini_models(&a.link, a.gemini_key.clone());
+        }
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -2058,6 +2061,17 @@ impl App {
                     self.dirty |= topic::GEMINI;
                 }
             }
+            Msg::GeminiModels(models) => {
+                if !models.is_empty() {
+                    if !models.iter().any(|m| m.id == self.st.cfg.gemini.model) {
+                        if let Some(best) = smooth_core::gemini::preferred_model(&models).map(str::to_string) {
+                            self.set(|c| c.gemini.model = best);
+                        }
+                    }
+                    self.st.gemini.models = models;
+                    self.dirty |= topic::GEMINI | topic::VIEW;
+                }
+            }
         }
     }
 
@@ -2924,6 +2938,9 @@ impl App {
                 }
                 let f = if self.st.gemini.has_key { Field::GeminiPrompt } else { Field::GeminiKey };
                 self.set_field(Some(f));
+                if self.st.gemini.has_key && self.st.gemini.models.is_empty() {
+                    jobs::gemini_models(&self.link, self.gemini_key.clone());
+                }
                 self.gemini_scroll = true;
                 self.dirty |= topic::GEMINI;
             }
@@ -3055,6 +3072,9 @@ impl App {
         match what {
             What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
+            What::Menu(Menu::GeminiModel) if self.st.gemini.has_key && self.st.gemini.models.is_empty() => {
+                jobs::gemini_models(&self.link, self.gemini_key.clone());
+            }
             _ => {}
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
@@ -3819,6 +3839,7 @@ impl App {
         self.st.gemini.has_key = true;
         self.st.gemini.key_from_env = false;
         self.st.gemini.show_key = false;
+        self.st.gemini.models.clear();
         self.st.drafts.remove(&Field::GeminiKey);
         if self.st.cfg.bar.zone(Island::Gemini).is_none() {
             self.set(|c| c.bar.put(Island::Gemini, Some(Zone::Middle)));
@@ -3826,6 +3847,7 @@ impl App {
         if self.panel() == Some(&What::Widget(Island::Gemini)) {
             self.set_field(Some(Field::GeminiPrompt));
         }
+        jobs::gemini_models(&self.link, self.gemini_key.clone());
         self.dirty |= topic::GEMINI | topic::EDIT | topic::VIEW;
     }
 
@@ -3844,6 +3866,10 @@ impl App {
             }
         }
         self.st.gemini.show_key = false;
+        self.st.gemini.models.clear();
+        if self.st.gemini.has_key {
+            jobs::gemini_models(&self.link, self.gemini_key.clone());
+        }
         self.dirty |= topic::GEMINI | topic::VIEW;
     }
 
