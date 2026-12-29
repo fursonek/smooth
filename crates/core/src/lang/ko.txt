@@ -40,6 +40,7 @@ Copy = 복사
 Home = 홈 패널
 Weather = 날씨
 Quick settings = 빠른 설정
+Input language = 입력 언어
 Only addresses that start with https:// work = https://로 시작하는 주소만 사용할 수 있습니다
 Could not connect = 연결할 수 없습니다
 Not connected = 연결되지 않음

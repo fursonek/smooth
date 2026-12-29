@@ -11,6 +11,7 @@ pub mod flow;
 pub mod habits;
 pub mod i18n;
 pub mod ics;
+pub mod input;
 pub mod layout;
 pub mod looks;
 pub mod quickadd;

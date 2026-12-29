@@ -41,6 +41,7 @@ Copy = 複製
 Home = 首頁
 Weather = 天氣
 Quick settings = 快速設定
+Input language = 輸入語言
 Only addresses that start with https:// work = 只能使用 https:// 開頭的網址
 Could not connect = 無法連線
 Not connected = 未連線

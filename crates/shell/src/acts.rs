@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{feeds, quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, input, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -158,6 +158,11 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::Input => {
+                // The window typing belongs to, not the bar that was clicked.
+                input::cycle(self.st.active);
+                self.later(Tick::Input, 120);
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 if matches!(self.panel(), Some(What::Windows(_))) {

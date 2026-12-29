@@ -311,6 +311,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), 12.5, 400, c.dim);
                 }
             });
+            // Where Windows puts it: next to the clock, and only when there is a choice.
+            if let Some(input) = &st.input {
+                let label = input.label.clone();
+                chunk(f, tr("Input language"), input.name.clone(), Act::Input, &mut |f| {
+                    // One width for あ, A and ENG, so the island does not twitch.
+                    let w = f.sh.measure("ENG", 13.0, 600, None).0.ceil() + 1.0;
+                    f.add(w, |ui, r| ui.center(&label, r, 13.0, 600, c.text));
+                });
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);

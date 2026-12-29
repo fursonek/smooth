@@ -35,6 +35,9 @@ pub enum Key {
     Mute,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// A key that may have changed the input language. It stays with Windows; the shell
+    /// only reads the result back for the bar.
+    InputChanged,
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -251,6 +254,11 @@ impl Machine {
                 return out;
             }
             VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
+                // Alt+Shift and Ctrl+Shift are how Windows switches input languages when
+                // they are set up that way. In the switcher Alt+Shift goes backwards.
+                if down && !was && !on.switching && (self.alt || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+                    out.key = Some(Key::InputChanged);
+                }
                 if down && !self.shift {
                     (self.shift_async, self.shift_at) = (false, now);
                 }
@@ -264,6 +272,17 @@ impl Machine {
                 return out;
             }
             _ => {}
+        }
+        if down && !was && !on.switching {
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            // The keys that turn an editor on or off, and the ones that switch languages:
+            // Win+Space, Alt+` and Ctrl+Space. None of them is kept from Windows.
+            let editor = matches!(v, VK_KANJI | VK_HANGUL | VK_JUNJA | VK_FINAL | VK_CONVERT | VK_NONCONVERT | VK_MODECHANGE);
+            if editor || v == VK_SPACE && (self.win || ctrl) || v == VK_OEM_3 && self.alt {
+                // Win was not pressed alone, so letting it go must not open Start.
+                self.used |= self.win;
+                return Verdict { key: Some(Key::InputChanged), ..Default::default() };
+            }
         }
         if on.volume && !self.win {
             let k = match v {
@@ -541,6 +560,10 @@ mod tests {
         }
         let keys = [(ALT, true), (TAB, true), (TAB, false), (ALT, false), (VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false)];
         assert!(run(&mut Machine::default(), &on, &keys).iter().all(|v| *v == Verdict::default()));
+        // Alt+Shift may switch the input language; that is reported, never kept.
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_LSHIFT.0, true), (VK_LSHIFT.0, false), (ALT, false)]);
+        assert_eq!(v[1], Verdict { key: Some(Key::InputChanged), ..Default::default() });
+        assert!(v.iter().all(|v| !v.swallow && !v.mask));
     }
     #[test]
     fn when_windows_takes_no_keys_from_us() {
@@ -688,7 +711,8 @@ mod tests {
         let mut m = Machine::default();
         assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
         m.agree(VK_SPACE.0, no_win, 110);
-        assert_eq!(m.step(VK_SPACE.0, true, &ALL, 110, false), Verdict::default());
+        // Win+Space switches the input language in Windows; the shell only hears of it.
+        assert_eq!(m.step(VK_SPACE.0, true, &ALL, 110, false), Verdict { key: Some(Key::InputChanged), ..Default::default() });
         // A downstream hook (e.g. PowerToys) re-injects Win down.
         assert_eq!(m.step(LWIN, true, &ALL, 110, true), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 220, false), Verdict::default());
@@ -733,6 +757,27 @@ mod tests {
         assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 0, true), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 0, false).key, Some(Key::Win));
+    }
+    #[test]
+    fn input_switch_keys_are_only_reported() {
+        // The editor keys, on their own.
+        for k in [VK_KANJI.0, VK_HANGUL.0, VK_CONVERT.0, VK_NONCONVERT.0] {
+            let v = run(&mut Machine::default(), &ALL, &[(k, true), (k, true), (k, false)]);
+            assert_eq!(v[0], Verdict { key: Some(Key::InputChanged), ..Default::default() });
+            assert_eq!(v[1], Verdict::default(), "holding it does not report again");
+        }
+        // Win+Space: reported, and letting Win go afterwards does not open Start.
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_SPACE.0, true), (VK_SPACE.0, false), (LWIN, false)]);
+        assert_eq!(v[1].key, Some(Key::InputChanged));
+        assert!(v.iter().all(|v| !v.swallow && !v.mask && v.key != Some(Key::Win)));
+        // Alt+` and Ctrl+Space.
+        for keys in [[(ALT, true), (VK_OEM_3.0, true)], [(VK_LCONTROL.0, true), (VK_SPACE.0, true)]] {
+            assert_eq!(run(&mut Machine::default(), &ALL, &keys)[1].key, Some(Key::InputChanged));
+        }
+        // Plain Space and plain Shift are just typing.
+        for keys in [[(VK_SPACE.0, true)], [(VK_LSHIFT.0, true)]] {
+            assert!(run(&mut Machine::default(), &ALL, &keys).iter().all(|v| *v == Verdict::default()));
+        }
     }
     #[test]
     fn stray_win_release_does_not_open_start() {

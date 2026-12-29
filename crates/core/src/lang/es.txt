@@ -45,6 +45,7 @@ Copy = Copiar
 Home = Inicio
 Weather = Clima
 Quick settings = Configuración rápida
+Input language = Idioma de entrada
 Only addresses that start with https:// work = Solo funcionan las direcciones que empiezan por https://
 Could not connect = No se pudo conectar
 Not connected = Sin conexión

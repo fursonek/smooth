@@ -98,6 +98,9 @@ whether each shows all open apps or only those with a window on that screen.
 Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
+With more than one input language installed, the one in use stands next to the clock, as it does on the taskbar of Windows:
+あ or A for Japanese, ENG and the like for the rest. Click it for the next language.
+
 If an open window is missing from the bar and Alt+Tab, look under *Settings → Bar → Always show*. Apps that ask to be left out are listed
 there, and so are overlays that let clicks through. Switch one on to see its windows.
 
