@@ -245,7 +245,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
                 i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+                None,
+                i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(super::bar::START.into())),
             ]);
+            if st.cfg.bar.start_button != smooth_core::config::StartButton::Smooth || st.cfg.bar.icons.contains_key(super::bar::START) {
+                v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(super::bar::START.into())));
+            }
             v
         }
         Menu::Screens => {
@@ -492,6 +497,19 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn system_menu_targets_start_and_only_offers_reset_for_a_custom_icon() {
+        use smooth_core::config::StartButton;
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(1080.);
+        let has_reset = |st: &State| items(st, ctx, &Menu::System).iter().flatten().any(|i| matches!(&i.act, Act::ResetIcon(id) if id == super::super::bar::START));
+        assert!(!has_reset(&st));
+        st.cfg.bar.start_button = StartButton::Picture;
+        assert!(has_reset(&st));
+        let menu = items(&st, ctx, &Menu::System);
+        assert!(menu.iter().flatten().any(|i| matches!(&i.act, Act::ChooseIcon(id) if id == super::super::bar::START)));
+    }
+
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();
