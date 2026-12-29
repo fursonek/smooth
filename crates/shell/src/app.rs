@@ -2847,6 +2847,12 @@ impl App {
             _ => {}
         }
     }
+    /// Close any bar popover, while leaving the Settings window open next to the bar.
+    pub fn close_popover(&mut self, back: bool) {
+        if !keeps_open_on_bar(self.panel()) {
+            self.close(back);
+        }
+    }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.end_peek();
@@ -3765,6 +3771,11 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+/// Whether Settings stays open when clicking bar actions (apps, windows, desktops).
+pub fn keeps_open_on_bar(panel: Option<&What>) -> bool {
+    matches!(panel, Some(What::Settings(_)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3863,5 +3874,16 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+    #[test]
+    fn settings_stays_open_for_bar_actions_while_popovers_close() {
+        assert!(keeps_open_on_bar(Some(&What::Settings(Page::General))));
+        assert!(keeps_open_on_bar(Some(&What::Settings(Page::Bar))));
+        assert!(!keeps_open_on_bar(Some(&What::Start)));
+        assert!(!keeps_open_on_bar(Some(&What::Home)));
+        assert!(!keeps_open_on_bar(Some(&What::Quick(Quick::Main))));
+        assert!(!keeps_open_on_bar(Some(&What::Windows("Notes".into()))));
+        assert!(!keeps_open_on_bar(Some(&What::Switcher)));
+        assert!(!keeps_open_on_bar(None));
     }
 }

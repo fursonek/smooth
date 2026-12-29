@@ -79,14 +79,14 @@ impl App {
         });
     }
     pub fn show_desktop(&mut self) {
-        self.close(false);
+        self.close_popover(false);
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }
     /// Does something with the virtual desktops, or says that Windows did not take it.
     fn at_desks(&mut self, done: impl FnOnce() -> bool) {
-        self.close(false);
+        self.close_popover(false);
         if !self.run.hands_off && !done() {
             self.say(tr("Virtual desktops"), tr("That did not work"));
         }
@@ -175,7 +175,7 @@ impl App {
             Act::Admin(id) => self.launch(id, true),
             Act::Jump(exe, args) => {
                 self.expect();
-                self.close(false);
+                self.close_popover(false);
                 util::thread("launch", move || {
                     util::run(&exe, &args, false);
                 });
@@ -277,7 +277,7 @@ impl App {
                 self.later(Tick::Stats, 200);
             }
             Act::Window(h) => {
-                self.close(false);
+                self.close_popover(false);
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
@@ -799,18 +799,18 @@ impl App {
         let away = front.is_some_and(|i| wins::minimized(w[i]));
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
-                self.close(false);
+                self.close_popover(false);
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
             Some(_) => {
-                self.close(false);
+                self.close_popover(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
                 wins::activate(*w.last().unwrap());
             }
             None => {
-                self.close(false);
+                self.close_popover(false);
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(w[0]);
             }
@@ -850,7 +850,7 @@ impl App {
     fn call_back(&mut self, id: &str, i: &tray::Icon) {
         let front = wins::foreground();
         self.expect();
-        self.close(false);
+        self.close_popover(false);
         self.starts(id);
         let (x, y) = self.pointer();
         tray::click(i, tray::Click::Left, x, y, windows::Win32::Foundation::RECT { left: x, top: y, right: x + 1, bottom: y + 1 });
@@ -872,13 +872,13 @@ impl App {
         let Some(w) = window else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.close_popover(false);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
-        self.close(false);
+        self.close_popover(false);
         self.starts(&id);
         let profile = self.st.profile(&id).cloned();
         util::thread("launch", move || {
@@ -893,7 +893,7 @@ impl App {
     /// Files were dropped on an app: it opens them.
     pub fn open_files(&mut self, id: String, files: Vec<String>) {
         self.expect();
-        self.close(false);
+        self.close_popover(false);
         self.starts(&id);
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
