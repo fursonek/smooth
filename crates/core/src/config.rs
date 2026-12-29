@@ -465,6 +465,8 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
+    /// Gently shifts the accent colour over time without touching the wallpaper setting.
+    pub auto_accent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1123,6 +1125,7 @@ impl Default for Look {
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
+            auto_accent: false,
         }
     }
 }
