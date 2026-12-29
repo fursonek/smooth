@@ -313,6 +313,8 @@ pub fn activate(h: isize) {
             let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
             crate::util::foreground(w);
             SwitchToThisWindow(w, true);
+        } else if !IsWindowVisible(w).as_bool() {
+            let _ = ShowWindowAsync(w, SW_SHOW);
         }
     }
     front(h);

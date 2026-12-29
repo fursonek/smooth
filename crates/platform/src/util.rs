@@ -482,12 +482,33 @@ fn for_dialogs() {
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else if !SetForegroundWindow(w).as_bool() {
+        let _ = SendInput(&nothing, size_of::<INPUT>() as i32);
+        if SetForegroundWindow(w).as_bool() && GetForegroundWindow() == w {
+            return;
+        }
+        let fg = GetForegroundWindow();
+        let cur_tid = GetCurrentThreadId();
+        let fg_tid = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
+        let tgt_tid = GetWindowThreadProcessId(w, None);
+        if fg_tid != 0 && fg_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, fg_tid, true);
+        }
+        if tgt_tid != 0 && tgt_tid != cur_tid && tgt_tid != fg_tid {
+            let _ = AttachThreadInput(cur_tid, tgt_tid, true);
+        }
+        let _ = BringWindowToTop(w);
+        let ok = SetForegroundWindow(w).as_bool();
+        if tgt_tid != 0 && tgt_tid != cur_tid && tgt_tid != fg_tid {
+            let _ = AttachThreadInput(cur_tid, tgt_tid, false);
+        }
+        if fg_tid != 0 && fg_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, fg_tid, false);
+        }
+        if !ok || GetForegroundWindow() != w {
             SwitchToThisWindow(w, true);
         }
     }
