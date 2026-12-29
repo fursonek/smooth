@@ -411,7 +411,11 @@ fn bar(l: &mut List) {
     }
     l.section(tr("Position"));
     l.toggle(tr("Menu bar and dock"), tr("A menu bar at the top and the apps at the bottom, as on a Mac"), cfg.bar.menubar, |c| c.bar.menubar ^= true);
-    if !cfg.bar.menubar {
+    if cfg.bar.menubar {
+        let (size, gap) = (cfg.bar.dock_size, cfg.bar.dock_gap);
+        l.amount(tr("Dock size"), &format!("{} px", size as u32), (size - Bar::DOCK_SIZE_MIN) / (Bar::DOCK_SIZE_MAX - Bar::DOCK_SIZE_MIN), Slide::DockSize);
+        l.amount(tr("Space between apps"), &format!("{} px", gap as u32), (gap - Bar::DOCK_GAP_MIN) / (Bar::DOCK_GAP_MAX - Bar::DOCK_GAP_MIN), Slide::DockGap);
+    } else {
         l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
     }
     l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
@@ -552,16 +556,10 @@ fn apps(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("On the bar"));
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-    let size = cfg.bar.icon_size;
-    l.amount(
-        tr("App icon size"),
-        &format!("{} px", super::bar::icon_side(st, if cfg.bar.menubar { BarKind::Dock } else { BarKind::Bar }) as u32),
-        (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN),
-        Slide::IconSize,
-    );
-    if cfg.bar.menubar {
-        let gap = cfg.bar.dock_gap;
-        l.amount(tr("Space between apps"), &format!("{} px", gap as u32), (gap - Bar::DOCK_GAP_MIN) / (Bar::DOCK_GAP_MAX - Bar::DOCK_GAP_MIN), Slide::DockGap);
+    // A dock has a size of its own, next to its switch.
+    if !cfg.bar.menubar {
+        let size = cfg.bar.icon_size;
+        l.amount(tr("App icon size"), &format!("{} px", size as u32), (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN), Slide::IconSize);
     }
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);

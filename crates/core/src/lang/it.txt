@@ -421,6 +421,7 @@ Magnify icons = Ingrandisci icone
 Middle-click to close an app = Clic centrale per chiudere un'app
 Closes all its windows instead of opening a new one = Chiude tutte le sue finestre invece di aprirne una nuova
 App icon size = Dimensione icone app
+Dock size = Dimensione del Dock
 Space between apps = Spazio tra le app
 Show names while pointing = Mostra i nomi al passaggio
 Recycle Bin = Cestino

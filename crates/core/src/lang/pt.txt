@@ -426,6 +426,7 @@ Magnify icons = Ampliar ícones
 Middle-click to close an app = Fechar aplicativo com o botão do meio
 Closes all its windows instead of opening a new one = Fecha todas as janelas dele em vez de abrir uma nova
 App icon size = Tamanho dos ícones
+Dock size = Tamanho do Dock
 Space between apps = Espaço entre os apps
 Show names while pointing = Mostrar nomes ao apontar
 Recycle Bin = Lixeira

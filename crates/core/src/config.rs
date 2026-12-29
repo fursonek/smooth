@@ -317,6 +317,8 @@ pub struct Bar {
     pub backing: Backing,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// How big the icons on a dock are, which makes the dock as high.
+    pub dock_size: f32,
     /// The space between the apps on a dock.
     pub dock_gap: f32,
     pub magnify: bool,
@@ -562,6 +564,7 @@ impl Bar {
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.dock_size = if self.dock_size.is_finite() { self.dock_size.clamp(Bar::DOCK_SIZE_MIN, Bar::DOCK_SIZE_MAX).round() } else { 44.0 };
         self.dock_gap = if self.dock_gap.is_finite() { self.dock_gap.clamp(Bar::DOCK_GAP_MIN, Bar::DOCK_GAP_MAX).round() } else { 14.0 };
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
     }
@@ -569,6 +572,8 @@ impl Bar {
 
 impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
+    pub const DOCK_SIZE_MIN: f32 = 20.0;
+    pub const DOCK_SIZE_MAX: f32 = 80.0;
     pub const DOCK_GAP_MIN: f32 = 4.0;
     pub const DOCK_GAP_MAX: f32 = 32.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
@@ -784,6 +789,7 @@ impl Default for Bar {
             distance: 8.0,
             backing: Backing::Off,
             icon_size: 26.0,
+            dock_size: 44.0,
             dock_gap: 14.0,
             magnify: true,
             middle_click_closes: false,
@@ -1259,6 +1265,8 @@ mod tests {
     }
     #[test]
     fn values_are_clamped() {
+        let size = |s: &str| Config::parse(&format!("[bar]\ndock_size = {s}\n")).bar.dock_size;
+        assert_eq!((size("1.0"), size("36.0"), size("900.0"), size("nan")), (20.0, 36.0, 80.0, 44.0));
         let gap = |s: &str| Config::parse(&format!("[bar]\ndock_gap = {s}\n")).bar.dock_gap;
         assert_eq!((gap("0.0"), gap("20.0"), gap("900.0"), gap("nan")), (4.0, 20.0, 32.0, 14.0));
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");

@@ -423,6 +423,7 @@ Magnify icons = Agrandir les icônes
 Middle-click to close an app = Clic molette pour fermer une app
 Closes all its windows instead of opening a new one = Ferme toutes ses fenêtres au lieu d'en ouvrir une nouvelle
 App icon size = Taille des icônes d'apps
+Dock size = Taille du Dock
 Space between apps = Espace entre les apps
 Show names while pointing = Afficher les noms au survol
 Recycle Bin = Corbeille

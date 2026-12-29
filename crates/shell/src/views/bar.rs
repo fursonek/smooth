@@ -35,7 +35,7 @@ const DIVIDER: f32 = 15.0;
 /// How big the icons of apps are: on a dock they are the main thing, and bigger.
 pub fn icon_side(st: &State, role: BarKind) -> f32 {
     match role {
-        BarKind::Dock => (st.cfg.bar.icon_size * 1.7).round(),
+        BarKind::Dock => st.cfg.bar.dock_size,
         _ => st.cfg.bar.icon_size,
     }
 }

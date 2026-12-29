@@ -424,6 +424,7 @@ Magnify icons = 아이콘 확대
 Middle-click to close an app = 가운데 버튼으로 클릭해 앱 닫기
 Closes all its windows instead of opening a new one = 새 창을 여는 대신 앱의 모든 창을 닫습니다.
 App icon size = 앱 아이콘 크기
+Dock size = Dock 크기
 Space between apps = 앱 사이 간격
 Show names while pointing = 포인터를 올리면 이름 표시
 Recycle Bin = 휴지통

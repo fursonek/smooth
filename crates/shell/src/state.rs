@@ -147,6 +147,7 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    DockSize,
     DockGap,
     Distance,
     Size,

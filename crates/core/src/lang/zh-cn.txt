@@ -425,6 +425,7 @@ Magnify icons = 放大图标
 Middle-click to close an app = 中键点击关闭应用
 Closes all its windows instead of opening a new one = 关闭该应用的所有窗口
 App icon size = 应用图标大小
+Dock size = 程序坞大小
 Space between apps = 应用间距
 Show names while pointing = 悬停时显示名称
 Recycle Bin = 回收站
