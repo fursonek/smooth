@@ -4,6 +4,7 @@ use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
@@ -231,9 +232,9 @@ impl List<'_, '_, '_> {
         self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
     }
     /// A slider with the number it stands for.
-    fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
-        let Some(q) = self.row(title, "", 250.0) else { return };
-        self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
+    fn amount(&mut self, title: &str, sub: &str, label: &str, at: f32, slide: Slide) {
+        let Some(q) = self.row(title, sub, 250.0) else { return };
+        self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, &named(title, sub), slide);
         let color = self.ui.c.text;
         self.ui.right(label, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
     }
@@ -353,7 +354,16 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.tint",
             "look.shadows",
             "look.corners",
+            "bar.height",
+            "bar.gap",
             "look.border",
+            "look.border_width",
+            "look.border_color",
+            "look.shadow_color",
+            "look.shadow_size",
+            "look.shadow_falls",
+            "look.background",
+            "look.text",
             "look.accent",
             "look.font",
             "look.animations",
@@ -413,6 +423,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Apps => &[
             "bar.icon_size",
+            "bar.icon_follows",
             "bar.magnify",
             "bar.growth",
             "bar.hop",
@@ -533,7 +544,7 @@ fn general(l: &mut List) {
     l.select(tr("Language"), "", label, widest, Menu::Language);
     l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
     let size = st.size.unwrap_or(cfg.general.size);
-    l.amount(tr("Size"), &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
+    l.amount(tr("Size"), "", &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
     let [monday, saturday, sunday] = [0, 5, 6].map(|w| capital(weekday_alone(w)));
     l.pick(tr("First day of the week"), "", picks!(cfg.general.week, general.week; tr("Automatic") => Week::Auto, &monday => Week::Monday, &saturday => Week::Saturday, &sunday => Week::Sunday));
@@ -566,13 +577,46 @@ fn stand_ins(l: &mut List) {
 fn look(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(tr("Glass"));
+    let pixels = |v: f32| format!("{v} px");
     // What would change nothing is not there, and the reason is.
     let own = st.contrast.is_none();
+    l.section(tr("Bar"));
+    l.amount(tr("Height"), "", &pixels(cfg.bar.height), (cfg.bar.height - Bar::HEIGHT_MIN) / (Bar::HEIGHT_MAX - Bar::HEIGHT_MIN), Slide::Height);
+    l.amount(tr("Space between islands"), "", &pixels(cfg.bar.gap), cfg.bar.gap / Bar::GAP_MAX, Slide::Gap);
+    l.section(tr("Border"));
+    l.amount(tr("Round corners"), "", &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
+    if own {
+        l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
+        l.amount(tr("Shadows"), "", &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
+        let (border, shadows) = (cfg.look.border != Border::Off, cfg.look.shadows > 0.0);
+        if (border || shadows) && l.find.is_none() {
+            l.switch(tr("More options"), "", st.finer, Act::Finer);
+        }
+        // Whoever looks for one of them finds it all the same.
+        let finer = st.finer || l.find.is_some();
+        if finer && border {
+            l.amount(tr("Thickness"), tr("Border"), &pixels(cfg.look.border_width), (cfg.look.border_width - 1.0) / (Look::WIDEST - 1.0), Slide::BorderWidth);
+            paint(l, tr("Colour"), tr("Border"), Paint::Border);
+        }
+        if finer && shadows {
+            l.amount(tr("Size"), tr("Shadows"), &smooth_core::i18n::percent(cfg.look.shadow_size as u8), (cfg.look.shadow_size - 20.0) / 180.0, Slide::ShadowSize);
+            falls(l);
+            paint(l, tr("Colour"), tr("Shadows"), Paint::Shadow);
+        }
+        l.section(tr("Colours"));
+        paint(l, tr("Accent"), "", Paint::Accent);
+        paint(l, tr("Colour of the glass"), "", Paint::Background);
+        paint(l, tr("Texts"), "", Paint::Text);
+        l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
+    }
+    l.section(tr("Glass"));
     if !own {
         l.note(tr("A contrast theme is switched on in Windows, so its colours are used here too."));
     } else {
-        l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+        // A background of its own is dark or light whatever is chosen here.
+        if cfg.look.background.is_empty() {
+            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+        }
         if st.look.transparency {
             l.pick(
                 tr("Background"),
@@ -589,21 +633,12 @@ fn look(l: &mut List) {
             let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
             l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
         }
-        l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
-    }
-    l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
-    if own {
-        l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
     }
     l.pick(
         tr("Save power"),
         tr("Calmer, with the wallpaper as glass"),
         picks!(cfg.look.saving, look.saving; tr("Like Windows") => Saving::Windows, tr("Always") => Saving::Always, tr("Never") => Saving::Never),
     );
-    if own {
-        accent(l);
-        l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
-    }
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
     l.select(tr("Typeface"), "", font, wide, Menu::Fonts);
@@ -671,7 +706,7 @@ fn bar(l: &mut List) {
     }
     l.section(tr("Position"));
     l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
-    l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
+    l.amount(tr("Distance from the edge"), "", &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     if cfg.bar.all_screens {
         l.pick(
@@ -923,7 +958,7 @@ fn apps(l: &mut List) {
     }
     l.pick(tr("Scrolling over an app"), "", picks!(cfg.bar.wheel, bar.wheel; tr("Off") => Wheel::Nothing, tr("Its windows") => Wheel::Windows, tr("Volume") => Wheel::Volume));
     let n = cfg.bar.recent;
-    l.amount(tr("Recently used apps"), &n.to_string(), n as f32 / Bar::RECENT_MAX as f32, Slide::Recent);
+    l.amount(tr("Recently used apps"), "", &n.to_string(), n as f32 / Bar::RECENT_MAX as f32, Slide::Recent);
     l.toggle(tr("Recycle Bin"), tr("Behind the apps, to drop files on"), cfg.bar.recycle_bin, |c| c.bar.recycle_bin ^= true);
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
@@ -938,12 +973,16 @@ fn apps(l: &mut List) {
         l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
     }
     l.section(tr("Icons of the apps"));
-    let size = cfg.bar.icon_size;
-    l.amount(tr("App icon size"), &format!("{} px", size as u32), (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN), Slide::IconSize);
+    let size = cfg.bar.icon();
+    l.amount(tr("App icon size"), "", &format!("{} px", size as u32), (size - Bar::ICON_SIZE_MIN) / (cfg.bar.widest_icon() - Bar::ICON_SIZE_MIN), Slide::IconSize);
+    l.toggle(tr("Icons grow with the bar"), "", cfg.bar.icon_follows, |c| {
+        // Without it they stay as large as they are.
+        (c.bar.icon_size, c.bar.icon_follows) = if c.bar.icon_follows { (c.bar.icon(), false) } else { (Bar::default().icon_size, true) };
+    });
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     if cfg.bar.magnify {
         let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
-        l.amount(tr("How much they grow"), &smooth_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
+        l.amount(tr("How much they grow"), "", &smooth_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
     }
     if cfg.look.style == MotionStyle::Springy {
         l.toggle(tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), cfg.bar.hop, |c| c.bar.hop ^= true);
@@ -1382,41 +1421,82 @@ fn about(l: &mut List) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
-fn accent(l: &mut List) {
+/// Where the shadows fall. The words for all sides would not fit next to each other, so most are arrows.
+fn falls(l: &mut List) {
+    let cur = l.ui.st.cfg.look.shadow_falls;
+    let all = [
+        (tr("Automatic"), tr("Automatic"), Falls::Edge),
+        ("↑", tr("Top"), Falls::Up),
+        ("↓", tr("Bottom"), Falls::Down),
+        ("←", tr("Left"), Falls::Left),
+        ("→", tr("Right"), Falls::Right),
+        (tr("Around"), tr("Around"), Falls::Around),
+    ];
+    let from = l.ui.out.spots.len();
+    l.pick(tr("Position"), tr("Shadows"), &all.map(|(sign, _, to)| (sign, cur == to, Rc::new(move |c: &mut Config| c.look.shadow_falls = to) as Change)));
+    for (s, (sign, name, _)) in l.ui.out.spots[from..].iter_mut().zip(all) {
+        s.label = name.into();
+        s.tip = (sign != name).then(|| name.into());
+    }
+}
+
+/// What a row is called for whoever cannot see it. Some only say with the line below what they are about.
+fn named(title: &str, sub: &str) -> String {
+    [title, sub].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+/// One of the colours: some to choose from, and a field for any other.
+fn paint(l: &mut List, title: &str, sub: &str, of: Paint) {
+    const FIELD: f32 = 98.0;
     let st = l.ui.st;
-    let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
-    let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff"];
-    let mut x = q.right();
+    let choices: &[&str] = match of {
+        Paint::Accent => &["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff"],
+        Paint::Background => &["", "#0b0b14", "#1c1d20", "#06263a", "#2b1420", "#f4ecdc", "#ffffff"],
+        Paint::Text => &["", "#ffffff", "#c9cedb", "#fde68a", "#3b2f24", "#101014"],
+        Paint::Border | Paint::Shadow => &["", "accent", "#ffffff", "#000000", "#a78bfa", "#f472b6", "#fb923c", "#4ade80"],
+    };
+    let Some(q) = l.row(title, sub, choices.len() as f32 * 29.0 + FIELD + 8.0) else { return };
+    let (c, cur) = (l.ui.c, of.of(&st.cfg.look));
+    l.ui.field(rect(q.right() - FIELD, q.cy() - 16.0, FIELD, 32.0), Field::Paint(of), "#rrggbb", None, 12.5);
+    if let Some(s) = l.ui.out.spots.last_mut() {
+        s.detail = named(title, sub);
+    }
+    let mut x = q.right() - FIELD - 8.0;
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 29.0;
-        let letter = match *hex {
-            "" => "A",
-            "windows" => "W",
-            _ => "",
+        let (letter, name) = match *hex {
+            "" if of == Paint::Accent => ("A", tr("Automatic follows the wallpaper")),
+            "" => ("A", tr("Automatic")),
+            "windows" => ("W", tr("As in Windows")),
+            "accent" => ("", tr("Accent")),
+            _ => ("", *hex),
         };
-        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-        let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
+        let col = match (*hex, of) {
+            ("windows", _) => st.look.accent.map_or(st.accent, |c| smooth_core::color::readable(smooth_core::color::rgb(c))),
+            ("accent", _) => c.accent,
+            ("", Paint::Accent) => st.accent,
+            // What it would be without one of its own cannot be told from here, so that is only a letter.
+            ("", _) => c.track,
+            _ => Color::parse(hex).unwrap_or(st.accent),
+        };
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
-        if *hex == "#ffffff" {
-            // It would be lost on light glass.
+        // Some would be lost on glass of the same colour.
+        if of != Paint::Accent || *hex == "#ffffff" {
             l.ui.p.ring(r.cx(), r.cy(), 9.6, 1.0, 1.0, c.faint, c.faint);
         }
         if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            l.ui.center(letter, r, 11.0, 600, if of == Paint::Accent { smooth_core::color::rgb(0x101014) } else { c.text });
         }
-        if *hex == cur {
+        let on = *hex == cur;
+        if on {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
         let v = hex.to_string();
-        let name = match *hex {
-            "" => tr("Automatic"),
-            "windows" => tr("As in Windows"),
-            _ => hex,
-        };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        let s = l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| *of.slot(&mut c.look) = v.clone())));
+        s.role = Role::Radio(on);
+        s.detail = named(title, sub);
+        s.tip = Some(name.into());
     }
 }
 

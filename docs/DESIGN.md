@@ -61,6 +61,13 @@ the calm ones, and nothing moves without end: no sound wave, no title that scrol
 In a contrast theme (`State::contrast`) every colour is one of the theme, the glass is solid and has no shadow, and `Palette::edge` is set:
 `Ui::plate` and `Ui::chosen` draw an outline then, where a faint fill would not be seen.
 
+The height of the bar and the gap between islands are settings: ask `views::bar::{high, pill_high, slot}` and never write a number.
+`Bar::icon` is how large icons really are: they go with the height as long as `bar.icon_follows` says so, and a low bar has no room for large ones.
+The shadow is a picture with fixed corners, so there are two of them: one as round as the islands at rest (`Shadow::deep`), and one for panels.
+`Glass::shade` takes the one that fits whenever the shape gets another target.
+
+A background or an ink of one's own that would make something unreadable gives way in `Palette::on`.
+
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 

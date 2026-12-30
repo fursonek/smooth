@@ -452,6 +452,10 @@ impl App {
                 self.st.unfolded = Some(from).filter(|f| self.st.unfolded.as_ref() != Some(f));
                 self.dirty |= topic::NOTES;
             }
+            Act::Finer => {
+                self.st.finer ^= true;
+                self.dirty |= topic::VIEW;
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
@@ -1081,7 +1085,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Paint(_) | Field::Words | Field::Engine | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1095,6 +1099,16 @@ impl App {
                 }
             }
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Paint(p) => {
+                let t = if t.is_empty() || t.starts_with('#') { t } else { format!("#{t}") };
+                // An empty field also stands for what goes with something else, and that stays.
+                let stays = t == p.written(&self.st.cfg.look) || !t.is_empty() && smooth_core::color::Color::parse(&t).is_none();
+                if stays {
+                    self.st.write_paints();
+                } else {
+                    self.set(|c| *p.slot(&mut c.look) = t);
+                }
+            }
             Field::Words => self.set(|c| c.pill.words = t),
             Field::Engine => {
                 let own = if t.is_empty() || t.contains("://") { t } else { format!("https://{t}") };

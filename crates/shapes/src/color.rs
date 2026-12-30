@@ -129,6 +129,22 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+/// Whether light things are easier to see on it than dark ones.
+pub fn is_dark(ground: Color) -> bool {
+    ground.contrast(Color::WHITE) >= ground.contrast(Color::BLACK)
+}
+/// Same colour, moved away from what is below until it can be told from that.
+fn seen(mut c: Color, below: Color, least: f32) -> Color {
+    let away = if is_dark(below) { Color::WHITE } else { Color::BLACK };
+    for _ in 0..24 {
+        if c.contrast(below) >= least {
+            return c;
+        }
+        c = c.mix(away, 0.12);
+    }
+    away
+}
+
 /// The colours of a contrast theme of Windows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Contrast {
@@ -229,6 +245,29 @@ impl Palette {
             }
         }
     }
+    /// The same on a background and with an ink of somebody's choice. What would not be readable there gives way.
+    pub fn on(mut self, ground: Option<Color>, ink: Option<Color>) -> Self {
+        if ground.is_none() && ink.is_none() {
+            return self;
+        }
+        if let Some(g) = ground {
+            self.tint = (g.alpha(self.tint.0.a), g.mix(Color::BLACK, if self.dark { 0.18 } else { 0.04 }).alpha(self.tint.1.a));
+            self.solid = g;
+        }
+        let below = self.solid;
+        let text = seen(ink.unwrap_or(self.text), below, 4.5);
+        let grey = |mut a: f32, least: f32| {
+            while a < 1.0 && below.mix(text, a).contrast(below) < least {
+                a += 0.04;
+            }
+            text.alpha(a.min(1.0))
+        };
+        (self.text, self.dim, self.faint) = (text, grey(self.dim.a, 4.5), grey(self.faint.a, 4.5));
+        self.accent = seen(self.accent, below, 3.0);
+        self.on_accent = if self.accent.contrast(rgb(0x101014)) >= self.accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
+        (self.good, self.warn, self.bad) = (seen(self.good, below, 3.0), seen(self.warn, below, 3.0), seen(self.bad, below, 3.0));
+        self
+    }
     /// Only the colours of the theme, and nothing that lets the desktop shine through.
     pub fn contrast(c: Contrast) -> Self {
         // People can put together themes of their own, also ones where the highlight is lost on the background.
@@ -307,6 +346,23 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn readable_on_any_background_with_any_ink() {
+        for ground in [0x000000, 0x0b0b14, 0x06263a, 0x767676, 0x808080, 0xff0000, 0xf4ecdc, 0xffffff] {
+            for ink in [None, Some(rgb(0x000000)), Some(rgb(0xffffff)), Some(rgb(ground))] {
+                let g = rgb(ground);
+                let p = Palette::new(is_dark(g), rgb(0x7aa2f7), 0.7).on(Some(g), ink);
+                assert_eq!(p.solid, g);
+                assert!(p.text.contrast(g) >= 4.5, "{ground:x} {ink:?}: {}", p.text.contrast(g));
+                for grey in [p.dim, p.faint] {
+                    assert!(g.mix(grey.alpha(1.0), grey.a).contrast(g) >= 4.4, "{ground:x} {ink:?}");
+                }
+                assert!([p.accent, p.good, p.warn, p.bad].iter().all(|c| c.contrast(g) >= 3.0), "{ground:x}");
+            }
+        }
+        let p = Palette::new(true, rgb(0x7aa2f7), 0.7);
+        assert_eq!(p.on(None, None), p);
     }
     #[test]
     fn a_contrast_theme_stays_readable() {
