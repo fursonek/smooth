@@ -31,6 +31,9 @@ fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<Stri
 pub fn picture() -> Option<String> {
     ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
 }
+pub fn program() -> Option<String> {
+    ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null())
+}
 /// A file with settings, to write into or to read from.
 pub fn settings(save: bool) -> Option<String> {
     let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };

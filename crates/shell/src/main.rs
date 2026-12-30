@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod ask;
 mod clips;
 mod drop;
 mod guard;
@@ -67,7 +68,7 @@ fn main() {
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
-        "--restore" => taskbar::restore(),
+        "--restore" => guard::give_back(),
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
@@ -102,23 +103,31 @@ fn run(trial: bool) {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
         guard::start();
+        if !how.hands_off {
+            install::mend_autostart();
+        }
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
+        panicked()
     }));
-    match std::panic::catch_unwind(|| app::start(how)) {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            taskbar::give_back(PATIENCE);
-            install::failed(&e);
-            std::process::exit(1);
-        }
-        Err(_) => {
-            taskbar::give_back(PATIENCE);
-            std::process::exit(guard::PANIC as i32);
-        }
+    if let Err(e) = app::start(how) {
+        taskbar::give_back(PATIENCE);
+        install::failed(&e);
+        std::process::exit(1);
     }
+}
+
+/// Ends what cannot go on, without going back up the stack: the code for that would be a third of the program.
+fn panicked() -> ! {
+    // Our own threads have names, and each does one thing. That one stops then, the rest goes on.
+    if std::thread::current().name().is_some_and(|n| n != "main") {
+        util::end_thread();
+    }
+    smooth_core::store::finish_writing();
+    taskbar::give_back(PATIENCE);
+    util::end_process(guard::PANIC)
 }

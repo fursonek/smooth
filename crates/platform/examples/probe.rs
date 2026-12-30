@@ -24,11 +24,11 @@ fn main() {
             }
             "wins" => {
                 let l = wins::Lister::default();
-                for (w, aside) in l.list() {
+                for (w, aside) in l.list(false) {
                     println!("{} [{}] {} min={} full={:?} left out={aside:?}", w.title.chars().take(24).collect::<String>(), w.aumid, w.exe, w.minimized, wins::fullscreen(w.hwnd));
                 }
                 let t = Instant::now();
-                l.list();
+                l.list(false);
                 println!("second listing {:?}", t.elapsed());
             }
             "apps" => {
@@ -92,13 +92,14 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true, true);
-                s.top(5, false);
+                let ask = stats::Ask { disks: true, disk_activity: true, gpu: true, celsius: true, ..Default::default() };
+                s.sample(&ask);
+                s.top(5, stats::By::Cpu, &Default::default());
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
+                println!("{:?} in {:?}", s.sample(&ask), t.elapsed());
                 let t = Instant::now();
-                println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
+                println!("{:#?} in {:?}", s.top(4, stats::By::Cpu, &Default::default()), t.elapsed());
             }
             "clip" => println!(
                 "{}",

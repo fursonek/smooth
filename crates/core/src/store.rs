@@ -7,18 +7,26 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{channel, SendError, Sender};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 /// Files that were there but could be neither read nor moved out of the way.
 static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+
+/// Turns what is in a file into what is written there, or back.
+pub type Open = fn(Vec<u8>) -> std::io::Result<Vec<u8>>;
+pub type Seal = fn(Vec<u8>) -> Vec<u8>;
 
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
 /// text is copied to `.bad` first.
 pub fn read(path: &Path) -> Option<String> {
+    read_with(path, Ok)
+}
+fn read_with(path: &Path, open: Open) -> Option<String> {
     for wait in [0, 50, 150, 400, 900] {
-        std::thread::sleep(std::time::Duration::from_millis(wait));
-        match std::fs::read(path) {
+        std::thread::sleep(Duration::from_millis(wait));
+        match std::fs::read(path).and_then(open) {
             Ok(b) => {
                 if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
                     // What Notepad calls Unicode. Keep the original before any lossy recovery, as for UTF-8.
@@ -62,7 +70,10 @@ fn keep_bad(path: &Path, copy: bool) -> std::io::Result<()> {
 /// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`, also when most of it does:
 /// of a list only the entries are left out that nobody can read.
 pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Some(text) = read(path) else { return T::default() };
+    load_with(path, Ok)
+}
+pub fn load_with<T: DeserializeOwned + Default>(path: &Path, open: Open) -> T {
+    let Some(text) = read_with(path, open) else { return T::default() };
     if let Ok(all) = serde_json::from_str(&text) {
         return all;
     }
@@ -137,10 +148,13 @@ pub fn tidy(dir: &Path) {
     }
 }
 
+/// The writer of this program, for `finish_writing`.
+static WRITER: OnceLock<Sender<Job>> = OnceLock::new();
+
 /// Writes files one after the other on a thread of its own, so that nothing on the screen waits for the disk.
 pub struct Writer(Sender<Job>);
 enum Job {
-    Write(PathBuf, Vec<u8>),
+    Write(PathBuf, Vec<u8>, Seal),
     /// Says when everything before it is done.
     Done(Sender<()>),
 }
@@ -152,8 +166,8 @@ impl Writer {
         let _ = std::thread::Builder::new().name("writer".into()).spawn(move || {
             for job in jobs {
                 match job {
-                    Job::Write(path, bytes) => {
-                        if write_atomic(&path, &bytes).is_err() {
+                    Job::Write(path, bytes, seal) => {
+                        if write_atomic(&path, &seal(bytes)).is_err() {
                             failed(&path);
                         }
                     }
@@ -161,30 +175,40 @@ impl Writer {
                 }
             }
         });
+        let _ = WRITER.set(to.clone());
         Writer(to)
     }
     /// An error here is one of the disk too: there was no thread to leave it to.
-    pub fn write(&self, path: PathBuf, bytes: Vec<u8>) -> std::io::Result<()> {
-        match self.0.send(Job::Write(path, bytes)) {
-            Err(SendError(Job::Write(path, bytes))) => write_atomic(&path, &bytes),
+    pub fn write(&self, path: PathBuf, bytes: Vec<u8>, seal: Seal) -> std::io::Result<()> {
+        match self.0.send(Job::Write(path, bytes, seal)) {
+            Err(SendError(Job::Write(path, bytes, seal))) => write_atomic(&path, &seal(bytes)),
             _ => Ok(()),
         }
     }
     pub fn save<T: Serialize>(&self, path: PathBuf, value: &T) -> std::io::Result<()> {
-        self.write(path, serde_json::to_vec_pretty(value)?)
+        self.write(path, serde_json::to_vec_pretty(value)?, |b| b)
     }
     /// Wait until everything is written. For the end of the program.
     pub fn finish(&self) {
-        let (to, done) = channel();
-        if self.0.send(Job::Done(to)).is_ok() {
-            let _ = done.recv();
-        }
+        finish(&self.0);
     }
 }
 impl Drop for Writer {
-    /// Also after a panic nothing that was to be written is lost.
     fn drop(&mut self) {
         self.finish();
+    }
+}
+fn finish(writer: &Sender<Job>) {
+    let (to, done) = channel();
+    if writer.send(Job::Done(to)).is_ok() {
+        // A disk that sleeps needs a few seconds. One that is gone is no reason to stay forever.
+        let _ = done.recv_timeout(Duration::from_secs(10));
+    }
+}
+/// The same for a program that ends where it stands: also after a panic nothing that was to be written is lost.
+pub fn finish_writing() {
+    if let Some(w) = WRITER.get() {
+        finish(w);
     }
 }
 
@@ -201,9 +225,12 @@ pub struct KeptTimer {
     pub focus: bool,
 }
 impl KeptTimer {
-    /// Milliseconds left now, if it still runs.
+    /// Milliseconds left now, if it still runs, or passed for one that counts up.
     pub fn now(&self, utc: i64) -> Option<i64> {
         let gone = if self.paused { 0 } else { (utc - self.at).max(0) * 1000 };
+        if self.total == 0 && self.at > 0 {
+            return Some(self.left + gone);
+        }
         Some(self.left - gone).filter(|l| self.total > 0 && *l > 0)
     }
 }
@@ -237,6 +264,14 @@ impl ScreenTime {
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
     }
+    /// All apps, those of the last day first, and of each day the most used.
+    pub fn lately(&self) -> impl Iterator<Item = &str> {
+        self.days.values().rev().flat_map(|day| {
+            let mut v: Vec<_> = day.iter().collect();
+            v.sort_by_key(|a| std::cmp::Reverse(a.1));
+            v.into_iter().map(|a| a.0.as_str())
+        })
+    }
     pub fn top(&self, day: Date, n: usize) -> Vec<(String, i64)> {
         let mut v: Vec<_> = self.days.get(&day.key()).into_iter().flatten().map(|(a, s)| (a.clone(), *s)).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -245,10 +280,19 @@ impl ScreenTime {
     }
 }
 
+/// What Claude Code told, by account; the usual one has no name and comes first.
+pub fn claude_files(dir: &Path) -> Vec<(String, std::path::PathBuf)> {
+    let account = |p: &Path| Some(p.file_name()?.to_str()?.strip_prefix("claude")?.strip_suffix(".json")?.to_string()).filter(|n| n.is_empty() || n.len() > 1 && n.starts_with('-'));
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    let mut v: Vec<_> = files.filter_map(|p| Some((account(&p)?.trim_start_matches('-').to_string(), p))).collect();
+    v.sort();
+    v
+}
+
 /// Smooth is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
 pub fn forget(dir: &Path) {
-    for f in ["claude.json", "crash.txt", "update.json", "timer.json"] {
-        let _ = std::fs::remove_file(dir.join(f));
+    for f in ["crash.txt", "update.json", "timer.json"].map(|f| dir.join(f)).into_iter().chain(claude_files(dir).into_iter().map(|f| f.1)) {
+        let _ = std::fs::remove_file(f);
     }
     let _ = std::fs::remove_dir_all(dir.join("calendars"));
     // Only goes if nothing is left in it.
@@ -266,10 +310,10 @@ mod tests {
         for n in 0..20 {
             w.save(dir.join("a.json"), &n).unwrap();
         }
-        w.write(dir.join("b.txt"), b"b".to_vec()).unwrap();
+        w.write(dir.join("b.txt"), b"b".to_vec(), |b| [&b[..], b"!"].concat()).unwrap();
         w.finish();
         assert_eq!(load::<i32>(&dir.join("a.json")), 19);
-        assert_eq!(read(&dir.join("b.txt")).as_deref(), Some("b"));
+        assert_eq!(read(&dir.join("b.txt")).as_deref(), Some("b!"));
         assert!(failed.try_recv().is_err());
         // A file cannot be the folder of another.
         let bad = dir.join("b.txt").join("c.json");
@@ -283,17 +327,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
+    fn what_nobody_can_open_is_put_aside() {
+        let file = std::env::temp_dir().join(format!("smooth-sealed-{}.json", std::process::id()));
+        std::fs::write(&file, "[1]").unwrap();
+        assert_eq!(load_with::<Vec<i32>>(&file, |b| Ok([&b[..], b" "].concat())), [1]);
+        assert_eq!(load_with::<Vec<i32>>(&file, |_| Err(std::io::ErrorKind::InvalidData.into())), Vec::<i32>::new());
+        let bad = file.with_extension("bad");
+        assert_eq!((std::fs::read(&bad).unwrap(), file.exists()), (b"[1]".to_vec(), false));
+        let _ = std::fs::remove_file(bad);
+    }
+    #[test]
     fn a_timer_goes_on() {
         let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
         assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);
+        assert_eq!(KeptTimer { total: 0, ..t }.now(1002), Some(92_000), "a stopwatch has gone on");
     }
     #[test]
     fn forgets_only_what_is_not_the_users() {
         let dir = std::env::temp_dir().join(format!("smooth-forget-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("calendars")).unwrap();
-        for f in ["claude.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
+        for f in ["claude.json", "claude-work.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         forget(&dir);
@@ -303,6 +358,17 @@ mod tests {
         left.iter().for_each(|f| std::fs::remove_file(dir.join(f)).unwrap());
         forget(&dir);
         assert!(!dir.exists(), "an empty folder is of no use to anyone");
+    }
+    #[test]
+    fn finds_what_each_account_of_claude_told() {
+        let dir = std::env::temp_dir().join(format!("smooth-claude-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["claude-work.json", "claude.json", "claude-2.json", "claude-line.txt", "claude-work.tmp", "claudette.json", "claude-.json"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        assert_eq!(claude_files(&dir).into_iter().map(|f| f.0).collect::<Vec<_>>(), ["", "2", "work"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(claude_files(&dir).is_empty());
     }
     #[test]
     fn broken_file_is_kept() {

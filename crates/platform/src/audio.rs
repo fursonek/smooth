@@ -37,6 +37,8 @@ pub struct Sound {
     pub device: String,
     pub devices: Vec<Device>,
     pub sessions: Vec<Session>,
+    /// The program that `SessionStep` was just for, and how loud it is now.
+    pub stepped: Option<(String, f32)>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -44,9 +46,13 @@ pub enum Cmd {
     Volume(f32),
     /// Change by hundredths.
     Step(i32),
+    /// Let hear how loud it is now.
+    Chime,
     ToggleMute,
     Device(String),
     Session(String, f32),
+    /// Change the volume of one app by hundredths.
+    SessionStep(String, i32),
     SessionMute(String, bool),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
@@ -256,12 +262,23 @@ impl Ears {
     }
 }
 
-/// Runs until the sender is dropped.
 /// The sound Windows plays for a new volume. Whoever has chosen none there hears none.
-pub fn chime() {
-    let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT) };
+fn chime() {
+    let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM) };
+}
+/// Ring like the alarm clock of Windows, for a few seconds or until told to stop.
+pub fn ring(on: bool) {
+    let file = HSTRING::from(crate::util::system("..\\Media\\Alarm01.wav"));
+    let _ = unsafe {
+        if on {
+            PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC)
+        } else {
+            PlaySoundW(None, None, SND_PURGE)
+        }
+    };
 }
 
+/// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -297,6 +314,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
             }
+            let mut stepped = None;
             if let Some((d, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
@@ -309,6 +327,11 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
                         let _ = v.SetMute(x <= 0.001, std::ptr::null());
                     }
+                    Cmd::Chime => {
+                        if v.GetMute().is_ok_and(|m| !m.as_bool()) {
+                            chime();
+                        }
+                    }
                     Cmd::ToggleMute => {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
                         let _ = v.SetMute(!m, std::ptr::null());
@@ -317,6 +340,15 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
+                        }
+                    }
+                    Cmd::SessionStep(exe, n) => {
+                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                            let x = ((s.GetMasterVolume().unwrap_or(1.0) * 100.0).round() + *n as f32) / 100.0;
+                            let x = x.clamp(0.0, 1.0);
+                            let _ = s.SetMasterVolume(x, std::ptr::null());
+                            let _ = s.SetMute(x <= 0.001, std::ptr::null());
+                            stepped = Some((exe.clone(), x));
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
@@ -360,7 +392,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
             }
             let quiet = if listen { out(&muted()) } else { last.quiet };
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), quiet, ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), quiet, stepped, ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
@@ -387,6 +419,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) => next = c,
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if a == b => next = c,
                     (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),
+                    (Cmd::SessionStep(a, m), Cmd::SessionStep(b, n)) if a == b => next = Cmd::SessionStep(b.clone(), m + n),
                     _ => {
                         kept = Some(c);
                         break;
@@ -458,6 +491,13 @@ fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, 
     (playing.iter().any(its), usual && peak > 0.0, peak)
 }
 
+/// All channels as one. Headphones that pretend to have eight get music on two of them. The silent ones do not count, or it would
+/// be four times too quiet to dance to.
+fn together(frame: &[f32]) -> f32 {
+    let (sum, loud) = frame.iter().filter(|s| **s != 0.0).fold((0.0, 0), |(sum, n), s| (sum + s, n + 1));
+    sum / loud.max(frame.len().min(2)) as f32
+}
+
 const N: usize = 1024;
 fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {
@@ -490,7 +530,7 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null();
                 for i in 0..n as usize {
-                    let s = if silent { 0.0 } else { (0..channels).map(|k| *(p as *const f32).add(i * channels + k)).sum::<f32>() / channels as f32 };
+                    let s = if silent { 0.0 } else { together(std::slice::from_raw_parts((p as *const f32).add(i * channels), channels)) };
                     ring[at] = s;
                     at = (at + 1) % N;
                 }
@@ -615,6 +655,13 @@ mod tests {
             assert_eq!(top, band, "{hz} Hz: {b:?}");
         }
         assert!(bands(&vec![0.0; N], 0, 48000.0).iter().all(|db| *db < SILENCE + 1.0));
+    }
+    #[test]
+    fn music_is_as_loud_on_eight_channels_as_on_two() {
+        assert_eq!(together(&[0.5, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), together(&[0.5, 0.3]));
+        // One side of two stays half as loud, and a film on all of them is their average.
+        assert_eq!((together(&[0.5, 0.0]), together(&[0.4]), together(&[0.0; 6])), (0.25, 0.4, 0.0));
+        assert!((together(&[0.4; 8]) - 0.4).abs() < 1e-6);
     }
     #[test]
     fn silence_settles_to_exact_zero_and_goes_idle() {

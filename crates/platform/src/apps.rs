@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
-use smooth_core::tasks::Shortcut;
+use smooth_core::tasks::{Shortcut, EXPLORER};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -13,7 +13,9 @@ use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirst
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME,
+};
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
@@ -29,6 +31,8 @@ pub struct App {
     pub shared: bool,
     /// The folder of a package or a game.
     pub place: String,
+    /// The folder it is in, in the Start menu of Windows. Only found out when asked for.
+    pub folder: String,
     pub remove: Remove,
 }
 
@@ -111,6 +115,36 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
     out
 }
 
+/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
+pub fn sort_into_folders(apps: &mut [App]) {
+    // As Windows shows it, which can be in another language than on the disk.
+    let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
+    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
+        for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let p = f.path();
+            if f.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth < 5 && !skip.contains(&p) {
+                    // Windows shows one level: what is in a folder of a folder is in the first one.
+                    let name = folder.map(str::to_string).or_else(|| shown(&p));
+                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
+                }
+            } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string))));
+            }
+        }
+    }
+    // What starts with Windows is not in its list.
+    let skip: Vec<PathBuf> = [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect();
+    let mut out = vec![];
+    for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
+        walk(&root, None, 0, &shown, &skip, &mut out);
+    }
+    let homes = smooth_core::applist::homes(out);
+    for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
+        a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
+    }
+}
+
 /// Everything in the Start menu's app list, and the programs on the desktop.
 pub fn installed() -> Vec<App> {
     let read = || -> Result<Vec<(App, bool)>> {
@@ -158,6 +192,15 @@ pub fn installed() -> Vec<App> {
             _ if own => Remove::List,
             _ => Remove::No,
         };
+    }
+    with_explorer(v)
+}
+/// Windows can leave Explorer out of its list, and then a pin of it had neither a picture nor anything to start.
+/// A list with nothing in it could not be read, and stays empty, as pins are only held against one that could.
+fn with_explorer(mut v: Vec<App>) -> Vec<App> {
+    if !v.is_empty() && !v.iter().any(|a| a.id.eq_ignore_ascii_case(EXPLORER)) {
+        let target = crate::util::explorer();
+        v.push(App { id: EXPLORER.into(), name: crate::wins::describe(&target), target, ..Default::default() });
     }
     v
 }
@@ -274,7 +317,8 @@ fn item(id: &str) -> Result<IShellItem> {
     unsafe {
         let direct = id.contains(":\\") || id.starts_with("\\\\") || id.starts_with("::");
         let p = if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") };
-        SHCreateItemFromParsingName(&HSTRING::from(p), None)
+        let listed = SHCreateItemFromParsingName(&HSTRING::from(p), None);
+        listed.or_else(|e| if id == EXPLORER { SHCreateItemFromParsingName(&HSTRING::from(crate::util::explorer()), None) } else { Err(e) })
     }
 }
 
@@ -350,9 +394,19 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
-/// Is there an icon in this program? Some only give one to their windows.
-pub fn has_icon(exe: &str) -> bool {
-    unsafe { ExtractIconExW(&HSTRING::from(exe), -1, None, None, 0) > 0 }
+/// Is there an icon in this program, or in what a shortcut names? Some only give one to their windows.
+pub fn has_icon(path: &str) -> bool {
+    let any = |p: PCWSTR| unsafe { ExtractIconExW(p, -1, None, None, 0) > 0 };
+    if !path.to_lowercase().ends_with(".lnk") {
+        return any(PCWSTR(HSTRING::from(path).as_ptr()));
+    }
+    let named = || unsafe {
+        let x: IExtractIconW = item(path).ok()?.BindToHandler(None, &BHID_SFUIObject).ok()?;
+        let (mut file, mut index, mut how) = ([0u16; 1024], 0, 0);
+        x.GetIconLocation(GIL_FORSHELL, &mut file, &mut index, &mut how).ok()?;
+        (how & GIL_NOTFILENAME == 0 && file[0] != 0 && any(PCWSTR(file.as_ptr()))).then_some(())
+    };
+    named().is_some() || any(PCWSTR(HSTRING::from(behind(path).0).as_ptr()))
 }
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
 /// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
@@ -448,6 +502,38 @@ pub fn sender_name(id: &str) -> String {
     let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
     own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@')).or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }).unwrap_or_default()
 }
+/// Who hears about clicks on the notifications of a program: a class it names in the registry, in its package or in its
+/// shortcut.
+pub fn listener(id: &str) -> Option<GUID> {
+    let key = format!(r"Software\Classes\AppUserModelId\{id}");
+    if let Some(c) = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| class(&reg_text(root, &key, "CustomActivator")?)) {
+        return Some(c);
+    }
+    if id.is_empty() {
+        return None;
+    }
+    if let Some((_, app)) = id.split_once('!') {
+        let place = prop(&item(id).ok()?.cast().ok()?, &PACKAGE_PLACE);
+        return class(&smooth_core::toast::listener(&crate::util::read(Path::new(&place).join("AppxManifest.xml"))?, app)?);
+    }
+    fn find(at: &Path, id: &str, depth: u32) -> Option<GUID> {
+        let (folders, files): (Vec<_>, Vec<_>) = std::fs::read_dir(at).ok()?.flatten().map(|f| f.path()).partition(|p| p.is_dir());
+        let own = files.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))).find_map(|p| {
+            // Windows takes its time with each. Most of them do not even have the name in them.
+            let name: Vec<u8> = id.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            std::fs::read(p).ok()?.windows(name.len()).any(|b| b == name).then_some(())?;
+            let i: IShellItem2 = item(&p.to_string_lossy()).ok()?.cast().ok()?;
+            unsafe { i.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID) }.ok().filter(|_| prop(&i, &PKEY_AppUserModel_ID) == id)
+        });
+        own.or_else(|| folders.iter().filter(|_| depth < 5).find_map(|f| find(f, id, depth + 1)))
+    }
+    [&FOLDERID_Programs, &FOLDERID_CommonPrograms].into_iter().filter_map(known_dir).find_map(|d| find(&d, id, 0))
+}
+/// Written with or without the braces around it.
+fn class(s: &str) -> Option<GUID> {
+    let digits: String = s.trim().trim_start_matches('{').trim_end_matches('}').split('-').collect();
+    (digits.len() == 32).then(|| u128::from_str_radix(&digits, 16).ok()).flatten().map(GUID::from_u128)
+}
 /// The picture a program registered for its notifications, when it is no app Windows knows.
 pub fn sender_icon(id: &str) -> Option<Pixels> {
     let key = format!(r"Software\Classes\AppUserModelId\{id}");
@@ -486,12 +572,64 @@ pub fn launch(id: &str, admin: bool) -> bool {
         }
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", admin)
 }
 
+/// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
+pub fn opens_files(id: &str) -> bool {
+    !id.starts_with("steam:") && id != EXPLORER
+}
+/// Open files with an app. `exe` is what its windows belong to, for an app that Windows has no entry for.
+pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
+    let args = |own: &str| smooth_core::tasks::arguments(own, files);
+    // A program, or a shortcut, which adds its own arguments by itself.
+    if id.contains(":\\") {
+        return crate::util::run(id, &args(""), false);
+    }
+    if id.contains('!') {
+        // It says yes to the usual way, but may open without the picture.
+        if id.starts_with("Microsoft.ScreenSketch_") && files.iter().all(|f| open_with(f, "screensketch")) {
+            return true;
+        }
+        return packaged(id, files, &args("")).is_ok();
+    }
+    let (target, own) = behind(id);
+    if target.contains(":\\") {
+        return crate::util::run(&target, &args(&own), false);
+    }
+    !exe.is_empty() && crate::util::run(exe, &args(""), false)
+}
+/// Apps from the Store get files from Windows, if they have said that they open such ones. The others may still
+/// look at their arguments.
+fn packaged(id: &str, files: &[String], args: &str) -> Result<()> {
+    unsafe {
+        let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+        let id = HSTRING::from(id);
+        let open = || -> Result<u32> {
+            let ids: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f))).filter(|p| !p.is_null()).collect();
+            let all = SHCreateShellItemArrayFromIDLists(&ids.iter().map(|p| *p as *const _).collect::<Vec<_>>());
+            ids.iter().for_each(|p| ILFree(Some(*p)));
+            m.ActivateForFile(&id, &all?, w!("open"))
+        };
+        open().or_else(|_| m.ActivateApplication(&id, &HSTRING::from(args), AO_NONE)).map(|_| ())
+    }
+}
+
+/// Programs and shortcuts, which somebody who drags them to the bar wants to have there.
+pub fn starts_something(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| ["exe", "lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+/// What is behind such a file. A program is its own shortcut.
+pub fn shortcut(file: &str) -> Shortcut {
+    let program = file.to_lowercase().ends_with(".exe").then(|| file.to_string());
+    let read = || shortcut_of(&item(file).ok()?.cast().ok()?);
+    program.map(|p| Shortcut { id: p.clone(), program: p, file: file.into() }).or_else(|| game_link(file)).or_else(read).unwrap_or_else(|| Shortcut { file: file.into(), ..Default::default() })
+}
+
+const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {
-    let blob = reg_bytes(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites").unwrap_or_default();
+    let blob = reg_bytes(HKEY_CURRENT_USER, TASKBAND, "Favorites").unwrap_or_default();
     let mut out: Vec<Shortcut> = vec![];
     let mut at = 0;
     // Records of: one byte, a length, an item id list. 0xFF ends them.
@@ -521,33 +659,91 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         }
         at += n;
     }
-    unsafe {
-        let i: IShellItem2 = SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?;
-        let target = prop(&i, &PKEY_Link_TargetParsingPath);
-        let mut id = prop(&i, &PKEY_AppUserModel_ID);
-        if id.is_empty() {
-            id = target.clone();
-        }
-        let file = i.GetDisplayName(SIGDN_FILESYSPATH).map(take).unwrap_or_default();
-        if id.is_empty() {
-            id = file.clone();
-        }
-        let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
-        (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
+    shortcut_of(&unsafe { SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST) }.ok()?)
+}
+fn shortcut_of(i: &IShellItem2) -> Option<Shortcut> {
+    let target = prop(i, &PKEY_Link_TargetParsingPath);
+    let mut id = prop(i, &PKEY_AppUserModel_ID);
+    if id.is_empty() {
+        id = target.clone();
     }
+    let file = unsafe { i.GetDisplayName(SIGDN_FILESYSPATH) }.map(take).unwrap_or_default();
+    if id.is_empty() {
+        id = file.clone();
+    }
+    let plain = prop(i, &PKEY_Link_Arguments).is_empty();
+    (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
 }
 
+/// What is pinned in the Start menu of Windows 11, through the command Windows itself has for writing that down.
+/// Takes a second or two.
+pub fn start_pins() -> Option<Vec<Shortcut>> {
+    use smooth_core::start::{exported, Exported};
+    let pins = exported(&start_layout()?)?;
+    let found = pins.into_iter().filter_map(|p| match p {
+        Exported::App(id) => item(&id).ok().map(|_| Shortcut { id, ..Default::default() }),
+        Exported::Link(file) => {
+            let mut b = vec![0u16; 32_768];
+            unsafe { ExpandEnvironmentStringsW(&HSTRING::from(file), Some(&mut b)) };
+            let file = crate::util::text(&b);
+            game_link(&file).or_else(|| shortcut_of(&item(&file).ok()?.cast().ok()?))
+        }
+    });
+    Some(found.collect())
+}
+/// A game is known by its link.
+fn game_link(file: &str) -> Option<Shortcut> {
+    let text = file.to_lowercase().ends_with(".url").then(|| crate::util::read(file))??;
+    Some(Shortcut { id: game(&text)?.into(), ..Default::default() })
+}
+fn game(shortcut: &str) -> Option<&str> {
+    shortcut.lines().find_map(|l| l.strip_prefix("URL=")).map(str::trim).filter(|u| u.starts_with(STEAM))
+}
+fn start_layout() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let path = std::env::temp_dir().join(format!("smooth-{}-start.json", std::process::id()));
+    let mut c = Command::new(crate::util::system(r"WindowsPowerShell\v1.0\powershell.exe"));
+    // The path is not a part of the command, so nothing in it can be taken for one.
+    c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Export-StartLayout -Path $env:SMOOTH_LAYOUT"]).env("SMOOTH_LAYOUT", &path);
+    let c = c.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut p = c.spawn().ok()?;
+    for _ in 0..200 {
+        if !matches!(p.try_wait(), Ok(None)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // It has long ended, or it never will.
+    let _ = p.kill();
+    let _ = p.wait();
+    let json = crate::util::read(&path);
+    let _ = std::fs::remove_file(path);
+    json
+}
+
+/// Where Windows keeps a shortcut to each document that was opened.
+fn recent_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Recent"))
+}
+fn recent_links(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "lnk"))
+}
+/// Take a document off that list, as Windows does it: the shortcuts to it go, never the document.
+pub fn forget_recent(path: &str) {
+    if let Some(dir) = recent_dir() {
+        forget(&dir, path);
+    }
+}
+fn forget(dir: &Path, path: &str) {
+    for f in recent_links(dir).filter(|f| link_target(&f.to_string_lossy()).is_some_and(|t| t.eq_ignore_ascii_case(path))) {
+        let _ = std::fs::remove_file(f);
+    }
+}
 /// Recently used documents, newest first: name and full path.
 pub fn recent(max: usize) -> Vec<(String, String)> {
-    let Some(dir) = std::env::var_os("APPDATA") else { return vec![] };
-    let dir = PathBuf::from(dir).join(r"Microsoft\Windows\Recent");
-    let mut v: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|f| f.path().extension().is_some_and(|e| e == "lnk"))
-        .filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path())))
-        .collect();
+    let Some(dir) = recent_dir() else { return vec![] };
+    let mut v: Vec<_> = recent_links(&dir).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
     let mut out: Vec<(String, String)> = vec![];
     for (_, p) in v.into_iter().take(max * 4) {
@@ -628,7 +824,7 @@ impl Source {
         unsafe {
             match self {
                 Source::Dir(h) | Source::Desktop(h, ..) => FindNextChangeNotification(*h).is_ok(),
-                Source::Reg(key, event) => RegNotifyChangeKeyValue(*key, false, REG_NOTIFY_CHANGE_NAME, Some(*event), true).is_ok(),
+                Source::Reg(key, event) => RegNotifyChangeKeyValue(*key, false, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(*event), true).is_ok(),
             }
         }
     }
@@ -650,7 +846,7 @@ impl Drop for Source {
     }
 }
 
-fn known_dir(id: &GUID) -> Option<PathBuf> {
+pub(crate) fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
 fn steam_dirs() -> Vec<PathBuf> {
@@ -678,7 +874,7 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
     }
 }
 
-/// Reports whenever apps are installed or removed; sleeps in between.
+/// Reports whenever apps are installed, removed or pinned to the taskbar; sleeps in between.
 pub fn watch(post: Post<()>) {
     crate::util::thread("apps-watch", move || {
         let mut sources = vec![];
@@ -692,7 +888,7 @@ pub fn watch(post: Post<()>) {
         }
         sources.extend(desktops().filter_map(Source::desktop));
         const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-        for (root, path) in [(HKEY_CURRENT_USER, PACKAGES)].into_iter().chain(LISTS) {
+        for (root, path) in [(HKEY_CURRENT_USER, PACKAGES), (HKEY_CURRENT_USER, TASKBAND)].into_iter().chain(LISTS) {
             sources.extend(Source::reg(root, path));
         }
         wait_loop(sources, None, post);
@@ -702,6 +898,17 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reads_the_number_of_a_class() {
+        let g = GUID::from_u128(0x849d5497_0c74_4be8_a4e0_6f1b2a4f2c11);
+        assert_eq!(class("849D5497-0c74-4be8-a4e0-6f1b2a4f2c11"), Some(g));
+        assert_eq!(class("{849d5497-0c74-4be8-a4e0-6f1b2a4f2c11} "), Some(g));
+        for s in ["", "{}", "849d5497", "849d5497-0c74-4be8-a4e0-6f1b2a4f2c1x"] {
+            assert_eq!(class(s), None, "{s}");
+        }
+        assert_eq!(listener(""), None);
+        assert_eq!(listener("Smooth.No.Such.App"), None);
+    }
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };
@@ -784,9 +991,67 @@ mod tests {
         assert_eq!(unplated(scaled.into_iter(), "Logo", 64, false), Some(scaled[1]));
     }
     #[test]
+    fn explorer_is_there_also_when_windows_does_not_list_it() {
+        let v = with_explorer(with_explorer(vec![App::default()]));
+        assert!(v.len() == 2 && v[1].id == EXPLORER && Path::new(&v[1].target).is_file());
+        assert!(with_explorer(vec![]).is_empty());
+        let listed = App { id: EXPLORER.to_lowercase(), ..Default::default() };
+        assert_eq!(with_explorer(vec![listed.clone()]), [listed]);
+    }
+    #[test]
     fn programs_with_and_without_an_icon() {
         assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
         assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
+    }
+    #[test]
+    fn a_shortcut_of_a_program_without_an_icon_has_none_either() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let windows = std::env::var("SystemRoot").unwrap();
+        let dir = std::env::temp_dir().join(format!("smooth-link-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let bare = dir.join("bare.lnk");
+        write_link(&bare, &exe.to_string_lossy(), "", "").unwrap();
+        let custom = dir.join("custom.lnk");
+        write_link(&custom, &exe.to_string_lossy(), "", "").unwrap();
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            l.SetPath(&HSTRING::from(exe.as_os_str())).unwrap();
+            l.SetIconLocation(&HSTRING::from(format!(r"{windows}\explorer.exe")), 0).unwrap();
+            l.cast::<IPersistFile>().unwrap().Save(&HSTRING::from(custom.as_os_str()), true).unwrap();
+        }
+        assert!(!has_icon(&bare.to_string_lossy()), "the program and its shortcut icon have none");
+        assert!(has_icon(&custom.to_string_lossy()), "the shortcut names an icon of its own");
+        assert!(has_icon(&format!(r"{windows}\explorer.exe")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_document_is_forgotten_but_not_deleted() {
+        let dir = std::env::temp_dir().join(format!("smooth-recent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |n: &str| {
+            let p = dir.join(n);
+            std::fs::write(&p, n).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let (plan, other, d) = (file("Plan.txt"), file("Plan.txt.bak"), dir.clone());
+        let (done, wait) = std::sync::mpsc::channel();
+        crate::util::thread("forget", move || {
+            for (link, to) in [("Plan.lnk", &plan), ("Plan (2).lnk", &plan), ("Other.lnk", &other)] {
+                write_link(&d.join(link), to, "", "").unwrap();
+            }
+            // As Windows writes it down: the temporary folder may have a short name here.
+            let t = link_target(&d.join("Plan.lnk").to_string_lossy()).unwrap();
+            forget(&d, &t.to_uppercase());
+            done.send(()).unwrap();
+        });
+        let done = wait.recv_timeout(std::time::Duration::from_secs(20));
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(done, Ok(()));
+        assert_eq!(left, ["Other.lnk", "Plan.txt", "Plan.txt.bak"]);
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {

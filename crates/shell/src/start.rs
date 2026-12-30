@@ -49,7 +49,8 @@ fn meant_to_close(ours: Option<Duration>) -> bool {
 impl App {
     /// Another window came to the front, or it is time for another look.
     pub fn replace_start(&mut self) {
-        if self.run.trial || self.run.hands_off || !self.st.cfg.general.win_key || self.theirs.next.is_none() && !wins::start_host(wins::foreground()) {
+        let welcome = !self.st.cfg.general.win_key || self.st.cfg.search.windows_start;
+        if self.run.trial || self.run.hands_off || welcome || self.theirs.next.is_none() && !wins::start_host(wins::foreground()) {
             self.theirs.tries = 0;
             return;
         }

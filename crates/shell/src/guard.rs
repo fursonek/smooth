@@ -43,6 +43,16 @@ fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
     (crashed && lived > Duration::from_secs(60) && row < 3).then_some(row)
 }
 
+/// Everything we have changed about Explorer.
+pub fn give_back() {
+    smooth_platform::indicator::restore();
+    let rooms = taskbar::hidden().then(taskbar::Rooms::now);
+    taskbar::restore();
+    if let Some(rooms) = rooms {
+        rooms.follow_soon();
+    }
+}
+
 /// The guard itself.
 pub fn watch(pid: u32) {
     let before = crashes();
@@ -62,7 +72,7 @@ pub fn watch(pid: u32) {
     // The next copy may be there already, or come at any time. It looks after the taskbar itself.
     let put_back = || {
         if !running() {
-            taskbar::restore();
+            give_back();
         }
         std::thread::sleep(Duration::from_secs(2));
         if !running() {

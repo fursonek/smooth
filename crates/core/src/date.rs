@@ -54,8 +54,9 @@ impl Date {
         r.d = self.d.min(r.month_len());
         r
     }
-    pub fn week_start(&self, monday: bool) -> Self {
-        self.add(-(if monday { self.weekday() } else { (self.weekday() + 1) % 7 } as i64))
+    /// The day its week began, when weeks begin with that weekday.
+    pub fn week_start(&self, first: usize) -> Self {
+        self.add(-(((self.weekday() + 7 - first) % 7) as i64))
     }
     pub fn at(&self, minutes: i64) -> i64 {
         self.days() * DAY + minutes * 60
@@ -128,6 +129,12 @@ pub fn countdown(secs: i64) -> String {
     }
 }
 
+/// Whether to tell now, so many seconds before, that something starts. `last`: when that was asked before. A computer that
+/// slept through that moment is only told what has not begun, or just has.
+pub fn soon(start: i64, before: i64, last: i64, now: i64) -> bool {
+    (last + 1..=now).contains(&(start - before)) && start > now - 300
+}
+
 /// `4h 13m`, `8m`, `20s`.
 pub fn span(secs: i64) -> String {
     if (1..60).contains(&secs) {
@@ -158,13 +165,23 @@ pub fn exact(secs: i64) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn a_reminder_comes_once_and_not_too_late() {
+        let (start, ten) = (36_000, 600);
+        assert!(!soon(start, ten, 35_300, 35_360));
+        assert!(soon(start, ten, 35_360, 35_420));
+        assert!(!soon(start, ten, 35_420, 35_480), "once is enough");
+        assert!(soon(start, ten, 30_000, 36_200), "asleep in between, but it has only just begun");
+        assert!(!soon(start, ten, 30_000, 40_000));
+    }
+    #[test]
     fn round_trips_and_weekdays() {
         for z in -200_000..200_000 {
             assert_eq!(Date::from_days(z).days(), z);
         }
         assert_eq!(Date::new(2026, 12, 24).weekday(), 3); // Thursday
-        assert_eq!(Date::new(2026, 12, 24).week_start(true), Date::new(2026, 12, 21));
-        assert_eq!(Date::new(2026, 12, 24).week_start(false), Date::new(2026, 12, 20));
+        assert_eq!(Date::new(2026, 12, 24).week_start(0), Date::new(2026, 12, 21));
+        assert_eq!(Date::new(2026, 12, 24).week_start(6), Date::new(2026, 12, 20));
+        assert_eq!([24, 25, 26].map(|d| Date::new(2026, 12, d).week_start(5).d), [19, 19, 26]);
         assert_eq!(Date::new(2026, 1, 31).add_months(1), Date::new(2026, 2, 28));
         assert_eq!(Date::new(2026, 1, 15).add_months(-1), Date::new(2025, 12, 15));
     }

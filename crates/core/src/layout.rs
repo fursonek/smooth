@@ -1,6 +1,84 @@
-//! Where the islands go: side by side, a row in the middle of the screen and one at each end.
+//! Where the islands go: side by side, a row in the middle of the screen and one at each end. On an upright bar a row is
+//! a column, and what is a width here is a height there.
 
+use crate::config::Edge;
 use crate::{rect, Rect};
+
+/// A place as the bar sees it: where along the bar it begins and how long it is, how far from the edge of the screen it
+/// begins and how deep it reaches into it. For a bar that lies those are a width and a height, for an upright one the
+/// other way round.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Seat {
+    pub at: f32,
+    pub len: f32,
+    pub off: f32,
+    pub deep: f32,
+}
+impl Seat {
+    pub fn end(self) -> f32 {
+        self.at + self.len
+    }
+    pub fn middle(self) -> f32 {
+        self.at + self.len / 2.0
+    }
+    /// How far from the edge it ends.
+    pub fn far(self) -> f32 {
+        self.off + self.deep
+    }
+}
+
+/// Everything about the bar is said along it and across it, and only here it is known which way that is.
+impl Edge {
+    pub fn upright(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+    /// Is the edge at the end of the way across, where the numbers are large?
+    fn last(self) -> bool {
+        matches!(self, Edge::Bottom | Edge::Right)
+    }
+    /// A point or a size as `(along, across)`, and such a pair as a point or a size again.
+    pub fn turn(self, (x, y): (f32, f32)) -> (f32, f32) {
+        if self.upright() {
+            (y, x)
+        } else {
+            (x, y)
+        }
+    }
+    /// So far away from the edge, into the screen.
+    pub fn inward(self, by: f32) -> (f32, f32) {
+        self.turn((0.0, if self.last() { -by } else { by }))
+    }
+    /// The same place, but it begins there along the bar.
+    pub fn slide(self, r: Rect, at: f32) -> Rect {
+        let (x, y) = self.turn((at, self.turn((r.x, r.y)).1));
+        rect(x, y, r.w, r.h)
+    }
+    /// The middle of the side towards the edge, as a part of a width and a height.
+    pub fn anchor(self) -> (f32, f32) {
+        self.turn((0.5, if self.last() { 1.0 } else { 0.0 }))
+    }
+    pub fn seat(self, screen: (f32, f32), r: Rect) -> Seat {
+        let ((at, y), (len, deep)) = (self.turn((r.x, r.y)), self.turn((r.w, r.h)));
+        Seat { at, len, off: if self.last() { self.turn(screen).1 - y - deep } else { y }, deep }
+    }
+    pub fn place(self, screen: (f32, f32), s: Seat) -> Rect {
+        let y = if self.last() { self.turn(screen).1 - s.off - s.deep } else { s.off };
+        let ((x, y), (w, h)) = (self.turn((s.at, y)), self.turn((s.len, s.deep)));
+        rect(x, y, w, h)
+    }
+}
+
+/// Left, top, right and bottom, in pixels.
+pub type Sides = [i32; 4];
+
+/// Where a maximised window belongs once the room for windows is another one. It reaches beyond the room by its own border,
+/// `most` at most and the same on every side. `None` for one that does not fill the old room, such as one that has followed
+/// already.
+pub fn follow_room(window: Sides, old: Sides, new: Sides, most: i32) -> Option<Sides> {
+    let beyond = [old[0] - window[0], old[1] - window[1], window[2] - old[2], window[3] - old[3]];
+    let (least, largest) = (*beyond.iter().min()?, *beyond.iter().max()?);
+    (old != new && least >= 0 && largest <= most && largest - least <= 2).then(|| std::array::from_fn(|i| window[i] + new[i] - old[i]))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
@@ -111,9 +189,17 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
 }
 
 /// The centre closest to a point.
-pub fn nearest(centres: &[(f32, f32)], x: f32, y: f32) -> Option<usize> {
+pub fn nearest(centres: &[(f32, f32)], (x, y): (f32, f32)) -> Option<usize> {
     let far = |c: &(f32, f32)| (c.0 - x).hypot(c.1 - y);
     (0..centres.len()).min_by(|a, b| far(&centres[*a]).total_cmp(&far(&centres[*b])))
+}
+
+/// `now` is a new order for some of `all`: they share the places they had, and those that are new come last.
+pub fn reorder(all: &[String], now: &[String]) -> Vec<String> {
+    let mut next = now.iter();
+    let mut out: Vec<String> = all.iter().filter_map(|k| if now.contains(k) { next.next() } else { Some(k) }).cloned().collect();
+    out.extend(next.cloned());
+    out
 }
 
 pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
@@ -163,9 +249,73 @@ pub fn show_height(now: i32, rest: Option<i32>, full: i32, still: bool) -> i32 {
     }
 }
 
+/// How much of a screen's height is left above the keyboard on it, both as `left, top, right, bottom`.
+/// A small keyboard that floats somewhere, or one on another screen, takes nothing.
+pub fn above_keyboard(screen: (i32, i32, i32, i32), keyboard: (i32, i32, i32, i32)) -> i32 {
+    let (left, top, right, bottom) = screen;
+    let whole = bottom - top;
+    let across = keyboard.2.min(right) - keyboard.0.max(left);
+    let docked = keyboard.1 > top && keyboard.1 < bottom && keyboard.3 >= bottom - 8 && across * 2 > right - left;
+    if docked {
+        // On a very low screen there is no place for both.
+        (keyboard.1 - top).max(whole / 3)
+    } else {
+        whole
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_place_is_the_same_seen_from_every_edge() {
+        let screen = (1920.0, 1080.0);
+        let seat = Seat { at: 100.0, len: 42.0, off: 8.0, deep: 46.0 };
+        for (edge, r, anchor, inward) in [
+            (Edge::Bottom, rect(100.0, 1026.0, 42.0, 46.0), (0.5, 1.0), (0.0, -3.0)),
+            (Edge::Top, rect(100.0, 8.0, 42.0, 46.0), (0.5, 0.0), (0.0, 3.0)),
+            (Edge::Left, rect(8.0, 100.0, 46.0, 42.0), (0.0, 0.5), (3.0, 0.0)),
+            (Edge::Right, rect(1866.0, 100.0, 46.0, 42.0), (1.0, 0.5), (-3.0, 0.0)),
+        ] {
+            assert_eq!((edge.place(screen, seat), edge.seat(screen, r)), (r, seat), "{edge:?}");
+            assert_eq!((edge.anchor(), edge.inward(3.0)), (anchor, inward), "{edge:?}");
+            assert_eq!(edge.turn(edge.turn((3.0, 4.0))), (3.0, 4.0));
+            assert_eq!(edge.slide(r, 7.0), edge.place(screen, Seat { at: 7.0, ..seat }));
+        }
+        assert_eq!((seat.end(), seat.middle(), seat.far()), (142.0, 121.0, 54.0));
+    }
+    #[test]
+    fn a_docked_keyboard_takes_room_and_a_floating_one_does_not() {
+        let screen = (0, 0, 2880, 1920);
+        assert_eq!(above_keyboard(screen, (0, 1100, 2880, 1920)), 1100);
+        assert_eq!(above_keyboard(screen, (1800, 1300, 2700, 1800)), 1920);
+        assert_eq!(above_keyboard(screen, (0, 200, 2880, 1920)), 640);
+        // Hidden below the edge, and on the screen next to it.
+        assert_eq!(above_keyboard(screen, (0, 1920, 2880, 2700)), 1920);
+        assert_eq!(above_keyboard(screen, (2880, 1100, 5760, 1920)), 1920);
+        assert_eq!(above_keyboard((-1920, -200, 0, 880), (-1920, 500, 0, 880)), 700);
+    }
+    #[test]
+    fn a_maximised_window_follows_the_room() {
+        let (all, taskbar, bar) = ([0, 0, 2560, 1440], [0, 0, 2560, 1392], [0, 0, 2560, 1382]);
+        assert_eq!(follow_room([-8, -8, 2568, 1400], taskbar, all, 20), Some([-8, -8, 2568, 1448]));
+        assert_eq!(follow_room([-8, -8, 2568, 1448], all, bar, 20), Some([-8, -8, 2568, 1390]));
+        assert_eq!(follow_room([0, 0, 2560, 1392], taskbar, bar, 20), Some(bar), "without a border");
+        // To the other side of the screen, and on a screen to the left of the main one.
+        assert_eq!(follow_room([-1928, 352, 8, 1390], [-1920, 360, 0, 1382], [-1920, 418, 0, 1440], 20), Some([-1928, 410, 8, 1448]));
+        // It is there already, it is not that large, it was never the size of the room, or nothing has changed.
+        assert_eq!(follow_room([-8, -8, 2568, 1400], bar, taskbar, 20), None);
+        assert_eq!(follow_room([100, 100, 900, 700], taskbar, all, 20), None);
+        assert_eq!(follow_room([-8, -8, 1288, 1400], taskbar, all, 20), None);
+        assert_eq!(follow_room([-8, -8, 2568, 1400], taskbar, taskbar, 20), None);
+    }
+    #[test]
+    fn who_is_away_keeps_the_place() {
+        let s = |v: &str| v.chars().map(String::from).collect::<Vec<_>>();
+        assert_eq!(reorder(&s("axbyc"), &s("cab")), s("cxayb"));
+        assert_eq!(reorder(&s("ax"), &s("nam")), s("nxam"));
+        assert_eq!(reorder(&[], &s("ab")), s("ab"));
+    }
     #[test]
     fn the_drawing_window_is_no_larger_than_the_bar_at_rest() {
         assert_eq!(show_height(1080, Some(94), 1080, true), 94);
@@ -290,10 +440,10 @@ mod tests {
     #[test]
     fn a_grid_gives_the_closest_place() {
         let c = [(50.0, 50.0), (134.0, 50.0), (50.0, 136.0)];
-        assert_eq!(nearest(&c, 95.0, 60.0), Some(1));
-        assert_eq!(nearest(&c, 60.0, 100.0), Some(2));
-        assert_eq!(nearest(&c, 900.0, -40.0), Some(1), "also from outside");
-        assert_eq!(nearest(&[], 0.0, 0.0), None);
+        assert_eq!(nearest(&c, (95.0, 60.0)), Some(1));
+        assert_eq!(nearest(&c, (60.0, 100.0)), Some(2));
+        assert_eq!(nearest(&c, (900.0, -40.0)), Some(1), "also from outside");
+        assert_eq!(nearest(&[], (0.0, 0.0)), None);
     }
     #[test]
     fn input_bounds_tightly_wraps_active_regions() {
