@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Look, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -176,6 +176,8 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
+    /// One of the colours, as `#rrggbb`.
+    Paint(Paint),
     /// What the pill says at rest.
     Words,
     /// The address of a search engine of one's own.
@@ -187,6 +189,41 @@ pub enum Field {
     Find,
 }
 
+/// The colours one can choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Paint {
+    Accent,
+    Background,
+    Text,
+    Border,
+    Shadow,
+}
+impl Paint {
+    pub const ALL: [Paint; 5] = [Paint::Accent, Paint::Background, Paint::Text, Paint::Border, Paint::Shadow];
+    pub fn slot(self, l: &mut Look) -> &mut String {
+        match self {
+            Paint::Accent => &mut l.accent,
+            Paint::Background => &mut l.background,
+            Paint::Text => &mut l.text,
+            Paint::Border => &mut l.border_color,
+            Paint::Shadow => &mut l.shadow_color,
+        }
+    }
+    pub fn of(self, l: &Look) -> &str {
+        match self {
+            Paint::Accent => &l.accent,
+            Paint::Background => &l.background,
+            Paint::Text => &l.text,
+            Paint::Border => &l.border_color,
+            Paint::Shadow => &l.shadow_color,
+        }
+    }
+    /// What its field says: nothing where it goes with something else.
+    pub fn written(self, l: &Look) -> &str {
+        Some(self.of(l)).filter(|c| c.starts_with('#')).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
@@ -195,7 +232,11 @@ pub enum Slide {
     Seek,
     Tint,
     Shadows,
+    ShadowSize,
     Corners,
+    BorderWidth,
+    Height,
+    Gap,
     IconSize,
     Growth,
     Recent,
@@ -327,6 +368,8 @@ pub enum Act {
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
+    /// Show the settings few people change, or hide them again.
+    Finer,
     NotesClear,
     CopyCode,
     Day(Date),
@@ -695,6 +738,8 @@ pub struct State {
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
+    /// Whether the settings show what few people change.
+    pub finer: bool,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -907,6 +952,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             unfolded: None,
+            finer: false,
             toast: None,
             code: None,
             shot: None,
@@ -997,12 +1043,15 @@ impl State {
             return;
         }
         let look = &self.cfg.look;
-        self.pal = Palette::new(dark, accent, look.tint);
-        let line = match look.border {
-            Border::Normal => return,
-            Border::Clear if dark => Color::WHITE.alpha(0.45),
-            Border::Clear => Color::BLACK.alpha(0.30),
-            Border::Off => Color::WHITE.alpha(0.0),
+        let dark = look.dark(dark);
+        self.pal = Palette::new(dark, accent, look.tint).on(Color::parse(&look.background), Color::parse(&look.text));
+        let line = match (look.border, Look::ink(&look.border_color, self.pal.accent)) {
+            (Border::Off, _) => Color::WHITE.alpha(0.0),
+            (Border::Clear, Some(c)) => c,
+            (Border::Normal, Some(c)) => c.alpha(0.55),
+            (Border::Normal, None) => return,
+            (Border::Clear, None) if dark => Color::WHITE.alpha(0.45),
+            (Border::Clear, None) => Color::BLACK.alpha(0.30),
         };
         self.pal.rim = (line, line.alpha(line.a * 0.6));
     }
@@ -1076,6 +1125,12 @@ impl State {
             DateShows::Windows => short(),
             DateShows::Full => format!("{d} {}", short()),
             DateShows::Off => String::new(),
+        }
+    }
+    /// Have the fields of the colours say what is set.
+    pub fn write_paints(&mut self) {
+        for p in Paint::ALL {
+            self.drafts.insert(Field::Paint(p), TextBox::new(p.written(&self.cfg.look)));
         }
     }
     pub fn draft(&self, f: Field) -> &str {

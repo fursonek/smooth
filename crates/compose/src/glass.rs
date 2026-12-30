@@ -37,23 +37,69 @@ pub enum Backdrop {
     Solid,
 }
 
+/// What a piece of glass throws on whatever lies below.
+#[derive(Clone, Copy, Debug)]
+pub struct Shadow {
+    /// 0 for none at all.
+    pub strength: f32,
+    /// 1 for one of round corners, 0 for one of square ones.
+    pub round: f32,
+    /// How far it reaches, as a part of the usual.
+    pub size: f32,
+    pub color: Color,
+    /// Where it falls, `(0, 1)` is down.
+    pub way: (f32, f32),
+    /// How deep the islands are at rest, in units of the interface. Their ends are half circles, and those of panels are not.
+    pub deep: f32,
+}
+impl Shadow {
+    /// How round it is below the islands at rest, in units of the interface.
+    fn bend(&self) -> f32 {
+        self.deep / 2.0 - 1.0
+    }
+    /// How deep something is that the shadow of the islands at rest goes with. On a high upright bar some are flatter than the rest, and the other one is
+    /// closer to their ends.
+    fn rests(&self) -> (f32, f32) {
+        let least = if self.bend() > BEND { BEND + self.bend() } else { 0.0 };
+        (least, self.deep)
+    }
+}
+/// How round it is below all that is larger, in units of the interface.
+const BEND: f32 = 22.0;
+/// The shadows there are: for which depths in pixels the first is meant, that one, and the one of everything else.
+#[derive(Clone)]
+struct Shades {
+    deep: (f32, f32),
+    rest: CompositionNineGridBrush,
+    large: CompositionNineGridBrush,
+}
+
+/// How far a shadow reaches, in units of the interface.
+pub const REACH: f32 = 34.0;
+
 pub struct GlassStyle {
     pub backdrop: Backdrop,
+    /// How wide the line around it is, in pixels.
+    rim: f32,
+    /// How soft what lies below is made where glass lies on glass.
+    blur: f32,
     /// None at all, if nobody wants one.
-    shadow: Option<CompositionNineGridBrush>,
+    shadow: Option<Shades>,
     shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
 }
 
 impl GlassStyle {
-    /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `way`: where it falls, `(0, 1)` is down.
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
-        let make = || -> Result<CompositionNineGridBrush> {
+    /// `rim`: how wide the line around it is, in units of the interface. One of 1 is as thin as the screen can show it.
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, shadow: Shadow, rim: f32) -> Result<GlassStyle> {
+        let Shadow { strength, round, size, color, way, .. } = shadow;
+        let reach = (REACH * scale * size).round();
+        let make = |bend: f32| -> Result<CompositionNineGridBrush> {
+            let corner = (bend * scale * round).round();
             let inset = reach + corner;
             let n = (inset * 2.0) as u32 + 2;
-            let px = shadow_pixels(n, reach, corner, strength);
+            let px = shadow_pixels(n, reach, corner, strength, color);
             let layer = gfx.layer()?;
             layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
             layer.stretch()?;
@@ -62,13 +108,21 @@ impl GlassStyle {
             nine.SetSource(layer.brush())?;
             Ok(nine)
         };
-        let shadow = if strength > 0.0 { Some(make()?) } else { None };
+        let shadow = if strength > 0.0 {
+            let large = make(BEND)?;
+            let rest = if shadow.bend() == BEND { large.clone() } else { make(shadow.bend())? };
+            let (least, most) = shadow.rests();
+            Some(Shades { deep: (least * scale - 0.5, most * scale + 0.5), rest, large })
+        } else {
+            None
+        };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        let rim = if rim <= 1.0 { 1.0 } else { (rim * scale).round() };
+        Ok(GlassStyle { backdrop, rim, blur: (REACH * scale).round() * 0.6, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32, color: Color) -> Vec<u8> {
     let half = n as f32 / 2.0;
     let edge = half - reach;
     let mut out = Vec::with_capacity((n * n * 4) as usize);
@@ -81,7 +135,7 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
             let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
             let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
             let a = ((soft + tight) * strength).clamp(0.0, 1.0);
-            out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
+            out.extend([color.b * a, color.g * a, color.r * a, a].map(|v| (v * 255.0).round() as u8));
         }
     }
     out
@@ -104,6 +158,7 @@ pub struct Glass {
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
     shadow: SpriteVisual,
+    shades: RefCell<Option<Shades>>,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -186,6 +241,7 @@ impl Glass {
             tint,
             veil,
             shadow,
+            shades: RefCell::new(None),
             rim,
             content,
             above,
@@ -239,7 +295,7 @@ impl Glass {
             let live = matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.blur))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
@@ -268,17 +324,35 @@ impl Glass {
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+        // The line lies inside the shape, so a wide one is moved in by half of it.
+        let (wide, half) = if p.edge.is_some() { (2.0, 0.5) } else { (s.rim, s.rim / 2.0) };
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
         line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        line.SetStrokeThickness(wide)?;
+        let geo = line.Geometry()?;
+        geo.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector2(g.px - g.w * g.ax + {half}, g.py - g.h * g.ay + {half})")))?)?;
+        geo.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(Max(g.w - {0}, 0), Max(g.h - {0}, 0))", half * 2.0)))?)?;
+        let round = format!("Max(Min(g.r, Min(g.w, g.h) / 2) - {half}, 0)");
+        geo.StartAnimation(h!("CornerRadius"), &expr(&HSTRING::from(format!("Vector2({round}, {round})")))?)?;
 
-        let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
-        self.shadow.SetBrush(shadow)?;
+        self.shades.replace(s.shadow.clone());
+        self.shade()?;
+        if s.shadow.is_none() {
+            return Ok(());
+        }
         let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay - {}, 0)", r - dx, r - dy)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    /// Take the shadow that goes with what it is about to be.
+    fn shade(&self) -> Result<()> {
+        let Rect { w, h, .. } = self.target().rect;
+        match &*self.shades.borrow() {
+            Some(s) => self.shadow.SetBrush(if (s.deep.0..=s.deep.1).contains(&w.min(h)) { &s.rest } else { &s.large }),
+            None => self.shadow.SetBrush(None::<&CompositionBrush>),
+        }
+    }
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
@@ -323,7 +397,8 @@ impl Glass {
             }
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
-        Ok(())
+        drop(vals);
+        self.shade()
     }
     /// Put what has arrived where it belongs once more. A spring that runs while the screen is off can get
     /// stuck on its way, and nothing tells.
@@ -572,4 +647,20 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_shadow_is_as_round_as_what_it_lies_below() {
+        // The bar is 6 lower than the pill on it.
+        let of = |high: f32| Shadow { strength: 1.0, round: 1.0, size: 1.0, color: Color::BLACK, way: (0.0, 1.0), deep: high + 6.0 };
+        assert_eq!([32.0, 40.0, 64.0].map(|h| of(h).bend()), [18.0, BEND, 34.0]);
+        let rests = |high, depth: f32| (of(high).rests().0..=of(high).rests().1).contains(&depth);
+        for high in [32.0, 40.0, 48.0, 64.0] {
+            assert!(rests(high, high) && rests(high, high + 6.0) && !rests(high, 300.0), "{high}");
+        }
+        assert!(!rests(64.0, 40.0), "a flat island on a high upright bar");
+    }
 }

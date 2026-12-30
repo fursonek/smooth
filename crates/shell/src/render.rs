@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [contrast] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [contrast] [finer] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
 /// be open beside the whole bar, or what its pill tells.
 pub fn run(args: &[String]) -> Result<()> {
@@ -61,13 +61,15 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
+        st.finer = has("finer");
         if has("contrast") {
             // Two that come with Windows: Desert and Night sky.
             let [window, text, highlight, highlight_text, link] =
                 if has("light") { [0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0x1c5e75] } else { [0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x8080ff] }.map(rgb);
             st.contrast = Some(Contrast { window, text, highlight, highlight_text, link });
         }
-        st.colour(st.pal.dark, st.accent);
+        st.colour(st.pal.dark, Color::parse(&st.cfg.look.accent).unwrap_or(st.accent));
+        crate::icons::LIGHT.store(!st.pal.dark, std::sync::atomic::Ordering::Relaxed);
         if !st.cfg.status.names_keyboard(&[1, 2]) {
             st.keyboard = Default::default();
         }
@@ -781,13 +783,14 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
+    let s = crate::overlay::Overlay::shadow(st, st.cfg.bar.edge);
+    let shadow = s.strength * if st.pal.dark { 0.018 } else { 0.013 };
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
-        let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
+        let g = i as f32 * 1.6 * s.size;
+        p.fill(rect(r.x - g + 5.0 * s.way.0, r.y - g + 5.0 * s.way.1, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, s.color.alpha(shadow));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
+    p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { st.cfg.look.border_width }, st.pal.rim.0);
 }
 
 /// One view the way the compositor would show it.
@@ -866,7 +869,7 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let s = edge.seat(screen, r);
     let n = if *w == What::Start { 0.0 } else { 2.0 };
-    edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
+    edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::slot(st), len: views::bar::slot(st), ..s })
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
@@ -909,7 +912,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
+                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::pill_high(st) {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);

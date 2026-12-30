@@ -137,6 +137,10 @@ choice!(
     /// The thin line around the glass.
     Border { Normal, Clear, Off }
 );
+choice!(
+    /// Where the shadows fall. `Edge`: towards the edge of the screen the bar is at. `Around`: to all sides alike.
+    Falls { Edge, Down, Up, Left, Right, Around }
+);
 choice!(Theme { Dark, Light, Auto });
 choice!(
     /// Whether things move: as Windows is told to, in any case, or not at all.
@@ -456,6 +460,19 @@ pub struct Look {
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
     pub border: Border,
+    /// How wide that line is, in units of the interface.
+    pub border_width: f32,
+    /// `#rrggbb`, or `accent`; empty goes with the glass.
+    pub border_color: String,
+    /// `#rrggbb`, or `accent`; empty is black.
+    pub shadow_color: String,
+    /// How far the shadows reach, in per cent of the usual.
+    pub shadow_size: f32,
+    pub shadow_falls: Falls,
+    /// `#rrggbb`: the colour of the glass. Empty goes with the accent.
+    pub background: String,
+    /// `#rrggbb`: the colour of the writing. Empty goes with the background.
+    pub text: String,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -495,7 +512,13 @@ pub struct Bar {
     pub reserve_space: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
+    /// How high the islands are, or how wide on an upright bar. The pill is a little more.
+    pub height: f32,
+    /// How far they are from each other.
+    pub gap: f32,
     pub backing: Backing,
+    /// Icons get larger and smaller with the height of the bar, and `icon_size` is how large they are on one of the usual height.
+    pub icon_follows: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -765,6 +788,8 @@ impl Bar {
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.height = if self.height.is_finite() { self.height.clamp(Bar::HEIGHT_MIN, Bar::HEIGHT_MAX).round() } else { Bar::HEIGHT };
+        self.gap = if self.gap.is_finite() { self.gap.clamp(0.0, Bar::GAP_MAX).round() } else { Bar::GAP };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -824,7 +849,12 @@ impl Profile {
 impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
-    pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const ICON_SIZE_MAX: f32 = 56.0;
+    pub const HEIGHT: f32 = 40.0;
+    pub const HEIGHT_MIN: f32 = 32.0;
+    pub const HEIGHT_MAX: f32 = 64.0;
+    pub const GAP: f32 = 8.0;
+    pub const GAP_MAX: f32 = 24.0;
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
@@ -834,9 +864,18 @@ impl Bar {
     pub fn floats(&self) -> bool {
         self.floating_panels || self.edge.upright()
     }
+    /// How large icons can be on a bar of this height.
+    pub fn widest_icon(&self) -> f32 {
+        (self.height - 8.0).clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX)
+    }
+    /// How large they really are.
+    pub fn icon(&self) -> f32 {
+        let size = if self.icon_follows { (self.icon_size * self.height / Bar::HEIGHT).round() } else { self.icon_size };
+        size.clamp(Bar::ICON_SIZE_MIN, self.widest_icon())
+    }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
-        self.growth.min(47.0 / self.icon_size)
+        self.growth.min((self.height.max(Bar::HEIGHT) + 7.0) / self.icon()).max(1.0)
     }
 }
 
@@ -1106,6 +1145,20 @@ impl Default for General {
         }
     }
 }
+impl Look {
+    pub const WIDEST: f32 = 4.0;
+    /// A colour of the border or the shadow, which can be the accent.
+    pub fn ink(of: &str, accent: Color) -> Option<Color> {
+        if of == "accent" {
+            return Some(accent);
+        }
+        Color::parse(of)
+    }
+    /// A background of its own says whether what lies on it has to be light or dark.
+    pub fn dark(&self, otherwise: bool) -> bool {
+        Color::parse(&self.background).map_or(otherwise, crate::color::is_dark)
+    }
+}
 impl Default for Look {
     fn default() -> Self {
         Self {
@@ -1115,6 +1168,13 @@ impl Default for Look {
             shadows: 100.0,
             corners: 100.0,
             border: Border::Normal,
+            border_width: 1.0,
+            border_color: String::new(),
+            shadow_color: String::new(),
+            shadow_size: 100.0,
+            shadow_falls: Falls::Edge,
+            background: String::new(),
+            text: String::new(),
             accent: String::new(),
             font: String::new(),
             animations: Animations::Windows,
@@ -1146,6 +1206,9 @@ impl Default for Bar {
             reserve_space: true,
             distance: 8.0,
             backing: Backing::Off,
+            height: Bar::HEIGHT,
+            gap: Bar::GAP,
+            icon_follows: true,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
@@ -1423,8 +1486,13 @@ impl Config {
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
-        if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
-            self.look.accent.clear();
+        let look = &mut self.look;
+        look.border_width = if look.border_width.is_finite() { look.border_width.clamp(1.0, Look::WIDEST).round() } else { 1.0 };
+        look.shadow_size = if look.shadow_size.is_finite() { look.shadow_size.clamp(20.0, 200.0).round() } else { 100.0 };
+        for (color, word) in [(&mut look.accent, "windows"), (&mut look.border_color, "accent"), (&mut look.shadow_color, "accent"), (&mut look.background, ""), (&mut look.text, "")] {
+            if color.as_str() != word && Color::parse(color).is_none() {
+                color.clear();
+            }
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -1902,5 +1970,24 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        let l = Config::parse(
+            "[look]\nborder_width = 2.4\nshadow_size = 9999\nborder_color = \"xyz\"\nshadow_color = \"accent\"\nbackground = \"accent\"\ntext = \"#12345\"\nshadow_falls = \"sideways\"\n",
+        )
+        .look;
+        assert_eq!((l.border_width, l.shadow_size, l.shadow_falls), (2.0, 200.0, Falls::Edge));
+        assert_eq!([l.border_color, l.shadow_color, l.background, l.text], ["", "accent", "", ""]);
+        let b = Config::parse("[bar]\nheight = -5\ngap = inf\n").bar;
+        assert_eq!((b.height, b.gap), (Bar::HEIGHT_MIN, Bar::GAP));
+    }
+    #[test]
+    fn icons_go_with_the_height_until_somebody_sets_their_size() {
+        let icon = |height, icon_size, icon_follows| Bar { height, icon_size, icon_follows, ..Default::default() }.icon();
+        assert_eq!([32.0, 40.0, 64.0].map(|h| icon(h, 26.0, true)), [21.0, 26.0, 42.0]);
+        assert_eq!([32.0, 40.0, 64.0].map(|h| icon(h, 26.0, false)), [24.0, 26.0, 26.0]);
+        for high in [Bar::HEIGHT_MIN, Bar::HEIGHT, Bar::HEIGHT_MAX] {
+            for size in [Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX] {
+                assert!((Bar::ICON_SIZE_MIN..=high - 8.0).contains(&icon(high, size, true)), "{high} {size}");
+            }
+        }
     }
 }
