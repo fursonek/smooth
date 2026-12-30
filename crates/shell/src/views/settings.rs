@@ -369,6 +369,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.screens",
             "bar.apps_on",
             "bar.floating_panels",
+            "bar.wide",
             "bar.hide",
             "bar.edge_glow",
             "bar.line",
@@ -704,6 +705,7 @@ fn bar(l: &mut List) {
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     if !cfg.bar.edge.upright() {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+        l.toggle(tr("Full width"), tr("Apps take the room the other islands leave"), cfg.bar.wide, |c| c.bar.wide ^= true);
     }
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
 }

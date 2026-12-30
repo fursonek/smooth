@@ -484,6 +484,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// The apps take all the room the other islands leave. Only on a bar that lies.
+    pub wide: bool,
     pub hide: Hide,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
@@ -1139,6 +1141,7 @@ impl Default for Bar {
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            wide: false,
             hide: Hide::Never,
             edge_glow: true,
             line: false,

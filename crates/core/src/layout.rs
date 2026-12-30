@@ -93,6 +93,12 @@ pub struct Placed<K> {
     pub w: f32,
 }
 
+/// How long one island can be when it takes all that the others leave, with the gaps between them.
+pub fn left_over<K: Copy + PartialEq>(items: &[Item<K>], who: K, width: f32, gap: f32, margin: f32) -> f32 {
+    let others: f32 = items.iter().filter(|i| i.kind != who).map(|i| i.w + gap).sum();
+    (width - margin * 2.0 - others).floor().max(0.0)
+}
+
 /// The three rows of a bar, from left to right: one at each end, and one in the middle of the screen, which steps aside
 /// only when one of the others needs the room. When nothing helps they are one long row, and never lie on each other.
 pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -413,6 +419,15 @@ mod tests {
         assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
         assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
         assert_eq!(names(&p), "spa", "the outermost gives way");
+    }
+    #[test]
+    fn one_island_takes_what_the_others_leave() {
+        let all = [it('a', 50.0), it('p', 200.0), it('s', 100.0)];
+        assert_eq!(left_over(&all, 'a', 1000.0, 8.0, 8.0), 668.0);
+        assert_eq!(left_over(&all[..1], 'a', 1000.0, 8.0, 8.0), 984.0);
+        assert_eq!(left_over(&all, 'a', 300.0, 8.0, 8.0), 0.0);
+        let p = rows([&[it('a', 668.0)], &all[1..2], &all[2..]], 1000.0, 8.0, 8.0);
+        assert_eq!((p[0].x, p[1].x, p[2].x + p[2].w), (8.0, 684.0, 992.0));
     }
     #[test]
     fn overflow_keeps_room_for_more() {
