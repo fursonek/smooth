@@ -363,6 +363,9 @@ impl Machine {
             }
             if down {
                 self.used = true;
+            } else if !was {
+                // Another program kept the press, as the choice of screens does with the P of Win+P. So Win was not pressed alone.
+                self.kept = true;
             }
             if self.hidden {
                 self.win_at = now;
@@ -980,6 +983,19 @@ mod tests {
         assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 0, true), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 0, false).key, Some(Key::Win));
+    }
+    #[test]
+    fn a_key_that_someone_else_kept_is_not_win_alone() {
+        // While the choice of screens of Windows is open, it keeps the press of P in Win+P, and only its release gets here.
+        const P: u16 = VK_P.0;
+        let mut m = Machine::default();
+        let chord = [(LWIN, true), (P, true), (P, false), (LWIN, false)];
+        assert!(run(&mut m, &ALL, &chord).iter().all(|v| *v == Verdict::default()));
+        for _ in 0..2 {
+            let v = run(&mut m, &ALL, &[(LWIN, true), (P, false), (LWIN, false)]);
+            assert_eq!(v[2], Verdict { swallow: false, mask: true, key: None });
+        }
+        assert_eq!(run(&mut m, &ALL, &[(LWIN, true), (LWIN, false)])[1].key, Some(Key::Win), "Win alone still opens Start");
     }
     #[test]
     fn stray_win_release_does_not_open_start() {
