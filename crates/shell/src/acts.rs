@@ -638,6 +638,12 @@ impl App {
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
+            Act::AppMenu(id) => {
+                // The tray may have been reordered or the app closed while the menu was open.
+                if let Some(i) = self.tray_index(&id).filter(|&i| tray::reachable(&self.st.tray[i])) {
+                    self.tray_icon(i, at, tray::Click::Right);
+                }
+            }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
             Act::Wallpaper(p) => {

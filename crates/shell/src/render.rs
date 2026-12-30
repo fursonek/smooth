@@ -459,6 +459,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-sender" => What::Menu(Menu::Sender("Notes".into(), true)),
         "menu-tray" => {
+            st.has_tray_menu = true;
             (st.in_tray, st.cfg.bar.by_tray) = (true, vec!["Notes".into()]);
             What::Menu(Menu::App("Notes".into()))
         }
