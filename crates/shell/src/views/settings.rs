@@ -1247,6 +1247,14 @@ fn ai(l: &mut List) {
         c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
         c.ai.codex |= c.ai.ask_codex;
     });
+    let dsh = if !cfg.ai.dsh {
+        tr("Nothing is read").to_string()
+    } else if st.found.dsh == 0 {
+        tr("No numbers yet").to_string()
+    } else {
+        format!("{} {}", tr("Found:"), st.found.dsh)
+    };
+    l.toggle("DeepSeek Harness", &dsh, cfg.ai.dsh, |c| c.ai.dsh ^= true);
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {

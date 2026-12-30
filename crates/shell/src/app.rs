@@ -1111,7 +1111,12 @@ impl App {
                     _ => Audience::Nobody,
                 };
                 jobs::limits(&self.link, &self.st.cfg.ai, by);
-                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
+                let every = if self.st.cfg.bar.zone(Island::Ai).is_some() {
+                    if self.st.cfg.ai.dsh { 30_000 } else { 60_000 }
+                } else {
+                    600_000
+                };
+                self.after(Tick::Limits, every);
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));

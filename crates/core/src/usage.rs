@@ -4,10 +4,12 @@ use crate::date::{Date, DAY};
 use serde_json::Value;
 
 mod asked;
+mod dsh;
 mod money;
 mod orca;
 mod saved;
 pub use asked::{claude_report, codex_report, Report};
+pub use dsh::{dsh_balance, dsh_token};
 pub use money::Money;
 pub use orca::orca;
 

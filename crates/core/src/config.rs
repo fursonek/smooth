@@ -1063,6 +1063,8 @@ pub struct Ai {
     pub ask_codex: bool,
     /// Read what Orca writes down.
     pub orca: bool,
+    /// Read the wallet of the DeepSeek account signed in to DeepSeek Harness on this PC.
+    pub dsh: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -1317,6 +1319,7 @@ impl Default for Ai {
             ask_claude: false,
             ask_codex: false,
             orca: false,
+            dsh: false,
             sources: vec![],
             number: Number::Fullest,
             both: false,
