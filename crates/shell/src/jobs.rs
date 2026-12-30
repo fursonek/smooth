@@ -68,6 +68,7 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
+    GenieSnapshot(isize, os::genie_win::CapturedWindow),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.

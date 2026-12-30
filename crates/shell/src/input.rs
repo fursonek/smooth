@@ -594,7 +594,7 @@ impl App {
                 Some(Reach::Window(w)) => {
                     self.close(false);
                     if !self.run.hands_off {
-                        wins::activate(w);
+                        self.genie_activate(w);
                     }
                 }
                 None => {}
@@ -1212,7 +1212,7 @@ impl App {
         if to != now {
             self.close(false);
             self.flipped = Some((to, Instant::now()));
-            wins::activate(to);
+            self.genie_activate(to);
         }
     }
     /// Where a slider stands, if the wheel may turn it.
@@ -1859,7 +1859,7 @@ impl App {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch(to.is_none());
                 if let Some(h) = to {
-                    wins::activate(h);
+                    self.genie_activate(h);
                 }
             }
         }
@@ -1868,7 +1868,15 @@ impl App {
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
         let program = match k {
             VK_L => return util::session::lock(),
-            VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
+            VK_UP | VK_DOWN => {
+                let h = wins::foreground();
+                if k == VK_DOWN && !wins::is_maximized(h) && wins::can_minimize(h) && self.st.wins.iter().any(|w| w.hwnd == h) {
+                    self.genie_minimize(h);
+                } else {
+                    wins::resize(h, k == VK_UP);
+                }
+                return;
+            }
             VK_LEFT | VK_RIGHT => {
                 let (h, right) = (wins::foreground(), k == VK_RIGHT);
                 // Not the desktop, which is a window too.

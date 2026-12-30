@@ -142,6 +142,10 @@ choice!(
     /// Whether things move: as Windows is told to, in any case, or not at all.
     Animations { Windows, On, Off }
 );
+choice!(
+    /// How windows animate into and out of the bar: macOS Genie, Scale, Suck, or Off.
+    WindowEffect { Genie, Scale, Suck, Off }
+);
 choice!(MotionStyle { Springy, Calm });
 choice!(
     /// Whether to go easy on the battery: while Windows does, in any case, or never.
@@ -462,6 +466,9 @@ pub struct Look {
     pub animations: Animations,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub window_effect: WindowEffect,
+    /// Newly opened windows emerge from their icon on the bar.
+    pub open_effect: bool,
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
@@ -1120,6 +1127,8 @@ impl Default for Look {
             animations: Animations::Windows,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            window_effect: WindowEffect::Genie,
+            open_effect: true,
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
@@ -1902,5 +1911,21 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn window_effect_defaults_to_genie_and_round_trips() {
+        let def = Config::default();
+        assert_eq!(def.look.window_effect, WindowEffect::Genie);
+        assert!(def.look.open_effect);
+        for (raw, expected) in [("genie", WindowEffect::Genie), ("scale", WindowEffect::Scale), ("suck", WindowEffect::Suck), ("off", WindowEffect::Off)] {
+            let c = Config::parse(&format!("[look]\nwindow_effect = \"{raw}\"\nopen_effect = false\n"));
+            assert_eq!(c.look.window_effect, expected);
+            assert!(!c.look.open_effect);
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        }
+        // Invalid value falls back cleanly to Genie without dropping open_effect.
+        let bad = Config::parse("[look]\nwindow_effect = \"unknown\"\nopen_effect = false\n");
+        assert_eq!(bad.look.window_effect, WindowEffect::Genie);
+        assert!(!bad.look.open_effect);
     }
 }

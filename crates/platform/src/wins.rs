@@ -471,6 +471,12 @@ pub fn minimize(h: isize) {
         }
     }
 }
+pub fn is_maximized(h: isize) -> bool {
+    unsafe { IsZoomed(hwnd(h)).as_bool() }
+}
+pub fn can_minimize(h: isize) -> bool {
+    unsafe { (GetWindowLongW(hwnd(h), GWL_STYLE) as u32 & WS_MINIMIZEBOX.0) != 0 }
+}
 /// Win+Up and Win+Down, for a window that has the buttons for it.
 pub fn resize(h: isize, up: bool) {
     unsafe {
@@ -824,6 +830,10 @@ pub fn hide_bubble(h: isize) {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// A window started minimizing (exact HWND from `EVENT_SYSTEM_MINIMIZESTART`).
+    MinimizeStart(isize),
+    /// A window finished unminimizing/restoring (exact HWND from `EVENT_SYSTEM_MINIMIZEEND`).
+    MinimizeEnd(isize),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -909,6 +919,8 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 Change::Foreground
             }
+            EVENT_SYSTEM_MINIMIZESTART => Change::MinimizeStart(id(h)),
+            EVENT_SYSTEM_MINIMIZEEND => Change::MinimizeEnd(id(h)),
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_LOCATIONCHANGE => {

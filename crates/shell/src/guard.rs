@@ -46,6 +46,7 @@ fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
 /// Everything we have changed about Explorer.
 pub fn give_back() {
     smooth_platform::indicator::restore();
+    smooth_platform::genie_win::restore_system_min_animate();
     let rooms = taskbar::hidden().then(taskbar::Rooms::now);
     taskbar::restore();
     if let Some(rooms) = rooms {

@@ -359,6 +359,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.animations",
             "look.style",
             "look.speed",
+            "look.window_effect",
+            "look.open_effect",
             "look.marquee",
             "look.saving",
             "look.album_colour",
@@ -617,6 +619,14 @@ fn look(l: &mut List) {
     }
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+    l.pick(
+        tr("Window effect"),
+        "",
+        picks!(cfg.look.window_effect, look.window_effect; tr("Genie") => WindowEffect::Genie, tr("Scale") => WindowEffect::Scale, tr("Suck") => WindowEffect::Suck, tr("Off") => WindowEffect::Off),
+    );
+    if cfg.look.window_effect != WindowEffect::Off {
+        l.toggle(tr("Open window effect"), tr("Newly opened windows emerge from their icon on the bar"), cfg.look.open_effect, |c| c.look.open_effect ^= true);
+    }
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
 }
 
