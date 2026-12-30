@@ -457,7 +457,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.weather.town = None;
             What::Settings(Page::Feeds)
         }
-        "menu-sender" => What::Menu(Menu::Sender("Notes".into(), true)),
+        "menu-sender" => What::Menu(Menu::Sender("Notes".into(), "Notes".into(), true)),
         "menu-tray" => {
             (st.in_tray, st.cfg.bar.by_tray) = (true, vec!["Notes".into()]);
             What::Menu(Menu::App("Notes".into()))

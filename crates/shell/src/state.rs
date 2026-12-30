@@ -23,6 +23,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -118,7 +119,7 @@ pub enum Menu {
     Limits,
     Stash(u64),
     /// Whoever sent a notification, or only flashed.
-    Sender(String, bool),
+    Sender(String, String, bool),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
     /// The virtual desktops.
@@ -288,7 +289,7 @@ pub enum Act {
     TaskView,
     EmptyRecycleBin,
     /// Say nothing more about that app, or only not when it flashes; or do it again.
-    Hush(String, bool),
+    Hush(String, String, bool),
     /// Let go of the drive with that number, so that it can be pulled out.
     Eject(u32),
     CloseWindow(isize),
@@ -1105,12 +1106,43 @@ impl State {
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
+        if Path::new(&n.aumid).is_absolute() {
+            return self.tray_sender(&n.aumid);
+        }
         self.sender_of(&n.aumid, &n.app)
+    }
+    pub fn tray_sender(&self, path: &str) -> String {
+        let id = self.app_of(path.into());
+        if self.app(&id).is_some_and(|a| a.shared) {
+            return path.into();
+        }
+        id
     }
     /// Is nothing to be said about it?
     pub fn mutes(&self, n: &os::notify::Note) -> bool {
-        let muted = &self.cfg.alerts.muted;
-        muted.contains(&n.aumid) || !muted.is_empty() && muted.contains(&self.sender(n))
+        !self.cfg.alerts.muted.is_empty() && self.muted(&self.sender(n), &n.aumid)
+    }
+    pub fn muted(&self, id: &str, raw: &str) -> bool {
+        self.cfg.alerts.muted.iter().any(|saved| self.same_sender(saved, id, raw))
+    }
+    pub fn same_sender(&self, saved: &str, id: &str, raw: &str) -> bool {
+        if saved == raw || saved == id {
+            return true;
+        }
+        let Some(path) = self.sender_path(saved) else { return false };
+        let matches = |key| self.sender_path(key).is_some_and(|p| path.eq_ignore_ascii_case(&p));
+        matches(raw) || raw != id && matches(id)
+    }
+    // A tray balloon can arrive before the list of installed apps, leaving us only its executable.
+    fn sender_path(&self, id: &str) -> Option<String> {
+        if Path::new(id).is_absolute() {
+            return Some(id.into());
+        }
+        let app = self.app(id);
+        if app.is_some_and(|a| a.shared) {
+            return None;
+        }
+        os::apps::sender_exe(id).or_else(|| app.filter(|a| Path::new(&a.target).is_absolute()).map(|a| a.target.clone()))
     }
     pub fn sender_of(&self, id: &str, name: &str) -> String {
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
@@ -1562,6 +1594,40 @@ pub mod tests {
         // An app is quiet with all of its senders, and one that is in no list goes by its own name.
         st.cfg.alerts.muted = vec!["Mail".into(), "Some.Program".into()];
         assert_eq!(["Mail", "Mail.Work", "Some.Program", "Chat"].map(|a| st.mutes(&note(1, a, "", 0))), [true, true, true, false]);
+
+        let exe = r"C:\Tools\Mem Reduct\memreduct.exe";
+        st.apps = vec![os::apps::App { id: "MemReduct".into(), target: exe.into(), ..Default::default() }];
+        st.cfg.alerts.muted = vec![r"C:\Tools\Mem Reduct\MemReduct.exe".into()];
+        assert!(st.mutes(&note(1, "MemReduct", "", 0)));
+        st.apps[0].shared = true;
+        assert!(!st.mutes(&note(1, "MemReduct", "", 0)));
+        st.apps[0].shared = false;
+        st.cfg.alerts.muted = vec!["MemReduct".into()];
+        assert!(st.mutes(&note(0, exe, "", 0)));
+        st.apps[0].name = "memreduct".into();
+        let mut other = note(0, r"D:\Other\memreduct.exe", "", 0);
+        other.app = "memreduct".into();
+        assert!(!st.mutes(&other));
+
+        st.apps[0].target = r"C:\Tools\Mem Reduct\Update.exe".into();
+        let child = r"C:\Tools\Mem Reduct\app-1.2\memreduct.exe";
+        st.cfg.alerts.muted = vec![child.into()];
+        let tray = note(0, child, "", 0);
+        assert_eq!(st.sender(&tray), "MemReduct");
+        assert!(st.mutes(&tray));
+
+        st.apps.clear();
+        let id = r"{6D809377-6AF0-444B-8957-A3773F02200E}\Mem Reduct\memreduct.exe";
+        let path = os::apps::sender_exe(id).unwrap();
+        assert!(path.ends_with(r"\Mem Reduct\memreduct.exe"));
+        st.cfg.alerts.muted = vec![id.into()];
+        assert!(st.mutes(&note(0, &path, "", 0)));
+        st.cfg.alerts.muted = vec![path];
+        assert!(st.mutes(&note(1, id, "", 0)));
+        st.apps.push(os::apps::App { id: "Launcher".into(), name: "Mem Reduct".into(), target: r"C:\Tools\Update.exe".into(), ..Default::default() });
+        let mut filed = note(1, id, "", 0);
+        filed.app = "Mem Reduct".into();
+        assert!(st.mutes(&filed));
     }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {

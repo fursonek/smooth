@@ -335,10 +335,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
-        Menu::Sender(id, flash) => {
-            let mut v = vec![i(if st.cfg.alerts.muted.contains(id) { g::CHECK } else { g::MUTE }, &tr("Keep {} quiet").replace("{}", &st.app_name(id)), Act::Hush(id.clone(), false))];
+        Menu::Sender(id, raw, flash) => {
+            let mut v = vec![i(if st.muted(id, raw) { g::CHECK } else { g::MUTE }, &tr("Keep {} quiet").replace("{}", &st.app_name(id)), Act::Hush(id.clone(), raw.clone(), false))];
             if *flash {
-                v.push(i(g::HIDE, tr("Ignore when it flashes"), Act::Hush(id.clone(), true)));
+                v.push(i(g::HIDE, tr("Ignore when it flashes"), Act::Hush(id.clone(), raw.clone(), true)));
             }
             v
         }
