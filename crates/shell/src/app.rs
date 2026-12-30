@@ -104,6 +104,8 @@ pub enum Tick {
     Reveal,
     /// A finger has rested long enough to mean the right button.
     Hold,
+    /// Icons of apps that did not come may be there now.
+    Icons,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Icons of what is being started hop again.
@@ -277,6 +279,7 @@ pub struct App {
     /// What the network thread keeps an eye on.
     watched: net::Watch,
     timers: Vec<(Tick, Instant)>,
+    missing: crate::icons::Missing,
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
     pub unsaved: Unsaved,
@@ -489,6 +492,7 @@ impl App {
             microphones: false,
             watched: Default::default(),
             timers: vec![],
+            missing: Default::default(),
             next_track: None,
             unsaved: Unsaved::default(),
             writer,
@@ -1039,6 +1043,15 @@ impl App {
                 }
             }
             Tick::Hold => self.finger_held(),
+            Tick::Icons => {
+                for k in self.missing.due(Instant::now()) {
+                    let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
+                    self.to.loader.load(k, window);
+                }
+                if let Some(t) = self.missing.next() {
+                    self.at(Tick::Icons, t);
+                }
+            }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
@@ -1745,8 +1758,16 @@ impl App {
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
+                if p.is_some() {
+                    self.missing.found(&k);
+                } else if st.tasks.iter().any(|t| t.id == k) {
+                    self.missing.failed(&k, Instant::now());
+                }
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
+                if let Some(t) = self.missing.next() {
+                    self.at(Tick::Icons, t);
+                }
             }
             Msg::StartPins(v) => {
                 let v = v.unwrap_or_default();
