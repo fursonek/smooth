@@ -338,7 +338,8 @@ fn media(ui: &mut Ui, r: Rect) {
         }
     }
     use smooth_platform::media::Cmd;
-    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    // The home keys have no fast-forward or rewind; those are the preview strip's, where the buttons have a place.
+    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next), None, None);
     keys.cut_left(18.0);
     loudness(ui, keys, &t.app);
 }
@@ -377,26 +378,32 @@ pub(super) fn transport_keys(
     prev: Option<smooth_platform::media::Cmd>,
     toggle: Option<smooth_platform::media::Cmd>,
     next: Option<smooth_platform::media::Cmd>,
+    rewind: Option<smooth_platform::media::Cmd>,
+    fast_forward: Option<smooth_platform::media::Cmd>,
 ) {
     let c = ui.c;
-    let m = keys.center(128.0, 32.0);
-    // They point along the song, so they stay in their order.
-    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| ui.fixed(rect(m.x + x, m.y, 32.0, 32.0), m));
-    if let Some(cmd) = prev {
-        ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));
-    }
-    if let Some(cmd) = toggle {
-        ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
-        let ink = match c.edge {
-            Some(_) => c.solid,
-            None if c.dark => smooth_core::color::rgb(0x111114),
-            None => smooth_core::color::Color::WHITE,
-        };
-        ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
-        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
-    }
-    if let Some(cmd) = next {
-        ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd));
+    // The keys that are there sit in a row, with the play key in the middle of them.
+    let row = [rewind.map(|cmd| (g::REWIND, tr("Rewind"), cmd)), prev.map(|cmd| (g::PREV, tr("Previous"), cmd)), toggle.map(|cmd| ('\0', if playing { tr("Pause") } else { tr("Play") }, cmd)), next.map(|cmd| (g::NEXT, tr("Next"), cmd)), fast_forward.map(|cmd| (g::FAST_FORWARD, tr("Fast forward"), cmd))];
+    let some = row.iter().filter(|k| k.is_some()).count().max(1);
+    let step = if some > 3 { 32.0 } else { 48.0 };
+    let width = step * (some - 1) as f32 + 32.0;
+    let m = keys.center(width, 32.0);
+    let mut slot = 0;
+    for key in row.into_iter().flatten() {
+        let r = ui.fixed(rect(m.x + slot as f32 * step, m.y, 32.0, 32.0), m);
+        slot += 1;
+        if key.0 == '\0' {
+            ui.p.circle(r.cx(), r.cy(), 16.0, c.text);
+            let ink = match c.edge {
+                Some(_) => c.solid,
+                None if c.dark => smooth_core::color::rgb(0x111114),
+                None => smooth_core::color::Color::WHITE,
+            };
+            ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, r, 14.0, ink);
+            ui.spot(r, key.1, 16.0, Act::Media(key.2));
+        } else {
+            ui.icon_button(r, key.0, key.1, Act::Media(key.2));
+        }
     }
 }
 

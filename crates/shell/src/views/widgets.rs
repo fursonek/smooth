@@ -694,7 +694,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
     let mut matches = st.players.iter().filter(|p| smooth_core::tasks::media_owner(&p.app, windows.clone()) == Some(id));
     let p = matches.next()?;
-    (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
+    (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next || p.can_rewind || p.can_fast_forward)).then_some(p)
 }
 
 /// All windows of one app, as live pictures.
@@ -707,7 +707,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
         let cmd = |b| Cmd::Preview(p.key, b);
         let toggle = if p.playing { Button::Pause } else { Button::Play };
-        super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
+        super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)), p.can_rewind.then(|| cmd(Button::Rewind)), p.can_fast_forward.then(|| cmd(Button::FastForward)));
     }
     let most = abreast(st, ui.ctx);
     let rows = list.len().div_ceil(most).max(1);
@@ -909,7 +909,7 @@ mod tests {
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
-            st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
+            st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false, can_fast_forward: false, can_rewind: false });
         }
         st
     }
@@ -945,6 +945,33 @@ mod tests {
         assert!(preview_player(&st, "Player").is_none());
     }
 
+    #[test]
+    fn preview_finds_mpc_hc_by_its_file_name() {
+        let mut st = example();
+        // MPC-HC speaks for itself only as its file name, and its window wears none of its own.
+        st.wins.clear();
+        st.owner.insert(1, "mpc-hc64.exe".into());
+        st.wins.push(Win { hwnd: 1, title: "Video.mp4".into(), aumid: String::new(), exe: r"C:\Program Files (x86)\K-Lite Codec Pack\MPC-HC64\mpc-hc64.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.players.clear();
+        st.players.push(Player { key: 7, app: "mpc-hc64.exe".into(), playing: true, can_play_pause: true, can_prev: true, can_next: true, can_fast_forward: false, can_rewind: false });
+        assert_eq!(preview_player(&st, "mpc-hc64.exe").unwrap().key, 7);
+        // A second window that is not MPC-HC's leaves the match alone; two sessions of the same name do not.
+        st.owner.insert(2, "Work".into());
+        st.wins.push(Win { hwnd: 2, title: "Work".into(), aumid: "Work.Id".into(), exe: r"C:\Apps\Work.exe".into(), pid: 2, minimized: false, monitor: 1 });
+        assert_eq!(preview_player(&st, "mpc-hc64.exe").unwrap().key, 7);
+        st.players.push(Player { key: 8, app: "mpc-hc64.exe".into(), playing: false, can_play_pause: true, can_prev: true, can_next: true, can_fast_forward: false, can_rewind: false });
+        assert!(preview_player(&st, "mpc-hc64.exe").is_none());
+    }
+    #[test]
+    fn preview_shows_the_strip_for_fast_forward_and_rewind_only() {
+        let mut st = example();
+        st.players.clear();
+        st.players.push(Player { key: 3, app: "player.EXE".into(), playing: true, can_play_pause: false, can_prev: false, can_next: false, can_fast_forward: true, can_rewind: true });
+        assert_eq!(preview_player(&st, "Player").unwrap().key, 3);
+        st.players[0].can_fast_forward = false;
+        st.players[0].can_rewind = false;
+        assert!(preview_player(&st, "Player").is_none());
+    }
     #[test]
     fn preview_has_no_controls_for_ambiguous_disabled_or_read_only_sessions() {
         let mut st = example();
