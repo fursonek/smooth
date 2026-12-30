@@ -382,6 +382,7 @@ Show on the bar = Kuva ribal
 No tray icons = Salveikoone pole
 Pill = Kapsel
 The pill at rest = Kapsel puhkeolekus
+The same height as the rest of the bar = Sama kõrge kui ülejäänud riba
 What it shows while nothing is going on = Mida see näitab, kui midagi ei toimu
 It comes back for music, timers and notifications = See tuleb tagasi muusika, taimerite ja teavituste jaoks
 Greeting = Tervitus

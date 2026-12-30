@@ -384,6 +384,7 @@ Show on the bar = Rodyti juostoje
 No tray icons = Dėklo piktogramų nėra
 Pill = Kapsulė
 The pill at rest = Kapsulė ramybėje
+The same height as the rest of the bar = Tokio pat aukščio kaip likusi juosta
 What it shows while nothing is going on = Ką ji rodo, kai nieko nevyksta
 It comes back for music, timers and notifications = Ji sugrįžta dėl muzikos, laikmačių ir pranešimų
 Greeting = Pasisveikinimas

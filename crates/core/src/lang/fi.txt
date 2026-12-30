@@ -383,6 +383,7 @@ Show on the bar = Näytä palkissa
 No tray icons = Ei ilmaisinalueen kuvakkeita
 Pill = Pilleri
 The pill at rest = Pilleri levossa
+The same height as the rest of the bar = Yhtä korkea kuin muu palkki
 What it shows while nothing is going on = Mitä se näyttää, kun mitään ei tapahdu
 It comes back for music, timers and notifications = Se palaa musiikin, ajastimien ja ilmoitusten ajaksi
 Greeting = Tervehdys

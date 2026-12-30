@@ -409,6 +409,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.progress",
             "pill.player",
             "pill.lyrics",
+            "pill.level",
             "home.new_songs",
         ],
         Page::Apps => &[
@@ -888,6 +889,7 @@ fn pill(l: &mut List) {
         AtRest::Weather if cfg.weather.town.is_none() => l.button(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), tr("Choose"), Act::Open(What::Settings(Page::Feeds))),
         _ => {}
     }
+    l.toggle(tr("The same height as the rest of the bar"), "", cfg.pill.level, |c| c.pill.level ^= true);
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
         let mut all: Vec<&String> = cfg.pill.quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();

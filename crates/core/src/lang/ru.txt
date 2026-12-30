@@ -379,6 +379,7 @@ Show on the bar = Показывать на панели
 No tray icons = Нет значков трея
 Pill = Капсула
 The pill at rest = Капсула в покое
+The same height as the rest of the bar = Той же высоты, что и остальная панель
 What it shows while nothing is going on = Что она показывает, когда ничего не происходит
 It comes back for music, timers and notifications = Вернётся для музыки, таймеров и уведомлений
 Greeting = Приветствие

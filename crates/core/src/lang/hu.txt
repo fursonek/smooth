@@ -379,6 +379,7 @@ Show on the bar = Megjelenítés a sávon
 No tray icons = Nincsenek tálcaikonok
 Pill = Pirula
 The pill at rest = A pirula nyugalomban
+The same height as the rest of the bar = Ugyanolyan magas, mint a sáv többi része
 What it shows while nothing is going on = Amit akkor mutat, ha nem történik semmi
 It comes back for music, timers and notifications = Zenéhez, időzítőhöz és értesítéshez visszatér
 Greeting = Köszöntés

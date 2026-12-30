@@ -387,6 +387,7 @@ Show on the bar = نمایش روی نوار
 No tray icons = آیکونی در سینی نیست
 Pill = کپسول
 The pill at rest = کپسول در حالت استراحت
+The same height as the rest of the bar = هم‌ارتفاع با بقیهٔ نوار
 What it shows while nothing is going on = آنچه وقتی خبری نیست نشان می‌دهد
 It comes back for music, timers and notifications = برای موسیقی، تایمر و اعلان‌ها دوباره ظاهر می‌شود
 Greeting = خوشامدگویی

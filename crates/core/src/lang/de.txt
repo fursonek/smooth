@@ -378,6 +378,7 @@ Show on the bar = In der Leiste anzeigen
 No tray icons = Keine Tray-Symbole
 Pill = Pille
 The pill at rest = Die Pille im Ruhezustand
+The same height as the rest of the bar = So hoch wie der Rest der Leiste
 What it shows while nothing is going on = Was sie zeigt, wenn nichts los ist
 It comes back for music, timers and notifications = Sie kommt für Musik, Timer und Mitteilungen zurück
 Greeting = Begrüßung

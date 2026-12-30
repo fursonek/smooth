@@ -381,6 +381,7 @@ Show on the bar = 在任务栏上显示
 No tray icons = 没有托盘图标
 Pill = 胶囊
 The pill at rest = 胶囊空闲时
+The same height as the rest of the bar = 与任务栏其他部分等高
 What it shows while nothing is going on = 没有事情时显示的内容
 It comes back for music, timers and notifications = 有音乐、计时器和通知时会回来
 Greeting = 问候语

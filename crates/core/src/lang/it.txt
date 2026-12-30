@@ -377,6 +377,7 @@ Show on the bar = Mostra sulla barra
 No tray icons = Nessuna icona nell'area di notifica
 Pill = Pillola
 The pill at rest = La pillola a riposo
+The same height as the rest of the bar = Stessa altezza del resto della barra
 What it shows while nothing is going on = Cosa mostra quando non succede nulla
 It comes back for music, timers and notifications = Torna per musica, timer e notifiche
 Greeting = Saluto

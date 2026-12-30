@@ -384,6 +384,7 @@ Show on the bar = Rādīt joslā
 No tray icons = Paziņojumu apgabalā nav ikonu
 Pill = Kapsula
 The pill at rest = Kapsula miera stāvoklī
+The same height as the rest of the bar = Tāds pats augstums kā pārējai joslai
 What it shows while nothing is going on = Ko tā rāda, kad nekas nenotiek
 It comes back for music, timers and notifications = Tā atgriežas mūzikai, taimeriem un paziņojumiem
 Greeting = Sveiciens

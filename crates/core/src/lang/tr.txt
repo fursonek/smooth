@@ -382,6 +382,7 @@ Show on the bar = Çubukta göster
 No tray icons = Tepsi simgesi yok
 Pill = Kapsül
 The pill at rest = Kapsül boştayken
+The same height as the rest of the bar = Çubuğun geri kalanıyla aynı yükseklikte
 What it shows while nothing is going on = Hiçbir şey olmazken gösterdiği
 It comes back for music, timers and notifications = Müzik, zamanlayıcı ve bildirimler için geri gelir
 Greeting = Selamlama

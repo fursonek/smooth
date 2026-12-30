@@ -383,6 +383,7 @@ Show on the bar = แสดงบนแถบ
 No tray icons = ไม่มีไอคอนในถาดระบบ
 Pill = Pill
 The pill at rest = Pill ตอนพัก
+The same height as the rest of the bar = สูงเท่ากับส่วนอื่นของแถบ
 What it shows while nothing is going on = สิ่งที่แสดงเมื่อไม่มีอะไรเกิดขึ้น
 It comes back for music, timers and notifications = จะกลับมาเมื่อมีเพลง ตัวจับเวลา และการแจ้งเตือน
 Greeting = คำทักทาย

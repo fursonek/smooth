@@ -385,6 +385,7 @@ Show on the bar = Показване на лентата
 No tray icons = Няма икони в системната област
 Pill = Капсула
 The pill at rest = Капсулата в покой
+The same height as the rest of the bar = Висока колкото останалата част от лентата
 What it shows while nothing is going on = Какво показва, когато нищо не се случва
 It comes back for music, timers and notifications = Връща се за музика, таймери и известия
 Greeting = Поздрав

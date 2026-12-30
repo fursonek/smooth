@@ -386,6 +386,7 @@ Show on the bar = Mostra a la barra
 No tray icons = Cap icona a la safata
 Pill = Píndola
 The pill at rest = La píndola en repòs
+The same height as the rest of the bar = La mateixa alçada que la resta de la barra
 What it shows while nothing is going on = El que mostra quan no passa res
 It comes back for music, timers and notifications = Torna per a la música, els temporitzadors i les notificacions
 Greeting = Salutació

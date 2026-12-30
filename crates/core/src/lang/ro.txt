@@ -380,6 +380,7 @@ Show on the bar = Afișează pe bară
 No tray icons = Nicio pictogramă în zona de notificare
 Pill = Pastilă
 The pill at rest = Pastila în repaus
+The same height as the rest of the bar = Aceeași înălțime ca restul barei
 What it shows while nothing is going on = Ce arată când nu se întâmplă nimic
 It comes back for music, timers and notifications = Revine pentru muzică, temporizatoare și notificări
 Greeting = Salut

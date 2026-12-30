@@ -387,6 +387,7 @@ Show on the bar = عرض على الشريط
 No tray icons = لا أيقونات نظام
 Pill = الكبسولة
 The pill at rest = الكبسولة عند الخمول
+The same height as the rest of the bar = نفس ارتفاع بقية الشريط
 What it shows while nothing is going on = ما يظهر عند غياب النشاط
 It comes back for music, timers and notifications = تعود مع الموسيقى والمؤقتات والإشعارات
 Greeting = تحية
