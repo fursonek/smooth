@@ -15,6 +15,8 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Win+Ctrl+Shift+1…9, counted from 0: as administrator.
+    AppAdmin(usize),
     Quick,
     /// Win+X: the tools of the system.
     System,
@@ -338,9 +340,16 @@ impl Machine {
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
-                self.kept = true;
-                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+            if !self.alt && ctrl && on.win {
+                let k = match vk {
+                    0x56 if !self.shift => Some(Key::Sound),
+                    0x31..=0x39 if self.shift => Some(Key::AppAdmin(vk as usize - 0x31)),
+                    _ => None,
+                };
+                if let Some(k) = k {
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+                }
             }
             if !self.alt && !ctrl {
                 let k = match vk {
@@ -772,6 +781,30 @@ mod tests {
         assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
         assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+    }
+    #[test]
+    fn numbered_apps_as_administrator() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const SHIFT: u16 = VK_LSHIFT.0;
+        // Win+Ctrl+Shift+1…9 opens as administrator in any modifier order, without repeating.
+        for keys in [
+            &[(LWIN, true), (CTRL, true), (SHIFT, true), (0x31, true), (0x31, true), (0x31, false), (SHIFT, false), (CTRL, false), (LWIN, false)][..],
+            &[(CTRL, true), (SHIFT, true), (LWIN, true), (0x31, true), (0x31, true), (0x31, false), (LWIN, false), (SHIFT, false), (CTRL, false)][..],
+            &[(SHIFT, true), (CTRL, true), (LWIN, true), (0x31, true), (0x31, true), (0x31, false), (LWIN, false), (CTRL, false), (SHIFT, false)][..],
+        ] {
+            let v = run(&mut Machine::default(), &ALL, keys);
+            assert_eq!(v[3], Verdict { swallow: true, mask: true, key: Some(Key::AppAdmin(0)) });
+            assert_eq!(v[4], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
+            assert!(v[5].swallow && v[5].key.is_none());
+            assert!(v.iter().all(|v| v.key != Some(Key::Win)), "start must not open afterwards");
+        }
+        // Win+Ctrl+1 without Shift, and Win+Ctrl+Shift+1 with win: false, stay with Windows.
+        for (on, keys) in [
+            (ALL, &[(LWIN, true), (CTRL, true), (0x31, true), (0x31, false), (CTRL, false), (LWIN, false)][..]),
+            (On { win: false, ..ALL }, &[(CTRL, true), (SHIFT, true), (LWIN, true), (0x31, true), (0x31, false), (LWIN, false), (SHIFT, false), (CTRL, false)][..]),
+        ] {
+            assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
+        }
     }
     #[test]
     fn win_x_opens_one_menu_and_no_start() {

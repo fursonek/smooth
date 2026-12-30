@@ -62,7 +62,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 if !group.title.is_empty() {
                     v.push(i(QUESTION, &group.title, Act::None));
                 }
-                let act = |j: &jumps::Jump| if j.exe.is_empty() { Act::Document(id.clone(), j.args.clone()) } else { Act::Jump(j.exe.clone(), j.args.clone()) };
+                let act = |j: &jumps::Jump| if j.exe.is_empty() { Act::Document(id.clone(), j.args.clone()) } else { Act::Jump(j.exe.clone(), j.args.clone(), false) };
                 v.extend(group.jumps.iter().map(|j| i(glyph, &j.label, act(j))));
                 v.push(None);
             }

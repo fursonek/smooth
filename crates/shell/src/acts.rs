@@ -173,11 +173,11 @@ impl App {
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
-            Act::Jump(exe, args) => {
+            Act::Jump(exe, args, admin) => {
                 self.expect();
                 self.close(false);
                 util::thread("launch", move || {
-                    util::run(&exe, &args, false);
+                    util::run(&exe, &args, admin);
                 });
             }
             Act::Document(id, file) => self.open_files(id, vec![file]),
