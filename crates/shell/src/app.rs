@@ -1029,6 +1029,7 @@ impl App {
                 if self.soft {
                     self.close(false);
                 }
+                self.close_hover_preview();
             }
             Tick::Reveal => {
                 // A window may have come into the corner by now.
@@ -2448,6 +2449,9 @@ impl App {
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
         }
+        if matches!(self.shown.hover_preview.as_ref().map(|p| &p.what), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+            self.close_hover_preview();
+        }
         // Nor is there anything left when all apps have room on the bar again.
         if self.panel() == Some(&What::Widget(Island::Apps)) {
             let sh = &self.gfx.shared;
@@ -2681,6 +2685,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
+        self.close_hover_preview();
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
             Some(p) => p.monitor,
@@ -2749,6 +2754,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.close_hover_preview();
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2857,6 +2863,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        self.close_hover_preview();
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
         match p.what {
@@ -2923,6 +2930,12 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// Put away the preview that floats above the extra-apps panel.
+    pub fn close_hover_preview(&mut self) {
+        if self.shown.hover_preview.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
+    }
     /// Close the menu when nothing comes after it that would have the keyboard.
     pub fn leave_menu(&mut self) {
         self.close_menu();
@@ -2933,6 +2946,7 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        self.close_hover_preview();
         // What was asked for another menu does not belong into this one.
         jobs::DOCUMENTS.next();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
