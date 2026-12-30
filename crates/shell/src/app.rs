@@ -674,6 +674,7 @@ impl App {
             }
         }
         self.leave();
+        smooth_compose::let_go();
     }
 
     /// Repaint what changed and find out when something happens next.
@@ -702,7 +703,7 @@ impl App {
         }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
-        self.timers.iter().map(|t| t.1).chain(next).min()
+        self.timers.iter().map(|t| t.1).chain(next).chain(smooth_compose::rest(now)).min()
     }
 
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.
