@@ -115,7 +115,9 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
         pm.or_else(|| Some((false, phrase(say, |w| &w.am, low, i)?)))
     };
     let mut i = at;
-    let before = half(at);
+    // With what stands before the hour: "navečer u 8". But "I am at 5:30" has no part of the day.
+    let joined = |i: usize| if low[at] == "am" { 0 } else { phrase(say, |w| &w.at, low, i).unwrap_or(0) };
+    let before = half(at).map(|(pm, n)| (pm, n + joined(at + n)));
     i += before.map_or(0, |h| h.1);
     let mut t = Time::read(say, low.get(i)?)?;
     i += 1;
@@ -727,6 +729,30 @@ mod tests {
         // Full names keep working anywhere.
         assert_eq!(p("Saturday brunch"), Some(("brunch".into(), t.add(2), None)));
         assert_eq!(p("Brunch the saturday"), Some(("Brunch the".into(), t.add(2), None)));
+    }
+    #[test]
+    fn the_part_of_a_day_before_its_hour() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let all = [
+            ("sv", "Bio imorgon kväll kl 8", "Bio", 1, 1200),
+            ("da", "Biograf i morgen aften kl. 8", "Biograf", 1, 1200),
+            ("nb", "Kino i morgen kveld kl 8:30", "Kino", 1, 1230),
+            ("uk", "Кіно завтра ввечері о 7:30", "Кіно", 1, 1170),
+            ("uk", "Лікар завтра вранці о 9", "Лікар", 1, 540),
+            ("fi", "Elokuva huomenna illalla klo 8", "Elokuva", 1, 1200),
+            ("ro", "Film mâine seara la 8", "Film", 1, 1200),
+            ("el", "Σινεμά αύριο το βράδυ στις 8", "Σινεμά", 1, 1200),
+            ("tr", "Sinema yarın akşam saat 8:30", "Sinema", 1, 1230),
+            ("hr", "Kino sutra navečer u 8", "Kino", 1, 1200),
+            ("bg", "Кино утре вечерта в 8", "Кино", 1, 1200),
+            ("sk", "Kino zajtra večer o 8:30", "Kino", 1, 1230),
+            ("et", "Kino homme õhtul kell 8", "Kino", 1, 1200),
+            ("en", "I am at 5:30 with Bob", "I am with Bob", 0, 330),
+        ];
+        for (code, text, title, ahead, minutes) in all {
+            let e = read(&say(&["en", code]), text, t, t).unwrap();
+            assert_eq!((e.title.as_str(), e.day, e.minutes), (title, t.add(ahead), Some(minutes)), "{text}");
+        }
     }
     #[test]
     fn other_languages() {
