@@ -15,6 +15,8 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const APPS_COLS: usize = 5;
+const APPS_PAD: f32 = 10.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -49,7 +51,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                let cols = n.min(APPS_COLS);
+                (cols as f32 * SLOT + 2.0 * APPS_PAD, (n.div_ceil(APPS_COLS) as f32 * H + 2.0 * APPS_PAD).min(max))
             }
             _ => (300.0, 200.0),
         },
@@ -171,7 +174,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
-            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
+            ui.out.body = Some((ui.p.area().inset(APPS_PAD, APPS_PAD), n.div_ceil(APPS_COLS) as f32 * H));
         }
         _ => {}
     }
@@ -181,22 +184,42 @@ pub fn draw(ui: &mut Ui, w: &What) {
 fn more_apps(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let tasks = st.tasks_on(ui.ctx.monitor);
+    let icon = st.cfg.bar.icon_size;
     let mut a = ui.p.area();
-    for row in tasks[ui.ctx.apps.min(tasks.len())..].chunks(5) {
-        let mut line = a.cut_top(86.0);
+    for row in tasks[ui.ctx.apps.min(tasks.len())..].chunks(APPS_COLS) {
+        let mut line = a.cut_top(H);
         for t in row {
-            let r = line.cut_left(84.0).inset(2.0, 2.0);
+            let r = line.cut_left(SLOT);
             let AppButton { name, act, menu, .. } = button(st, t);
-            ui.spot(r, &name, 14.0, act).alt = menu;
-            let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+            let s = ui.spot(r.center(38.0, 34.0), &name, 11.0, act);
+            s.alt = menu;
+            s.tip = Some(name.clone());
+            let on = t.windows.contains(&st.active);
+            let alert = st.alert(t);
+            if alert {
+                ui.p.fill(r.center(34.0, 34.0), 10.0, c.warn.alpha(0.22));
+            }
+            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             ui.picture(&IconRef::App(t.id.clone()), icon);
             if let Some(b) = st.badge(t) {
                 b.draw(ui.p, b.place(icon));
             }
-            ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
             if !t.windows.is_empty() {
-                let col = if st.alert(t) { c.warn } else { c.accent };
-                ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+                let w = if on {
+                    16.0
+                } else if t.windows.len() > 1 {
+                    9.0
+                } else {
+                    4.0
+                };
+                let col = if alert {
+                    c.warn
+                } else if on {
+                    c.accent
+                } else {
+                    c.faint
+                };
+                ui.p.fill(rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), 1.7, col);
             }
         }
     }
