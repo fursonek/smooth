@@ -1,9 +1,10 @@
-//! Reading the databases of other programs, with the SQLite that comes with Windows.
+//! Reading the databases of other programs with the system's SQLite.
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-#[link(name = "winsqlite3", kind = "raw-dylib")]
+#[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
+#[cfg_attr(target_os = "linux", link(name = "libsqlite3.so.0", kind = "dylib", modifiers = "+verbatim"))]
 extern "system" {
     fn sqlite3_open_v2(path: *const c_char, db: *mut *mut c_void, flags: c_int, vfs: *const c_char) -> c_int;
     fn sqlite3_close(db: *mut c_void) -> c_int;

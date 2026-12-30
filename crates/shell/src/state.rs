@@ -83,6 +83,7 @@ pub enum Menu {
     Letters,
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    RemoveReader(os::agents::ReaderFile),
     File(String),
     Bar,
     /// The tools of Windows, as under Win+X.
@@ -388,6 +389,7 @@ pub enum Act {
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
     Install,
+    ChangeReader(os::agents::ReaderFile),
     /// Write the settings into a file of the user's choice, or take them from one.
     ChooseTool(Tool),
     KeepSettings,
@@ -498,6 +500,16 @@ pub struct Update {
     /// When GitHub answered last, in local time.
     pub looked: Option<i64>,
 }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ReaderSetup {
+    #[default]
+    Hidden,
+    Ready(os::agents::ReaderFile),
+    Installing,
+    Removing,
+    Failed(os::agents::ReaderFile),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Stage {
     #[default]
@@ -698,6 +710,8 @@ pub struct State {
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
+    pub reader: ReaderSetup,
+    pub reader_hot: bool,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -869,6 +883,8 @@ impl State {
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
+            reader: ReaderSetup::Hidden,
+            reader_hot: false,
             tasks: vec![],
             jumps: vec![],
             in_tray: false,

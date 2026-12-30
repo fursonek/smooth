@@ -143,6 +143,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::RemoveReader(file) => {
+            let name = format!("{} ({})", tr("WSL reader"), file.distro);
+            let question = says(QUESTION, tr("Uninstall {}?").replace("{}", &name));
+            vec![question, None, bad(g::DELETE, tr("Remove"), Act::ChangeReader(file.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
         Menu::Program(p) => {
             let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone()))];
             if may_end(p) {

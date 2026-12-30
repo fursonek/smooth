@@ -1,5 +1,6 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::ask::{self, Audience, Outcome, Who};
+use crate::state::ReaderSetup;
 use smooth_core::agents::{Agent, Maker};
 use smooth_core::color::Color;
 use smooth_core::config::{Ai, Config, Tool};
@@ -17,7 +18,7 @@ use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -40,6 +41,7 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
+pub static T3: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -120,6 +122,8 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The agents of a program, if they could be read, and the files that tell about them where they are not always the same.
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>),
+    T3(u64, Option<Vec<Agent>>, bool),
+    Reader(u64, ReaderSetup),
     /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
@@ -567,16 +571,59 @@ pub struct Found {
     pub asked: [Outcome; 2],
 }
 
-pub fn agents(link: &Link, by: Maker) {
+#[cfg(bundled_reader)]
+const READER: &[u8] = include_bytes!(env!("SMOOTH_T3_WSL"));
+#[cfg(not(bundled_reader))]
+const READER: &[u8] = &[];
+
+pub enum T3Request {
+    Poll,
+    Change(os::agents::ReaderFile),
+}
+
+pub fn agents(link: &Link, by: Maker, t3: &mut Option<SyncSender<T3Request>>) {
     let link = link.clone();
-    thread("agents", move || {
-        let (all, files) = match by {
-            Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
-            Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
-            Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
-        };
-        link.send(Msg::Agents(by, all, files));
-    });
+    match by {
+        Maker::T3 => {
+            let tx = t3.get_or_insert_with(|| {
+                let (tx, rx) = sync_channel(1);
+                let turn = T3.next();
+                thread("t3", move || {
+                    let mut follow = os::agents::Follow::default();
+                    let mut shown = None;
+                    while let Ok(request) = rx.recv() {
+                        if !T3.counts(turn) {
+                            break;
+                        }
+                        let failed = match &request {
+                            T3Request::Change(file) if !follow.change_reader(file, READER) => Some(file),
+                            _ => None,
+                        };
+                        follow.look(|all, first| link.send(Msg::T3(turn, all, first)));
+                        if shown != follow.file || matches!(request, T3Request::Change(_)) {
+                            shown.clone_from(&follow.file);
+                            let setup = match shown.as_ref() {
+                                Some(file) if Some(file) == failed => ReaderSetup::Failed(file.clone()),
+                                Some(file) if file.stamp.is_some() || !READER.is_empty() => ReaderSetup::Ready(file.clone()),
+                                _ => ReaderSetup::Hidden,
+                            };
+                            link.send(Msg::Reader(turn, setup));
+                        }
+                    }
+                });
+                tx
+            });
+            let _ = tx.try_send(T3Request::Poll);
+        }
+        Maker::OpenCode => thread("agents", move || {
+            let all = os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| smooth_core::agents::agents(&r, by));
+            link.send(Msg::Agents(by, all, vec![]));
+        }),
+        Maker::Copilot => thread("agents", move || {
+            let (all, files) = os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files));
+            link.send(Msg::Agents(by, all, files));
+        }),
+    }
 }
 /// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
 pub fn limits(link: &Link, cfg: &Ai, by: Audience) {

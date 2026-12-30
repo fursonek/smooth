@@ -1,10 +1,9 @@
 //! The threads of T3 Code, from the database it keeps on this computer, and the limits it knows. Nothing is written there.
 use crate::sqlite::Db;
 use crate::util::{read as text, reg_text, system, utf16};
-use smooth_core::agents::Row;
-use std::ffi::CStr;
+use smooth_core::agents::{self, Agent};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,8 +13,12 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
+#[path = "t3_query.rs"]
+mod query;
+mod reader;
+
 /// The folder of T3 Code.
-pub fn root() -> Option<PathBuf> {
+fn root() -> Option<PathBuf> {
     std::env::var_os("T3CODE_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".t3")))
 }
 fn database(root: &Path) -> PathBuf {
@@ -24,7 +27,7 @@ fn database(root: &Path) -> PathBuf {
 
 /// Changes whenever something was written, and costs next to nothing to ask for. `None` when T3 Code has
 /// not been used on this computer.
-pub fn stamp(root: &Path) -> Option<(u64, SystemTime)> {
+fn stamp(root: &Path) -> Option<(u64, SystemTime)> {
     let db = database(root);
     // New entries go to a second file first, which is not there while the program is closed. The time
     // in the folder lags behind, only an open file tells the real one.
@@ -32,40 +35,108 @@ pub fn stamp(root: &Path) -> Option<(u64, SystemTime)> {
     Some((m.len(), m.modified().ok()?))
 }
 
-/// Only what has moved in the last days, and of a conversation nothing but its title.
-const THREADS: &CStr = c"
-SELECT t.thread_id, t.title,
-  (SELECT p.title FROM projection_projects p WHERE p.project_id = t.project_id),
-  CASE json_extract(t.payload_json, '$.lineage.relationshipToParent')
-    WHEN 'subagent' THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END,
-  r.run_id, r.status,
-  EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q WHERE q.thread_id = t.thread_id AND q.status = 'queued'),
-  (SELECT q.kind FROM orchestration_v2_projection_runtime_requests q
-    WHERE q.thread_id = t.thread_id AND q.status = 'pending' ORDER BY q.created_at DESC LIMIT 1),
-  (SELECT json_extract(p.payload_json, '$.pendingBackgroundTasks') FROM orchestration_v2_projection_provider_threads p
-    WHERE p.provider_thread_id = t.active_provider_thread_id)
-FROM orchestration_v2_projection_threads t
-LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
-  SELECT l.run_id FROM orchestration_v2_projection_runs l
-  WHERE l.thread_id = t.thread_id AND l.status <> 'queued' ORDER BY l.ordinal DESC LIMIT 1)
-WHERE t.updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ?1 || ' days')
-  AND t.archived_at IS NULL AND t.deleted_at IS NULL";
-
-/// `None` when there is no such database, or one of a version this does not understand.
-pub fn read(root: &Path) -> Option<Vec<Row>> {
-    let rows = Db::open(&database(root))?.rows(THREADS, 2)?;
-    let row = |v: Vec<String>| {
-        let [id, title, project, parent, run, status, queued, request, background] = <[String; 9]>::try_from(v).ok()?;
-        Some(Row { id, title, project, parent, run, status, queued: queued == "1", request, background })
-    };
-    rows.into_iter().map(row).collect()
+fn read(root: &Path) -> Option<Vec<Agent>> {
+    let env = text(root.join(r"userdata\environment-id")).unwrap_or_default();
+    let rows = Db::open(&database(root))?.rows(query::THREADS, query::DAYS)?;
+    agents::t3(&env, rows)
 }
 
-/// The address that shows a thread in T3 Code.
-pub fn link(root: &Path, thread: &str) -> Option<String> {
-    let env = text(root.join(r"userdata\environment-id"))?;
-    let e = smooth_core::search::encode;
-    Some(format!("t3code://threads/{}/{}", e(env.trim()), e(thread)))
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReaderFile {
+    pub distro: String,
+    pub stamp: Option<String>,
+}
+
+/// Owned by the agent worker, so turning it off also closes the reader's input.
+#[derive(Default)]
+pub struct Follow {
+    settings: Option<SystemTime>,
+    wsl: Option<agents::Wsl>,
+    at: Option<(u64, SystemTime)>,
+    here: Option<Vec<Agent>>,
+    there: Option<Vec<Agent>>,
+    distro: Option<String>,
+    reader: Option<reader::Reader>,
+    tried: Option<Instant>,
+    pub file: Option<ReaderFile>,
+}
+
+impl Follow {
+    pub fn change_reader(&mut self, file: &ReaderFile, bytes: &'static [u8]) -> bool {
+        let current = root().and_then(|r| text(r.join(r"userdata\desktop-settings.json"))).and_then(|t| agents::wsl(&t)).and_then(|w| w.distro.or_else(usual));
+        if self.file.as_ref() != Some(file) || current.as_ref() != Some(&file.distro) {
+            return false;
+        }
+        let done = reader::change(file, bytes);
+        self.reader = None;
+        self.tried = None;
+        done
+    }
+
+    /// The first answer from either environment is a baseline, not a notification.
+    pub fn look(&mut self, mut changed: impl FnMut(Option<Vec<Agent>>, bool)) {
+        let Some(root) = root() else { return };
+        let settings = root.join(r"userdata\desktop-settings.json");
+        let written = settings.metadata().and_then(|m| m.modified()).ok();
+        if self.settings != written {
+            self.wsl = text(settings).and_then(|t| agents::wsl(&t));
+            self.settings = written;
+        }
+        let at = if self.wsl.as_ref().is_some_and(|w| w.only) { None } else { stamp(&root) };
+        let distro = self.wsl.as_ref().and_then(|w| w.distro.clone().or_else(usual));
+        let first = self.here.is_none();
+        let mut new = false;
+        if self.distro != distro {
+            self.reader = None;
+            self.tried = None;
+            self.file = None;
+            self.distro = distro;
+            new = self.there.take().is_some();
+        }
+        if self.at != at {
+            if at.is_none() {
+                self.here = None;
+                self.at = None;
+                new = true;
+            } else if let Some(all) = read(&root) {
+                self.here = Some(all);
+                self.at = at;
+                new = true;
+            }
+        }
+        if new {
+            changed(self.all(), first);
+        }
+        let Some(distro) = &self.distro else { return };
+        if self.reader.is_none() {
+            if self.tried.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+                return;
+            }
+            self.tried = Some(Instant::now());
+            self.file = None;
+            self.reader = reader::Reader::start(distro, &mut self.file);
+        }
+        let line = self.reader.as_mut().and_then(reader::Reader::poll);
+        let line = line.as_deref().map(<[u8]>::trim_ascii);
+        if matches!(line, Some(b"[]" | b"null")) {
+            return;
+        }
+        let first = self.there.is_none();
+        if let Some(all) = line.and_then(agents::from_wsl) {
+            self.there = Some(all);
+        } else {
+            self.reader = None;
+            self.tried = Some(Instant::now());
+            if self.there.take().is_none() {
+                return;
+            }
+        }
+        changed(self.all(), first);
+    }
+
+    fn all(&self) -> Option<Vec<Agent>> {
+        (self.here.is_some() || self.there.is_some()).then(|| self.here.iter().chain(&self.there).flatten().cloned().collect())
+    }
 }
 
 /// The files in which T3 Code keeps the state of its providers, one for each. `None` when it has not been used on this
@@ -106,11 +177,13 @@ fn in_wsl(distro: Option<String>) -> Vec<String> {
         None => vec![],
     };
     // To look into a distribution starts it. While it is off nothing changes there either.
-    let runs = ask(&["--list", "--running", "--quiet"]).is_some_and(|b| utf16(&b).lines().any(|l| l.trim().eq_ignore_ascii_case(&distro)));
-    if let Some(b) = runs.then(|| ask(&["-d", &distro, "--exec", "sh", "-c", CACHES])).flatten() {
+    if let Some(b) = runs(&distro).then(|| ask(&["-d", &distro, "--exec", "sh", "-c", CACHES])).flatten() {
         files = String::from_utf8_lossy(&b).split('\0').filter(|t| !t.is_empty()).map(String::from).collect();
     }
     kept.insert(Kept { distro, files, at: Instant::now() }).files.clone()
+}
+fn runs(distro: &str) -> bool {
+    ask(&["--list", "--running", "--quiet"]).is_some_and(|b| utf16(&b).lines().any(|l| l.trim().eq_ignore_ascii_case(distro)))
 }
 /// The distribution Windows takes when nobody says which.
 fn usual() -> Option<String> {
@@ -118,16 +191,28 @@ fn usual() -> Option<String> {
     let id = reg_text(HKEY_CURRENT_USER, LXSS, "DefaultDistribution")?;
     reg_text(HKEY_CURRENT_USER, &format!(r"{LXSS}\{id}"), "DistributionName")
 }
-/// What `wsl.exe` answers, if it does so in time, not at too great length, and all went well.
-fn ask(args: &[&str]) -> Option<Vec<u8>> {
-    const MOST: u64 = 8 << 20;
+fn wsl(args: &[&str]) -> Command {
     // With that variable its own words would not be UTF-16.
     let mut c = Command::new(system("wsl.exe"));
-    c.args(args).env_remove("WSL_UTF8").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut p = c.creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    c.args(args).env_remove("WSL_UTF8").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
+    c
+}
+/// What `wsl.exe` answers, if it does so in time, not at too great length, and all went well.
+fn ask(args: &[&str]) -> Option<Vec<u8>> {
+    exchange(args, &[])
+}
+fn exchange(args: &[&str], input: &'static [u8]) -> Option<Vec<u8>> {
+    const MOST: u64 = 8 << 20;
+    let mut p = wsl(args).stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() }).spawn().ok()?;
     let out = p.stdout.take()?;
+    let stdin = p.stdin.take();
     let (tx, rx) = channel();
     std::thread::spawn(move || {
+        if let Some(mut pipe) = stdin {
+            if pipe.write_all(input).is_err() {
+                return;
+            }
+        }
         let mut b = vec![];
         let whole = out.take(MOST).read_to_end(&mut b).is_ok_and(|n| (n as u64) < MOST);
         let _ = tx.send(whole.then_some(b));

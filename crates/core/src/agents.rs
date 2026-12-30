@@ -130,6 +130,30 @@ pub fn agents(rows: &[Row], by: Maker) -> Vec<Agent> {
     out
 }
 
+/// Thread ids are local to an environment. Its address stays with the thread even if a notification outlives the reader.
+pub fn t3(env: &str, rows: Vec<Vec<String>>) -> Option<Vec<Agent>> {
+    let row = |v: Vec<String>| {
+        let [id, title, project, parent, run, status, queued, request, background] = <[String; 9]>::try_from(v).ok()?;
+        Some(Row { id, title, project, parent, run, status, queued: queued == "1", request, background })
+    };
+    let rows = rows.into_iter().map(row).collect::<Option<Vec<_>>>()?;
+    let mut all = agents(&rows, Maker::T3);
+    let env = crate::search::encode(env.trim());
+    for a in &mut all {
+        let thread = crate::search::encode(&a.id);
+        a.id = if env.is_empty() { thread } else { format!("t3code://threads/{env}/{thread}") };
+    }
+    Some(all)
+}
+
+pub fn from_wsl(line: &[u8]) -> Option<Vec<Agent>> {
+    let (env, rows): (String, _) = serde_json::from_slice(line).ok()?;
+    if env.trim().is_empty() {
+        return None;
+    }
+    t3(&env, rows)
+}
+
 /// Where T3 Code works when that is not Windows itself, by its `desktop-settings.json`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wsl {

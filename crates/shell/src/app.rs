@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
@@ -288,6 +288,7 @@ pub struct App {
     /// The files with limits of one's own.
     sources: Vec<(String, Option<os::files::Watch>)>,
     agents: [AgentsOf; Maker::ALL.len()],
+    pub t3: Option<SyncSender<jobs::T3Request>>,
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     blinks: Blinks<(isize, u32)>,
@@ -497,6 +498,7 @@ impl App {
             used_up: HashMap::new(),
             sources: vec![],
             agents: Default::default(),
+            t3: None,
             unanswered: None,
             blinks: Default::default(),
             hover: None,
@@ -678,6 +680,9 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        if self.reader_hover() {
+            self.dirty |= topic::VIEW;
+        }
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -686,7 +691,8 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
-            if self.renew_tip() {
+            let reader_changed = self.reader_hover();
+            if self.renew_tip() || reader_changed {
                 self.refresh(topic::VIEW);
             }
         }
@@ -1907,6 +1913,20 @@ impl App {
                 }
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
+            }
+            Msg::Reader(turn, setup) => {
+                if jobs::T3.counts(turn) && st.cfg.alerts.agents != Agents::Off {
+                    st.reader = setup;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::T3(turn, now, first) => {
+                if jobs::T3.counts(turn) && st.cfg.alerts.agents != Agents::Off {
+                    if first {
+                        self.agents[Maker::T3 as usize].known = false;
+                    }
+                    self.agents(Maker::T3, now);
+                }
             }
             Msg::Agents(by, now, files) => {
                 if st.cfg.alerts.of(by) != Agents::Off {
@@ -3289,19 +3309,24 @@ impl App {
         let of = &mut self.agents[by as usize];
         if self.st.cfg.alerts.of(by) == Agents::Off {
             if of.looked.is_some() {
+                if by == Maker::T3 {
+                    jobs::T3.next();
+                    self.t3 = None;
+                    self.st.reader = ReaderSetup::Hidden;
+                }
                 *of = Default::default();
                 self.agents(by, None);
             }
             return;
         }
         let at = match by {
-            Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
+            Maker::T3 => vec![],
             Maker::Copilot => os::copilot::stamp(&of.files),
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
         };
-        if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > AGAIN) {
+        if by == Maker::T3 || at != of.at || of.looked.is_none_or(|t| t.elapsed() > AGAIN) {
             (of.at, of.looked) = (at, Some(Instant::now()));
-            jobs::agents(&self.link, by);
+            jobs::agents(&self.link, by, &mut self.t3);
         }
     }
     /// Agents have moved on. What matters most is told, unless the user is looking at it anyway.

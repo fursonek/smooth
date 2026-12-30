@@ -1,0 +1,11 @@
+[package]
+name = "smooth-t3-wsl"
+description = "Reads the threads of T3 Code from its database inside WSL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true

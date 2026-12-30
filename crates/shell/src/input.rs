@@ -1662,6 +1662,14 @@ impl App {
         }
         self.show_focus(Some((self.screens[n].input, slot, p)));
     }
+    pub fn reader_hover(&mut self) -> bool {
+        let on_reader = |(w, slot, p)| {
+            let spot = self.index(w).and_then(|n| self.screens[n].spot(slot, p));
+            matches!(spot.map(|(s, _)| &s.act), Some(Act::Open(What::Menu(Menu::RemoveReader(_)))))
+        };
+        let hot = matches!(self.panel(), Some(What::Settings(_))) && (self.focus.is_some_and(on_reader) || self.hover.is_some_and(|(w, slot, p)| p.is_some_and(|p| on_reader((w, slot, p)))));
+        std::mem::replace(&mut self.st.reader_hot, hot) != hot
+    }
     pub fn show_focus(&mut self, f: Option<(isize, Slot, Place)>) {
         if f.is_none() && self.focus.is_none() {
             return;
