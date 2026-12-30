@@ -162,6 +162,13 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// Where a pin that stands for more than a program goes: the shortcut. A console file sits in the program that
+/// shows it, so the icon is in the shortcut, and so are the arguments — Hyper-V Manager is one console file of many
+/// in mmc.exe.
+pub fn pin_file<'a>(id: &'a str, shortcuts: &'a [Shortcut]) -> &'a str {
+    shortcuts.iter().find(|s| s.id == id).filter(|s| s.program.is_empty() && !s.file.is_empty()).map_or(id, |s| &s.file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +284,18 @@ mod tests {
         assert_eq!(media_owner(work.2, windows.into_iter()), None);
         assert_eq!(media_owner("BROWSER.exe", [work, work].into_iter()), Some("work.lnk"));
         assert_eq!(media_owner("", [("task", "", "")].into_iter()), None);
+    }
+
+    #[test]
+    fn a_pin_with_arguments_goes_by_its_shortcut() {
+        // Hyper-V Manager is a console file in mmc.exe: the icon and the arguments are both in the shortcut.
+        let shortcuts = [
+            Shortcut { id: r"C:\Windows\System32\mmc.exe".into(), program: String::new(), file: r"C:\Pins\Hyper-V Manager.lnk".into() },
+            Shortcut { id: r"C:\Pins\Editor.exe".into(), program: r"C:\Pins\Editor.exe".into(), file: r"C:\Pins\Editor.lnk".into() },
+        ];
+        assert_eq!(pin_file(&shortcuts[0].id, &shortcuts), r"C:\Pins\Hyper-V Manager.lnk");
+        assert_eq!(pin_file(&shortcuts[1].id, &shortcuts), r"C:\Pins\Editor.exe", "a program of its own starts as it is");
+        assert_eq!(pin_file("gone", &shortcuts), "gone", "nothing known about it");
     }
 
     #[test]

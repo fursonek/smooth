@@ -229,6 +229,17 @@ pub fn trim(p: Pixels) -> Pixels {
     }
     Pixels { w: s as u32, h: s as u32, bgra: out }
 }
+/// Whether a picture shows anything at all: a window without an icon of its own gives a clear one.
+pub fn shows(p: &Pixels) -> bool {
+    p.bgra.as_chunks::<4>().0.iter().any(|q| q[3] > 12)
+}
+/// Whether two pictures show different things. Both are tiny, so that the size they came in does not count.
+pub fn differs(a: &Pixels, b: &Pixels) -> bool {
+    let (a, b) = (a.shrink(8, 8), b.shrink(8, 8));
+    let n = (a.bgra.len().min(b.bgra.len()) / 4).max(1);
+    let far = |i: usize| (0..4).map(|c| a.bgra[i * 4 + c].abs_diff(b.bgra[i * 4 + c]) as u32).max().unwrap_or(0);
+    (0..n).map(far).sum::<u32>() / n as u32 > 64
+}
 
 #[cfg(test)]
 mod tests {
@@ -251,5 +262,25 @@ mod tests {
         p.blur(6);
         assert!(p.bgra.iter().all(|v| *v == 100));
         assert_eq!(p.shrink(4, 4).bgra, vec![100; 64]);
+    }
+    fn picture(w: u32, h: u32, bgra: [u8; 4]) -> Pixels {
+        Pixels { w, h, bgra: bgra.iter().copied().cycle().take((w * h * 4) as usize).collect() }
+    }
+    #[test]
+    fn a_clear_picture_shows_nothing() {
+        assert!(!shows(&picture(16, 16, [0, 0, 0, 0])));
+        assert!(shows(&picture(16, 16, [10, 20, 30, 255])));
+    }
+    #[test]
+    fn one_picture_at_two_sizes_is_the_same() {
+        let p = picture(32, 32, [40, 120, 200, 255]);
+        assert!(!differs(&p, &p.shrink(16, 16)));
+        assert!(!differs(&p, &picture(64, 64, [40, 120, 200, 255])));
+    }
+    #[test]
+    fn another_picture_differs() {
+        let tool_box = picture(32, 32, [30, 30, 190, 255]);
+        let servers = picture(32, 32, [190, 170, 40, 255]);
+        assert!(differs(&tool_box, &servers));
     }
 }

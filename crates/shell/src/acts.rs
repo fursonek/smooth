@@ -471,8 +471,11 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        // A pin that stands for more than a program starts through its shortcut, which is where the arguments
+        // are: Hyper-V Manager is one console file of many in mmc.exe, and only the shortcut names it.
+        let target = if admin { id } else { smooth_core::tasks::pin_file(&id, &self.st.shortcuts).to_string() };
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            apps::launch(&target, admin);
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
