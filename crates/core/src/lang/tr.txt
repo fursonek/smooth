@@ -951,3 +951,4 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Full with tighter spacing = Daha dar aralıklarla tam görünüm

@@ -99,6 +99,8 @@ pub enum Menu {
     Screens,
     /// The ways to show the date.
     Date,
+    /// How much the meter islands show.
+    Meters,
     /// The layouts of the keyboard to choose from.
     Keyboard,
     /// What the pill can show at rest.

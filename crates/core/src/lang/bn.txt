@@ -950,3 +950,4 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Full with tighter spacing = কম ফাঁকসহ পূর্ণ

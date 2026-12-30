@@ -956,3 +956,4 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Full with tighter spacing = کامل با فاصله‌های کمتر

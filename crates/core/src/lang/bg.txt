@@ -954,3 +954,4 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Full with tighter spacing = Пълен с по-малки отстояния

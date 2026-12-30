@@ -952,3 +952,4 @@ km/h = km/h
 20 s = 20 s
 Auto = Auto
 Every app = Kaikki sovellukset
+Full with tighter spacing = Täysi pienemmillä väleillä

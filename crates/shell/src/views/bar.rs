@@ -40,6 +40,7 @@ struct Flow<'u, 'a, 'p> {
     x: f32,
     h: f32,
     down: bool,
+    spacing: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
@@ -50,7 +51,8 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
-        Flow { ui, sh, c: st.pal, x: 0.0, h, down }
+        let spacing = if !down && i.meter() && st.cfg.bar.meters == Meters::Tight { 0.7 } else { 1.0 };
+        Flow { ui, sh, c: st.pal, x: 0.0, h, down, spacing }
     }
     fn size(&self) -> (f32, f32) {
         if self.down {
@@ -75,7 +77,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         self.x += w;
     }
     fn gap(&mut self, w: f32) {
-        self.x += w;
+        self.x += w * self.spacing;
     }
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
@@ -114,13 +116,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true, spacing: 1.0 };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false, spacing: 1.0 };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
@@ -149,7 +151,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
-            i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
+            i if i.meter() && (upright || matches!(st.cfg.bar.meters, Meters::Compact | Meters::Number)) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot => Some(s.label.clone()),
@@ -170,8 +172,8 @@ pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
         _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
-        Meters::Full => CPU,
+        Meters::Full | Meters::Tight if gpu(st).1 == GpuShows::Load => CPU | GPU,
+        Meters::Full | Meters::Tight => CPU,
         _ => 0,
     }
 }
@@ -745,6 +747,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     let form = match i.meter() {
         true if f.down => Meters::Compact,
+        true if st.cfg.bar.meters == Meters::Tight => Meters::Full,
         true => st.cfg.bar.meters,
         false => Meters::Full,
     };
@@ -1218,7 +1221,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
+        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false, spacing: 1.0 };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
@@ -1833,6 +1836,24 @@ mod tests {
                 assert!(compact < full || *shows == GpuShows::Temperature && i == Island::Gpu, "{i:?} {compact} {full}");
                 assert!(number < compact || i == Island::Network, "{i:?} {number} {compact}");
             }
+        }
+    }
+
+    #[test]
+    fn tight_meters_keep_the_full_height_and_curves() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        for island in Island::ALL.iter().copied().filter(|i| i.meter()) {
+            st.cfg.bar.meters = Meters::Full;
+            let full = size(&st, &sh, ctx, island);
+            let graphs = curves(&st);
+            st.cfg.bar.meters = Meters::Tight;
+            let tight = size(&st, &sh, ctx, island);
+            assert!(tight.0 < full.0);
+            assert_eq!(tight.1, full.1);
+            assert_eq!(curves(&st), graphs);
         }
     }
 

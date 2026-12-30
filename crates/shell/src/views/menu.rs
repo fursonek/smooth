@@ -260,6 +260,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             };
             DateShows::ALL.iter().map(|d| line(*d)).collect()
         }
+        Menu::Meters => smooth_core::config::Meters::ALL
+            .iter()
+            .map(|&m| i(if st.cfg.bar.meters == m { g::CHECK } else { NONE }, super::settings::meter_name(m), Act::Set(std::rc::Rc::new(move |c| c.bar.meters = m))))
+            .collect(),
         Menu::Keyboard => {
             let now = &st.keyboard;
             let mut v: Vec<_> = now.layouts.iter().map(|l| i(if l.id == now.id { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.id))).collect();

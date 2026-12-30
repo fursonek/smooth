@@ -285,6 +285,15 @@ pub fn calendar_name(of: Calendar) -> &'static str {
     }
 }
 
+pub(super) fn meter_name(meter: Meters) -> &'static str {
+    match meter {
+        Meters::Full => tr("Full"),
+        Meters::Tight => tr("Full with tighter spacing"),
+        Meters::Compact => tr("Compact"),
+        Meters::Number => tr("Only the number"),
+    }
+}
+
 /// A way to show the date is called what it looks like today.
 pub fn date_name(st: &State, d: DateShows) -> String {
     if d == DateShows::Off {
@@ -813,11 +822,8 @@ fn islands(l: &mut List) {
     }
     // On an upright bar there is only room for the compact form.
     if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
-        l.pick(
-            tr("Meters"),
-            tr("Memory, processor and the like"),
-            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
-        );
+        let widest = Meters::ALL.iter().map(|&m| l.ui.p.measure(meter_name(m), 13.0, 600)).fold(0.0, f32::max);
+        l.select(tr("Meters"), tr("Memory, processor and the like"), meter_name(cfg.bar.meters), widest, Menu::Meters);
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {

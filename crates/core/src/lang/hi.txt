@@ -947,3 +947,4 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Full with tighter spacing = कम अंतर के साथ पूर्ण

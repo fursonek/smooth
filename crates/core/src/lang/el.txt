@@ -951,3 +951,4 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Full with tighter spacing = Πλήρης με μικρότερα διαστήματα

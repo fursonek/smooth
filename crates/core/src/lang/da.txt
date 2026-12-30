@@ -951,3 +951,4 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apps
+Full with tighter spacing = Fuld med mindre mellemrum

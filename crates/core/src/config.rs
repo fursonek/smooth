@@ -101,7 +101,7 @@ choice!(
 );
 choice!(
     /// How much the meters say: all, a ring with one number, or only the number.
-    Meters { Full, Compact, Number }
+    Meters { Full, Tight, Compact, Number }
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on

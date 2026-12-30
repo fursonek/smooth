@@ -952,3 +952,4 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Full with tighter spacing = Đầy đủ với khoảng cách hẹp hơn
