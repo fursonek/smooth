@@ -1,8 +1,9 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
 use smooth_platform::{taskbar, util};
+use std::io::{self, Read, Write};
 use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::process::{ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
@@ -14,27 +15,95 @@ pub const PANIC: u32 = 101;
 /// Tells a copy that is started after a crash how many there were in a row.
 const CRASHES: &str = "SMOOTH_CRASHES";
 
-fn spawn(how: &str, pid: u32, crashes: u32) {
-    if let Ok(exe) = std::env::current_exe() {
-        // Its own process group, so closing a console does not take it along.
-        let _ = Command::new(exe).args([how, &pid.to_string()]).env(CRASHES, crashes.to_string()).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
+const READY: u8 = 1;
+const ACCEPT: u8 = 2;
+
+#[derive(Clone, Copy, Default)]
+pub enum State {
+    #[default]
+    Off,
+    Waiting(Instant),
+    Watching,
+}
+
+impl State {
+    pub fn watching(self) -> bool {
+        matches!(self, Self::Watching)
+    }
+
+    pub fn can_replace(self, retried: bool, stopping: bool) -> bool {
+        self.watching() && !retried && !stopping
+    }
+
+    /// Timeout and EOF can both arrive for one launch. Relinquish control once.
+    pub fn disconnect(&mut self) -> bool {
+        !matches!(std::mem::take(self), Self::Off)
+    }
+
+    /// A late watcher must never turn a trial session into a normal one.
+    pub fn accept(&mut self, mut reply: impl Write, now: Instant) -> bool {
+        if matches!(self, Self::Waiting(until) if now < *until) && reply.write_all(&[ACCEPT]).is_ok() {
+            *self = Self::Watching;
+            return true;
+        }
+        false
     }
 }
-fn crashes() -> u32 {
+
+fn command(how: &str, pid: u32, row: u32) -> io::Result<Command> {
+    let mut c = Command::new(std::env::current_exe()?);
+    c.args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0);
+    c.env(CRASHES, row.to_string());
+    Ok(c)
+}
+
+/// Private pipes belong to this launch alone. Only the final watcher writes READY.
+/// After that its output stays open, so a blocking read tells us if we lose it.
+pub fn start(link: crate::jobs::Link, row: u32) {
+    use crate::jobs::Msg;
+    util::thread("guard", move || {
+        let _ = monitor(row, |reply| link.send(Msg::GuardReady(reply)));
+        link.send(Msg::GuardLost);
+    });
+}
+
+fn monitor(row: u32, ready: impl FnOnce(ChildStdin)) -> io::Result<()> {
+    let mut launcher = command("--guard", std::process::id(), row)?.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let reply = launcher.stdin.take().unwrap();
+    let mut pipe = launcher.stdout.take().unwrap();
+    // The intermediate process must already be gone before we take control.
+    if !launcher.wait()?.success() {
+        return Err(io::Error::other("guard launcher failed"));
+    }
+    drop(launcher);
+    let mut byte = [0];
+    pipe.read_exact(&mut byte)?;
+    if byte == [READY] {
+        ready(reply);
+        pipe.read_exact(&mut byte)?;
+    }
+    Ok(())
+}
+
+/// The guard is started by a process that ends at once. That way it belongs to nobody, and
+/// "End process tree" in Task Manager does not reach it.
+pub fn detach(pid: u32) {
+    if let Ok(mut c) = command("--watch", pid, crashes()) {
+        let _ = c.stdin(Stdio::inherit()).stdout(Stdio::inherit()).spawn();
+    }
+}
+
+fn handshake(mut input: impl Read, mut output: impl Write) -> bool {
+    let mut byte = [0];
+    output.write_all(&[READY]).is_ok() && output.flush().is_ok() && input.read_exact(&mut byte).is_ok() && byte == [ACCEPT]
+}
+
+pub fn crashes() -> u32 {
     let n = std::env::var(CRASHES).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
     // Nothing that is started from here has to know.
     std::env::remove_var(CRASHES);
     n
 }
-pub fn start() {
-    spawn("--guard", std::process::id(), crashes());
-}
-/// The guard is started by a process that ends at once. That way it belongs to nobody, and
-/// "End process tree" in Task Manager does not reach it.
-pub fn detach(pid: u32) {
-    spawn("--watch", pid, crashes());
-}
-
 /// Come back after a crash, but not in circles, and not when somebody ended it on purpose. Says how many crashes in a row
 /// that makes. After the third the taskbar stays with Windows.
 fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
@@ -56,9 +125,13 @@ pub fn give_back() {
 /// The guard itself.
 pub fn watch(pid: u32) {
     let before = crashes();
-    // It may have ended before we could look. Then nobody knows how, but the taskbar is still to be put back.
+    // Only an accepted watcher owns recovery. Close the process handle on both paths.
     let end = unsafe {
-        OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|p| {
+        OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().and_then(|p| {
+            if !handshake(io::stdin().lock(), io::stdout().lock()) {
+                let _ = CloseHandle(p);
+                return None;
+            }
             // Holds almost nothing in memory while it waits.
             let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
             let since = Instant::now();
@@ -66,9 +139,10 @@ pub fn watch(pid: u32) {
             let mut code = 0;
             let _ = GetExitCodeProcess(p, &mut code);
             let _ = CloseHandle(p);
-            (code, since.elapsed())
+            Some((code, since.elapsed()))
         })
     };
+    let Some((code, lived)) = end else { return };
     // The next copy may be there already, or come at any time. It looks after the taskbar itself.
     let put_back = || {
         if !running() {
@@ -83,7 +157,7 @@ pub fn watch(pid: u32) {
         smooth_platform::wins::peek(None);
     }
     put_back();
-    let row = end.and_then(|(code, lived)| again(code, lived, before));
+    let row = again(code, lived, before);
     if let (Some(row), false, Ok(exe)) = (row, running(), std::env::current_exe()) {
         let _ = Command::new(exe).env(CRASHES, row.to_string()).spawn();
         return;
@@ -144,4 +218,24 @@ mod tests {
         assert_eq!([0, 1, 2].map(|n| again(PANIC, late, n)), [Some(1), Some(2), None]);
         assert_eq!(again(PANIC, day, 2), Some(1), "it went well for long");
     }
+}
+
+#[test]
+fn only_an_established_watcher_can_be_replaced_once() {
+    let now = Instant::now();
+    let mut state = State::Waiting(now);
+    assert!(!state.accept(Vec::new(), now));
+    assert!(!state.can_replace(false, false));
+    assert!(state.disconnect());
+    assert!(!state.disconnect());
+    let mut state = State::Waiting(now + Duration::from_secs(1));
+    assert!(!state.accept(&mut [][..], now));
+    let mut reply = Vec::new();
+    assert!(state.accept(&mut reply, now));
+    assert_eq!(reply, [ACCEPT]);
+    assert!(state.can_replace(false, false));
+    assert!(!state.can_replace(true, false));
+    assert!(!state.can_replace(false, true));
+    assert!(handshake(&reply[..], Vec::new()));
+    assert!(!handshake(io::empty(), Vec::new()));
 }
