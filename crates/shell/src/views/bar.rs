@@ -520,23 +520,36 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         return;
     }
     let edge = edge(st);
+    let arc = others && arrow;
+    let near = st.tray_near == Some(ctx.monitor);
     f.gap(5.0);
-    if others {
-        f.add(28.0, |ui, r| {
-            let q = cell(r, edge, 28.0, 32.0);
-            // To where they open.
-            let way = match edge {
-                Edge::Bottom => g::UP,
-                Edge::Top => g::DOWN,
-                Edge::Left => g::RIGHT,
-                Edge::Right => g::LEFT,
-            };
-            ui.p.icon(way, q, 11.0, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
-        });
-    }
     for &i in &pins[..visible] {
         f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+    }
+    if arc {
+        f.add(8.0, |ui, r| {
+            if !(near || st.tray_near.is_none() && st.tray_arc > 0.001) {
+                return;
+            }
+            let t = st.tray_arc.clamp(0.0, 1.0);
+            let eased = t * t * (3.0 - 2.0 * t);
+            if eased <= 0.001 {
+                return;
+            }
+            let q = cell(r, edge, 8.0, 26.0);
+            // Along the rounded end of the tray glass, a little inside its border.
+            let cap = (H / 2.0).min(24.0) * st.cfg.look.corners / 100.0;
+            let radius = (cap - 3.2).max(1.0);
+            let (x, y, from, to) = match edge {
+                Edge::Bottom | Edge::Top => (r.right() - cap, r.cy(), 0.25, 0.25),
+                Edge::Left | Edge::Right => (r.cx(), r.bottom() - cap, 0.5, 0.5),
+            };
+            let half = (6.4 * (0.86 + 0.14 * eased) / radius).min(0.9).asin() / std::f32::consts::TAU;
+            ui.p.arc(x, y, radius, 1.0, from - half, to + half, ui.c.faint.alpha(0.26 * eased));
+            let s = ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray)));
+            s.alt = Act::Open(What::Quick(Quick::Tray));
+            s.tip = Some(tr("In the background").into());
+        });
     }
     if visible < pins.len() && !arrow {
         f.add(36.0, |ui, r| {
@@ -545,7 +558,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Quick(Quick::Main)));
         });
     }
-    f.gap(5.0);
+    f.gap(if arc { 0.0 } else { 5.0 });
 }
 
 /// What a virtual desktop is called.
