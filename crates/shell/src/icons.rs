@@ -30,7 +30,8 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
         return ours(p, big).or_else(|| image::load(p, big).ok()).or_else(|| apps::preview(p, 256));
     }
     if let Some(p) = key.strip_prefix("wall:") {
-        return image::load(p, 280).ok();
+        const SIDE: u32 = 384;
+        return apps::thumbnail(p, SIDE as i32).filter(|b| b.w.max(b.h) <= SIDE).or_else(|| image::load(p, SIDE).ok());
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();

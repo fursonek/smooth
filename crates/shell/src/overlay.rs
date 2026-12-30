@@ -96,6 +96,7 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
     match &p.what {
+        What::Widget(Island::Wallpaper) => layout::popover(st, ctx, rect(ctx.w / 2.0, ctx.h / 2.0, 0.0, 0.0), s),
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
         What::Switcher if st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -812,6 +813,7 @@ impl Overlay {
                     }
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
+                        What::Widget(Island::Wallpaper) => foot(r),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         What::Switcher => foot(r),
                         _ => edge.turn((edge.turn(p.from.center_point()).0, edge.turn(foot(r)).1)),
@@ -1610,7 +1612,7 @@ mod tests {
             for what in [What::Quick(Quick::Main), What::Weather] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
             }
-            for i in [Island::Memory, Island::Cpu, Island::Gpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
+            for i in [Island::Memory, Island::Cpu, Island::Gpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime] {
                 assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i), "{i:?}");
             }
             assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
@@ -1620,6 +1622,26 @@ mod tests {
         for edge in [Edge::Left, Edge::Right] {
             st.cfg.bar.edge = edge;
             assert_eq!([What::Home, What::Quick(Quick::Main), What::Widget(Island::Cpu)].map(|w| grows_from(&st, &w)), [None; 3]);
+        }
+    }
+    #[test]
+    fn wallpaper_always_opens_centred_without_expanding_the_bar() {
+        let sh = Gfx::fonts().unwrap();
+        let mut st = crate::ui::tests::state();
+        let mut ctx = crate::ui::tests::screen(1080.0);
+        st.cfg.bar.order = vec![Island::Wallpaper, Island::Pill, Island::Status];
+        let panel = Panel { what: What::Widget(Island::Wallpaper), monitor: ctx.monitor, from: rect(20.0, 30.0, 40.0, 40.0) };
+        for edge in Edge::ALL {
+            st.cfg.bar.edge = *edge;
+            for floating in [false, true] {
+                st.cfg.bar.floating_panels = floating;
+                let before = arrange(&st, &sh, &mut ctx, None, None);
+                assert_eq!(panel_owner(&panel.what), None, "no animation from the wallpaper button");
+                assert_eq!(grows_from(&st, &panel.what), None);
+                assert_eq!(arrange(&st, &sh, &mut ctx, Some(&panel), None), before);
+                let r = place_of(&st, &sh, ctx, &panel, None);
+                assert!((edge.turn(r.center_point()).0 - edge.turn((ctx.w, ctx.h)).0 / 2.0).abs() < 1.0);
+            }
         }
     }
     #[test]

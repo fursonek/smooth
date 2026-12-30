@@ -156,6 +156,7 @@ pub fn publish(a: &App) {
         Some(What::Start) => a.st.results.get(a.st.selected).map(|h| format!("{}, {}", h.title, h.kind)),
         Some(What::Clips) => a.st.clips.get(a.st.selected).and_then(|id| a.st.stash.get(*id)).map(crate::views::clips::title),
         Some(What::Switcher) => a.st.switch.get(a.st.selected).and_then(|h| a.st.wins.iter().find(|w| w.hwnd == *h)).map(|w| w.title.clone()),
+        Some(What::Widget(Island::Wallpaper)) => a.st.wallpapers.get(a.st.wall_wheel.index(a.st.wallpapers.len())).map(|p| smooth_platform::util::file_stem(p)),
         _ => None,
     };
     let chosen = chosen.unwrap_or_default();

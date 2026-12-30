@@ -40,6 +40,49 @@ pub fn settings(save: bool) -> Option<String> {
     ask(kind, tr("Settings"), w!("*.toml"), suggest)
 }
 
+pub fn wallpaper(owner: isize) -> Result<Option<String>> {
+    choose(owner, tr("Import wallpaper"), w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.jxl"))
+}
+
+pub fn wallpaper_folder(owner: isize, configured: &str) -> Result<Option<String>> {
+    dialog(owner, |d| unsafe {
+        d.SetTitle(&HSTRING::from(tr("Wallpaper folder")))?;
+        d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
+        let path = smooth_platform::wallpaper::folder(configured);
+        let item: Result<IShellItem> = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None);
+        if let Ok(folder) = item {
+            let _ = d.SetFolder(&folder);
+        }
+        Ok(())
+    })
+}
+
+fn choose(owner: isize, label: &str, filter: PCWSTR) -> Result<Option<String>> {
+    dialog(owner, |d| unsafe {
+        let name = HSTRING::from(label);
+        d.SetTitle(&name)?;
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: filter }])
+    })
+}
+
+fn dialog(owner: isize, setup: impl FnOnce(&IFileOpenDialog) -> Result<()>) -> Result<Option<String>> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let selected = (|| {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            setup(&d)?;
+            let owner = (owner != 0).then(|| smooth_platform::util::hwnd(owner));
+            match d.Show(owner) {
+                Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(None),
+                Err(e) => Err(e),
+                Ok(()) => Ok(Some(smooth_platform::util::take(d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?))),
+            }
+        })();
+        CoUninitialize();
+        selected
+    }
+}
+
 /// Where the pointer is while a colour is being picked: x above, y below.
 static AT: AtomicI64 = AtomicI64::new(0);
 static STATE: AtomicU8 = AtomicU8::new(IDLE);

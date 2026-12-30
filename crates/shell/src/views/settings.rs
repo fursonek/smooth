@@ -349,6 +349,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Look => &[
             "look.theme",
+            "look.wallpaper_folder",
             "look.glass",
             "look.tint",
             "look.shadows",
@@ -607,6 +608,8 @@ fn look(l: &mut List) {
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
     l.select(tr("Typeface"), "", font, wide, Menu::Fonts);
+    let folder = smooth_platform::wallpaper::folder(&cfg.look.wallpaper_folder);
+    l.button(tr("Wallpaper folder"), &folder.to_string_lossy(), tr("Choose"), Act::PickWallpaperFolder);
     l.section(tr("Motion"));
     l.pick(tr("Animations"), "", picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off));
     if !st.moves() {

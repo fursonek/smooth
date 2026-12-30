@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -640,12 +640,28 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => {
-                let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
-                util::thread("set wallpaper", move || {
-                    wallpaper::set(&p, x, y);
-                })
+            Act::ImportWallpaper | Act::PickWallpaperFolder => {
+                if self.choosing || self.st.wall_importing {
+                    return;
+                }
+                let Some(screen) = self.screen(at.monitor) else { return };
+                let owner = screen.input;
+                let link = self.link.clone();
+                let folder = self.st.cfg.look.wallpaper_folder.clone();
+                let pick_folder = matches!(a, Act::PickWallpaperFolder);
+                self.choosing = true;
+                // The file dialog needs a dedicated single-threaded apartment.
+                let thread = std::thread::Builder::new().name("choose wallpaper".into()).spawn(move || {
+                    let picked = if pick_folder { crate::pick::wallpaper_folder(owner, &folder) } else { crate::pick::wallpaper(owner) }.map_err(|e| e.to_string());
+                    link.send(if pick_folder { jobs::Msg::WallpaperFolder(picked) } else { jobs::Msg::ImportPicked(picked, at.monitor) });
+                });
+                if let Err(e) = thread {
+                    self.choosing = false;
+                    self.say(tr("Wallpaper"), &e.to_string());
+                }
             }
+            Act::BrowseWallpaper(by) => self.browse_wallpaper(by),
+            Act::Wallpaper(path) => self.apply_wallpaper(path, at.monitor),
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;

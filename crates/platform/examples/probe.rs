@@ -156,7 +156,7 @@ fn main() {
                 let mut x = wallpaper::pixels(&p, 320, 180);
                 println!("accent {:?}", smooth_core::color::accent(&x.rgba()).map(|c| c.hex()));
                 x.blur(8);
-                println!("{} choices", wallpaper::choices(60).len());
+                println!("{} choices", wallpaper::choices("").unwrap_or_default().len());
             }
             "web" => println!("{:?}", web::get("https://api.open-meteo.com/v1/forecast?latitude=52&longitude=21&current=temperature_2m").map(|t| t.len())),
             "privacy" => {

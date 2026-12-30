@@ -183,6 +183,13 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// Keep up with key repeat and coast smoothly into the selected preview.
+    pub fn carousel(&self) -> Option<Spring> {
+        self.spring(39.0, 0.92)
+    }
+    pub fn wallpaper(&self) -> Duration {
+        self.time(640.0)
+    }
     /// One line of a song giving way to the next: slow enough to be seen, done long before the one after it.
     pub fn verse(&self) -> (Option<Spring>, Duration) {
         (self.spring(11.0, 0.85), self.time(240.0))

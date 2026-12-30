@@ -40,6 +40,22 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Evict off-screen previews even when a decode is in flight. Only one request
+/// may be outstanding, and the next one comes from the centre of the current view.
+fn next_preview(icons: &mut HashMap<String, Option<Rc<Bitmap>>>, wheel: &crate::carousel::Wheel, files: &[String], busy: bool) -> Option<String> {
+    let mut keys = Vec::with_capacity(6);
+    for (i, _) in wheel.visible(files.len()).into_iter().rev() {
+        keys.push(format!("wall:{}", files[i]));
+    }
+    icons.retain(|k, _| !k.starts_with("wall:") || keys.contains(k));
+    if busy {
+        return None;
+    }
+    let next = keys.into_iter().find(|k| !icons.contains_key(k))?;
+    icons.insert(next.clone(), None);
+    Some(next)
+}
+
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
 fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
     match () {
@@ -109,6 +125,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// One step of the visible carousel.
+    WallpaperMove,
     Apps,
     Files,
     Towns,
@@ -330,6 +348,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// A wallpaper dialog owns focus until it returns to the picker or Settings.
+    pub choosing: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -374,6 +394,11 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    wall_request: u64,
+    wall_decoding: bool,
+    wall_applying: bool,
+    wall_pending: Option<(String, isize)>,
+    pub carousel_delta: i32,
     /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
     /// are on another virtual desktop.
     pub recent: Vec<isize>,
@@ -520,6 +545,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            choosing: false,
             before: 0,
             passing: None,
             active: false,
@@ -547,6 +573,11 @@ impl App {
             tray_hover: Default::default(),
             starting: vec![],
             switch_all: vec![],
+            wall_request: 0,
+            wall_decoding: false,
+            wall_applying: false,
+            wall_pending: None,
+            carousel_delta: 0,
             recent: vec![],
             pasting: None,
             flight: None,
@@ -678,13 +709,14 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        let mut dirty = 0;
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
             }
             self.tell();
             self.aside();
-            let dirty = std::mem::take(&mut self.dirty);
+            dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
             if self.renew_tip() {
                 self.refresh(topic::VIEW);
@@ -701,7 +733,7 @@ impl App {
             }
         }
         // Scrolling paints on its own, without a refresh.
-        self.fetch();
+        self.fetch(dirty);
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
@@ -765,17 +797,32 @@ impl App {
     }
 
     /// Load the pictures that were missing while painting.
-    fn fetch(&mut self) {
+    fn fetch(&mut self, dirty: u32) {
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         if !wanted.is_empty() {
             self.thin_out();
         }
-        for k in wanted {
+        // Only the wallpaper carousel needs to update its preview cache while turning.
+        if self.panel() == Some(&What::Widget(Island::Wallpaper)) && (dirty & (topic::WALL | topic::VIEW | topic::CAROUSEL) != 0 || wanted.iter().any(|key| key.starts_with("wall:"))) {
+            self.wall_previews();
+        }
+        for k in wanted.into_iter().filter(|k| !k.starts_with("wall:")) {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
                 let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
                 self.to.loader.load(k, window);
             }
+        }
+    }
+
+    /// Keep only the cards on screen. Re-evaluate after each
+    /// decode so rapid turns never queue an album's worth of obsolete PNGs.
+    fn wall_previews(&mut self) {
+        let st = &self.st;
+        let files = if st.wall_importing { &[] } else { st.wallpapers.as_slice() };
+        if let Some(key) = next_preview(&mut st.icons.borrow_mut(), &st.wall_wheel, files, self.wall_decoding) {
+            self.wall_decoding = true;
+            self.to.loader.load(key, None);
         }
     }
 
@@ -1041,6 +1088,7 @@ impl App {
             Tick::Hold => self.finger_held(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::WallpaperMove => self.step_wallpaper(),
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -1187,6 +1235,9 @@ impl App {
                     return;
                 }
                 self.active = on;
+                if !on && self.choosing {
+                    return;
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -1326,6 +1377,28 @@ impl App {
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
+        }
+    }
+
+    pub fn browse_wallpaper(&mut self, by: isize) {
+        if self.st.wall_importing || self.st.wallpapers.len() < 2 {
+            return;
+        }
+        self.show_focus(None);
+        self.st.wall_wheel.turn(by, self.st.wallpapers.len(), self.motion, Instant::now());
+        self.after(Tick::WallpaperMove, 0);
+        self.dirty |= topic::CAROUSEL;
+    }
+
+    fn step_wallpaper(&mut self) {
+        let now = Instant::now();
+        if self.panel() != Some(&What::Widget(Island::Wallpaper)) {
+            return;
+        }
+        let moving = self.st.wall_wheel.advance(now);
+        self.dirty |= topic::CAROUSEL;
+        if moving {
+            self.after(Tick::WallpaperMove, 8);
         }
     }
 
@@ -1741,6 +1814,14 @@ impl App {
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
+                if k.starts_with("wall:") {
+                    self.wall_decoding = false;
+                    if let Some(entry) = st.icons.borrow_mut().get_mut(&k) {
+                        *entry = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                    }
+                    self.dirty |= topic::WALL;
+                    return;
+                }
                 // Whatever is still in use will be asked for again.
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1928,9 +2009,57 @@ impl App {
                 }
             }
             Msg::DesktopChanged => self.wallpaper(),
-            Msg::Wallpapers(v) => {
+            Msg::Wallpapers(request, current, files) => {
+                if request != self.wall_request || !matches!(&self.shown.panel, Some(p) if p.what == What::Widget(Island::Wallpaper)) {
+                    return;
+                }
+                st.wall_loading = false;
+                st.wall_unavailable = files.is_err();
+                let v = files.unwrap_or_default();
+                st.wall_wheel.snap(v.iter().position(|p| p.eq_ignore_ascii_case(&current)).unwrap_or(0));
+                st.wall_current = current;
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
+            }
+            Msg::WallpaperFolder(Err(e)) | Msg::ImportPicked(Err(e), _) => {
+                self.choosing = false;
+                self.say(tr("Wallpaper"), &e);
+            }
+            Msg::WallpaperFolder(Ok(folder)) => {
+                self.choosing = false;
+                if let Some(folder) = folder {
+                    self.set(|c| c.look.wallpaper_folder = folder);
+                    self.refresh_wallpapers();
+                }
+            }
+            Msg::ImportPicked(Ok(path), monitor) => {
+                self.choosing = false;
+                if let Some(path) = path {
+                    let folder = st.cfg.look.wallpaper_folder.clone();
+                    let link = self.link.clone();
+                    st.wall_importing = true;
+                    self.dirty |= topic::WALL;
+                    util::thread("import wallpaper", move || {
+                        link.send(Msg::WallpaperImported(os::wallpaper::import(&folder, &path), monitor));
+                    });
+                }
+            }
+            Msg::WallpaperImported(result, monitor) => {
+                st.wall_importing = false;
+                self.dirty |= topic::WALL;
+                match result {
+                    Ok(path) => self.apply_wallpaper(path, monitor),
+                    Err(e) => self.say(tr("Import wallpaper"), &e.to_string()),
+                }
+            }
+            Msg::WallpaperSet(ok) => {
+                self.wall_applying = false;
+                if !ok {
+                    self.say(tr("Wallpaper"), tr("That did not work"));
+                }
+                if let Some((path, monitor)) = self.wall_pending.take() {
+                    self.apply_wallpaper(path, monitor);
+                }
             }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
@@ -2465,6 +2594,51 @@ impl App {
         }
     }
 
+    fn refresh_wallpapers(&mut self) {
+        if self.panel() != Some(&What::Widget(Island::Wallpaper)) {
+            return;
+        }
+        self.cancel(Tick::WallpaperMove);
+        self.carousel_delta = 0;
+        self.wall_request = self.wall_request.wrapping_add(1);
+        self.st.wallpapers.clear();
+        self.st.wall_wheel.snap(0);
+        self.st.wall_loading = true;
+        self.dirty |= topic::WALL;
+        if let Some(s) = self.screen(self.st.monitor) {
+            let point = (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2);
+            jobs::wallpapers(&self.link, self.wall_request, self.st.cfg.look.wallpaper_folder.clone(), point);
+        }
+    }
+
+    fn leave_wallpapers(&mut self) {
+        self.cancel(Tick::WallpaperMove);
+        self.st.wallpapers.clear();
+        self.st.icons.borrow_mut().retain(|k, _| !k.starts_with("wall:"));
+    }
+
+    pub fn apply_wallpaper(&mut self, path: String, monitor: isize) {
+        if self.st.wall_importing {
+            return;
+        }
+        let Some(s) = self.screen(monitor) else { return };
+        let m = s.m.clone();
+        let link = self.link.clone();
+        let duration = self.motion.wallpaper();
+        if self.panel() == Some(&What::Widget(Island::Wallpaper)) {
+            self.close(true);
+        }
+        // A second choice must not start another overlay over the first.
+        if self.wall_applying {
+            self.wall_pending = Some((path, monitor));
+            return;
+        }
+        self.wall_applying = true;
+        util::thread("set wallpaper", move || {
+            link.send(Msg::WallpaperSet(os::wallpaper::change(&path, &m, duration)));
+        });
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
@@ -2705,6 +2879,9 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        if fresh && self.panel() == Some(&What::Widget(Island::Wallpaper)) {
+            self.leave_wallpapers();
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
@@ -2825,7 +3002,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
-            What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Wallpaper) => self.refresh_wallpapers(),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2860,6 +3037,7 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
         match p.what {
+            What::Widget(Island::Wallpaper) => self.leave_wallpapers(),
             What::Switcher => self.clear_switch(),
             What::Start => self.theirs.closed(),
             _ => {}
@@ -3768,6 +3946,26 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wallpaper_previews_follow_the_wheel_and_release_on_close() {
+        let mut icons = HashMap::from([("app".into(), None)]);
+        let mut wheel = crate::carousel::Wheel::default();
+        let files: Vec<_> = (0..62).map(|i| format!("{i}.png")).collect();
+        assert_eq!(next_preview(&mut icons, &wheel, &files, false).as_deref(), Some("wall:0.png"));
+        wheel.snap(12);
+        assert!(next_preview(&mut icons, &wheel, &files, true).is_none());
+        assert!(!icons.contains_key("wall:0.png"));
+        for i in 0..124 {
+            wheel.snap(i % files.len());
+            while next_preview(&mut icons, &wheel, &files, false).is_some() {}
+            assert_eq!(icons.len(), 6); // Five cards and one unrelated icon.
+            assert!(icons.contains_key(&format!("wall:{}", files[i % files.len()])));
+        }
+        assert!(next_preview(&mut icons, &wheel, &[], false).is_none());
+        assert_eq!(icons.len(), 1);
+        assert!(icons.contains_key("app"));
+    }
 
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {
