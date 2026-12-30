@@ -83,16 +83,33 @@ pub fn plain(text: &str) -> String {
     out
 }
 
-/// The same keys on the other layout, English for Russian and Russian for English: `вшысщкв` is `discord`.
+/// The same keys on the other layout, English for Russian or Hebrew and the other way round: `вшысщкв` and `גןדבםרג` are
+/// `discord`. What was typed in English is taken for Hebrew if that is what the user writes, and not Russian.
 pub fn other_layout(query: &str) -> Option<String> {
+    let written = crate::i18n::written;
+    on_other_layout(query, written("he") && !written("ru"))
+}
+fn on_other_layout(query: &str, hebrew: bool) -> Option<String> {
+    // A Hebrew keyboard has signs where the English one has q and w, and letters where that one has signs.
+    const EN_HE: &str = "`qwertyuiop[]asdfghjkl;',./zxcvbnm";
+    const HE: &str = ";/'קראטוןםפ][שדגכעיחלךף,תץ.זסבהנמצ";
     const EN: &str = "`qwertyuiop[]asdfghjkl;',.zxcvbnm~QWERTYUIOP{}ASDFGHJKL:\"<>ZXCVBNM";
     const RU: &str = "ёйцукенгшщзхъфывапролджэбюячсмитьЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭБЮЯЧСМИТЬ";
     let mut typed = query.chars().filter(|c| c.is_alphabetic());
     let latin = typed.next()?.is_ascii();
-    if typed.next().is_none() || query.contains(['/', '\\', '@']) || as_url(query).is_some() {
+    let from_hebrew = query.chars().any(|c| ('א'..='ת').contains(&c));
+    // On a Hebrew keyboard the slash is a q.
+    if typed.next().is_none() || query.contains(['\\', '@']) || !from_hebrew && query.contains('/') || as_url(query).is_some() {
         return None;
     }
-    let (from, to) = if latin { (EN, RU) } else { (RU, EN) };
+    let small = query.to_lowercase();
+    let query = if latin && hebrew { &small } else { query };
+    let (from, to) = match latin {
+        true if hebrew => (EN_HE, HE),
+        true => (EN, RU),
+        false if from_hebrew => (HE, EN_HE),
+        false => (RU, EN),
+    };
     let same = |c: char| c.is_whitespace() || c.is_ascii_digit() || "-_!%*()=+".contains(c);
     query.chars().map(|c| if same(c) { Some(c) } else { from.chars().zip(to.chars()).find(|x| x.0 == c).map(|x| x.1) }).collect()
 }
@@ -400,6 +417,20 @@ mod tests {
         assert_eq!(other_layout(",kjryjn").as_deref(), Some("блокнот"));
         for q in ["x", "42", "app тест", "rust-lang.org", "https://example.com", "Łódź"] {
             assert_eq!(other_layout(q), None, "{q}");
+        }
+    }
+    #[test]
+    fn the_hebrew_layout_has_the_same_keys() {
+        let of = |q| on_other_layout(q, true);
+        for (en, he) in [("steam", "דאקשצ"), ("discord", "גןדבםרג"), ("qbittorrent", "/נןאאםררקמא"), ("windows", "'ןמגם'ד"), ("vlc", "הךב"), ("office 365", "םככןבק 365"), ("hello", "יקךךם")]
+        {
+            assert_eq!(of(he).as_deref(), Some(en));
+            assert_eq!(on_other_layout(he, false).as_deref(), Some(en), "whatever else is written");
+            assert_eq!(of(en).as_deref(), Some(he));
+        }
+        assert_eq!(of("Akuo").as_deref(), Some("שלום"));
+        for q in ["x", "ש", "42", "app שלום", "rust-lang.org", "https://example.com"] {
+            assert_eq!(of(q), None, "{q}");
         }
     }
     #[test]
