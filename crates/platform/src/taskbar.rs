@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{LoadKeyboardLayoutW, KLF_NOTELLSHELL};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -101,10 +103,31 @@ pub fn run_dialog() -> bool {
         std::thread::sleep(Duration::from_millis(20));
         if let Some(h) = dialogs().into_iter().find(|h| !before.contains(h)) {
             crate::util::foreground(h);
+            // The dialog lives on Explorer's thread, so it starts with whatever input
+            // method that thread last used instead of the user's default. Ask it to
+            // switch to the override from Settings, when one is set.
+            if let Some(hkl) = default_input() {
+                unsafe {
+                    let _ = PostMessageW(Some(h), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(hkl.0 as isize));
+                }
+            }
             return true;
         }
     }
     false
+}
+
+/// The keyboard layout of the "Override for default input method" setting, as an HKL.
+/// The setting is a TIP string like "0409:00000409"; only plain layouts are handled,
+/// not IME profiles with GUIDs.
+fn default_input() -> Option<windows::Win32::UI::Input::KeyboardAndMouse::HKL> {
+    let tip = crate::util::reg_text(HKEY_CURRENT_USER, r"Control Panel\International\User Profile", "InputMethodOverride")?;
+    let klid = layout_id(&tip)?;
+    unsafe { LoadKeyboardLayoutW(&HSTRING::from(klid), KLF_NOTELLSHELL).ok() }
+}
+fn layout_id(tip: &str) -> Option<&str> {
+    let klid = tip.split(':').nth(1)?;
+    (klid.len() == 8 && klid.bytes().all(|b| b.is_ascii_hexdigit())).then_some(klid)
 }
 
 fn data(h: HWND) -> APPBARDATA {
@@ -541,6 +564,13 @@ mod tests {
             assert_eq!(String::from_utf16_lossy(&name[..n]), "#32770");
             PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
         }
+    }
+    #[test]
+    fn only_plain_layouts_come_out_of_a_tip() {
+        assert_eq!(layout_id("0409:00000409"), Some("00000409"));
+        assert_eq!(layout_id("0804:{0055AAB0-EACB-46DB-9BB4-1B97FC046D02}{89E1D5C2-A068-44B6-B820-F8406C8A4706}"), None);
+        assert_eq!(layout_id(""), None);
+        assert_eq!(layout_id("0409"), None);
     }
     #[test]
     fn nobody_waits_for_an_explorer_that_does_not_answer() {
