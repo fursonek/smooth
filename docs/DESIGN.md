@@ -479,8 +479,8 @@ works in WSL, `wsl.exe` reads the same files there, every five minutes at most a
 Who has several accounts of Claude gives each a folder with `CLAUDE_CONFIG_DIR`, and the status line of each writes a file of its own, named after that
 folder. A session that waits keeps repeating the limits it heard last, so a reading only counts if it is not what the same session said before.
 
-The symbols of services (`views/marks.rs`) are outlines of Simple Icons, which are in the public domain (CC0), as short lists of points and always in the
-colour of the text. A service without one has its first letter. Where its program is installed, the panel shows the icon of that.
+The symbols of services (`views/marks.rs`) are outlines of Simple Icons, which are in the public domain (CC0), and for Antigravity of Lobe Icons (MIT), as
+short lists of points and always in the colour of the text. A service without one has its first letter. Where its program is installed, the panel shows the icon of that.
 
 Claude Code and Codex can be asked for the numbers of right now (`shell/ask.rs`, two switches, both off at first). Codex is asked through the server it brings
 for editors, `codex app-server`. Claude Code is asked `/usage`, which it answers by itself, with `--safe-mode` so that hooks and plugins stay out of it; if the
