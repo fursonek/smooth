@@ -952,12 +952,27 @@ pub struct Home {
     pub focus_minutes: i64,
     /// The break that starts by itself afterwards; 0 for none.
     pub break_minutes: i64,
+    pub dial_sound: bool,
+    /// Clicking the left ring of the running focus pill opens a circular watch dial.
+    pub focus_dial: bool,
+    /// Diameter of the circular watch dial in UI units.
+    pub focus_dial_size: i64,
+    /// Seconds adjusted per rotary detent on the watch dial.
+    pub focus_dial_step: i64,
+    /// Animated liquid wave fill inside the circular watch dial.
+    pub focus_dial_wave: bool,
+    pub focus_presets: [i64; 2],
     /// Minutes on the two buttons for a timer.
     pub timers: [i64; 2],
     /// So many minutes before an event the pill tells; 0 for never.
     pub remind_minutes: i64,
     /// Ring when a timer ends, instead of a short sound.
     pub ring: bool,
+}
+
+impl Home {
+    pub const DIAL_MIN: f32 = 210.0;
+    pub const DIAL_MAX: f32 = 320.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1231,6 +1246,12 @@ impl Default for Home {
             calendar: true,
             focus_minutes: 25,
             break_minutes: 0,
+            dial_sound: true,
+            focus_dial: true,
+            focus_dial_size: 260,
+            focus_dial_step: 60,
+            focus_dial_wave: true,
+            focus_presets: [5, 10],
             timers: [5, 15],
             remind_minutes: 0,
             ring: false,
@@ -1427,6 +1448,9 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.home.focus_presets = self.home.focus_presets.map(|n| n.clamp(1, 240));
+        self.home.focus_dial_size = self.home.focus_dial_size.clamp(Home::DIAL_MIN as i64, Home::DIAL_MAX as i64);
+        self.home.focus_dial_step = self.home.focus_dial_step.clamp(15, 300);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);

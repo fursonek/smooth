@@ -139,7 +139,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = ((floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps) | What::StudyDial)) && at.slot != Slot::Pop && at.from.w > 1.0 && at.from.h > 1.0).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -328,7 +328,26 @@ impl App {
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(Timer::new(s, false)),
-            Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
+            Act::Focus if self.st.study.timer.as_ref().is_some_and(|t| t.focus) => self.close(true),
+            Act::Focus | Act::StudyStart(true) => self.start_study(true),
+            Act::StudyStart(false) => self.start_study(false),
+            Act::StudyStop => self.stop_study(),
+            Act::StudyPause => self.pause_study(),
+            Act::StudySphere => {}
+            Act::StudyDialNudge(steps) => self.sphere_step(steps),
+            Act::Picker(open) => self.picker(open),
+            Act::Dial(drum, compact) => {
+                if compact {
+                    self.picker(true);
+                }
+                self.edit_drum(drum);
+            }
+            Act::RegularTimer => self.set_field(Some(Field::Timer)),
+            Act::Preset(i) => self.begin_session(true, self.st.cfg.home.focus_presets[i]),
+            Act::StorePreset(i) => {
+                self.set(|c| c.home.focus_presets[i] = c.home.focus_minutes);
+                self.say(tr("Shortcut saved"), &format!("{} {}", self.st.cfg.home.focus_minutes, tr("min")));
+            }
             Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {

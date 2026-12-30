@@ -46,6 +46,8 @@ pub enum Grab {
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
+    Dial(crate::focus::Drum, i64, bool),
+    StudyDial,
     Text(Field, Slot),
     /// A list by the mark at its edge, and how far down the mark.
     Scroll(Slot, f32),
@@ -269,6 +271,8 @@ impl App {
                     _ => {}
                 }
             }
+            Grab::Dial(work, ..) => self.drag_dial(*work, y),
+            Grab::StudyDial => self.sphere_drag(x, y),
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
                 self.slide(&s, r, thick, x);
@@ -733,8 +737,22 @@ impl App {
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
+        if matches!(spot.act, Act::Dial(..) | Act::StudySphere) && button == Button::Left && (self.soft || wins::foreground() != h) {
+            self.keep_open(h);
+        }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
+            (Act::Dial(drum, compact), Button::Left) => {
+                let pitch = if r.h < 60.0 { 17.0 } else { 29.0 };
+                let row = ((y - r.cy()) / pitch).round().clamp(-2.0, 2.0) as i64;
+                let start = crate::focus::minutes(&self.st, drum.work()) as f32;
+                self.st.study.drag = Some(crate::focus::Drag { y, start, pitch, last: y, when: Instant::now(), speed: 0.0, moved: false });
+                Grab::Dial(*drum, row, *compact)
+            }
+            (Act::StudySphere, Button::Left) => {
+                self.sphere_begin(r.cx(), r.cy(), x, y);
+                Grab::StudyDial
+            }
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
                 self.slide(s, r, thick, x);
@@ -846,6 +864,8 @@ impl App {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
             }
+            Grab::Dial(drum, row, small) => self.release_dial(drum, row, small),
+            Grab::StudyDial => self.sphere_end(),
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Start { win, .. } => {
@@ -903,6 +923,11 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Dial(..) => {
+                self.st.study.drag = None;
+                self.settle_dial();
+            }
+            Grab::StudyDial => self.sphere_end(),
             Grab::Tray => self.drop_tray(true),
             Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
@@ -955,6 +980,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Preset(i) => self.set(|c| c.home.focus_presets[*i] = (240.0 * v).round().max(1.0) as i64),
+            Slide::FocusDialSize => self.set(|c| c.home.focus_dial_size = (smooth_core::config::Home::DIAL_MIN + (smooth_core::config::Home::DIAL_MAX - smooth_core::config::Home::DIAL_MIN) * v).round() as i64),
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
@@ -1110,6 +1137,20 @@ impl App {
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         if !self.modal_allows(slot) {
             return;
+        }
+        if matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::StudyDial)) {
+            if self.st.study.sphere.drag.is_none() {
+                self.sphere_turn(turn.delta);
+            }
+            return;
+        }
+        if let Some((spot, _)) = place.and_then(|p| self.screens[n].spot(slot, p)) {
+            if let Act::Dial(work, _) = spot.act {
+                if self.st.study.drag.is_none() {
+                    self.turn(work, turn.delta);
+                }
+                return;
+            }
         }
         // Not those in a list, which has to scroll on when one of them comes along.
         let over = place.filter(|p| matches!(p, Place::Chrome(_))).and_then(|p| Some(self.screens[n].spot(slot, p)?.0.act.clone()));
@@ -1356,6 +1397,14 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
+        if self.st.study.entry.is_some() {
+            if let win::Ime::Commit(s) = ime {
+                for ch in s.chars() {
+                    self.drum_digit(ch);
+                }
+            }
+            return;
+        }
         if self.st.field.is_none() {
             self.set_field(self.home_field());
         }
@@ -1383,9 +1432,28 @@ impl App {
             }
         }
     }
+    fn drum_digit(&mut self, ch: char) {
+        let Some(e) = &mut self.st.study.entry else { return };
+        let ch = match ch {
+            '0'..='9' => ch,
+            '０'..='９' => (b'0' + (ch as u32 - '０' as u32) as u8) as char,
+            _ => return,
+        };
+        if e.selected {
+            e.digits.clear();
+            e.selected = false;
+        }
+        if e.digits.len() < 2 {
+            e.digits.push(ch);
+        }
+        self.dirty |= topic::TIMER;
+    }
     pub fn typed(&mut self, c: char) {
         if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
+        }
+        if self.st.study.entry.is_some() && self.shown.menu.is_none() {
+            return self.drum_digit(c);
         }
         if let Some(m) = &self.shown.menu {
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
@@ -1445,6 +1513,52 @@ impl App {
         let menu = self.shown.menu.is_some();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        if let Some(e) = self.st.study.entry.as_mut().filter(|_| self.shown.menu.is_none()) {
+            use crate::focus::Drum::*;
+            let drum = e.drum;
+            match k {
+                VK_BACK | VK_DELETE => {
+                    if e.selected || k == VK_DELETE {
+                        e.digits.clear();
+                    } else {
+                        e.digits.pop();
+                    }
+                    e.selected = false;
+                    self.dirty |= topic::TIMER;
+                }
+                VK_V if ctrl => {
+                    if let Some(s) = clipboard::read_text(self.link_host()) {
+                        let s = s.trim();
+                        if s.chars().count() <= 2 && s.chars().all(|c| c.is_ascii_digit() || ('０'..='９').contains(&c)) {
+                            for ch in s.chars() {
+                                self.drum_digit(ch);
+                            }
+                        }
+                    }
+                }
+                VK_ESCAPE => {
+                    self.st.study.entry = None;
+                    self.dirty |= topic::TIMER;
+                }
+                VK_RETURN => self.commit_drum(),
+                VK_UP | VK_DOWN => {
+                    self.commit_drum();
+                    self.step_dial(drum, if k == VK_UP { 1 } else { -1 });
+                    self.edit_drum(drum);
+                }
+                VK_TAB | VK_LEFT | VK_RIGHT if self.st.study.picker => {
+                    let prev = k == VK_LEFT || (k == VK_TAB && shift);
+                    let next = match (drum, prev) {
+                        (Hour, false) | (Rest, true) => Minute,
+                        (Minute, false) | (Hour, true) => Rest,
+                        _ => Hour,
+                    };
+                    self.edit_drum(next);
+                }
+                _ => return,
+            }
+            return;
+        }
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
@@ -1507,6 +1621,14 @@ impl App {
             }
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
             _ => {}
+        }
+        if matches!(k, VK_UP | VK_DOWN) {
+            if let Some((w, slot, p)) = self.focus {
+                if let Some(Act::Dial(work, _)) = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|(s, _)| s.act.clone()) {
+                    self.step_dial(work, if k == VK_UP { 1 } else { -1 });
+                    return;
+                }
+            }
         }
         if let (Some(f), None) = (self.st.field, self.focus) {
             if self.edit_key(f, k, ctrl, shift) {

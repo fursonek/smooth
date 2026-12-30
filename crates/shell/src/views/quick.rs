@@ -406,8 +406,15 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let (on, act) = match t {
         Tile::Quiet => (Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         Tile::Focus => {
-            let on = st.timer.as_ref().is_some_and(|t| t.focus);
-            (Some(on), if on { Act::TimerStop } else { Act::Focus })
+            let on = st.study.timer.as_ref().is_some_and(|t| t.focus) || st.timer.as_ref().is_some_and(|t| t.focus);
+            let act = if st.study.timer.as_ref().is_some_and(|t| t.focus) {
+                Act::StudyStop
+            } else if st.timer.as_ref().is_some_and(|t| t.focus) {
+                Act::TimerStop
+            } else {
+                Act::Focus
+            };
+            (Some(on), act)
         }
         Tile::Theme => {
             name = if dark { tr("Dark") } else { tr("Light") };

@@ -59,7 +59,7 @@ impl Parts {
             y += 116.0 + 10.0;
         }
         if self.timer {
-            y += 52.0 + 10.0;
+            y += timer_height(st) + 10.0;
         }
         if let Some(list) = self.list {
             // A single list needs no switch above it.
@@ -104,7 +104,17 @@ pub fn crowded_out(st: &State, ctx: Ctx) -> bool {
     tab(st).is_some() && parts(st, ctx).list.is_none()
 }
 
+fn timer_height(st: &State) -> f32 {
+    if st.study.timer.is_some() && st.timer.is_none() && st.field != Some(Field::Timer) { 94.0 } else { 52.0 }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if !st.cfg.bar.floating_panels && st.study.done.is_some() {
+        return (332.0, 182.0);
+    }
+    if st.study.picker {
+        return (380.0, 292.0);
+    }
     (W, parts(st, ctx).height(st, weeks(st)).min(ctx.h - 24.0))
 }
 
@@ -131,6 +141,12 @@ fn no_words(ui: &mut Ui, list: Rect) {
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
+    if let Some(done) = st.study.done.filter(|_| !st.cfg.bar.floating_panels) {
+        return super::study::prompt(ui, ui.p.area(), done);
+    }
+    if st.study.picker {
+        return super::study::picker(ui);
+    }
     let parts = parts(st, ui.ctx);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
@@ -160,7 +176,7 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(10.0);
     }
     if parts.timer {
-        timer(ui, a.cut_top(52.0));
+        timer(ui, a.cut_top(timer_height(st)));
         a.cut_top(10.0);
     }
     if let (Some(on), Some(height)) = (tab(st), parts.list) {
@@ -414,6 +430,9 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
+        if st.study.timer.is_none() {
+            super::study::compact(ui, a.cut_right(145.0));
+        }
         let what = match t {
             t if t.focus => tr("Focus: alerts are quiet"),
             t if t.counts_up() => tr("Stopwatch"),
@@ -422,25 +441,18 @@ fn timer(ui: &mut Ui, r: Rect) {
         ui.text(what, a, 12.5, 400, c.dim);
         return;
     }
-    let label = format!("{} {}", tr("Focus"), st.cfg.home.focus_minutes);
-    let focus = a.cut_right((ui.p.measure(&label, 13.0, 600) + 40.0).max(118.0));
-    ui.button(focus, Some(g::FOCUS), &label, Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
-    // A time that was typed can be started without Enter too, and has more room.
-    if st.drafts.get(&Field::Timer).is_some_and(|t| !t.composing() && smooth_core::quickadd::duration(&t.text).is_some()) {
+    if st.field == Some(Field::Timer) {
+        ui.icon_button(a.cut_left(34.0), g::BACK, tr("Back"), Act::Picker(false));
         ui.icon_button(a.cut_right(34.0), g::PLAY, tr("Set a timer"), Act::Submit(Field::Timer));
-    } else {
-        for n in st.cfg.home.timers.into_iter().rev() {
-            let label = format!("{n} {}", tr("min"));
-            let w = (ui.p.measure(&label, 13.0, 600) + 24.0).max(55.0);
-            ui.button(a.cut_right(w), None, &label, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {label}", tr("Timer"));
-            a.cut_right(6.0);
-        }
+        ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
+        ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+        return;
     }
-    ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
-    ui.icon_button(a.cut_left(24.0).center(28.0, 28.0), g::TIMER, tr("Stopwatch"), Act::Stopwatch).tip = Some(tr("Stopwatch").into());
-    a.cut_left(4.0);
-    ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+    if st.study.timer.is_some() {
+        super::study::details(ui, r);
+    } else {
+        super::study::row(ui, a);
+    }
 }
 
 fn rows(st: &State, t: Tab) -> usize {

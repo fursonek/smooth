@@ -126,7 +126,9 @@ pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
 }
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
+        Pill::Study | Pill::Timer => H,
         Pill::Toast => 62.0,
+        Pill::StudyDone(_) => 182.0,
         _ => PILL_H,
     }
 }
@@ -238,6 +240,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
+            Pill::StudyDone(_) => return None,
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
@@ -1344,6 +1347,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             }
             f.x = keys.width;
         }
+        Pill::StudyDone(done) => f.add(332.0, |ui, r| super::study::prompt(ui, r, done)),
+        Pill::Study => f.add(super::study::running_width(st, f.sh), super::study::running),
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
             let (time, full) = t.shown();
@@ -1561,8 +1566,19 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             f.add(18.0, |ui, r| ui.out.wave = Some((r.center(26.0, 18.0), music_color(st))));
             f.gap(9.0);
         }
-        Pill::Timer => {
-            let Some(t) = &st.timer else { return };
+        Pill::StudyDone(focus) => {
+            f.gap(8.0);
+            f.add(32.0, |ui, r| {
+                ui.button(r.center(32.0, 28.0), Some(if focus { g::FOCUS } else { g::TIMER }), "", Kind::Primary, Act::StudyStart(!focus));
+            });
+            f.gap(6.0);
+            f.add(32.0, |ui, r| {
+                ui.button(r.center(32.0, 28.0), Some(g::CLOSE), "", Kind::Quiet, Act::StudyStop);
+            });
+            f.gap(8.0);
+        }
+        Pill::Study | Pill::Timer => {
+            let Some(t) = (if matches!(what, Pill::Study) { &st.study.timer } else { &st.timer }) else { return };
             let (time, full) = t.shown();
             f.gap(9.0);
             f.add(28.0, |ui, r| {
@@ -1579,6 +1595,9 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                     11.0,
                     c.dim,
                 );
+                if matches!(what, Pill::Study) && ui.st.cfg.home.focus_dial {
+                    ui.spot(r, tr("Watch dial"), 14.0, Act::Toggle(What::StudyDial));
+                }
             });
             f.gap(2.0);
             f.sized(&time, &time.replace(|c: char| c.is_ascii_digit(), "0"), 12.5, 600, c.text);

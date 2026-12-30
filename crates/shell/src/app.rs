@@ -57,6 +57,7 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Dial,
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -581,6 +582,7 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         a.banners();
+        a.restore_study();
         wins::watch(a.link.post(Msg::Windows));
         wins::watch_xbox(a.link.post(Msg::Xbox));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -834,10 +836,16 @@ impl App {
         // The second hand: a running timer, or a song that is being looked at.
         let card = self.music_card();
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
-        let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
-        if let Some(left) = running {
+        let running = self
+            .st
+            .timer
+            .iter()
+            .chain(self.st.study.timer.iter())
+            .filter(|t| t.paused.is_none())
+            .map(|t| (t.left(), t.counts_up()))
+            .min_by_key(|x| x.0);
+        if let Some((left, up)) = running {
             let ms = left.subsec_millis() as u64;
-            let up = self.st.timer.as_ref().is_some_and(|t| t.counts_up());
             self.after(
                 Tick::Second,
                 if up {
@@ -912,6 +920,7 @@ impl App {
                 self.expire_clips();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
+            Tick::Dial => self.dial_frame(),
             Tick::Clock => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::SECOND;
@@ -920,6 +929,9 @@ impl App {
                 self.after(Tick::Clock, 1005 - into as u64);
             }
             Tick::Second => {
+                if self.st.study.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
+                    self.finish_study();
+                }
                 if self.st.timer.as_ref().is_some_and(|t| t.over()) {
                     self.timer_done();
                 }
@@ -1187,6 +1199,9 @@ impl App {
                     return;
                 }
                 self.active = on;
+                if !on {
+                    self.commit_drum();
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -2792,6 +2807,7 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::StudyDial => self.open_sphere(),
             What::Home | What::Calendar => {
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
@@ -2858,6 +2874,8 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.commit_drum();
+        self.st.study.picker = false;
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
@@ -3020,7 +3038,10 @@ impl App {
         self.st.cfg.alerts.quiet_shared && os::privacy::shared()
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
+        self.st.cfg.alerts.do_not_disturb
+            || self.st.study.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+            || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+            || self.shared()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {

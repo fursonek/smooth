@@ -41,6 +41,7 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     /// None at all, if nobody wants one.
     shadow: Option<CompositionNineGridBrush>,
+    circle_shadow: Option<CompositionSurfaceBrush>,
     shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
@@ -62,10 +63,37 @@ impl GlassStyle {
             nine.SetSource(layer.brush())?;
             Ok(nine)
         };
+        let make_circle_shadow = || -> Result<CompositionSurfaceBrush> {
+            let n = 192u32;
+            let px = circle_shadow_pixels(n, strength);
+            let layer = gfx.layer()?;
+            layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+            layer.stretch()?;
+            layer.brush().SetStretch(CompositionStretch::Fill)?;
+            Ok(layer.brush().clone())
+        };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
+        let circle_shadow = if strength > 0.0 { Some(make_circle_shadow()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { backdrop, shadow, circle_shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
+}
+
+fn circle_shadow_pixels(n: u32, strength: f32) -> Vec<u8> {
+    let half = n as f32 / 2.0;
+    let edge = half * 0.793;
+    let reach = half - edge;
+    let mut out = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let d = (x as f32 + 0.5 - half).hypot(y as f32 + 0.5 - half) - edge;
+            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
+            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
+            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+            out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
+        }
+    }
+    out
 }
 
 fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
@@ -104,6 +132,9 @@ pub struct Glass {
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
     shadow: SpriteVisual,
+    rect_shadow: RefCell<Option<CompositionBrush>>,
+    circle_shadow: RefCell<Option<CompositionBrush>>,
+    is_circle: Cell<bool>,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -186,6 +217,9 @@ impl Glass {
             tint,
             veil,
             shadow,
+            rect_shadow: RefCell::new(None),
+            circle_shadow: RefCell::new(None),
+            is_circle: Cell::new(false),
             rim,
             content,
             above,
@@ -272,8 +306,13 @@ impl Glass {
         line.SetStrokeBrush(&rim)?;
         line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
 
-        let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
-        self.shadow.SetBrush(shadow)?;
+        *self.rect_shadow.borrow_mut() = s.shadow.as_ref().and_then(|b| b.cast::<CompositionBrush>().ok());
+        *self.circle_shadow.borrow_mut() = s.circle_shadow.as_ref().and_then(|b| b.cast::<CompositionBrush>().ok());
+        let has_shadow = self.rect_shadow.borrow().is_some();
+        if !has_shadow {
+            return self.shadow.SetBrush(None::<&CompositionBrush>);
+        }
+        self.sync_shadow_brush()?;
         let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay - {}, 0)", r - dx, r - dy)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
@@ -312,8 +351,24 @@ impl Glass {
         self.move_to(shape, None)
     }
 
+    fn sync_shadow_brush(&self) -> Result<()> {
+        if let Some(s) = if self.is_circle.get() { self.circle_shadow.borrow().clone() } else { self.rect_shadow.borrow().clone() } {
+            self.shadow.SetBrush(&s)?;
+        }
+        Ok(())
+    }
+
+    fn note_circle(&self, s: Shape) {
+        let circle = s.rect.w > 90.0 && (s.rect.w - s.rect.h).abs() < 2.0 && s.radius >= s.rect.w * 0.45;
+        if circle != self.is_circle.get() {
+            self.is_circle.set(circle);
+            let _ = self.sync_shadow_brush();
+        }
+    }
+
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        self.note_circle(s);
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();

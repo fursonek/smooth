@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    /// Circular watch dial sphere opened from the running focus ring.
+    StudyDial,
     /// The music card of Home on its own.
     Player,
     /// The whole month, which the clock can open.
@@ -197,6 +199,8 @@ pub enum Slide {
     Shadows,
     Corners,
     IconSize,
+    Preset(usize),
+    FocusDialSize,
     Growth,
     Recent,
     Distance,
@@ -295,6 +299,16 @@ pub enum Act {
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
+    Dial(crate::focus::Drum, bool),
+    Preset(usize),
+    StorePreset(usize),
+    RegularTimer,
+    Picker(bool),
+    StudyStart(bool),
+    StudyPause,
+    StudyStop,
+    StudySphere,
+    StudyDialNudge(i64),
     TimerPause,
     TimerStop,
     Stopwatch,
@@ -573,6 +587,8 @@ pub enum Pill {
     Shot,
     Code,
     Timer,
+    Study,
+    StudyDone(bool),
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -741,6 +757,7 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    pub study: crate::focus::Study,
 
     // The interface itself.
     pub tab: Tab,
@@ -940,6 +957,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            study: Default::default(),
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -1310,7 +1328,9 @@ impl State {
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        if self.volume_until.is_some_and(|t| t > now) {
+        if let Some(done) = self.study.done {
+            Pill::StudyDone(done)
+        } else if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if self.light.is_some_and(|l| l.1 > now) {
             Pill::Light
@@ -1334,6 +1354,8 @@ impl State {
             Pill::Toast
         } else if self.tells(monitor) && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.study.timer.is_some() {
+            Pill::Study
         } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else {

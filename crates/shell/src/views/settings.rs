@@ -442,6 +442,12 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.calendar",
             "home.focus_minutes",
             "home.break_minutes",
+            "home.focus_presets",
+            "home.dial_sound",
+            "home.focus_dial",
+            "home.focus_dial_size",
+            "home.focus_dial_step",
+            "home.focus_dial_wave",
             "home.timers",
             "home.remind_minutes",
             "home.ring",
@@ -993,6 +999,40 @@ fn home(l: &mut List) {
     l.section(tr("Timer and focus"));
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
     l.pick(tr("Quick timers"), tr("Minutes"), picks!(cfg.home.timers, home.timers; "3 · 10" => [3, 10], "5 · 15" => [5, 15], "10 · 30" => [10, 30], "20 · 60" => [20, 60]));
+    l.section(tr("Focus"));
+    for (index, title) in [tr("First focus shortcut"), tr("Second focus shortcut")].into_iter().enumerate() {
+        let mins = cfg.home.focus_presets[index].clamp(1, 240);
+        l.amount(title, &format!("{mins} {}", tr("min")), mins as f32 / 240.0, Slide::Preset(index));
+    }
+    l.note(tr("Right-click a shortcut to save the current duration."));
+    l.toggle(tr("Wheel clicks"), "", cfg.home.dial_sound, |c| c.home.dial_sound ^= true);
+    l.toggle(
+        tr("Ring opens watch dial"),
+        tr("Click the running ring for a circular countdown sphere, or the text for details"),
+        cfg.home.focus_dial,
+        |c| c.home.focus_dial ^= true,
+    );
+    if cfg.home.focus_dial {
+        let dial_size = (cfg.home.focus_dial_size as f32).clamp(Home::DIAL_MIN, Home::DIAL_MAX);
+        l.amount(
+            tr("Watch dial size"),
+            &format!("{} px", dial_size.round() as u32),
+            (dial_size - Home::DIAL_MIN) / (Home::DIAL_MAX - Home::DIAL_MIN),
+            Slide::FocusDialSize,
+        );
+        l.pick(
+            tr("Dial step"),
+            "",
+            picks!(cfg.home.focus_dial_step, home.focus_dial_step;
+                tr("15 s") => 15,
+                tr("30 s") => 30,
+                tr("1 min") => 60,
+                tr("2 min") => 120,
+                tr("5 min") => 300
+            ),
+        );
+        l.toggle(tr("Watch dial liquid wave"), "", cfg.home.focus_dial_wave, |c| c.home.focus_dial_wave ^= true);
+    }
     l.pick(tr("Focus"), tr("Minutes"), picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
     l.pick(tr("Break after focus"), tr("Starts by itself"), picks!(cfg.home.break_minutes, home.break_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15));
     l.section(tr("Calendar"));

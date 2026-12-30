@@ -504,6 +504,16 @@ impl<'a> Painter<'a> {
         self.arc(x, y, radius, width, 0.0, 1.0, track);
         self.arc(x, y, radius, width, 0.0, value.clamp(0.0, 1.0), col);
     }
+    /// A line with rounded end-caps between two points.
+    pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, col: Color) {
+        if col.a <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let (x1, x2) = (self.at_x(x1), self.at_x(x2));
+        if let Some(b) = self.brush(col) {
+            unsafe { self.dc.DrawLine(v2(x1, y1), v2(x2, y2), &b, width, &self.gfx.shared.round) }
+        }
+    }
     /// A smooth line through `values` (0..=1, in the order one reads), optionally with a soft fill below.
     pub fn chart(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool) {
         if values.len() < 2 {
@@ -582,6 +592,17 @@ impl<'a> Painter<'a> {
             let clip = if rtl || l.SetMaxWidth(w + 1000.0).is_err() { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
             self.dc.DrawTextLayout(v2(at.x, at.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip);
         }
+    }
+    /// Project a label onto a rotating drum without changing the typeface or width.
+    pub fn drum_text(&self, s: &str, box_: Rect, style: TextStyle, squash: f32) {
+        let m = Matrix3x2 {
+            M22: self.base.M22 * squash,
+            M32: self.base.M32 + box_.cy() * self.base.M22 * (1.0 - squash),
+            ..self.base
+        };
+        unsafe { self.dc.SetTransform(&m) };
+        self.text(s, box_, style);
+        unsafe { self.dc.SetTransform(&self.base) };
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
         self.gfx.shared.measured(s, size, weight, None, self.zero()).0
