@@ -6,6 +6,7 @@ use smooth_core::config::{Count, Island, Showing, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
+use smooth_core::plugins::{Face, Row};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -15,6 +16,8 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+/// One row of a plugin, without its chart.
+const ROW: f32 = 48.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -46,6 +49,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Plugin(id) => {
+                let rows = st.faces.get(id).and_then(|f| f.as_ref().ok()).map_or(ROW * 2.0, |f| rows_height(f).max(ROW));
+                (360.0, (PAD * 2.0 + 30.0 + rows).min(max).min(520.0))
+            }
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -168,6 +175,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+        }
+        Island::Plugin(id) => {
+            title(ui, &mut a, super::settings::island_name(st, i), "");
+            match st.faces.get(&id) {
+                Some(Ok(f)) if f.rows.is_empty() => ui.text(&f.text, a, 13.0, 400, c.dim),
+                Some(Ok(f)) => ui.out.body = Some((a, rows_height(f))),
+                Some(Err(why)) => {
+                    let foot = a.cut_bottom(34.0);
+                    a.cut_bottom(8.0);
+                    ui.para(if why.is_empty() { tr("It has ended") } else { why }, a, 12.5, c.dim);
+                    ui.button(foot, None, tr("Start again"), Kind::Normal, Act::PluginRestart(id));
+                }
+                None => {}
+            }
         }
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
@@ -747,6 +768,17 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     ui.out.thumbs.push((w.hwnd, shot));
 }
 
+fn chart_height(r: &Row) -> f32 {
+    match r.chart.len() {
+        0 => 0.0,
+        1 => 12.0,
+        _ => 48.0,
+    }
+}
+fn rows_height(f: &Face) -> f32 {
+    f.rows.iter().map(|r| ROW + chart_height(r)).sum()
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
@@ -770,6 +802,38 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
+    }
+    if let What::Widget(Island::Plugin(id)) = w {
+        let Some(Ok(f)) = st.faces.get(id) else { return };
+        for row in &f.rows {
+            let r = a.cut_top(ROW + chart_height(row));
+            let act = match (row.url.is_empty(), row.id.is_empty()) {
+                (false, _) => Act::Url(row.url.clone()),
+                (true, false) => Act::Plugin(*id, row.id.clone()),
+                (true, true) => Act::None,
+            };
+            if !matches!(act, Act::None) {
+                ui.spot(r, &row.title, 12.0, act).detail = row.sub.clone();
+            }
+            let mut q = r.inset(8.0, 6.0);
+            let mut chart = q.cut_bottom(chart_height(row));
+            if let [v] = row.chart[..] {
+                let bar = chart.cut_bottom(7.0);
+                ui.p.fill(bar, 3.5, ui.c.track);
+                if v > 0.0 {
+                    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(7.0), bar.h), 3.5, ui.c.accent);
+                }
+            } else {
+                ui.p.chart(chart.inset(0.0, 4.0), &row.chart, 2.0, ui.c.accent, true);
+            }
+            if row.sub.is_empty() {
+                ui.text(&row.title, q, 13.0, 400, ui.c.text);
+            } else {
+                ui.text(&row.title, rect(q.x, q.y, q.w, 19.0), 13.0, 400, ui.c.text);
+                ui.text(&row.sub, rect(q.x, q.y + 19.0, q.w, 17.0), 12.0, 400, ui.c.dim);
+            }
+        }
+        return;
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;

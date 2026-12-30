@@ -1,3 +1,31 @@
+> ## Plugin islands — a fork of Smooth 0.7.1
+>
+> This fork lets programs put **islands of their own** on the Smooth bar: a weather radar, pull requests to review, a cooling controller, a counter. A plugin prints one line of JSON, and Smooth paints it natively — the same glass, bar zones, panels, charts and settings as built-in islands. Any language works: Python, PowerShell or a compiled `.exe`.
+>
+> It is a port of [PR #341 by @Alby7503](https://github.com/fursonek/smooth/pull/341) to Smooth 0.7.1 (`0b93af7`), plus optional additions: one-shot refresh (`refresh_seconds`), visibility events, `compact`/`ring` rendering, and one shared process for up to 16 islands. Python is not embedded — Smooth starts the command from `plugin.toml`, and plugins stay off until you enable them under *Settings → Islands → Plugins*. A plugin is not a sandbox: it runs with your Windows user rights.
+>
+> ![Plugin islands on the bar](docs/images/plugins/bar.png)
+>
+> **Read more:** [Fork overview (English)](docs/FORK.md) · [Обзор форка (русский)](docs/FORK.ru.md) · [How to write an island in Python (русский)](python/README.md) · [Measurements](docs/PLUGIN-COST.md) · [Design](docs/DESIGN.md)
+>
+> **Quick start:** build with `cargo build --locked --release --bin smooth`, run `target\release\smooth.exe --try` (or set `SMOOTH_HOME` for a separate profile), create an island with `python -B -S python\new_island.py demo`, then pick its place under *Settings → Islands → Plugins*.
+>
+> *Status: experimental fork, not merged upstream. The original Smooth README continues below.*
+
+---
+
+**Свои островки на панели — форк Smooth 0.7.1**
+
+Форк позволяет программам добавлять **собственные островки** на панель Smooth: погоду, список pull request'ов, управление охлаждением, счётчик — что угодно. Плагин печатает одну JSON-строку, а Smooth рисует её сам: то же стекло, зоны панели, панели с графиками и настройками. Язык любой — Python, PowerShell или собранный `.exe`.
+
+Это перенос [PR #341 (@Alby7503)](https://github.com/fursonek/smooth/pull/341) на Smooth 0.7.1 (`0b93af7`) с необязательными дополнениями: разовый запуск (`refresh_seconds`), уведомления о видимости, `compact`/`ring` и один общий процесс до 16 островков. Python не встроен: Smooth запускает только команду из `plugin.toml`, плагины выключены до включения в *Настройки → Островки → Плагины*. Плагин — не песочница, он работает с правами твоего пользователя Windows.
+
+**Как создать свой островок:** собери проект (`cargo build --locked --release --bin smooth`), выполни `python -B -S python\new_island.py demo` и выбери место островка в *Настройки → Островки → Плагины*. Пошагово — в [docs/FORK.ru.md](docs/FORK.ru.md) и [python/README.md](python/README.md).
+
+*Статус: экспериментальный форк, не влит в основной Smooth. Оригинальный README Smooth — ниже.*
+
+---
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
@@ -291,6 +319,63 @@ service stand together. What [DeepSeek](https://api-docs.deepseek.com/api/get-us
 it is: a script that asks them every now and then and saves the answer is enough. The key stays with that script; Smooth has no place for one,
 and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
 that one, because Google does not want other programs to.
+
+## Plugins
+
+A plugin is a program that puts an island of its own on the bar. It says what to show, and Smooth paints it. **It is not locked in: it can
+do whatever you can on this computer**, so switch on only those you trust. None is on until you turn it on under *Settings → Islands → Plugins*.
+
+Each has a folder in `%LOCALAPPDATA%\Smooth\plugins` (or `SMOOTH_HOME\plugins`), whose name has 1–64 ASCII letters, digits, `-` or `_`.
+In it is a `plugin.toml` (UTF-8, up to 64 KiB):
+
+```toml
+name = "Downloads"
+about = "How many files wait in Downloads"
+command = ["powershell", "-NoProfile", "-File", "main.ps1"]
+```
+
+The program runs in that folder, without a window. For each change it prints one line of JSON in UTF-8, as `main.ps1` does here:
+
+```powershell
+while ($true) {
+  $n = @(Get-ChildItem "$HOME\Downloads").Count
+  '{"icon":"\uE896","text":"' + $n + ' files"}'
+  Start-Sleep 60
+}
+```
+
+| | |
+|---|---|
+| `icon` | an emoji, or a glyph of Segoe Fluent Icons |
+| `text` | what the island says, up to 40 characters |
+| `compact` | optional label on an upright bar, up to 8 characters |
+| `ring` | optional progress ring, a number from 0 to 1 |
+| `panel` | rows of the panel a click opens, up to 50: `[{"title": "main", "sub": "Failed", "url": "https://…"}]` |
+
+Every line replaces the one before, and lines that are not such JSON are skipped. A row with a `url` opens that page; only `http://` and
+`https://` work. A row with an `id` instead sends `{"click":"that id"}` to the standard input of the plugin, and an island without a panel sends
+`{"click":""}`. A row can have a `chart` of numbers from 0 to 1: one, as in `"chart": [0.6]`, is a bar, and more, the oldest first, are a line of
+the last 120. Click IDs are limited to 512 UTF-8 bytes. Keep each reply below 256 KiB. Print at most ten lines a second, and flush after each one.
+
+Omit `refresh_seconds` for a persistent stream as in [PR #341](https://github.com/fursonek/smooth/pull/341).
+With `visibility = true`, a stream also receives `{"visible":true}` or `{"visible":false}` on first layout and on changes.
+Use these to suspend expensive work. A stream stays in memory while enabled.
+
+For occasional updates set `refresh_seconds = 300` (30–86400 seconds), or `0` for first display and clicks only.
+Smooth sends `{}` for an automatic refresh or a click as above, closes stdin, and expects one JSON reply and a successful exit within 15 seconds.
+The last reply remains on screen. Hidden islands defer automatic refreshes. A second click while that plugin is running is ignored.
+There is no embedded Python. See [the optional Python helper and examples (Russian)](python/README.md).
+
+One trusted script can also provide up to 16 independently positioned islands in one process.
+Use `[[islands]]` entries with `id`, `name` and `every` (seconds; zero for show and clicks only).
+Smooth batches due visible members in `{"update":["cpu","ram"]}`. Clicks carry `{"island":"cpu","click":"clear"}`.
+The process returns `{"seq":1,"updates":{"cpu":{"text":"15%"}}}`; each included face replaces only that member.
+See [the shared Python example](python/main.py) and [resource tests](docs/PLUGIN-COST.md).
+
+Streams write stderr to `errors.txt` next to `plugin.toml`; their panel shows the last line on exit. Snapshots discard stderr.
+After a failure, use **Start again** on the panel. Reopen settings to rescan manifests.
+
+Switching off a plugin or quitting Smooth closes its Windows job, ending processes still in the job.
 
 ## Known limits
 

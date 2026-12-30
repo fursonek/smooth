@@ -52,6 +52,7 @@ pub mod topic {
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
     pub const SECOND: u32 = 1 << 29;
+    pub const PLUGINS: u32 = 1 << 31;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -83,11 +84,22 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Note => tr("Notifications").into(),
-        What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
+        What::Island(i) | What::Widget(i) => settings::island_name(st, *i).into(),
     }
 }
 
-pub fn topics(w: &What) -> u32 {
+pub fn needs_paint(st: &State, w: &What, dirty: u32) -> bool {
+    use smooth_core::config::Island;
+    if dirty == topic::ALL {
+        return true;
+    }
+    if let What::Island(Island::Plugin(id)) | What::Widget(Island::Plugin(id)) = w {
+        return dirty & topic::PLUGINS != 0 && st.changed_plugins.contains(id);
+    }
+    dirty & topics(w) != 0
+}
+
+fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
@@ -107,6 +119,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Plugin(_)) | What::Widget(I::Plugin(_)) => PLUGINS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,

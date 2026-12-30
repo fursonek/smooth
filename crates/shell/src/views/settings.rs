@@ -311,8 +311,9 @@ pub fn details() -> [(Detail, &'static str); 5] {
     [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
 }
 
-pub fn island_name(i: Island) -> &'static str {
+pub fn island_name(st: &State, i: Island) -> &str {
     match i {
+        Island::Plugin(id) => st.plugin(id).map_or(id.name(), |m| &m.name),
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
@@ -726,7 +727,7 @@ fn islands(l: &mut List) {
             }));
             let here = st.only().is_some_and(|d| d.monitor == l.ui.ctx.monitor);
             let sub = if here { l.room(i) } else { "" };
-            l.switch(island_name(i), sub, on, act);
+            l.switch(island_name(st, i), sub, on, act);
         }
         return;
     }
@@ -740,7 +741,7 @@ fn islands(l: &mut List) {
         false if st.rtl => [tr("Right"), tr("Left")],
         false => [tr("Left"), tr("Right")],
     };
-    for i in Island::ALL.iter().copied() {
+    let place = |l: &mut List, i: Island, about: &str| {
         let now = cfg.bar.zone(i);
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
@@ -757,9 +758,13 @@ fn islands(l: &mut List) {
             Island::Tray if !cfg.bar.has_tray() => {}
             _ => {
                 let sub = l.room(i);
-                l.pick(island_name(i), sub, &places)
+                l.pick(island_name(st, i), if sub.is_empty() { about } else { sub }, &places)
             }
         }
+    };
+    for i in Island::ALL.iter().copied() {
+        place(l, i, "");
+        let now = cfg.bar.zone(i);
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             // Known since the island measures them.
@@ -824,7 +829,18 @@ fn islands(l: &mut List) {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();
     });
-    l.section(island_name(Island::Status));
+    l.section(tr("Plugins"));
+    l.note(tr("Each is a program that can do whatever you can on this computer. Switch on only those you trust."));
+    for (id, p) in &st.plugins {
+        match p {
+            Ok(m) => place(l, Island::Plugin(*id), &m.about),
+            Err(wrong) => {
+                let _ = l.row(id.name(), wrong, 0.0);
+            }
+        }
+    }
+    l.button(tr("Plugins folder"), tr("Every plugin has a folder of its own here"), tr("Open"), Act::Url(crate::plugins::dir().to_string_lossy().into()));
+    l.section(tr("Clock and status"));
     let symbol = |l: &mut List, name: &str, s: Symbol| {
         let on = cfg.status.shows(s);
         l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));

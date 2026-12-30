@@ -13,6 +13,7 @@ use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
+use smooth_core::plugins::{Face, Id, Manifest};
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
@@ -396,6 +397,9 @@ pub enum Act {
     /// Ask for a new version now.
     LookForUpdate,
     Update,
+    /// Tell a plugin what was clicked.
+    Plugin(Id, String),
+    PluginRestart(Id),
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -733,6 +737,12 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    /// The plugins in the folder, or what is wrong with them.
+    pub plugins: Vec<(Id, Result<Manifest, String>)>,
+    /// What those that are switched on say, or why they ended.
+    pub faces: HashMap<Id, Result<Face, String>>,
+    /// A single topic wakes the shell, but only these islands need new pixels.
+    pub changed_plugins: Vec<Id>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -934,6 +944,9 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            plugins: vec![],
+            faces: Default::default(),
+            changed_plugins: vec![],
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
@@ -1077,6 +1090,10 @@ impl State {
             DateShows::Full => format!("{d} {}", short()),
             DateShows::Off => String::new(),
         }
+    }
+    /// A plugin that could run.
+    pub fn plugin(&self, id: Id) -> Option<&Manifest> {
+        self.plugins.iter().find(|p| p.0 == id)?.1.as_ref().ok()
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())

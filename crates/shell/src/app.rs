@@ -57,6 +57,9 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    PluginUpdate,
+    SharedUpdate,
+    PluginTimeout(smooth_core::plugins::Id, u32),
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -406,6 +409,12 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// The plugins that run, and the number of the start of each; see `plugins`.
+    pub running: HashMap<smooth_core::plugins::Id, crate::plugins::Running>,
+    pub groups: HashMap<smooth_core::plugins::Id, crate::plugins::Group>,
+    pub snapshots: HashMap<smooth_core::plugins::Id, Instant>,
+    /// How many times one was started.
+    pub runs: u32,
     quit: bool,
 }
 
@@ -565,6 +574,10 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            running: HashMap::new(),
+            groups: HashMap::new(),
+            snapshots: HashMap::new(),
+            runs: 0,
             quit: false,
         };
         a.tidy();
@@ -596,6 +609,7 @@ impl App {
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
         a.power();
+        a.plugins();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
@@ -686,6 +700,7 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            self.st.changed_plugins.clear();
             if self.renew_tip() {
                 self.refresh(topic::VIEW);
             }
@@ -784,9 +799,16 @@ impl App {
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
     }
+    pub(crate) fn plugin_visible(&self, id: smooth_core::plugins::Id) -> bool {
+        let i = Island::Plugin(id);
+        self.shows(|slot| slot == i) || self.visible && self.panel() == Some(&What::Widget(i))
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
+        self.plugin_visibility();
+        self.update_groups();
+        self.schedule_plugins();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -894,6 +916,9 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::PluginUpdate => self.update_plugin(),
+            Tick::SharedUpdate => self.update_groups(),
+            Tick::PluginTimeout(id, run) => self.plugin_said(id, run, os::plugins::Event::Snapshot(Err("Timeout (15 s)".into()))),
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
@@ -1942,15 +1967,17 @@ impl App {
             Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Loaded(None) => self.say(tr("That did not work"), tr("This file does not hold settings of Smooth")),
-            Msg::Loaded(Some(new)) => {
+            Msg::Loaded(Some(mut new)) => {
                 // Which programs start is not for a file to say that may come from somebody else.
                 self.set(|c| {
+                    crate::plugins::keep_local(c, &mut new);
                     let general = smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() };
                     *c = Config { general, tools: std::mem::take(&mut c.tools), ..*new };
                 });
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::Plugin(id, run, e) => self.plugin_said(id, run, e),
             Msg::Drives(d) => {
                 if self.st.drives != d {
                     self.st.drives = d;
@@ -2843,6 +2870,9 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                // There has to be a folder to put them in.
+                let _ = std::fs::create_dir_all(crate::plugins::dir());
+                self.plugins();
             }
             _ => {}
         }
@@ -3596,6 +3626,9 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
+        if crate::plugins::on(&was) != crate::plugins::on(&now) {
+            self.plugins();
+        }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
             self.windows();
         }
@@ -3713,6 +3746,8 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
+        self.running.clear();
+        self.groups.clear();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

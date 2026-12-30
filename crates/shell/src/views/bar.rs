@@ -225,6 +225,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Plugin(id) => st.faces.get(&id).and_then(|f| f.as_ref().ok()).map(|f| f.text.clone()).unwrap_or_default(),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -259,7 +260,14 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Plugin(id) => {
+            let act = match st.faces.get(&id) {
+                Some(Ok(f)) if f.rows.is_empty() => Act::Plugin(id, String::new()),
+                _ => Act::Toggle(What::Widget(i)),
+            };
+            Some((super::settings::island_name(st, i).into(), act))
+        }
+        Island::ShowDesktop => Some((super::settings::island_name(st, i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -629,6 +637,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Plugin(id) if st.plugin(id).is_none() => return,
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -757,6 +766,30 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     };
     f.gap(before);
     match i {
+        Island::Plugin(id) => match st.faces.get(&id) {
+            Some(Ok(face)) if face.ring.is_some() || !face.icon.is_empty() || !face.text.is_empty() || f.down && !face.compact.is_empty() => {
+                if let Some(v) = face.ring {
+                    f.add(24.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 10.0, 2.5, v, c.accent, c.track));
+                    if !face.icon.is_empty() {
+                        f.step(5.0);
+                    }
+                }
+                match face.icon.chars().next() {
+                    // Where the glyphs of Windows are.
+                    Some(glyph @ '\u{E000}'..='\u{F8FF}') => f.icon(glyph, 15.0, c.dim),
+                    Some(_) => f.add(20.0, |ui, r| ui.center(&face.icon, r, 14.0, 400, c.text)),
+                    None => {}
+                }
+                let label = if f.down && !face.compact.is_empty() { &face.compact } else { &face.text };
+                if !label.is_empty() {
+                    if face.ring.is_some() || !face.icon.is_empty() {
+                        f.step(7.0);
+                    }
+                    f.text(label, 13.0, 600, c.text);
+                }
+            }
+            _ => f.text(super::settings::island_name(st, i), 12.5, 400, c.dim),
+        },
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
         Island::Gpu => match gpu(st) {
