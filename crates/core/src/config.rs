@@ -68,8 +68,8 @@ choice!(
     TellOn { All, Main, Used }
 );
 choice!(
-    /// The corner of the screen where notifications have a card of their own, if any.
-    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight }
+    /// The corner of the screen where notifications have a card of their own, if any, or `Top`: at the top, in the middle.
+    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight, Top }
 );
 choice!(
     /// Which limit of an account stands for all of them.
@@ -1892,6 +1892,11 @@ mod tests {
         }
         assert!(Engine::KNOWN.iter().all(|k| site(k.2).is_some()));
         assert_eq!(Engine::KNOWN.len() + 1, Engine::ALL.len());
+    }
+    #[test]
+    fn a_card_can_be_at_the_top_in_the_middle() {
+        let c = Config::parse("[alerts]\ncard = \"top\"\n");
+        assert_eq!(c.alerts.card, Corner::Top);
     }
     #[test]
     fn values_are_clamped() {

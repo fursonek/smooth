@@ -231,12 +231,17 @@ pub fn follow_island(edge: Edge, at: (f32, f32), was: Rect, is: Rect) -> (f32, f
     let ((x, y), (was, is), (len, _)) = (edge.turn(at), (edge.turn((was.x, was.y)).0, edge.turn((is.x, is.y)).0), edge.turn((is.w, is.h)));
     edge.turn((is + (x - was).clamp(0.0, len), y))
 }
-/// A corner of the screen, clear of the bar.
+/// A corner of the screen, or the middle of its top, clear of the bar.
 pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
-    let top = matches!(c, Corner::TopLeft | Corner::TopRight);
+    let top = matches!(c, Corner::TopLeft | Corner::TopRight | Corner::Top);
     let far = |edge: Edge| if st.cfg.bar.edge == edge { strip(st) + MARGIN } else { MARGIN };
-    let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
+    let x = match c {
+        // The middle of the whole screen, wherever the bar is.
+        Corner::Top => ((ctx.w - s.0) / 2.0).round().max(MARGIN),
+        _ if left => far(Edge::Left),
+        _ => ctx.w - s.0 - far(Edge::Right),
+    };
     rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
@@ -342,10 +347,16 @@ mod tests {
         let (ctx, mut st) = screen(1920.0, 1080.0);
         for edge in Edge::ALL.iter().copied() {
             st.cfg.bar.edge = edge;
-            for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
+            for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight, Corner::Top] {
                 let r = corner(&st, ctx, c, (360.0, 90.0));
                 assert!(on_screen(ctx, r) && edge.seat((ctx.w, ctx.h), r).off >= strip(&st) + MARGIN, "{edge:?} {c:?} {r:?}");
             }
+        }
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            let r = corner(&st, ctx, Corner::Top, (360.0, 90.0));
+            assert!((r.cx() - ctx.w / 2.0).abs() <= 0.5, "{edge:?} {r:?}");
+            assert_eq!(r.y, if edge == Edge::Top { strip(&st) + MARGIN } else { MARGIN });
         }
     }
     #[test]

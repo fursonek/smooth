@@ -1,4 +1,4 @@
-//! A notification on a card of its own, in a corner of the screen.
+//! A notification on a card of its own, in a corner of the screen or at the top in the middle.
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
