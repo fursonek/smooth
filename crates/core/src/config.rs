@@ -1058,6 +1058,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Read what Antigravity Tools writes down for Gemini.
+    pub gemini: bool,
     /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
     pub ask_claude: bool,
     pub ask_codex: bool,
@@ -1314,6 +1316,7 @@ impl Default for Ai {
             t3: true,
             claude: true,
             codex: true,
+            gemini: true,
             ask_claude: false,
             ask_codex: false,
             orca: false,
