@@ -2147,7 +2147,8 @@ impl App {
     fn lyrics(&mut self) {
         let song = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0.0);
         let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t.duration)));
-        let lines = found.and_then(|(all, length)| Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| s.lines.clone())));
+        let prefer_latin = lyrics::ui_is_latin(smooth_core::i18n::language_code());
+        let lines = found.and_then(|(all, length)| Some(lyrics::pick(all.as_ref()?, length, prefer_latin).map_or_else(|| [].into(), |s| s.lines.clone())));
         let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
         if wish != self.wish {
             self.cancel(Tick::Lyrics);
@@ -2165,13 +2166,13 @@ impl App {
     fn ask_lyrics(&mut self) {
         let key = std::mem::take(&mut self.wish);
         let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
-        let url = lyrics::address(&t.title, &t.artist, t.duration);
+        let urls = lyrics::addresses(&t.title, &t.artist, t.duration);
         if self.songs.len() > 200 {
             self.songs.clear();
         }
-        self.songs.insert(key.clone(), if url.is_some() { None } else { Some(vec![]) });
-        if let Some(url) = url {
-            jobs::songs(&self.link, key, url);
+        self.songs.insert(key.clone(), if urls.is_empty() { Some(vec![]) } else { None });
+        if !urls.is_empty() {
+            jobs::songs(&self.link, key, urls, t.duration, lyrics::ui_is_latin(smooth_core::i18n::language_code()));
         }
         self.lyrics();
     }
