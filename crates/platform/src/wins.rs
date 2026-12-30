@@ -225,6 +225,13 @@ impl Lister {
     }
 }
 
+/// The visible size of a window, without the transparent border DWM adds around it.
+pub fn extent(h: isize) -> Option<(i32, i32)> {
+    let r = seen(hwnd(h))?;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
 /// The icon a window shows for itself. It may have to answer first, so not for the thread of the interface.
 pub fn icon(h: isize) -> Option<Pixels> {
     let w = hwnd(h);
