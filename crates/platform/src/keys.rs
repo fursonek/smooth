@@ -9,6 +9,14 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Keys that Windows remembers as on or off. For Insert, on means overtype, though each program decides for itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lock {
+    Caps,
+    Num,
+    Scroll,
+    Insert,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Key {
     /// The Windows key on its own.
@@ -39,8 +47,8 @@ pub enum Key {
     Mute,
     /// Keys that may have changed the language of the keyboard, or how its input method writes.
     Language,
-    /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
-    Lock(bool, bool),
+    /// One of these keys was pressed and is on from now, or off.
+    Lock(Lock, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -376,6 +384,18 @@ impl Machine {
     }
 }
 
+/// Which lock key this is, if any. Insert counts only on its own: with Ctrl or Shift it copies or pastes, and with Alt or
+/// Win it is somebody else's shortcut.
+fn lock_key(vk: u16, h: Held) -> Option<Lock> {
+    match VIRTUAL_KEY(vk) {
+        VK_CAPITAL => Some(Lock::Caps),
+        VK_NUMLOCK => Some(Lock::Num),
+        VK_SCROLL => Some(Lock::Scroll),
+        VK_INSERT if !h.win && !h.alt && !h.shift && !h.ctrl => Some(Lock::Insert),
+        _ => None,
+    }
+}
+
 /// Whether Windows may type differently after this key. `h` is from before it. Nobody has to be right here: whoever is told
 /// looks for themselves.
 fn may_change_language(vk: u16, down: bool, h: Held, modes: bool) -> bool {
@@ -529,15 +549,15 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
-                if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
-                    // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
+                let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                if matches!(v, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_INSERT) && LOCKS.load(Relaxed) {
+                    // Asked when it is let go as well, and with Ctrl: only a thread that asks is told how the key stands the next time.
                     let was = GetKeyState(v.0 as i32) & 1 != 0;
-                    if down && !held(v) {
+                    if let Some(lock) = lock_key(vk, h).filter(|_| down && !held(v)) {
                         // The key has not done its work yet.
-                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
+                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(lock, !was))));
                     }
                 }
-                let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
                 let language = LANGUAGE.load(Relaxed);
                 if language > 0 && may_change_language(vk, down, h, language > 1) {
                     STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Language)));
@@ -642,6 +662,22 @@ mod tests {
             assert_eq!(v.iter().map(|v| (v.swallow, v.key)).collect::<Vec<_>>()[1..3], [(false, None); 2], "{with:#x}");
             assert_eq!((v[4].swallow, v[4].key, v[5].swallow), (true, Some(Key::VolumeUp), true), "{with:#x}");
         }
+    }
+    #[test]
+    fn lock_keys_are_caps_num_scroll_and_insert_alone() {
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        assert_eq!(lock_key(VK_CAPITAL.0, none), Some(Lock::Caps));
+        assert_eq!(lock_key(VK_NUMLOCK.0, none), Some(Lock::Num));
+        assert_eq!(lock_key(VK_SCROLL.0, none), Some(Lock::Scroll));
+        assert_eq!(lock_key(VK_INSERT.0, none), Some(Lock::Insert));
+        for held in [Held { win: true, ..none }, Held { alt: true, ..none }, Held { shift: true, ..none }, Held { ctrl: true, ..none }] {
+            assert_eq!(lock_key(VK_INSERT.0, held), None);
+            for (vk, lock) in [(VK_CAPITAL, Lock::Caps), (VK_NUMLOCK, Lock::Num), (VK_SCROLL, Lock::Scroll)] {
+                assert_eq!(lock_key(vk.0, held), Some(lock), "locks ignore modifiers");
+            }
+        }
+        assert_eq!(lock_key(VK_INSERT.0, Held { ctrl: true, shift: true, ..none }), None);
+        assert_eq!(lock_key(VK_A.0, none), None);
     }
     #[test]
     fn the_start_menu_of_windows_gets_its_keys() {

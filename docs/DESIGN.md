@@ -168,6 +168,13 @@ The keys for the brightness never reach a program at all, and by the time Window
 same moment, it is closed and the pill speaks; otherwise it is about something else, such as flight mode, and can be seen 150 ms later. A
 brightness that changes by itself has no window, and nothing is said. The guard and `--restore` make the window visible again.
 
+On Windows 10 the bubble is a window of class `NativeHWNDHost` with a `DirectUIHWND` inside, shared with the volume and as high in the window
+band as the other. Nothing about it says which it is, so it is about the brightness only when the brightness changed or its key was pressed at
+the same moment, and it is then only hidden, never made transparent: we do not know whether it is layered already. The shell hook hears that a
+brightness key was pressed before any window appears, as message 55, a number Windows does not document. Another program that shows the
+brightness itself, such as ModernFlyouts, can keep the window from ever showing, so the pill speaks from the key alone. The window
+and the key may come in either order. The level often arrives a moment after the key, and then replaces what the pill said before.
+
 ## Fingers
 
 A finger arrives as pointer messages and never becomes a mouse: a mouse would stay where the finger was lifted, light things up and open

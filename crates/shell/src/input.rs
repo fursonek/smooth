@@ -1844,7 +1844,15 @@ impl App {
                 self.st.sound.muted ^= true;
                 self.volume_shown();
             }
-            Key::Lock(num, on) => self.hint(g::KEYBOARD, if num { "Num Lock" } else { "Caps Lock" }, if on { tr("On") } else { tr("Off") }),
+            Key::Lock(lock, on) => {
+                let what = match lock {
+                    keys::Lock::Caps => "Caps Lock",
+                    keys::Lock::Num => "Num Lock",
+                    keys::Lock::Scroll => "Scroll Lock",
+                    keys::Lock::Insert => tr("Overtype"),
+                };
+                self.hint(g::KEYBOARD, what, if on { tr("On") } else { tr("Off") });
+            }
             Key::Switch(back) | Key::SwitchApp(back) => {
                 // Not the list that is left while typing: nothing may match that.
                 if self.switch_all.is_empty() {

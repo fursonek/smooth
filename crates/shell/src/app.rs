@@ -1335,8 +1335,14 @@ impl App {
         const REDRAW: u32 = 6;
         const FLASH: u32 = 0x8006;
         const LANGUAGE: u32 = 8;
+        /// Undocumented: Windows sends this for the brightness keys before it shows anything.
+        const BRIGHTNESS: u32 = 55;
         if code == LANGUAGE {
             return self.look_at_keyboard();
+        }
+        if code == BRIGHTNESS {
+            smooth_platform::indicator::pressed();
+            return;
         }
         if code == FLASH && self.pass_to(h) {
             return;
