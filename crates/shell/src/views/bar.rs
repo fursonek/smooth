@@ -452,6 +452,16 @@ pub fn device_color(percent: u8, c: &Palette) -> Color {
         _ => c.dim,
     }
 }
+/// The ring around the battery of a device, in colour at every step of the way: red when it is nearly gone, amber at a
+/// fifth, and green when it is full, with the colours between them blended for everything in between.
+pub fn device_ring(percent: u8, c: &Palette) -> Color {
+    let v = percent.min(100) as f32 / 100.0;
+    if v <= 0.2 {
+        c.bad.mix(c.warn, v / 0.2)
+    } else {
+        c.warn.mix(c.good, (v - 0.2) / 0.8)
+    }
+}
 
 /// The symbols that open the quick settings, from left to right.
 fn symbols(st: &State) -> Vec<Symbol> {
@@ -667,9 +677,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     for (n, (d, v)) in rings.iter().enumerate() {
                         f.gap(if n > 0 { 7.0 } else { 0.0 });
                         f.add(20.0, |ui, r| {
-                            let col = device_color(*v, &c);
-                            ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                            ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, device_ring(*v, &c), c.track);
+                            ui.p.icon(device_glyph(d.kind), r, 9.0, c.text);
                         });
                     }
                 });
