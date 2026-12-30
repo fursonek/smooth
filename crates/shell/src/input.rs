@@ -408,10 +408,11 @@ impl App {
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         self.point_at_tray(n, hit, at);
+        // Before anything else: a pointer that stops on another icon does not move again, and the one before it would stay large.
+        if let (true, Some(at)) = (over_apps, at) {
+            self.screens[n].lens_to(at);
+        }
         if hit == self.hover {
-            if let (true, Some(at)) = (over_apps, at) {
-                self.screens[n].lens_to(at);
-            }
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
@@ -421,20 +422,20 @@ impl App {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
                 if let Slot::Bar(i) = slot {
-                    self.screens[k].lift(i, false, self.motion);
+                    self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(&self.st, false, self.motion);
                 }
             }
         }
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
-                self.screens[n].lift(i, true, self.motion);
+                self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at, self.motion);
+                self.screens[n].magnify(&self.st, true, self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -1748,6 +1749,10 @@ impl App {
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
                 if hit == over {
                     if let Some((_, slot, place)) = over {
+                        if slot == Slot::Bar(Island::Apps) {
+                            // The island may have moved under it.
+                            self.screens[n].lens_to((x, y));
+                        }
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
                     }
                 } else {

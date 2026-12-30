@@ -978,8 +978,11 @@ fn place(r: Rect, icon: f32, edge: Edge) -> Rect {
     let (x, y) = edge.inward(1.0);
     rect(r.cx() - icon / 2.0 + x, r.cy() - icon / 2.0 + y, icon, icon)
 }
-/// The place of a mark that begins there along the bar. Icons grow away from the edge of the screen, so it is on the side
-/// of the edge.
+/// What lights up around an icon: as large for each, and the same on all sides.
+fn light(icon: Rect) -> Rect {
+    icon.center(Bar::LIGHT, Bar::LIGHT)
+}
+/// The place of a mark that begins there along the bar, on the side of the edge of the screen.
 fn mark(r: Rect, edge: Edge, from: f32, len: f32) -> Rect {
     match edge {
         Edge::Bottom => rect(from, r.bottom() - 6.0, len, 3.4),
@@ -1030,14 +1033,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let start = st.cfg.bar.start_button;
     if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
         f.add(SLOT, |ui, r| {
-            let a = cell(r, edge, 36.0, 32.0);
+            let a = place(r, icon, edge);
             let draw = match start {
                 StartButton::Squares => Drawn::Squares,
                 StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
                 _ => Drawn::Mark,
             };
-            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
-            let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+            ui.out.sprites.push(Sprite { key: START.into(), r: a, draw, badge: None, magnify: true });
+            let s = ui.spot(light(a), tr("Start"), 11.0, Act::Toggle(What::Start));
+            s.area = Some(r);
             s.alt = Act::Open(What::Menu(Menu::System));
             s.pic = Some(START.into());
         });
@@ -1059,7 +1063,16 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             }
             let alert = st.alert(t);
             let open = if t.windows.is_empty() || key != t.id { String::new() } else { comma().to_string() + &plural(t.windows.len() as u64, "window", "windows") };
-            let s = ui.spot(cell(all, edge, SLOT + title - 4.0, 34.0), &format!("{name}{open}"), 11.0, act);
+            let icon = place(r, icon, edge);
+            // With a title it is around both.
+            let lit = if title > 0.0 {
+                let (x, y) = edge.inward(1.0);
+                cell(all, edge, SLOT + title - 4.0, Bar::LIGHT).offset(x, y)
+            } else {
+                light(icon)
+            };
+            let s = ui.spot(lit, &format!("{name}{open}"), 11.0, act);
+            s.area = Some(all);
             s.alt = menu;
             let progress = st.progress(t);
             let far = progress.map(|p| smooth_core::i18n::percent(p.percent));
@@ -1073,14 +1086,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 _ if alert => tr("Wants your attention").into(),
                 _ => String::new(),
             };
-            let icon = place(r, icon, edge);
             let draw = match st.app_icon(&t.id) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: key.clone(), r: icon, draw, badge, magnify: true });
             if alert {
-                ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0, c.warn.alpha(0.22));
+                ui.p.fill(light(icon), 11.0, c.warn.alpha(0.22));
             }
             if let Some(p) = progress {
                 // The dot grows along a line below it, or next to it from the bottom up. It comes first, since each goes
@@ -1118,14 +1130,17 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
-            ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(cell(r, edge, 36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            let a = light(place(r, icon, edge));
+            ui.p.icon(g::MORE, a, 16.0, if alert { c.warn } else { c.dim });
+            ui.spot(a, tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps))).area = Some(r);
         });
     }
     if st.cfg.bar.recycle_bin {
         f.add(SLOT, |ui, r| {
-            ui.p.icon(g::DELETE, r, 18.0, c.dim);
-            let s = ui.spot(cell(r, edge, 38.0, 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
+            let a = light(place(r, icon, edge));
+            ui.p.icon(g::DELETE, a, 18.0, c.dim);
+            let s = ui.spot(a, tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
+            s.area = Some(r);
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
             s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
@@ -1863,18 +1878,51 @@ mod tests {
     }
 
     #[test]
-    fn a_magnified_icon_leaves_its_dot_free() {
+    fn there_is_no_gap_between_the_apps_at_any_edge() {
         use super::*;
-        use smooth_core::config::Bar;
-        for size in [Bar::ICON_SIZE_MIN, 26.0, Bar::ICON_SIZE_MAX] {
-            let big = size * Bar::GROWTH_MAX;
+        use smooth_core::tasks::Task;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.recycle_bin = true;
+        st.tasks = ["a", "b", "c"].map(|id| Task { id: id.into(), windows: vec![], pinned: true }).into();
+        // The last one is behind the button for more.
+        let ctx = Ctx { apps: 2, monitor: 0, w: 1920.0, h: 1080.0 };
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            let on = size(&st, &easel.gfx().shared, ctx, Island::Apps);
+            let out = easel.draw(&st, ctx, on, |ui| draw(ui, Island::Apps));
+            let spots = out.spots;
+            assert_eq!(spots.len(), 5, "Start, two apps, more, the bin");
+            let (long, deep) = edge.turn(on);
+            for along in 5..(long - 5.0) as i32 {
+                for across in [0.5, deep / 2.0, deep - 0.5] {
+                    let (x, y) = edge.turn((along as f32 + 0.5, across));
+                    let hit: Vec<usize> = (0..spots.len()).filter(|i| spots[*i].area.unwrap_or(spots[*i].r).contains(x, y)).collect();
+                    assert_eq!(hit, [(along as f32 - 5.0) as usize / SLOT as usize], "{edge:?} {along} {across}");
+                }
+            }
+            let across = |r: Rect| edge.turn(r.center_point()).1;
+            assert!(spots.iter().all(|s| (s.r.w, s.r.h) == (Bar::LIGHT, Bar::LIGHT) && across(s.r) == across(spots[0].r)), "{edge:?}: one light for all");
+            // Start and the two apps have a picture, right in the middle of it.
+            assert_eq!(out.sprites.iter().map(|s| s.r.center_point()).collect::<Vec<_>>(), spots[..3].iter().map(|s| s.r.center_point()).collect::<Vec<_>>());
+        }
+    }
+    #[test]
+    fn a_magnified_icon_stays_in_the_bar_and_leaves_its_dot_free() {
+        use super::*;
+        // Larger ones do not grow, and lie on their dot a little.
+        for icon_size in [Bar::ICON_SIZE_MIN, 26.0, 30.0] {
+            let big = icon_size * Bar { icon_size, growth: Bar::GROWTH_MAX, ..Default::default() }.grows();
             for edge in Edge::ALL.iter().copied() {
-                let on = edge.turn((SLOT, PILL_H));
+                let on = edge.turn((SLOT, H));
                 let slot = rect(0.0, 0.0, on.0, on.1);
-                let (icon, dot) = (place(slot, size, edge), mark(slot, edge, 10.0, 16.0));
-                let (icon, dot) = (edge.seat(on, icon), edge.seat(on, dot));
-                assert!(dot.off > 0.0 && dot.far() <= icon.off + 0.01, "{edge:?} {size}: {dot:?} {icon:?}");
-                assert!(icon.off + big > icon.far(), "it grows away from the edge");
+                let small = place(slot, icon_size, edge);
+                let (icon, around, dot) = (small.center(big, big), light(small), mark(slot, edge, 10.0, 16.0));
+                let sides = [icon.x - around.x, icon.y - around.y, around.right() - icon.right(), around.bottom() - icon.bottom()];
+                assert!(sides[0] > 2.99 && sides.iter().all(|s| (s - sides[0]).abs() < 0.01), "{edge:?} {icon_size}: {sides:?}");
+                let (icon, around, dot) = (edge.seat(on, icon), edge.seat(on, around), edge.seat(on, dot));
+                assert!(dot.off > 0.0 && dot.far() <= icon.off + 0.01, "{edge:?} {icon_size}: {dot:?} {icon:?}");
+                assert!(around.off >= 1.0 && around.far() <= H - 1.0 && around.at >= 0.0 && around.end() <= SLOT, "{edge:?} {icon_size}: {around:?}");
             }
         }
     }

@@ -18,6 +18,7 @@ use smooth_motion::Motion;
 use smooth_platform::taskbar::{strip_rect, Strip};
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -84,7 +85,7 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     let places = layout::islands(st, sh, ctx, grown);
     let pill = places.iter().find(|p| p.0 == Island::Pill && st.pill_lies(ctx.monitor)).map(|p| p.1);
     let Some((p, b)) = open.zip(pill) else { return places };
-    let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(&p.what, p.from, &places), ..p.clone() }, None);
+    let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(&p.what, p.from, &places), ..p.clone() });
     if a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom() {
         return places;
     }
@@ -92,8 +93,8 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     layout::islands(st, sh, ctx, grown)
 }
 
-/// Where something goes that is open. `apps`: their island, if its icons get larger under the pointer.
-pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>) -> Rect {
+/// Where something goes that is open.
+pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
@@ -107,8 +108,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         What::StartFolder(_) => p.from.center(s.0, s.1),
         What::Note => p.from,
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
-        // Magnified apps reach above the bar.
-        What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+        What::Tip(_) => layout::above(st, ctx, p.from, s, 9.0),
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
         _ => layout::above(st, ctx, p.from, s, 10.0),
     }
@@ -122,7 +122,7 @@ pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
 
-/// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
+/// Room around the bar for its shadow and for the light where the pointer calls it.
 const REACH: f32 = 40.0;
 
 /// Tie what is drawn to the edge of the window that stays where it is when the window gets larger or smaller.
@@ -238,6 +238,8 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
+    /// The pointer is over the apps.
+    near: Cell<bool>,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
@@ -331,6 +333,7 @@ impl Overlay {
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge.inward(-1.0))?,
             wall: None,
             lens: Lens::new(gfx)?,
+            near: Cell::new(false),
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
@@ -529,8 +532,15 @@ impl Overlay {
             // Past the edges of the screen, so that its rim only shows towards the windows.
             b.move_to(Shape { rect: self.band_place(st, 4.0), radius: 0.0 }, None)?;
             match (whole, b.visible()) {
-                (true, false) => b.fade_in(time)?,
-                (false, true) => b.fade_out(time)?,
+                (true, false) => {
+                    b.fade_in(time)?;
+                    self.zoom(st, motion)?;
+                    self.bar.iter().try_for_each(|(_, s)| s.glass.lift((0.0, 0.0), motion.follow()))?;
+                }
+                (false, true) => {
+                    b.fade_out(time)?;
+                    self.zoom(st, motion)?;
+                }
                 _ => {}
             }
         }
@@ -727,9 +737,8 @@ impl Overlay {
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating =
             |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
-        let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
-        let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p, apps);
+        let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p);
         // Start itself stays in the bar or the popover. Its folder gets the sheet above it.
         let mut sheet = floating(&panel, true);
         let mut folder_icon = None;
@@ -1177,13 +1186,16 @@ impl Overlay {
         self.island(Island::Pill).unwrap_or_else(|| self.edge.place((self.ctx.w, self.ctx.h), nothing))
     }
 
-    /// The pointer is over the apps, there on the screen in units of the interface, or no longer.
-    pub fn magnify(&self, at: Option<(f32, f32)>, motion: Motion) {
-        if let Some(at) = at {
-            self.lens_to(at);
-        }
-        let _ = self.lens.strength(at.is_some() as u8 as f32, motion.popover());
+    /// The pointer is over the apps, or no longer.
+    pub fn magnify(&self, st: &State, on: bool, motion: Motion) {
+        self.near.set(on);
+        let _ = self.zoom(st, motion);
     }
+    /// On one strip of glass everything keeps its size and place, and only lights up.
+    fn zoom(&self, st: &State, motion: Motion) -> Result<()> {
+        self.lens.strength((self.near.get() && !self.whole(st)) as u8 as f32, motion.popover())
+    }
+    /// Where it is, there on the screen in units of the interface.
     pub fn lens_to(&self, (x, y): (f32, f32)) {
         let r = self.island(Island::Apps).unwrap_or_default();
         let _ = self.lens.follow(self.edge.turn((x - r.x, y - r.y)).0 * self.scale);
@@ -1323,9 +1335,9 @@ impl Overlay {
         let _ = self.touch.at(r.x, r.y, time);
     }
     /// An island rises to meet the pointer.
-    pub fn lift(&self, i: Island, up: bool, motion: Motion) {
+    pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        let by = if up && !motion.reduced { (3.0 * self.scale).round() } else { 0.0 };
+        let by = if up && !motion.reduced && !self.whole(st) { (3.0 * self.scale).round() } else { 0.0 };
         let _ = s.glass.lift(self.edge.inward(by), motion.follow());
     }
     /// Would something of this size show here, with the pointer there on the desktop?
@@ -1637,7 +1649,7 @@ mod tests {
             for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
                 let open = Panel { what, monitor: 0, from: place(&free, i) };
                 let now = arrange(&st, &sh, &mut ctx, Some(&open), None);
-                let (a, b) = (place_of(&st, &sh, ctx, &Panel { from: layout::anchored(&open.what, open.from, &now), ..open.clone() }, None), place(&now, Island::Pill));
+                let (a, b) = (place_of(&st, &sh, ctx, &Panel { from: layout::anchored(&open.what, open.from, &now), ..open.clone() }), place(&now, Island::Pill));
                 assert!(a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom(), "{edge:?} {w}x{h} {:?}: {a:?} {b:?}", open.what);
                 // The others do not care what it says.
                 assert!(now.iter().zip(&free).all(|(n, f)| n.0 == Island::Pill || n == f));

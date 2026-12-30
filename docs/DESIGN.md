@@ -87,7 +87,8 @@ Three things move on layers of their own, so that they never have to know about 
   pointer is. A carrier that is called back halfway turns around where it is. Before it leaves, the bar lifts a little, most where the pointer was. That is
   only the speed it sets out with, so it is gone as soon as without.
 - An app icon is two visuals. The outer one glides along the bar and grows under the pointer, by an expression; the inner one is squashed by a click
-  and hops.
+  and hops. It grows in the middle of its light, which stays as it is, and only as far as that leaves something on all sides (`Bar::grows`). So
+  nothing of it leaves the bar.
 - The highlight of a button is squeezed, and a round light clipped to the button spreads from the click. It is thrown away afterwards.
 
 To put a moving value somewhere *at once*, start an animation of a millisecond (`glass::put`). Stopping the old one and setting the value looks right
@@ -100,7 +101,8 @@ If Windows is set to show no animations, or `look.animations` says so, values ju
 
 A view is a function `fn(&mut Ui)`. It draws itself and, in the same pass, records what it is made of: clickable spots with their action and
 accessible name, and things that must move (progress, wave, caret, running text). The record is then used for hit
-testing, keyboard focus, hover frames and screen readers. There is no tree of widgets that could disagree with the picture.
+testing, keyboard focus, hover frames and screen readers. There is no tree of widgets that could disagree with the picture. A spot can be
+pointed at in a larger place than the one that lights up (`Spot::area`), so that there is no gap between two of them.
 
 Everything that changes has a topic (a bit). A message sets bits, and a surface repaints if it cares about one of them. Long lists are
 painted in strips, only near what is visible.
@@ -290,7 +292,8 @@ screen.
 
 A bar can lie on one strip of glass from side to side, always or while a window fills the screen. The strip is exactly as high as what is
 reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
-(`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
+(`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. On the strip no icon
+grows and no island rises under the pointer: they only light up. Next to something full screen
 there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.

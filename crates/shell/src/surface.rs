@@ -791,13 +791,13 @@ impl Page {
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
                     if fresh {
-                        // It stands on the edge of the screen; the mark turns around its middle.
+                        // It gives way towards the edge of the screen; the mark turns around its middle.
                         let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
                         l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        let ground = edge.anchor();
-                        holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
+                        // It grows in the middle of its light.
+                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
@@ -906,7 +906,7 @@ impl Page {
             f.squeeze(by, on)?;
         }
         let time = cx.motion.bloom();
-        let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.r, s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
+        let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((self.lit(s, k), s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
         let c = cx.st.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
@@ -914,7 +914,7 @@ impl Page {
             Some(b) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
             _ => (self.root.clone(), self.chrome.visual.cast()?, x, y),
         };
-        let v = play::bloom(cx.gfx, px(r, k), q * k, (x * k, y * k), light, time)?;
+        let v = play::bloom(cx.gfx, r, q * k, (x * k, y * k), light, time)?;
         host.Children()?.InsertAbove(&v, &above)?;
         self.gone.push((host, v.cast()?, Instant::now() + time));
         Ok(())
@@ -945,7 +945,15 @@ impl Page {
                 return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(place);
             }
         }
-        self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+        self.out.spots.iter().rposition(|s| s.area.unwrap_or(s.r).contains(x, y)).map(Place::Chrome)
+    }
+    /// What lights up at a place, in pixels. Around an icon it is equally wide on all sides, whatever is rounded.
+    fn lit(&self, s: &Spot, k: f32) -> Rect {
+        let icon = s.pic.as_ref().and_then(|key| self.sprites.get(key)).filter(|l| l.sprite.magnify && s.r.w == s.r.h);
+        icon.map_or(px(s.r, k), |l| {
+            let by = ((s.r.w - l.sprite.r.w) / 2.0 * k).round();
+            px(l.sprite.r, k).inset(-by, -by)
+        })
     }
     /// Grid position including the gutters, in the same coordinates as the painted cells.
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
@@ -1006,14 +1014,14 @@ impl Page {
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
         match glow {
-            Some((Place::Chrome(_), r, q)) => {
+            Some((p @ Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
                     let f = hover(cx, (self.size.w, self.size.h))?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
                     self.hover = Some(f);
                 }
                 let f = self.hover.as_ref().unwrap();
-                let r = px(r, k);
+                let r = self.spot(p).map_or(px(r, k), |s| self.lit(s, k));
                 f.go(r, q * k, near(f, r), time)?;
             }
             Some((p, r, q)) => {
@@ -1057,7 +1065,8 @@ impl Page {
                     self.root.Children()?.InsertAtTop(&f.visual)?;
                     self.focus = Some(f);
                 }
-                self.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)
+                let r = self.spot(p).map_or(px(r, k), |s| self.lit(s, k));
+                self.focus.as_ref().unwrap().go(r, q * k, None, Duration::ZERO)
             }
             Place::Body(_) | Place::Day(_) => {
                 let Some(b) = (if matches!(p, Place::Day(_)) { &mut self.day } else { &mut self.body }) else { return Ok(()) };

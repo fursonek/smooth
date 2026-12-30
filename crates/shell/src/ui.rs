@@ -122,6 +122,8 @@ pub enum Role {
 #[derive(Clone)]
 pub struct Spot {
     pub r: Rect,
+    /// Where it can be pointed at, if that is more than what lights up. It stays the same while a picture on it grows.
+    pub area: Option<Rect>,
     pub act: Act,
     /// Right click.
     pub alt: Act,
@@ -257,7 +259,7 @@ impl Out {
     /// The same on a page of width `w` that is laid out from right to left.
     fn mirror(&mut self, w: f32) {
         let flip = |r: &mut Rect| *r = r.mirror(w);
-        self.spots.iter_mut().for_each(|s| flip(&mut s.r));
+        self.spots.iter_mut().flat_map(|s| [Some(&mut s.r), s.area.as_mut()]).flatten().for_each(flip);
         self.sprites.iter_mut().for_each(|s| flip(&mut s.r));
         self.thumbs.iter_mut().for_each(|t| flip(&mut t.1));
         self.edits.iter_mut().for_each(|e| flip(&mut e.1));
@@ -359,6 +361,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
         self.out.spots.push(Spot {
             r,
+            area: None,
             act,
             alt: Act::None,
             label: label.into(),
@@ -662,6 +665,9 @@ pub mod tests {
             let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
             let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
             Self { gfx: smooth_compose::Gfx::new().unwrap(), _queue }
+        }
+        pub fn gfx(&self) -> &smooth_compose::Gfx {
+            &self.gfx
         }
         pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
             let mut out = Out::default();

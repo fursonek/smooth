@@ -834,9 +834,13 @@ impl Bar {
     pub fn floats(&self) -> bool {
         self.floating_panels || self.edge.upright()
     }
-    /// How far an icon really grows: big ones have less room before they lie on their neighbours.
+    /// How large the light around an icon is, whatever the size of the icon. It fits into the bar and stays as it is while the
+    /// icon grows in it.
+    pub const LIGHT: f32 = 36.0;
+
+    /// How far an icon really grows: there has to be some of its light on all sides, and it must not reach the mark below it.
     pub fn grows(&self) -> f32 {
-        self.growth.min(47.0 / self.icon_size)
+        self.growth.min((Bar::LIGHT - 6.0) / self.icon_size).max(1.0)
     }
 }
 
@@ -1592,6 +1596,18 @@ mod tests {
         assert!(!saved.bar.magnify);
     }
 
+    #[test]
+    fn an_icon_grows_only_as_far_as_its_light() {
+        for size in Bar::ICON_SIZE_MIN as i32..=Bar::ICON_SIZE_MAX as i32 {
+            for growth in (0..=14).map(|i| Bar::GROWTH_MIN + i as f32 * 0.05) {
+                let b = Bar { icon_size: size as f32, growth, ..Default::default() };
+                let (by, large) = (b.grows(), b.icon_size * b.grows());
+                assert!((1.0..=growth).contains(&by), "{size} {growth}: {by}");
+                // One that is this large from the start stays as it is.
+                assert!(large <= (Bar::LIGHT - 6.0).max(b.icon_size) + 1e-3 && large < Bar::LIGHT, "{size} {growth}: {large}");
+            }
+        }
+    }
     #[test]
     fn a_file_that_is_not_whole_changes_nothing() {
         for t in ["", " \n", "[bar", "[bar]\nhide = "] {
