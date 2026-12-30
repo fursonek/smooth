@@ -1355,7 +1355,7 @@ impl State {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
-        } else if !self.agent_icons().is_empty() {
+        } else if !self.active_agent_icons().is_empty() {
             Pill::Agents
         } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
@@ -1368,7 +1368,7 @@ impl State {
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.agent_icons().is_empty())
+        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.active_agent_icons().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -1439,6 +1439,11 @@ impl State {
                 Some(AgentIcon { by, phase, agents })
             })
             .collect()
+    }
+    /// The icons whose agents are doing something, or want the user: working, waiting, or failed. A maker with only idle
+    /// or done sessions keeps the pill for what is resting, as it did before the icons came.
+    pub fn active_agent_icons(&self) -> Vec<AgentIcon<'_>> {
+        self.agent_icons().into_iter().filter(|i| i.phase == Phase::Working || i.phase.waits() || i.phase == Phase::Failed).collect()
     }
     /// The agent that most needs the user, or else one at work, for a click on the status icon.
     pub fn leading_agent(&self) -> Option<&Agent> {
@@ -1888,6 +1893,21 @@ pub mod tests {
         assert!(st.agenda(d.add(2)).is_empty());
         st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60) }).collect();
         assert_eq!([st.count(d, 3), st.count(d, 9), st.count(d.add(1), 3), st.count(d.add(2), 3)], [3, 6, 1, 0]);
+    }
+    #[test]
+    fn idle_or_done_agents_do_not_take_the_pill() {
+        let mut st = with(vec![]);
+        let agent = |by: Maker, phase: Phase| Agent { id: "a".into(), title: String::new(), project: String::new(), run: String::new(), phase, by, within: vec![] };
+        st.cfg.alerts.agents = Agents::All;
+        st.agents = Some(vec![agent(Maker::T3, Phase::Idle), agent(Maker::OpenCode, Phase::Done)]);
+        assert_eq!(st.pill_rest(), Pill::Idle);
+        for phase in [Phase::Working, Phase::Question, Phase::Approval, Phase::Failed] {
+            st.agents = Some(vec![agent(Maker::T3, phase)]);
+            assert_eq!(st.pill_rest(), Pill::Agents, "phase {phase:?}");
+        }
+        st.cfg.alerts.agents = Agents::Off;
+        st.agents = Some(vec![agent(Maker::T3, Phase::Working)]);
+        assert_eq!(st.pill_rest(), Pill::Idle, "a maker set to Off never takes the pill");
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {
