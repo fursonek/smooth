@@ -152,7 +152,7 @@ pub struct Sprite {
     pub draw: Drawn,
     /// On its upper right corner.
     pub badge: Option<Badge>,
-    /// Grows when the pointer comes near.
+    /// Grows when the pointer comes near. A mark does so together with its icon, whose key is behind the colon in its own.
     pub magnify: bool,
 }
 /// What an app wants to say on its icon.
@@ -242,6 +242,8 @@ pub struct Out {
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
+    /// The key of the mark under the app in front.
+    pub front: Option<String>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
@@ -647,7 +649,7 @@ pub mod tests {
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
-        gfx: Rc<smooth_compose::Gfx>,
+        pub gfx: Rc<smooth_compose::Gfx>,
         _queue: DispatcherQueueController,
     }
     impl Easel {

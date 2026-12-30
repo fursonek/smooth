@@ -4,7 +4,7 @@ use crate::gfx::Gfx;
 use crate::reading::{reads_rtl, shown};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::*;
@@ -312,12 +312,27 @@ pub struct Bitmap {
     /// Premultiplied BGRA.
     pub bgra: Vec<u8>,
     gpu: RefCell<Option<(u64, ID2D1Bitmap1)>>,
+    drawn: OnceCell<(f32, f32)>,
 }
 
 impl Bitmap {
     pub fn new(w: u32, h: u32, bgra: Vec<u8>) -> Rc<Bitmap> {
         assert_eq!(bgra.len(), (w * h * 4) as usize);
-        Rc::new(Bitmap { w, h, bgra, gpu: RefCell::new(None) })
+        Rc::new(Bitmap { w, h, bgra, gpu: RefCell::new(None), drawn: OnceCell::new() })
+    }
+    /// How much of its width and height is drawn on, without the clear margins. The smaller margin counts on both sides, so
+    /// the middle stays the middle. Looked for once.
+    pub fn drawn(&self) -> (f32, f32) {
+        *self.drawn.get_or_init(|| {
+            let (w, h) = (self.w as usize, self.h as usize);
+            // A shadow is no part of the shape.
+            let there = |x: usize, y: usize| self.bgra[(y * w + x) * 4 + 3] >= 64;
+            let part = |n: usize, any: &dyn Fn(usize) -> bool| {
+                let margin = (0..n / 2).find(|i| any(*i) || any(n - 1 - i));
+                margin.map_or(1.0, |m| 1.0 - 2.0 * m as f32 / n as f32)
+            };
+            (part(w, &|x| (0..h).any(|y| there(x, y))), part(h, &|y| (0..w).any(|x| there(x, y))))
+        })
     }
 }
 
@@ -695,7 +710,7 @@ impl<'a> Painter<'a> {
     }
     /// Black pixels of a rounded, blurred box: the shadow texture.
     pub(crate) fn raw(&self, w: u32, h: u32, bgra: &[u8]) {
-        let b = Bitmap { w, h, bgra: bgra.to_vec(), gpu: RefCell::new(None) };
+        let b = Bitmap { w, h, bgra: bgra.to_vec(), gpu: RefCell::new(None), drawn: OnceCell::new() };
         if let Some(img) = self.upload(&b) {
             unsafe { self.dc.DrawBitmap(&img, Some(&r(rect(0.0, 0.0, w as f32 / self.scale, h as f32 / self.scale))), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) }
         }
@@ -707,5 +722,20 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_margins_are_not_drawn_on() {
+        let picture = |on: &dyn Fn(u32, u32) -> u8| Bitmap::new(8, 8, (0..64).flat_map(|i| [0, 0, 0, on(i % 8, i / 8)]).collect()).drawn();
+        assert_eq!(picture(&|_, _| 255), (1.0, 1.0));
+        assert_eq!(picture(&|_, y| if (2..6).contains(&y) { 255 } else { 0 }), (1.0, 0.5), "wide and low");
+        assert_eq!(picture(&|_, y| if y < 6 { 255 } else { 0 }), (1.0, 1.0), "the smaller margin counts");
+        assert_eq!(picture(&|x, _| if x == 0 { 40 } else { 255 * (x < 7) as u8 }), (0.75, 1.0), "a shadow does not");
+        assert_eq!(picture(&|_, _| 0), (1.0, 1.0), "nothing to go by");
     }
 }

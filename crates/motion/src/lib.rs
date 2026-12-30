@@ -55,6 +55,13 @@ impl Spring {
         -eps.ln() / decay
     }
 
+    /// How fast something at rest has to set out to get that far before it turns around.
+    pub fn kick(&self, far: f32) -> f32 {
+        let z = self.zeta.min(1.0);
+        let turn = if z > 0.999 { 1.0 } else { z / (1.0 - z * z).sqrt() * z.acos() };
+        far * self.omega * turn.exp()
+    }
+
     pub fn overshoot(&self) -> f32 {
         if self.zeta >= 1.0 {
             0.0
@@ -256,6 +263,16 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kick_goes_as_far_as_it_should() {
+        for zeta in [0.42, 0.5, 0.82, 1.0] {
+            let s = Spring::new(13.0, zeta);
+            let far = (0..2000).map(|i| s.sample(0.0, s.kick(5.0), 0.0, i as f32 / 1000.0).0).fold(0.0, f32::max);
+            assert!((far - 5.0).abs() < 0.01, "{zeta}: {far}");
+            assert!(s.sample(0.0, s.kick(-5.0), 0.0, 3.0).0.abs() < 0.01, "and it comes back");
+        }
+    }
 
     #[test]
     fn arrives_and_overshoots_as_configured() {
