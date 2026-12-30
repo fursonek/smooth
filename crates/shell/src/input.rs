@@ -12,7 +12,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use smooth_core::config::{Bar, General, Island, Look, Scrolling, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
@@ -959,6 +959,8 @@ impl App {
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
+            Slide::WindowCorners => self.set(|c| c.look.window_corners = (Look::WINDOW_CORNERS_MAX * v).round()),
+            Slide::WindowGap => self.set(|c| c.look.window_gap = (Look::WINDOW_GAP_MAX * v).round()),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -969,7 +971,7 @@ impl App {
                 let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
             }
             // And so are the windows that end above the bar.
-            (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
+            (Slide::Distance | Slide::WindowGap | Slide::Size, _) => self.later(Tick::Settled, 300),
             (Slide::Volume, _) if self.st.cfg.quick.chime => {
                 let _ = self.to.audio.send(audio::Cmd::Chime);
             }

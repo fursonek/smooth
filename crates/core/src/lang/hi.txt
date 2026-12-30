@@ -437,6 +437,7 @@ Tint = रंगत
 How strongly the glass is coloured = काँच कितना रंगा हो
 Shadows = परछाइयाँ
 Round corners = गोल कोने
+Round off all windows = सभी विंडो के कोने गोल करें
 Border = किनारा
 Clearer = ज़्यादा साफ़
 Save power = ऊर्जा की बचत

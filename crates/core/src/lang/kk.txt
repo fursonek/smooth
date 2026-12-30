@@ -442,6 +442,7 @@ Tint = Реңк
 How strongly the glass is coloured = Шынының боялу қарқыны
 Shadows = Көлеңкелер
 Round corners = Дөңгелек бұрыштар
+Round off all windows = Барлық терезенің бұрышын дөңгелету
 Border = Жиек
 Clearer = Айқынырақ
 Save power = Қуатты үнемдеу

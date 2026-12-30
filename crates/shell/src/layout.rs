@@ -3,7 +3,7 @@ use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
+use smooth_core::config::{AtRest, Backing, Bar, Corner, Edge, Island, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -13,7 +13,9 @@ pub const GAP: f32 = 8.0;
 const MARGIN: f32 = 8.0;
 /// How deep the strip is that is kept free for the bar.
 pub fn strip(st: &State) -> f32 {
-    st.cfg.bar.distance + bar::PILL_H + 4.0
+    // The windows stay as far from the bar as from the other edges, unless a strip of glass is there.
+    let air = if st.cfg.look.round_windows && st.cfg.bar.backing == Backing::Off { st.cfg.look.window_gap } else { 0.0 };
+    st.cfg.bar.distance + bar::PILL_H + air.max(4.0)
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -738,7 +740,10 @@ mod tests {
                 let pill = seat(v.iter().find(|i| i.0 == Island::Pill).unwrap().1);
                 let last = edge.turn((ctx.w, ctx.h)).0 - seat(v[v.len() - 1].1).end();
                 assert_eq!((pill.off, seat(v[0].1).at, last), (distance, distance, distance), "{edge:?}");
-                assert_eq!(strip(&st) - pill.far(), 4.0, "the windows end just above it");
+                for (gap, air) in [(0.0, 4.0), (12.0, 12.0)] {
+                    st.cfg.look.window_gap = gap;
+                    assert_eq!(strip(&st) - pill.far(), air, "the windows end just above it");
+                }
             }
         }
     }

@@ -442,6 +442,7 @@ Tint = Sävy
 How strongly the glass is coloured = Kuinka voimakkaasti lasi värjätään
 Shadows = Varjot
 Round corners = Pyöristetyt kulmat
+Round off all windows = Pyöristä kaikki ikkunat
 Border = Reunus
 Clearer = Selkeämpi
 Save power = Säästä virtaa

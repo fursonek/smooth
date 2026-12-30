@@ -122,6 +122,8 @@ pub enum Msg {
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>),
     /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
+    /// The corners of a window that has square ones.
+    Corners(isize, os::corners::Shape, Vec<Pixels>),
     /// The wallpaper may have changed.
     DesktopChanged,
     Wallpapers(Vec<String>),
@@ -806,6 +808,12 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
             link.send(Msg::Wallpaper(small, accent, blurred));
         }
     });
+}
+
+/// Cut the wallpaper to round the corners of a window.
+pub fn corners(link: &Link, window: isize, shape: os::corners::Shape) {
+    let link = link.clone();
+    thread("corners", move || link.send(Msg::Corners(window, shape, os::corners::pieces(shape))));
 }
 
 /// Let the user choose a picture for an app.

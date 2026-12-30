@@ -443,6 +443,7 @@ Tint = Tonis
 How strongly the glass is coloured = Cik spēcīgi stikls ir iekrāsots
 Shadows = Ēnas
 Round corners = Noapaļoti stūri
+Round off all windows = Noapaļot visus logus
 Border = Apmale
 Clearer = Skaidrāka
 Save power = Enerģijas taupīšana

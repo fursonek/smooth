@@ -196,6 +196,8 @@ pub enum Slide {
     Tint,
     Shadows,
     Corners,
+    WindowCorners,
+    WindowGap,
     IconSize,
     Growth,
     Recent,

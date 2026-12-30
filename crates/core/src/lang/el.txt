@@ -441,6 +441,7 @@ Tint = Απόχρωση
 How strongly the glass is coloured = Πόσο έντονα χρωματίζεται το γυαλί
 Shadows = Σκιές
 Round corners = Στρογγυλεμένες γωνίες
+Round off all windows = Στρογγύλεμα όλων των παραθύρων
 Border = Περίγραμμα
 Clearer = Πιο έντονο
 Save power = Εξοικονόμηση ενέργειας

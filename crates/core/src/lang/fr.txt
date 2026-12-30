@@ -443,6 +443,7 @@ Tint = Teinte
 How strongly the glass is coloured = Intensité de la teinte du verre
 Shadows = Ombres
 Round corners = Coins arrondis
+Round off all windows = Arrondir toutes les fenêtres
 Border = Bordure
 Clearer = Plus visible
 Save power = Économiser l'énergie

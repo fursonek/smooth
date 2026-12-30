@@ -9,7 +9,7 @@ use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -817,6 +817,46 @@ pub fn hide_bubble(h: isize) {
             // Not waiting: if Explorer hangs, the bar must not hang with it.
             let _ = ShowWindowAsync(h, SW_HIDE);
         }
+    }
+}
+
+/// Whether Windows holds this window at an edge or in a corner of the screen, however large a part of it that is.
+fn snapped(h: HWND) -> bool {
+    type Arranged = unsafe extern "system" fn(HWND) -> BOOL;
+    // Older versions of Windows do not have it, so it cannot be linked.
+    static ASK: OnceLock<Option<Arranged>> = OnceLock::new();
+    let ask = ASK.get_or_init(|| unsafe {
+        let m = LoadLibraryExW(w!("user32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        GetProcAddress(m, s!("IsWindowArranged")).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Arranged>(f))
+    });
+    ask.is_some_and(|f| unsafe { f(h) }.as_bool())
+}
+/// A window that Windows gives no round corners: maximised, or at an edge of the screen.
+pub struct Square {
+    pub monitor: isize,
+    /// The part that is seen: `left, top, right, bottom`.
+    pub seen: (i32, i32, i32, i32),
+    pub maximised: bool,
+}
+/// `None` for any other window, and for one in full screen.
+pub fn square(w: HWND) -> Option<Square> {
+    unsafe {
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+            return None;
+        }
+        let maximised = IsZoomed(w).as_bool();
+        if !maximised && !snapped(w) || cloaked(w) || pid(w) == GetCurrentProcessId() || fullscreen(id(w)).is_some() {
+            return None;
+        }
+        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(m, &mut i).as_bool() {
+            return None;
+        }
+        // A maximised one hangs a little over the edges, where nobody sees it.
+        let (r, q) = (seen(w)?, i.rcWork);
+        let a = (r.left.max(q.left), r.top.max(q.top), r.right.min(q.right), r.bottom.min(q.bottom));
+        (a.2 - a.0 > 100 && a.3 - a.1 > 100).then_some(Square { monitor: m.0 as isize, seen: a, maximised })
     }
 }
 

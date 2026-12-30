@@ -412,6 +412,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.new_songs",
         ],
         Page::Apps => &[
+            "look.round_windows",
+            "look.window_corners",
+            "look.window_gap",
             "bar.icon_size",
             "bar.magnify",
             "bar.growth",
@@ -915,6 +918,13 @@ fn pill(l: &mut List) {
 fn apps(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    l.section(tr("All windows"));
+    l.toggle(tr("Round off all windows"), "", cfg.look.round_windows, |c| c.look.round_windows ^= true);
+    if cfg.look.round_windows {
+        let (round, gap) = (cfg.look.window_corners, cfg.look.window_gap);
+        l.amount(tr("Round corners"), &format!("{} px", round as u32), round / Look::WINDOW_CORNERS_MAX, Slide::WindowCorners);
+        l.amount(tr("Distance from the edge"), &format!("{} px", gap as u32), gap / Look::WINDOW_GAP_MAX, Slide::WindowGap);
+    }
     l.section(tr("On the bar"));
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
     l.pick(tr("Several windows of an app"), "", picks!(cfg.bar.several, bar.several; tr("Next one") => Several::Next, tr("Show all") => Several::Show, tr("An icon each") => Several::Apart));

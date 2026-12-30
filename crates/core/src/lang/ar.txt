@@ -446,6 +446,7 @@ Tint = الصبغة
 How strongly the glass is coloured = شدة لون الزجاج
 Shadows = الظلال
 Round corners = زوايا مستديرة
+Round off all windows = تدوير زوايا كل النوافذ
 Border = الإطار
 Clearer = أوضح
 Save power = توفير الطاقة

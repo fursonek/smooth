@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -283,6 +283,10 @@ pub struct App {
     writer: store::Writer,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    /// By window.
+    corners: HashMap<isize, os::corners::Corners>,
+    /// By screen.
+    margins: HashMap<isize, os::corners::Margins>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// The files with limits of one's own.
@@ -494,6 +498,8 @@ impl App {
             writer,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
+            corners: HashMap::new(),
+            margins: HashMap::new(),
             used_up: HashMap::new(),
             sources: vec![],
             agents: Default::default(),
@@ -1307,6 +1313,7 @@ impl App {
                     for s in &mut self.screens {
                         s.forget_strip();
                     }
+                    self.margins.clear();
                     self.reserve();
                 }
                 self.after(Tick::Cover, 1500);
@@ -1683,6 +1690,7 @@ impl App {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
+                self.round_windows();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1927,7 +1935,16 @@ impl App {
                     self.dirty |= topic::WALL;
                 }
             }
-            Msg::DesktopChanged => self.wallpaper(),
+            Msg::Corners(window, shape, pieces) => {
+                if self.corners.get_mut(&window).is_some_and(|c| c.paint(shape, &pieces)) {
+                    self.round_windows();
+                }
+            }
+            Msg::DesktopChanged => {
+                self.wallpaper();
+                self.corners.values_mut().for_each(|c| c.forget());
+                self.round_windows();
+            }
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
@@ -2293,10 +2310,25 @@ impl App {
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        wins::FOLLOW.store(c.look.round_windows || c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+        }
+        let gap = if c.look.round_windows && c.general.replace_taskbar && !self.run.trial && !self.xbox { c.look.window_gap } else { 0.0 };
+        self.margins.retain(|id, _| gap > 0.0 && self.screens.iter().any(|s| s.m.id == *id));
+        for s in self.screens.iter().filter(|_| gap > 0.0) {
+            // The strip of the bar has the gap in it.
+            let bar = on && self.st.hide_on(s.m.id) == Hide::Never;
+            let edges: Vec<Edge> = Edge::ALL.iter().copied().filter(|e| !bar || *e != s.edge).collect();
+            let deep = (gap * s.m.scale).round() as i32;
+            if !self.margins.get(&s.m.id).is_some_and(|a| a.are(&s.m, &edges, deep)) {
+                // The old ones have to go first.
+                self.margins.remove(&s.m.id);
+                if let Ok(a) = os::corners::Margins::new(&s.m, &edges, deep) {
+                    self.margins.insert(s.m.id, a);
+                }
+            }
         }
     }
 
@@ -2537,7 +2569,45 @@ impl App {
         if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
+        self.round_windows();
         self.aside();
+    }
+    /// Give maximised and snapped windows round corners, as Windows does with all others.
+    fn round_windows(&mut self) {
+        let look = &self.st.cfg.look;
+        let round = look.window_corners;
+        if !look.round_windows || round < 1.0 || self.game || self.xbox || self.run.hands_off {
+            self.corners.clear();
+            return;
+        }
+        let mut again = false;
+        let square = os::corners::square();
+        self.corners.retain(|h, _| wins::exists(*h));
+        for (h, c) in &mut self.corners {
+            if !square.iter().any(|s| s.0 == *h) {
+                c.follow(None, true);
+            }
+        }
+        let steady = !util::pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON);
+        for (h, s) in square {
+            let Some(m) = self.screens.iter().map(|o| &o.m).find(|m| m.id == s.monitor) else { continue };
+            let shape = os::corners::Shape { screen: (m.x, m.y, m.x + m.w, m.y + m.h), window: s.seen, radius: (round * m.scale).round().max(1.0) as u32 };
+            let c = match self.corners.entry(h) {
+                Entry::Occupied(c) => c.into_mut(),
+                Entry::Vacant(v) => match os::corners::Corners::new() {
+                    Ok(c) => v.insert(c),
+                    Err(_) => continue,
+                },
+            };
+            match c.follow(Some((h, shape)), steady) {
+                Some(shape) => jobs::corners(&self.link, h, shape),
+                None if !steady => again = true,
+                None => {}
+            }
+        }
+        if again {
+            self.after(Tick::Look, 120);
+        }
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -3506,6 +3576,11 @@ impl App {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);
+            self.round_windows();
+        }
+        if (was.look.round_windows, was.look.window_gap) != (now.look.round_windows, now.look.window_gap) {
+            // All windows move, so not with every step of a slider.
+            self.later(Tick::Settled, 300);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
@@ -3713,6 +3788,8 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
+        self.corners.clear();
+        self.margins.clear();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

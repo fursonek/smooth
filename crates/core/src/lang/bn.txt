@@ -440,6 +440,7 @@ Tint = টিন্ট
 How strongly the glass is coloured = গ্লাসে রং কতটা গাঢ় হবে
 Shadows = ছায়া
 Round corners = গোল কোনা
+Round off all windows = সব উইন্ডোর গোল কোনা
 Border = সীমারেখা
 Clearer = আরও স্পষ্ট
 Save power = পাওয়ার বাঁচাও

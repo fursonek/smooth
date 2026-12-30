@@ -439,6 +439,7 @@ Tint = Nuanță
 How strongly the glass is coloured = Cât de tare e colorată sticla
 Shadows = Umbre
 Round corners = Colțuri rotunjite
+Round off all windows = Rotunjește toate ferestrele
 Border = Chenar
 Clearer = Mai vizibil
 Save power = Economisește energie

@@ -442,6 +442,7 @@ Tint = ความเข้มสี
 How strongly the glass is coloured = กำหนดความเข้มของสีกระจก
 Shadows = เงา
 Round corners = มุมมน
+Round off all windows = ทำมุมมนให้ทุกหน้าต่าง
 Border = เส้นขอบ
 Clearer = ชัดขึ้น
 Save power = ประหยัดพลังงาน

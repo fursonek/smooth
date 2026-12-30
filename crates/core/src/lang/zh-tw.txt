@@ -440,6 +440,7 @@ Tint = 著色
 How strongly the glass is coloured = 玻璃的著色強度
 Shadows = 陰影
 Round corners = 圓角
+Round off all windows = 所有視窗使用圓角
 Border = 邊框
 Clearer = 更明顯
 Save power = 節省電力

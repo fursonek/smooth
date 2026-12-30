@@ -455,6 +455,12 @@ pub struct Look {
     pub shadows: f32,
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
+    /// Maximised and snapped windows of other programs get round corners too.
+    pub round_windows: bool,
+    /// How round those are, in units of the interface.
+    pub window_corners: f32,
+    /// How far they stay away from the edges of the screen. At 0 they lose no room.
+    pub window_gap: f32,
     pub border: Border,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -1106,6 +1112,10 @@ impl Default for General {
         }
     }
 }
+impl Look {
+    pub const WINDOW_CORNERS_MAX: f32 = 32.0;
+    pub const WINDOW_GAP_MAX: f32 = 24.0;
+}
 impl Default for Look {
     fn default() -> Self {
         Self {
@@ -1114,6 +1124,9 @@ impl Default for Look {
             tint: 0.62,
             shadows: 100.0,
             corners: 100.0,
+            round_windows: true,
+            window_corners: 8.0,
+            window_gap: 0.0,
             border: Border::Normal,
             accent: String::new(),
             font: String::new(),
@@ -1422,6 +1435,9 @@ impl Config {
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
+        }
+        for (part, most, usual) in [(&mut self.look.window_corners, Look::WINDOW_CORNERS_MAX, 8.0), (&mut self.look.window_gap, Look::WINDOW_GAP_MAX, 0.0)] {
+            *part = if part.is_finite() { part.clamp(0.0, most).round() } else { usual };
         }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -1901,6 +1917,11 @@ mod tests {
             let of = |v: &str| part(&Config::parse(&format!("[look]\n{key} = {v}")).look);
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
+        let windows = |v: &str| {
+            let l = Config::parse(&format!("[look]\nwindow_corners = {v}\nwindow_gap = {v}")).look;
+            (l.window_corners, l.window_gap)
+        };
+        assert_eq!(["12.4", "-3", "500", "nan"].map(windows), [(12.0, 12.0), (0.0, 0.0), (32.0, 24.0), (8.0, 0.0)]);
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }
