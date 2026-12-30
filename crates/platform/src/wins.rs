@@ -563,8 +563,20 @@ pub fn elevated(pid: u32) -> bool {
     }
 }
 
+// Tools3000 takes keyboard focus with a screen-sized window while selecting a region.
+// Changing the work area underneath it would resize the very window being captured.
+const CAPTURE_OVERLAY: &str = "Tools3000_CaptureOverlay";
+
+pub fn selecting_capture() -> bool {
+    let h = foreground();
+    h != 0 && class(hwnd(h)) == CAPTURE_OVERLAY
+}
+
 /// `exclusive`: Windows says that this window has the screen to itself. Asked only when the frame says otherwise.
 fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT, q: RECT, exclusive: impl FnOnce() -> bool) -> bool {
+    if class == CAPTURE_OVERLAY {
+        return false;
+    }
     if matches!(
         class,
         "Progman"
@@ -1104,6 +1116,7 @@ mod tests {
         let over = RECT { left: -7, top: -7, right: 2567, bottom: 1607 };
         assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP, false, screen, screen, || false));
         assert!(is_fullscreen_window("UnityWndClass", WINDOW_STYLE(0), false, screen, screen, || false));
+        assert!(!is_fullscreen_window("Tools3000_CaptureOverlay", WS_POPUP, false, screen, screen, || false));
         assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_MAXIMIZE | WS_SYSMENU, true, screen, screen, || false), "a video in a browser that was maximised");
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE, true, over, screen, || false));
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE, true, screen, screen, || false));

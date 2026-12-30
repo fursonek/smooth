@@ -145,6 +145,7 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static SWITCH_MOUSE: RefCell<Option<(HHOOK, Vec<isize>)>> = const { RefCell::new(None) };
     /// Tells us about the keyboard on the screen while we want it there.
     static PANE: RefCell<Option<(IFrameworkInputPane, u32)>> = const { RefCell::new(None) };
 }
@@ -152,6 +153,39 @@ thread_local! {
 pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
+
+/// Capture the switcher's left clicks while Alt is held. Some desktop tools
+/// consume Alt+click before Windows delivers the ordinary button messages.
+pub fn switch_mouse(inputs: Vec<isize>) {
+    unsafe extern "system" fn mouse(code: i32, msg: WPARAM, data: LPARAM) -> LRESULT {
+        unsafe {
+            if code == HC_ACTION as i32 && matches!(msg.0 as u32, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+                let p = (*(data.0 as *const MSLLHOOKSTRUCT)).pt;
+                let h = id(WindowFromPoint(p));
+                if SWITCH_MOUSE.with_borrow(|hook| hook.as_ref().is_some_and(|(_, inputs)| inputs.contains(&h))) {
+                    push(if msg.0 as u32 == WM_LBUTTONDOWN {
+                        Ev::Press(h, Button::Left, p.x, p.y)
+                    } else {
+                        Ev::Release(h, Button::Left, p.x, p.y)
+                    });
+                    return LRESULT(1);
+                }
+            }
+            CallNextHookEx(None, code, msg, data)
+        }
+    }
+    SWITCH_MOUSE.with_borrow_mut(|current| unsafe {
+        if inputs.is_empty() {
+            if let Some((hook, _)) = current.take() {
+                let _ = UnhookWindowsHookEx(hook);
+            }
+        } else if let Some((_, active)) = current {
+            *active = inputs;
+        } else if let Ok(hook) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0) {
+            *current = Some((hook, inputs));
+        }
+    });
+}
 
 fn queue(q: &mut VecDeque<Ev>, e: Ev) {
     match (&e, q.back_mut()) {
@@ -573,6 +607,11 @@ pub fn visible(h: isize, on: bool) {
     }
 }
 pub fn raise(h: isize) {
+    // Both the visual and hit-test windows must stay below the selection surface.
+    // Otherwise the live dock obscures the captured one and intercepts drag endpoints.
+    if smooth_platform::wins::selecting_capture() {
+        return;
+    }
     unsafe {
         // The picture of what is being dragged stays above us. Behind one that is not topmost we would not be either.
         let top = |w: &HWND| IsWindowVisible(*w).as_bool() && GetWindowLongW(*w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;

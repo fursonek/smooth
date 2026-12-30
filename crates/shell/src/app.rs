@@ -2891,6 +2891,10 @@ impl App {
         for s in &mut self.screens {
             s.cover(&self.st, on);
         }
+        if !self.run.hands_off {
+            let inputs = self.screens.iter().filter(|_| on).map(|s| s.input).collect();
+            win::switch_mouse(inputs);
+        }
     }
     /// On the screen of a game nothing of ours takes clicks, unless it was called there. The bar on another screen
     /// still does: a click that went through it would hit whatever is behind, and take the game's screen for nothing.
@@ -3702,6 +3706,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        win::switch_mouse(Vec::new());
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

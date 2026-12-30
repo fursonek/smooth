@@ -498,13 +498,43 @@ fn for_dialogs() {
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
+        if !IsWindow(Some(w)).as_bool() {
+            return;
+        }
+        let raise = || {
+            let _ = BringWindowToTop(w);
+            let _ = SetWindowPos(w, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        };
+        if GetForegroundWindow() == w {
+            raise();
+            return;
+        }
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else if !SetForegroundWindow(w).as_bool() {
+        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 && SetForegroundWindow(w).as_bool() && GetForegroundWindow() == w {
+            raise();
+            return;
+        }
+        // Attach to the current foreground thread's input queue when Windows rejects a plain SetForegroundWindow
+        // (common when switching between desktop apps like WeChat and maximized Chromium/Electron windows).
+        let cur_tid = GetCurrentThreadId();
+        let fg = GetForegroundWindow();
+        let fg_tid = (!fg.is_invalid()).then(|| GetWindowThreadProcessId(fg, None)).unwrap_or(0);
+        let target_tid = GetWindowThreadProcessId(w, None);
+        let att_fg = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+        let att_target = target_tid != 0 && target_tid != cur_tid && target_tid != fg_tid && AttachThreadInput(cur_tid, target_tid, true).as_bool();
+        raise();
+        let _ = SetForegroundWindow(w);
+        if att_target {
+            let _ = AttachThreadInput(cur_tid, target_tid, false);
+        }
+        if att_fg {
+            let _ = AttachThreadInput(cur_tid, fg_tid, false);
+        }
+        if GetForegroundWindow() != w && !SetForegroundWindow(w).as_bool() {
             SwitchToThisWindow(w, true);
+            raise();
         }
     }
 }

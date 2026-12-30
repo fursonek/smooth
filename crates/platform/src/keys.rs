@@ -546,6 +546,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     m.agree(vk, h, k.time);
                     if on.switching && !m.alt && !h.alt {
                         // Alt was released where we could not see it.
+                        on.switching = false;
                         SWITCHING.store(false, Relaxed);
                         if let Some(p) = post.as_ref() {
                             p(Key::SwitchDone);
@@ -567,9 +568,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     mask_key();
                 }
                 if let Some(key) = v.key {
-                    // Before the shell gets to it, so the next key already goes to the switcher.
-                    if matches!(key, Key::Switch(_) | Key::SwitchApp(_)) {
-                        SWITCHING.store(true, Relaxed);
+                    // Before the shell gets to it, so the next key already goes to the switcher,
+                    // and release clears it synchronously so rapid Alt+Tab cycles never collide.
+                    match key {
+                        Key::Switch(_) | Key::SwitchApp(_) => SWITCHING.store(true, Relaxed),
+                        Key::SwitchDone => SWITCHING.store(false, Relaxed),
+                        _ => {}
                     }
                     STATE.with_borrow(|(_, post)| {
                         if let Some(p) = post {
@@ -1127,6 +1131,21 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn rapid_alt_tab_cycles_switch_cleanly() {
+        let mut m = Machine::default();
+        let mut on = ALL;
+        for _ in 0..4 {
+            assert_eq!(m.step(ALT, true, &on, 0, false), Verdict::default());
+            let v = m.step(TAB, true, &on, 10, false);
+            assert_eq!(v, Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
+            on.switching = true;
+            assert_eq!(m.step(TAB, false, &on, 20, false), Verdict { swallow: true, mask: false, key: None });
+            let rel = m.step(ALT, false, &on, 30, false);
+            assert_eq!(rel, Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+            on.switching = false;
+        }
     }
 
     // A remapping tool such as PowerToys that swaps Win and Alt, as on a Mac keyboard. A hook installed after the
