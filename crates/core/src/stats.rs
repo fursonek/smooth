@@ -2,11 +2,23 @@
 use std::collections::{HashMap, HashSet};
 
 /// A process. Its number alone may soon belong to another one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Instance {
     pub pid: u32,
     /// When it was started; 0 if nobody knows.
     pub started: u64,
+}
+/// One individual OS process inside a grouped `Process`.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Child {
+    pub id: Instance,
+    pub exe: String,
+    pub cpu: f32,
+    pub memory: u64,
+    pub threads: u32,
+    pub window: bool,
+    pub elevated: bool,
+    pub suspicious_chain: bool,
 }
 /// A program and all that works for it.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -16,10 +28,17 @@ pub struct Process {
     pub cpu: f32,
     pub memory: u64,
     pub gpu: f32,
+    pub threads: u32,
     /// Its own processes come before those of its helpers.
     pub all: Vec<Instance>,
+    /// Individual sub-processes for expandable tree view.
+    pub children: Vec<Child>,
     /// One of them has a window.
     pub window: bool,
+    /// At least one process in this group runs elevated (Administrator).
+    pub elevated: bool,
+    /// At least one process in this group has a suspicious parent-child launch chain.
+    pub suspicious_chain: bool,
 }
 /// What programs can take a lot of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +54,8 @@ pub struct Sample {
     pub exe: String,
     pub cpu: f32,
     pub memory: u64,
+    pub threads: u32,
+    pub elevated: bool,
 }
 
 /// One process in the list Windows makes of all of them.
@@ -47,6 +68,7 @@ pub struct Entry {
     pub memory: u64,
     /// Processor time so far, in units of 100 ns.
     pub used: u64,
+    pub threads: u32,
 }
 /// The answer of `NtQuerySystemInformation` for the processes (64 bits). `base`: where it was in memory, for the names
 /// are given as addresses in it.
@@ -55,11 +77,12 @@ pub fn entries(b: &[u8], base: usize) -> Vec<Entry> {
         Some(u64::from_le_bytes(b.get(at..at.checked_add(8)?)?.try_into().ok()?))
     }
     let one = |e: &[u8]| {
+        let head = number(e, 0)?;
         let at = (number(e, 64)? as usize).checked_sub(base);
         let text = at.and_then(|at| b.get(at..at + (number(e, 56)? & 0xFFFF) as usize)).unwrap_or(&[]);
         let name = String::from_utf16_lossy(&text.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
         let id = Instance { pid: number(e, 80)? as u32, started: number(e, 32)? };
-        Some((number(e, 0)? as u32 as usize, Entry { id, parent: number(e, 88)? as u32, name, memory: number(e, 8)?, used: number(e, 40)? + number(e, 48)? }))
+        Some((head as u32 as usize, Entry { id, parent: number(e, 88)? as u32, name, memory: number(e, 8)?, used: number(e, 40)? + number(e, 48)?, threads: (head >> 32) as u32 }))
     };
     let (mut out, mut at) = (vec![], 0);
     while let Some((next, e)) = b.get(at..).and_then(one) {
@@ -123,11 +146,20 @@ pub fn top(samples: &[Sample], windows: &HashSet<u32>, n: usize, by: By, gpu: im
         let app = apps.entry(own.exe.to_lowercase()).or_insert_with(|| Process { exe: own.exe.clone(), ..Default::default() });
         app.cpu += s.cpu;
         app.memory += s.memory;
-        app.window |= windows.contains(&s.id.pid);
+        app.threads = app.threads.saturating_add(s.threads);
+        let has_win = windows.contains(&s.id.pid);
+        let chain = all.get(&s.parent).is_some_and(|p| p.id.started != 0 && s.id.started != 0 && p.id.started <= s.id.started && crate::security::is_suspicious_chain(&p.exe, &s.exe));
+        app.window |= has_win;
+        app.elevated |= s.elevated;
+        app.suspicious_chain |= chain;
         let at = if own.id == s.id { 0 } else { app.all.len() };
         app.all.insert(at, s.id);
+        app.children.push(Child { id: s.id, exe: s.exe.clone(), cpu: s.cpu, memory: s.memory, threads: s.threads, window: has_win, elevated: s.elevated, suspicious_chain: chain });
     }
     let mut out: Vec<_> = apps.into_values().collect();
+    for p in &mut out {
+        p.children.sort_by(|a, b| b.window.cmp(&a.window).then(b.memory.cmp(&a.memory)).then(b.cpu.total_cmp(&a.cpu)).then(a.id.pid.cmp(&b.id.pid)));
+    }
     if by == By::Gpu {
         out.iter_mut().for_each(|p| p.gpu = gpu(&p.all));
         out.retain(|p| p.gpu > 0.0);
@@ -157,7 +189,7 @@ pub fn may_end(p: &Process, windows: &str, own: &str) -> bool {
 mod tests {
     use super::*;
     fn sample(pid: u32, parent: u32, exe: &str, cpu: f32, memory: u64) -> Sample {
-        Sample { id: Instance { pid, started: pid as u64 }, parent, exe: exe.into(), cpu, memory }
+        Sample { id: Instance { pid, started: pid as u64 }, parent, exe: exe.into(), cpu, memory, threads: 1, elevated: false }
     }
     /// Names, loads and memory of the programs, the hungriest first.
     fn list<const N: usize>(all: [Sample; N], windows: &[u32]) -> Vec<(String, f32, u64)> {
@@ -235,7 +267,7 @@ mod tests {
             }
             b[at + 100..at + 100 + text.len()].copy_from_slice(&text);
         }
-        let entry = |pid, name: &str| Entry { id: Instance { pid, started: 5 }, parent: 3, name: name.into(), memory: pid as u64 * 1000, used: 50 };
+        let entry = |pid, name: &str| Entry { id: Instance { pid, started: 5 }, parent: 3, name: name.into(), memory: pid as u64 * 1000, used: 50, threads: 0 };
         assert_eq!(entries(&b, BASE), [entry(4, ""), entry(77, "ąb.exe")]);
         assert_eq!(entries(&b[..200], BASE), [entry(4, "")]);
         assert_eq!(entries(&b, 7)[1].name, "", "an address from elsewhere is not followed");

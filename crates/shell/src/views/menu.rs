@@ -84,6 +84,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
+            if windows == 1 {
+                if let Some(w) = st.windows_on(id, ctx.monitor).first() {
+                    let on = smooth_platform::wins::is_topmost(w.hwnd);
+                    v.push(i(if on { g::CHECK } else { g::PIN }, tr("Always on top"), Act::Topmost(w.hwnd, !on)));
+                }
+            }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())));
@@ -144,8 +150,27 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
-            let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone()))];
-            if may_end(p) {
+            let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(p.exe.clone()))];
+            if let Some(first) = p.all.first() {
+                v.push(i(g::COPY, "PID", Act::Copy(first.pid.to_string())));
+            }
+            if p.exe.contains(['\\', '/']) {
+                let trusted = smooth_core::security::has_trust_entry(&p.exe, &st.cfg.taskmgr.trusted);
+                v.extend([
+                    None,
+                    i(g::COPY, "SHA-256", Act::CopyHash(p.exe.clone())),
+                    i(g::SHIELD, "VirusTotal", Act::VirusTotal(p.exe.clone())),
+                    i(g::SHIELD, tr("Block in Firewall"), Act::BlockFirewall(p.exe.clone())),
+                ]);
+                if trusted || smooth_core::security::can_trust(&p.exe) {
+                    v.push(i(if trusted { g::CHECK } else { g::SHIELD }, if trusted { tr("Untrust") } else { tr("Trust") }, Act::TrustExe(p.exe.clone())));
+                }
+            }
+            if let Some(first) = p.all.first().filter(|i| i.started != 0 && smooth_platform::ports::may_end_pid(i.pid, &p.exe)) {
+                let frozen = st.suspended_procs.contains(first);
+                v.push(i(if frozen { g::PLAY } else { g::PAUSE }, if frozen { tr("Resume") } else { tr("Freeze") }, Act::SuspendPid(first.pid, first.started, !frozen)));
+            }
+            if may_end(p) || (smooth_core::security::is_suspicious_path(&p.exe) && !p.all.is_empty()) {
                 v.extend([None, bad(g::STOP, tr("End task"), Act::Open(What::Menu(Menu::End(p.clone()))))]);
             }
             v
@@ -179,7 +204,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
+                i(g::SPEED, tr("Task Manager"), if st.cfg.taskmgr.replace_default { Act::Open(What::TaskManager) } else { Act::Url(smooth_platform::util::system("taskmgr.exe")) }),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
@@ -237,7 +262,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::CODE, tr("Terminal"), Act::Terminal(false)),
                 i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
+                i(g::SPEED, tr("Task Manager"), if st.cfg.taskmgr.replace_default { Act::Open(What::TaskManager) } else { Act::Url(util::system("taskmgr.exe")) }),
                 i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
                 i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
                 i(g::SEARCH, tr("Search"), Act::Open(What::Start)),

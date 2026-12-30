@@ -30,6 +30,7 @@ pub mod notify;
 pub mod ocr;
 pub mod opencode;
 pub mod place;
+pub mod ports;
 pub mod power;
 pub mod privacy;
 pub mod sqlite;

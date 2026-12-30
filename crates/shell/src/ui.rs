@@ -36,6 +36,8 @@ pub mod g {
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
     pub const CLOSE: char = '\u{E711}';
+    pub const FULLSCREEN: char = '\u{E740}';
+    pub const RESTORE: char = '\u{E73F}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
@@ -534,6 +536,12 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         let (k, b) = match i {
             IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
+            IconRef::Color(col) => {
+                let s = r.center(r.w.min(r.h) * 0.8, r.w.min(r.h) * 0.8);
+                self.p.fill(s, 8.0, *col);
+                self.p.stroke(s, 8.0, 1.0, self.c.line);
+                return;
+            }
             IconRef::App(k) => (k, self.st.app_icon(k)),
             IconRef::File(k) => (k, self.st.icon(k)),
         };

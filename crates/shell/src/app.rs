@@ -791,7 +791,9 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        let tm = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::TaskManager));
+        if let Some(ms) = measure_every(self.shows(Island::meter), tm || widget.is_some_and(Island::meter), self.game, self.looks) {
+            let ms = if tm { self.st.cfg.taskmgr.refresh.ms() } else { ms };
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -928,12 +930,13 @@ impl App {
             }
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
+                let tm = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::TaskManager));
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
                 let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
-                let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
+                let (disks, card) = (tm || widget == Some(Island::Disk), tm || widget == Some(Island::Gpu));
                 let ask = stats::Ask {
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -941,15 +944,29 @@ impl App {
                     gpu: card || gpu,
                     card: self.st.cfg.bar.card.clone(),
                     celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
-                    top: match widget {
-                        Some(Island::Memory) => Some(stats::By::Memory),
-                        Some(Island::Cpu) => Some(stats::By::Cpu),
-                        Some(Island::Gpu) => Some(stats::By::Gpu),
-                        _ => None,
+                    top: if tm {
+                        Some(self.st.task_sort)
+                    } else {
+                        match widget {
+                            Some(Island::Memory) => Some(stats::By::Memory),
+                            Some(Island::Cpu) => Some(stats::By::Cpu),
+                            Some(Island::Gpu) => Some(stats::By::Gpu),
+                            _ => None,
+                        }
                     }
                     .map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
+                    top_limit: if tm { 80 } else { 6 },
                 };
                 let _ = self.to.stats.send(Some(ask));
+                if tm && !self.st.task_paused {
+                    jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                    if self.st.task_tab == TaskTab::Performance {
+                        jobs::perf(&self.link);
+                    }
+                    if self.st.task_tab == TaskTab::Security {
+                        jobs::blue_team(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                    }
+                }
             }
             Tick::Song => {
                 let t = self.next_track.take();
@@ -1353,9 +1370,10 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
-            // Nothing of ours goes above what has just taken the whole screen: a game may lose it again over that.
-            let full = wins::fullscreen(wins::foreground());
-            for s in self.screens.iter().filter(|s| full != Some(s.m.id)) {
+            // Nothing of ours goes above what has just taken the whole screen or a temporary overlay (e.g. Snipping Tool).
+            let fg = wins::foreground();
+            let full = wins::fullscreen(fg);
+            for s in self.screens.iter().filter(|s| full != Some(s.m.id) && !wins::lies_over(fg, s.input)) {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
                     s.raise();
@@ -1708,26 +1726,146 @@ impl App {
                 }
             }
             Msg::Stats(s, top) => {
+                let paused_tm = matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::TaskManager)) && st.task_paused;
                 let was = views::bar::meters(st);
-                st.cpu.push_back(s.cpu);
-                st.traffic.push_back((s.down as f32, s.up as f32));
-                st.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
-                while st.cpu.len() > 60 {
-                    st.cpu.pop_front();
-                }
-                while st.traffic.len() > 60 {
-                    st.traffic.pop_front();
-                }
-                st.stats = s;
-                if let Some(t) = top {
-                    st.top = t;
+                if !paused_tm {
+                    st.cpu.push_back(s.cpu);
+                    let mem_frac = if s.mem_total > 0 { (s.mem_used as f32 / s.mem_total as f32).clamp(0.0, 1.0) } else { 0.0 };
+                    st.mem_hist.push_back(mem_frac);
+                    st.traffic.push_back((s.down as f32, s.up as f32));
+                    st.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
+                    while st.cpu.len() > 60 {
+                        st.cpu.pop_front();
+                    }
+                    while st.mem_hist.len() > 60 {
+                        st.mem_hist.pop_front();
+                    }
+                    while st.traffic.len() > 60 {
+                        st.traffic.pop_front();
+                    }
+                    st.stats = s;
+                    if let Some(t) = top {
+                        st.top = t;
+                    }
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
-                    topic::STATS
+                self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_) | What::TaskManager)) {
+                    if paused_tm {
+                        0
+                    } else {
+                        topic::STATS
+                    }
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
                 };
+            }
+            Msg::Sockets(entries) => {
+                let had_baseline = st.socket_baseline.is_some();
+                if !had_baseline {
+                    st.socket_baseline = Some(entries.iter().map(|e| e.key()).collect());
+                }
+                let win_dir = util::explorer().trim_end_matches("explorer.exe").to_string();
+                let evaluated = smooth_core::security::evaluate(entries, st.socket_baseline.as_ref(), &win_dir, st.cfg.taskmgr.alert_unsigned, &st.cfg.taskmgr.trusted);
+                let mut first_toast: Option<(String, String)> = None;
+                if had_baseline {
+                    let now = util::local_now().rem_euclid(86400);
+                    let ts = format!("{:02}:{:02}:{:02}", now / 3600, (now % 3600) / 60, now % 60);
+                    for s in &evaluated {
+                        if (s.risk >= smooth_core::security::Risk::High || (s.is_new && s.entry.listening && s.scope == smooth_core::security::Scope::Exposed))
+                            && st.alerted_sockets.insert(s.entry.key())
+                        {
+                            let app = if s.entry.exe.is_empty() { format!("PID {}", s.entry.pid) } else { st.app_name(&s.entry.exe) };
+                            let tag = s.badge().unwrap_or("NEW");
+                            let target = if s.entry.listening { format!("{} :{}", s.entry.proto.as_str(), s.entry.local_port) } else { format!("{}:{}", s.entry.remote_ip, s.entry.remote_port) };
+                            st.sec_events.push_front(smooth_core::security::SecurityEvent { time: ts.clone(), risk: s.risk, tag, title: app.clone(), detail: target.clone() });
+                            if first_toast.is_none() {
+                                first_toast = Some((format!("{} · {tag}", tr("Alerts")), format!("{app} — {target}")));
+                            }
+                        }
+                    }
+                    while st.sec_events.len() > 50 {
+                        st.sec_events.pop_back();
+                    }
+                }
+                st.sockets = evaluated;
+                self.dirty |= topic::STATS;
+                if let Some((title, body)) = first_toast.filter(|_| self.st.cfg.taskmgr.live_alerts && !self.st.privacy) {
+                    self.say(&title, &body);
+                }
+            }
+            Msg::Startup(items) => {
+                st.startup = items;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Persistence(findings) => {
+                st.persistence = findings;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::BlueTeam { procs, cmdlines, posture } => {
+                let now = util::local_now().rem_euclid(86400);
+                let ts = format!("{:02}:{:02}:{:02}", now / 3600, (now % 3600) / 60, now % 60);
+                for c in &cmdlines {
+                    if !st.cmdlines.iter().any(|old| old.pid == c.pid && old.started == c.started) {
+                        st.sec_events.push_front(smooth_core::security::SecurityEvent {
+                            time: ts.clone(),
+                            risk: smooth_core::security::Risk::High,
+                            tag: c.tag,
+                            title: st.app_name(&c.exe),
+                            detail: c.cmdline.clone(),
+                        });
+                    }
+                }
+                for p in &procs {
+                    if p.risk >= smooth_core::security::Risk::High && !st.proc_findings.iter().any(|old| old.pid == p.pid && old.started == p.started) {
+                        st.sec_events.push_front(smooth_core::security::SecurityEvent { time: ts.clone(), risk: p.risk, tag: p.tag, title: st.app_name(&p.exe), detail: p.exe.clone() });
+                    }
+                }
+                while st.sec_events.len() > 50 {
+                    st.sec_events.pop_back();
+                }
+                st.proc_findings = procs;
+                st.cmdlines = cmdlines;
+                st.posture = posture;
+                self.dirty |= topic::VIEW;
+            }
+            Msg::TrustReady { exe, entry } => {
+                if let Some(entry) = entry {
+                    let norm = smooth_core::security::norm_exe(&exe);
+                    self.set(|c| {
+                        c.taskmgr.trusted.retain(|t| smooth_core::security::norm_exe(t.split_once('|').map_or(t.as_str(), |(p, _)| p)) != norm);
+                        c.taskmgr.trusted.push(entry.clone());
+                    });
+                    jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                    jobs::blue_team(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                    if self.st.cfg.taskmgr.deep_persistence {
+                        jobs::persistence(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                    }
+                    self.dirty |= topic::VIEW | topic::STATS;
+                } else {
+                    let name = st.app_name(&exe);
+                    self.say(tr("Could not read file"), &name);
+                }
+            }
+            Msg::Perf(details) => {
+                if !(matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::TaskManager)) && st.task_paused) {
+                    st.perf_details = details;
+                    self.dirty |= topic::STATS;
+                }
+            }
+            Msg::HashReady { exe, hash, open_vt } => {
+                if let Some(h) = hash {
+                    if open_vt {
+                        util::open(&format!("https://www.virustotal.com/gui/file/{h}"));
+                    } else {
+                        let name = st.app_name(&exe);
+                        if self.copy(&h) {
+                            self.say("SHA-256", &format!("{name} — {}…", &h[..16]));
+                        }
+                    }
+                } else {
+                    let name = st.app_name(&exe);
+                    self.say(tr("Could not read file"), &name);
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
@@ -2835,7 +2973,28 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::TaskManager => {
+                self.st.drafts.remove(&Field::TaskFilter);
+                self.st.socket_baseline = None;
+                self.st.alerted_sockets.clear();
+                self.st.task_paused = false;
+                self.st.task_max = self.st.cfg.taskmgr.start_maximized;
+                if self.st.task_max {
+                    self.st.taskmgr_at = (0.0, 0.0);
+                }
+                self.later(Tick::Stats, 0);
+                jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                jobs::startup(&self.link);
+                jobs::perf(&self.link);
+                jobs::blue_team(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                if self.st.cfg.taskmgr.deep_persistence {
+                    jobs::persistence(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                } else {
+                    self.st.persistence.clear();
+                }
+            }
             What::Settings(_) => {
+                self.st.self_usage = Some(stats::own());
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
@@ -2862,6 +3021,12 @@ impl App {
         match p.what {
             What::Switcher => self.clear_switch(),
             What::Start => self.theirs.closed(),
+            What::TaskManager => {
+                self.st.socket_baseline = None;
+                self.st.alerted_sockets.clear();
+                self.st.sec_events.clear();
+                self.st.cmdlines.clear();
+            }
             _ => {}
         }
         self.commit_field();
@@ -3020,7 +3185,7 @@ impl App {
         self.st.cfg.alerts.quiet_shared && os::privacy::shared()
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
+        self.st.privacy || self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -3043,11 +3208,11 @@ impl App {
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
-                let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
-                self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
-                if self.shared() {
+                if self.st.privacy || self.shared() {
                     return;
                 }
+                let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
+                self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.st.told_on = self.teller();
                 self.dirty |= topic::PILL;
@@ -3437,7 +3602,7 @@ impl App {
     /// Tell about what will begin, for whoever wants that.
     fn remind(&mut self, last: i64) {
         let (st, before) = (&self.st, self.st.cfg.home.remind_minutes * 60);
-        if before == 0 || self.shared() {
+        if before == 0 || self.st.privacy || self.shared() {
             return;
         }
         let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, &e.title, e.place.as_str(), &e.link));
@@ -3702,6 +3867,9 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        if self.st.caffeine {
+            power::set_caffeine(false);
+        }
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

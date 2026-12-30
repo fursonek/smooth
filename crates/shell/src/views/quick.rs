@@ -159,6 +159,8 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::Cast => (g::CAST, tr("Cast")),
         Tile::Project => (g::SCREEN, tr("Project")),
         Tile::Accessibility => (g::ACCESS, tr("Accessibility")),
+        Tile::Privacy => (g::HIDE, tr("Privacy")),
+        Tile::Caffeine => (g::BOLT, tr("Keep awake")),
     }
 }
 /// Where a right click leads: to the page Windows has for it, or else to the list of tiles.
@@ -429,6 +431,8 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Cast => (None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         Tile::Project => (None, Act::Url(smooth_platform::util::system("DisplaySwitch.exe"))),
         Tile::Accessibility => (None, page(t)),
+        Tile::Privacy => (Some(st.privacy), Act::Privacy(!st.privacy)),
+        Tile::Caffeine => (Some(st.caffeine), Act::Caffeine(!st.caffeine)),
         _ => return,
     };
     small(ui, r, t, glyph, name, on, act);

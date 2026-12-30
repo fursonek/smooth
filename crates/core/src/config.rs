@@ -280,6 +280,8 @@ pub enum Tile {
     Cast,
     Project,
     Accessibility,
+    Privacy,
+    Caffeine,
 }
 
 impl Tile {
@@ -303,6 +305,8 @@ impl Tile {
         Tile::Cast,
         Tile::Project,
         Tile::Accessibility,
+        Tile::Privacy,
+        Tile::Caffeine,
     ];
     /// The wide ones come first, and also say how things stand.
     pub fn wide(self) -> bool {
@@ -313,6 +317,47 @@ impl Tile {
 /// A list without the names that this version does not know. They come from a newer one, or are typos.
 fn known<'a, D: Deserializer<'a>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     Ok(Vec::<toml::Value>::deserialize(d)?.into_iter().filter_map(|v| v.try_into().ok()).collect())
+}
+
+choice!(
+    /// Refresh speed of the built-in Task Manager.
+    TaskRefresh { Fast, Normal, Slow }
+);
+impl TaskRefresh {
+    pub fn ms(self) -> u64 {
+        match self {
+            TaskRefresh::Fast => 1000,
+            TaskRefresh::Normal => 2000,
+            TaskRefresh::Slow => 4000,
+        }
+    }
+}
+
+/// Built-in Task Manager & Security Monitor preferences.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskMgrCfg {
+    /// Open Smooth's built-in Task Manager instead of Windows taskmgr.exe in menus and search.
+    pub replace_default: bool,
+    /// Open Task Manager maximized by default.
+    pub start_maximized: bool,
+    /// Live refresh interval.
+    pub refresh: TaskRefresh,
+    /// Show live toast notifications when high-risk or newly exposed ports appear.
+    pub live_alerts: bool,
+    /// Verify Authenticode digital signatures offline via WinVerifyTrust.
+    pub verify_signatures: bool,
+    /// Flag unsigned external network connections as Medium/High alerts.
+    pub alert_unsigned: bool,
+    /// Deep persistence audit (RunOnce, Startup folders, IFEO, AppInit_DLLs, Winlogon).
+    pub deep_persistence: bool,
+    /// Trusted executable paths (lowercase) excluded from security alerts.
+    pub trusted: Vec<String>,
+}
+impl Default for TaskMgrCfg {
+    fn default() -> Self {
+        Self { replace_default: true, start_maximized: false, refresh: TaskRefresh::Normal, live_alerts: true, verify_signatures: true, alert_unsigned: true, deep_persistence: true, trusted: vec![] }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -333,6 +378,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub tools: Tools,
+    pub taskmgr: TaskMgrCfg,
 }
 
 /// Something of Windows another program can stand in for.
@@ -1383,6 +1429,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
+            taskmgr: section(&t, "taskmgr"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {

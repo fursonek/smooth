@@ -63,6 +63,12 @@ fn modes() -> Option<(Read, Write)> {
         Some((std::mem::transmute::<unsafe extern "system" fn() -> isize, Read>(powrprof(get)?), std::mem::transmute::<unsafe extern "system" fn() -> isize, Write>(powrprof(set)?)))
     })
 }
+/// Keep the display and system awake while Caffeine is enabled.
+pub fn set_caffeine(on: bool) -> bool {
+    let flags = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+    unsafe { SetThreadExecutionState(flags) != windows::Win32::System::Power::EXECUTION_STATE(0) }
+}
+
 /// The slider in Windows' power settings. `None` when the current plan has no modes.
 pub fn mode() -> Option<Mode> {
     let mut g = GUID::zeroed();

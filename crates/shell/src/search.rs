@@ -154,6 +154,18 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let s = calc::show(x, comma);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
+    if let Some(col) = smooth_core::convert::parse_color(q) {
+        let mut h = hit(&col.hex, &format!("{} · {}", col.rgb, col.hsl), IconRef::Color(col.color), tr("Colour"), Act::Copy(col.hex.clone()), 995);
+        h.more = vec![(g::COPY, "HEX", Act::Copy(col.hex)), (g::COPY, "RGB", Act::Copy(col.rgb)), (g::COPY, "HSL", Act::Copy(col.hsl))];
+        v.push(h);
+    }
+    let now_utc = smooth_platform::util::now();
+    let offset = st.now - now_utc;
+    if let Some(ts) = smooth_core::convert::parse_timestamp(q, now_utc, offset) {
+        let mut h = hit(&ts.local, &ts.utc, IconRef::Glyph(g::CLOCK), tr("Result"), Act::Copy(ts.local.clone()), 995);
+        h.more = vec![(g::COPY, "UTC", Act::Copy(ts.utc)), (g::COPY, "Unix", Act::Copy(ts.seconds.to_string()))];
+        v.push(h);
+    }
     let words: Vec<&str> = q.split_whitespace().collect();
     if let Some(s) = quickadd::timer(q) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
@@ -188,7 +200,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
-        ("Task Manager", g::SPEED, Act::Url(smooth_platform::util::system("taskmgr.exe"))),
+        ("Task Manager", g::SPEED, if st.cfg.taskmgr.replace_default { Act::Open(What::TaskManager) } else { Act::Url(smooth_platform::util::system("taskmgr.exe")) }),
         ("Run", g::WINDOW, Act::RunDialog),
         ("Show desktop", g::HIDE, Act::ShowDesktop),
         ("Calendar", g::CALENDAR, Act::Open(What::Calendar)),

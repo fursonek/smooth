@@ -69,6 +69,24 @@ pub enum Msg {
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Sockets(Vec<smooth_core::security::SocketEntry>),
+    Startup(Vec<smooth_core::security::StartupItem>),
+    Persistence(Vec<smooth_core::security::PersistenceFinding>),
+    BlueTeam {
+        procs: Vec<smooth_core::security::ProcessFinding>,
+        cmdlines: Vec<smooth_core::security::CmdlineFinding>,
+        posture: Vec<smooth_core::security::PostureIssue>,
+    },
+    TrustReady {
+        exe: String,
+        entry: Option<String>,
+    },
+    Perf(os::stats::PerfDetails),
+    HashReady {
+        exe: String,
+        hash: Option<String>,
+        open_vt: bool,
+    },
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
@@ -304,7 +322,7 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
             };
             let now = s.sample(&ask);
             let list = match &ask.top {
-                Some((by, windows)) => Some(s.top(6, *by, windows)),
+                Some((by, windows)) => Some(s.top(if ask.top_limit > 0 { ask.top_limit } else { 6 }, *by, windows)),
                 None => {
                     s.clear_top();
                     None
@@ -314,6 +332,114 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
         }
     });
     tx
+}
+
+static NET_SOCKETS: AtomicU64 = AtomicU64::new(0);
+struct BusyGuard(&'static AtomicBool);
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, SeqCst);
+    }
+}
+
+static SOCKETS_BUSY: AtomicBool = AtomicBool::new(false);
+static SOCKETS_PENDING: AtomicBool = AtomicBool::new(false);
+
+pub fn sockets(link: &Link, verify_signatures: bool) {
+    if SOCKETS_BUSY.swap(true, SeqCst) {
+        SOCKETS_PENDING.store(true, SeqCst);
+        return;
+    }
+    let link = link.clone();
+    let turn = NET_SOCKETS.fetch_add(1, SeqCst) + 1;
+    thread("sockets", move || {
+        let _guard = BusyGuard(&SOCKETS_BUSY);
+        let mut t = turn;
+        loop {
+            SOCKETS_PENDING.store(false, SeqCst);
+            let v = os::ports::sockets(verify_signatures);
+            if NET_SOCKETS.load(SeqCst) == t {
+                link.send(Msg::Sockets(v));
+            }
+            if !SOCKETS_PENDING.swap(false, SeqCst) {
+                break;
+            }
+            t = NET_SOCKETS.fetch_add(1, SeqCst) + 1;
+        }
+    });
+}
+
+pub fn startup(link: &Link) {
+    let link = link.clone();
+    thread("startup", move || {
+        link.send(Msg::Startup(os::ports::startup_items()));
+    });
+}
+
+pub fn persistence(link: &Link, trusted: Vec<String>) {
+    let link = link.clone();
+    thread("persistence", move || {
+        link.send(Msg::Persistence(os::ports::persistence_findings(&trusted)));
+    });
+}
+
+static BLUE_TEAM: AtomicU64 = AtomicU64::new(0);
+static BLUE_TEAM_BUSY: AtomicBool = AtomicBool::new(false);
+static BLUE_TEAM_PENDING: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+pub fn blue_team(link: &Link, trusted: Vec<String>) {
+    if BLUE_TEAM_BUSY.swap(true, SeqCst) {
+        if let Ok(mut slot) = BLUE_TEAM_PENDING.lock() {
+            *slot = Some(trusted);
+        }
+        return;
+    }
+    let link = link.clone();
+    let turn = BLUE_TEAM.fetch_add(1, SeqCst) + 1;
+    thread("blueteam", move || {
+        let _guard = BusyGuard(&BLUE_TEAM_BUSY);
+        let mut t = turn;
+        let mut cur = trusted;
+        loop {
+            let procs = os::ports::scan_processes(&cur);
+            let cmdlines = os::ports::scan_cmdlines(&cur);
+            let posture = os::ports::posture_issues();
+            if BLUE_TEAM.load(SeqCst) == t {
+                link.send(Msg::BlueTeam { procs, cmdlines, posture });
+            }
+            let next = BLUE_TEAM_PENDING.lock().ok().and_then(|mut s| s.take());
+            match next {
+                Some(tr) => {
+                    cur = tr;
+                    t = BLUE_TEAM.fetch_add(1, SeqCst) + 1;
+                }
+                None => break,
+            }
+        }
+    });
+}
+
+pub fn trust_file(link: &Link, exe: String) {
+    let link = link.clone();
+    thread("trust-hash", move || {
+        let entry = smooth_core::security::sha256_file(&exe).and_then(|h| smooth_core::security::trust_entry(&exe, &h));
+        link.send(Msg::TrustReady { exe, entry });
+    });
+}
+
+pub fn perf(link: &Link) {
+    let link = link.clone();
+    thread("perf", move || {
+        link.send(Msg::Perf(os::stats::perf_details()));
+    });
+}
+
+pub fn hash_file(link: &Link, exe: String, open_vt: bool) {
+    let link = link.clone();
+    thread("sha256", move || {
+        let hash = smooth_core::security::sha256_file(&exe);
+        link.send(Msg::HashReady { exe, hash, open_vt });
+    });
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);

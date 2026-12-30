@@ -67,7 +67,7 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 
 /// The same with a way to the Task Manager, for those who want to know more.
 fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
-    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe")));
+    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::SPEED, tr("Task Manager"), Act::Open(What::TaskManager));
     let mut t = rect(a.x, a.y, a.w - 34.0, a.h);
     title(ui, &mut t, s, right);
     *a = rect(a.x, t.y, a.w, t.h);

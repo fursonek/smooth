@@ -58,6 +58,25 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndTask(_)
             | Act::EndProcess(_)
             | Act::EndProgram(_)
+            | Act::TaskSort(_)
+            | Act::TaskCol(_)
+            | Act::TaskExpand(_)
+            | Act::TaskPause
+            | Act::TaskMaximize
+            | Act::TaskTab(_)
+            | Act::NetFilter(_)
+            | Act::ProcFilter(_)
+            | Act::SecFilter(_)
+            | Act::ToggleStartup(..)
+            | Act::SuspendPid(..)
+            | Act::BlockFirewall(_)
+            | Act::CopyHash(_)
+            | Act::VirusTotal(_)
+            | Act::TrustExe(_)
+            | Act::ClearTrusted
+            | Act::Caffeine(_)
+            | Act::Privacy(_)
+            | Act::Topmost(..)
             | Act::Set(_)
             | Act::Hush(..)
             | Act::Only(_)
@@ -271,10 +290,186 @@ impl App {
                 }
             }
             Act::EndProgram(p) => {
-                if !stats::end(&p) {
+                let ended = if smooth_core::security::is_suspicious_path(&p.exe) && !p.all.is_empty() {
+                    p.all.iter().filter(|i| !smooth_platform::ports::end_pid(i.pid, i.started)).count() == 0
+                } else {
+                    stats::end(&p)
+                };
+                if !ended {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&p.exe));
                 }
                 self.later(Tick::Stats, 200);
+                if matches!(self.panel(), Some(What::TaskManager)) {
+                    jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                }
+            }
+            Act::TaskSort(by) => {
+                self.st.task_sort = by;
+                self.st.task_col = match by {
+                    smooth_core::stats::By::Memory => TaskCol::Memory,
+                    smooth_core::stats::By::Cpu => TaskCol::Cpu,
+                    smooth_core::stats::By::Gpu => TaskCol::Gpu,
+                };
+                self.st.task_asc = false;
+                self.dirty |= topic::STATS | topic::VIEW;
+                self.after(Tick::Stats, 0);
+            }
+            Act::TaskCol(col) => {
+                if self.st.task_col == col {
+                    self.st.task_asc = !self.st.task_asc;
+                } else {
+                    self.st.task_col = col;
+                    self.st.task_asc = matches!(col, TaskCol::Name | TaskCol::Pid);
+                }
+                match col {
+                    TaskCol::Memory => self.st.task_sort = smooth_core::stats::By::Memory,
+                    TaskCol::Cpu => self.st.task_sort = smooth_core::stats::By::Cpu,
+                    TaskCol::Gpu => self.st.task_sort = smooth_core::stats::By::Gpu,
+                    // Reset GPU-only filter when sorting by Name, PID, or Threads.
+                    _ if self.st.task_sort == smooth_core::stats::By::Gpu => self.st.task_sort = smooth_core::stats::By::Memory,
+                    _ => {}
+                }
+                self.dirty |= topic::STATS | topic::VIEW;
+                self.after(Tick::Stats, 0);
+            }
+            Act::TaskExpand(key) => {
+                if !self.st.task_expanded.remove(&key) {
+                    self.st.task_expanded.insert(key);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::TaskPause => {
+                self.st.task_paused = !self.st.task_paused;
+                if !self.st.task_paused {
+                    self.after(Tick::Stats, 0);
+                    jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::TaskMaximize => {
+                self.st.task_max = !self.st.task_max;
+                if self.st.task_max {
+                    self.st.taskmgr_at = (0.0, 0.0);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::TaskTab(tab) => {
+                self.st.task_tab = tab;
+                match tab {
+                    TaskTab::Network | TaskTab::Security => {
+                        jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                        jobs::blue_team(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                        if self.st.cfg.taskmgr.deep_persistence {
+                            jobs::persistence(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                        }
+                    }
+                    TaskTab::Performance => jobs::perf(&self.link),
+                    TaskTab::Startup => {
+                        jobs::startup(&self.link);
+                        if self.st.cfg.taskmgr.deep_persistence {
+                            jobs::persistence(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                        }
+                    }
+                    TaskTab::Processes => {}
+                }
+                self.dirty |= topic::VIEW | topic::STATS;
+            }
+            Act::CopyHash(exe) => jobs::hash_file(&self.link, exe, false),
+            Act::VirusTotal(exe) => jobs::hash_file(&self.link, exe, true),
+            Act::TrustExe(exe) => {
+                let norm = smooth_core::security::norm_exe(&exe);
+                if smooth_core::security::has_trust_entry(&exe, &self.st.cfg.taskmgr.trusted) {
+                    self.set(|c| {
+                        c.taskmgr.trusted.retain(|t| smooth_core::security::norm_exe(t.split_once('|').map_or(t.as_str(), |(p, _)| p)) != norm);
+                    });
+                    jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                    jobs::blue_team(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                    if self.st.cfg.taskmgr.deep_persistence {
+                        jobs::persistence(&self.link, self.st.cfg.taskmgr.trusted.clone());
+                    }
+                    self.dirty |= topic::VIEW | topic::STATS;
+                } else if !smooth_core::security::can_trust(&exe) {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
+                } else {
+                    jobs::trust_file(&self.link, exe);
+                }
+            }
+            Act::ClearTrusted => {
+                self.set(|c| c.taskmgr.trusted.clear());
+                if matches!(self.panel(), Some(What::TaskManager)) {
+                    jobs::sockets(&self.link, self.st.cfg.taskmgr.verify_signatures);
+                    jobs::blue_team(&self.link, vec![]);
+                    if self.st.cfg.taskmgr.deep_persistence {
+                        jobs::persistence(&self.link, vec![]);
+                    }
+                }
+                self.dirty |= topic::VIEW | topic::STATS;
+            }
+            Act::NetFilter(f) => {
+                self.st.net_filter = f;
+                self.dirty |= topic::VIEW;
+            }
+            Act::ProcFilter(f) => {
+                self.st.proc_filter = f;
+                self.dirty |= topic::VIEW;
+            }
+            Act::SecFilter(f) => {
+                self.st.sec_filter = f;
+                self.dirty |= topic::VIEW;
+            }
+            Act::SuspendPid(pid, started, suspend) => {
+                if smooth_platform::ports::suspend_pid(pid, started, suspend) {
+                    let inst = smooth_core::stats::Instance { pid, started };
+                    if suspend {
+                        self.st.suspended_procs.insert(inst);
+                        self.say(tr("Frozen"), &format!("PID {pid}"));
+                    } else {
+                        self.st.suspended_procs.remove(&inst);
+                        self.say(tr("Resume"), &format!("PID {pid}"));
+                    }
+                    self.dirty |= topic::VIEW | topic::STATS;
+                } else {
+                    self.say(tr("Windows did not allow it"), &format!("PID {pid}"));
+                }
+            }
+            Act::BlockFirewall(exe) => {
+                if let Some(cmd) = smooth_core::security::firewall_block_cmd(&exe) {
+                    if self.copy(&cmd) {
+                        self.say(tr("Block in Firewall"), &self.st.app_name(&exe));
+                    }
+                } else {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
+                }
+            }
+            Act::ToggleStartup(name, enabled) => {
+                if !smooth_platform::ports::set_startup_enabled(&name, enabled) {
+                    self.say(tr("Windows did not allow it"), &name);
+                }
+                jobs::startup(&self.link);
+            }
+            Act::Caffeine(on) => {
+                if power::set_caffeine(on) {
+                    self.st.caffeine = on;
+                    self.dirty |= topic::VIEW;
+                } else {
+                    self.say(tr("Windows did not allow it"), "");
+                }
+            }
+            Act::Privacy(on) => {
+                self.st.privacy = on;
+                if on {
+                    self.st.toast = None;
+                    self.st.code = None;
+                    self.drop_shot();
+                }
+                self.dirty |= topic::ALL;
+            }
+            Act::Topmost(hwnd, on) => {
+                if wins::set_topmost(hwnd, on) {
+                    self.dirty |= topic::APPS | topic::VIEW;
+                } else {
+                    self.say(tr("Windows did not allow it"), "");
+                }
             }
             Act::Window(h) => {
                 self.close(false);
@@ -1002,7 +1197,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::TaskFilter => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

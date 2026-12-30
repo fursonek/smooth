@@ -165,7 +165,7 @@ fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
     if on {
         ui.out.ring = Some((q, radius));
     }
-    let label = format!("{}, {}", title(i), ago(ui.st, i.at));
+    let label = if ui.st.privacy { format!("{}, {}", tr("Hidden"), ago(ui.st, i.at)) } else { format!("{}, {}", title(i), ago(ui.st, i.at)) };
     let s = ui.spot(q, &label, radius, Act::Paste(i.id));
     s.role = Role::Radio(on);
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
@@ -188,9 +188,14 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
         ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
     }
     let weight = if matches!(i.kind, StashKind::Text(_)) { 400 } else { 600 };
-    ui.p.verbatim(|| ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, weight, c.text));
-    let sub = [ago(st, i.at), about(i)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-    ui.text(&sub, rect(r.x, r.y + 28.0, r.w, 17.0), 11.5, 400, c.dim);
+    if st.privacy {
+        ui.text(tr("Hidden"), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, 600, c.dim);
+        ui.text(&ago(st, i.at), rect(r.x, r.y + 28.0, r.w, 17.0), 11.5, 400, c.faint);
+    } else {
+        ui.p.verbatim(|| ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, weight, c.text));
+        let sub = [ago(st, i.at), about(i)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        ui.text(&sub, rect(r.x, r.y + 28.0, r.w, 17.0), 11.5, 400, c.dim);
+    }
 }
 fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let (st, c) = (ui.st, ui.c);
@@ -211,7 +216,11 @@ fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let w = ui.p.measure(&when, 11.0, 400) + 3.0;
     let mut line = line.inset(4.0, 0.0);
     ui.right(&when, line.cut_right(w), 11.0, 400, c.faint);
-    ui.p.verbatim(|| ui.text(&title(i), line, 11.5, 400, c.dim));
+    if st.privacy {
+        ui.text(tr("Hidden"), line, 11.5, 400, c.dim);
+    } else {
+        ui.p.verbatim(|| ui.text(&title(i), line, 11.5, 400, c.dim));
+    }
 }
 
 fn base(path: &str) -> &str {
@@ -253,6 +262,11 @@ pub fn about(i: &StashItem) -> String {
 pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
     let c = ui.c;
     if !ui.p.sees(r) {
+        return;
+    }
+    if ui.st.privacy {
+        ui.plate(r, radius, c.track);
+        ui.p.icon(g::SHIELD, r, (r.h * 0.4).min(22.0), c.dim);
         return;
     }
     let sign = match &i.kind {
@@ -310,12 +324,19 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
     a.cut_bottom(10.0);
 
-    let mut facts = vec![ago(st, i.at), about(i)];
-    if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
-        facts.push(bytes(p.bytes));
+    let mut facts = vec![ago(st, i.at)];
+    if !st.privacy {
+        facts.push(about(i));
+        if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
+            facts.push(bytes(p.bytes));
+        }
     }
     facts.retain(|f| !f.is_empty());
     ui.center(&facts.join(" · "), a.cut_bottom(18.0), 11.5, 400, c.dim);
+    if st.privacy {
+        ui.empty(a, g::SHIELD, tr("Hidden"), "");
+        return;
+    }
     if !matches!(i.kind, StashKind::Text(_)) {
         let line = a.cut_bottom(22.0);
         ui.p.verbatim(|| ui.center(&title(i), line, 14.0, 600, c.text));

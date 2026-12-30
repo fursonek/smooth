@@ -111,6 +111,16 @@ fn set_aside(h: HWND) -> bool {
     store_app_above(h) && ask().is_ok_and(|here| here.as_bool())
 }
 
+/// Whether an external window is currently kept above other windows.
+pub fn is_topmost(h: isize) -> bool {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
+}
+/// Toggle whether an external window stays above other windows.
+pub fn set_topmost(h: isize, on: bool) -> bool {
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).is_ok() }
+}
+
 /// A window that is there to stay, and not a menu or the like?
 pub fn stays(h: isize) -> bool {
     on_taskbar(hwnd(h), || false) == Some(None)

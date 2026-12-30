@@ -293,7 +293,12 @@ impl App {
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
-                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
+                let moved = self.screens[n].move_settings(&self.st, self.motion, by);
+                if matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::TaskManager)) {
+                    self.st.taskmgr_at = moved;
+                } else {
+                    self.st.settings_at = moved;
+                }
             }
         }
     }
@@ -695,14 +700,15 @@ impl App {
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
+            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_) | What::TaskManager)) {
+                let at = if matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::TaskManager)) { self.st.taskmgr_at } else { self.st.settings_at };
                 self.resume_tray_input(h);
                 self.set_field(None);
                 if wins::foreground() != h {
                     self.keep_open(h);
                 }
                 win::capture(Some(h));
-                self.grab = Grab::Sheet((x, y), self.st.settings_at);
+                self.grab = Grab::Sheet((x, y), at);
                 return;
             }
             // On an empty part of the bar the right button still means the bar's menu.
@@ -730,7 +736,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::TaskManager)) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));

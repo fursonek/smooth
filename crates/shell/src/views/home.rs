@@ -481,7 +481,8 @@ pub fn body(ui: &mut Ui) {
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let title = super::clips::title(i);
                 let sub = if matches!(i.kind, StashKind::Code { .. }) { super::clips::about(i) } else { String::new() };
-                let s = ui.spot(hit, &pair(tr("Copy"), &title), 12.0, Act::StashCopy(i.id));
+                let spot_label = if st.privacy { tr("Hidden").to_string() } else { pair(tr("Copy"), &title) };
+                let s = ui.spot(hit, &spot_label, 12.0, Act::StashCopy(i.id));
                 s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
                 s.take = Some(i.id);
                 r.cut_left(6.0);
@@ -493,7 +494,9 @@ pub fn body(ui: &mut Ui) {
                 }
                 ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
                 r.cut_right(8.0);
-                if sub.is_empty() {
+                if st.privacy {
+                    ui.text(tr("Hidden"), r, 13.0, 400, c.dim);
+                } else if sub.is_empty() {
                     ui.p.verbatim(|| ui.text(&title, r, 13.0, 400, c.text));
                 } else {
                     ui.p.verbatim(|| ui.text(&title, rect(r.x, r.y + 5.0, r.w, 20.0), 14.0, 600, c.text));
@@ -549,7 +552,8 @@ pub fn body(ui: &mut Ui) {
                 let n = &st.notes[row.i];
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &pair(n.whole_sender(), format!("{}. {}", n.title, n.body)), 12.0, Act::NoteOpen(n.id)).alt = super::note::about(st, n, false).unwrap_or(Act::None);
+                let note_label = if st.privacy { format!("{}, {}", n.app, tr("Hidden")) } else { pair(n.whole_sender(), format!("{}. {}", n.title, n.body)) };
+                ui.spot(hit, &note_label, 12.0, Act::NoteOpen(n.id)).alt = super::note::about(st, n, false).unwrap_or(Act::None);
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
@@ -560,19 +564,24 @@ pub fn body(ui: &mut Ui) {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss all"), Act::NotesDismiss(std::iter::once(n.id).chain(row.behind.iter().copied()).collect()));
                 }
                 ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.headline(&n.title, n.source.as_deref(), rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0);
-                let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                let mut words = rect(r.x, r.y + 25.0, r.w, 32.0);
-                if let Some(from) = row.group {
-                    let b = words.cut_right(60.0);
-                    let b = rect(b.x + 4.0, b.y + 3.0, 54.0, 24.0);
-                    let label = if row.open { tr("Only the newest") } else { tr("Show all of them") };
-                    ui.plate(b, 12.0, c.card);
-                    ui.p.icon(if row.open { g::UP } else { g::DOWN }, rect(b.right() - 24.0, b.y, 20.0, b.h), 10.0, c.dim);
-                    ui.right(&format!("+{}", row.behind.len()), rect(b.x, b.y, b.w - 26.0, b.h), 11.5, 600, c.dim);
-                    ui.spot(b, label, 12.0, Act::Unfold(from)).detail = n.app.clone();
+                if st.privacy {
+                    ui.text(&n.app, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+                    ui.p.text(tr("Hidden"), rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.faint, wrap: false });
+                } else {
+                    ui.headline(&n.title, n.source.as_deref(), rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0);
+                    let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+                    let mut words = rect(r.x, r.y + 25.0, r.w, 32.0);
+                    if let Some(from) = row.group {
+                        let b = words.cut_right(60.0);
+                        let b = rect(b.x + 4.0, b.y + 3.0, 54.0, 24.0);
+                        let label = if row.open { tr("Only the newest") } else { tr("Show all of them") };
+                        ui.plate(b, 12.0, c.card);
+                        ui.p.icon(if row.open { g::UP } else { g::DOWN }, rect(b.right() - 24.0, b.y, 20.0, b.h), 10.0, c.dim);
+                        ui.right(&format!("+{}", row.behind.len()), rect(b.x, b.y, b.w - 26.0, b.h), 11.5, 600, c.dim);
+                        ui.spot(b, label, 12.0, Act::Unfold(from)).detail = n.app.clone();
+                    }
+                    ui.p.text(&body, words, smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
                 }
-                ui.p.text(&body, words, smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
         }
     }

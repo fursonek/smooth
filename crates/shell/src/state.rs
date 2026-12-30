@@ -57,6 +57,7 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    TaskManager,
     Settings(Page),
     Welcome(u8),
 }
@@ -144,12 +145,28 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    TaskManager,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::TaskManager,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -160,6 +177,56 @@ pub enum Tab {
     Notes,
     /// The words of the song.
     Lyrics,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskTab {
+    #[default]
+    Processes,
+    Network,
+    Performance,
+    Startup,
+    Security,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NetFilter {
+    #[default]
+    All,
+    Listening,
+    External,
+    Alerts,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskCol {
+    Name,
+    Pid,
+    Threads,
+    Cpu,
+    #[default]
+    Memory,
+    Gpu,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProcFilter {
+    #[default]
+    All,
+    Apps,
+    Background,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SecFilter {
+    #[default]
+    All,
+    Processes,
+    Network,
+    Persistence,
+    Posture,
+    Timeline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -185,6 +252,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// The search filter in the built-in Task Manager.
+    TaskFilter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -279,6 +348,25 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     EndProgram(os::stats::Process),
+    TaskSort(smooth_core::stats::By),
+    TaskCol(TaskCol),
+    TaskExpand(String),
+    TaskPause,
+    TaskMaximize,
+    TaskTab(TaskTab),
+    NetFilter(NetFilter),
+    ProcFilter(ProcFilter),
+    SecFilter(SecFilter),
+    ToggleStartup(String, bool),
+    SuspendPid(u32, u64, bool),
+    BlockFirewall(String),
+    CopyHash(String),
+    VirusTotal(String),
+    TrustExe(String),
+    ClearTrusted,
+    Caffeine(bool),
+    Privacy(bool),
+    Topmost(isize, bool),
     Window(isize),
     ShowDesktop,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
@@ -406,6 +494,7 @@ pub enum IconRef {
     Glyph(char),
     App(String),
     File(String),
+    Color(smooth_core::color::Color),
 }
 
 #[derive(Clone)]
@@ -793,6 +882,57 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// How far the Task Manager was moved from the middle of the screen.
+    pub taskmgr_at: (f32, f32),
+    /// Temporarily hide notifications, login codes and clipboard contents.
+    pub privacy: bool,
+    /// Keep the screen and system awake while enabled.
+    pub caffeine: bool,
+    /// Active sort column in the built-in Task Manager.
+    pub task_sort: smooth_core::stats::By,
+    /// Active table sort column + direction in Processes tab.
+    pub task_col: TaskCol,
+    pub task_asc: bool,
+    /// Pause live updates in Task Manager while inspecting.
+    pub task_paused: bool,
+    /// Maximize Task Manager to fill the screen work area.
+    pub task_max: bool,
+    /// Expanded process group keys (lowercase exe) in Processes tab.
+    pub task_expanded: HashSet<String>,
+    /// Active tab in the built-in Task Manager.
+    pub task_tab: TaskTab,
+    /// Filter for the Network & Ports tab.
+    pub net_filter: NetFilter,
+    /// Category filter for the Processes tab.
+    pub proc_filter: ProcFilter,
+    /// In-place filter for the Security tab.
+    pub sec_filter: SecFilter,
+    /// Evaluated live TCP/UDP sockets with security risk scores.
+    pub sockets: Vec<smooth_core::security::EvaluatedSocket>,
+    /// Initial snapshot baseline for detecting newly opened ports/connections.
+    pub socket_baseline: Option<HashSet<smooth_core::security::SocketKey>>,
+    /// High-risk / newly exposed sockets already toasted in this Task Manager session.
+    pub alerted_sockets: HashSet<smooth_core::security::SocketKey>,
+    /// Windows Startup items (HKCU & HKLM Run).
+    pub startup: Vec<smooth_core::security::StartupItem>,
+    /// Deep MITRE persistence audit findings (RunOnce, Startup folders, IFEO, AppInit, Winlogon).
+    pub persistence: Vec<smooth_core::security::PersistenceFinding>,
+    /// Independent full-system process security findings (decoupled from UI top-80/GPU sorting).
+    pub proc_findings: Vec<smooth_core::security::ProcessFinding>,
+    /// Live PEB fileless/malicious command-line findings.
+    pub cmdlines: Vec<smooth_core::security::CmdlineFinding>,
+    /// Windows endpoint defense posture weaknesses (Defender, Firewall, UAC, hosts).
+    pub posture: Vec<smooth_core::security::PostureIssue>,
+    /// Live timestamped Blue Team security event timeline.
+    pub sec_events: std::collections::VecDeque<smooth_core::security::SecurityEvent>,
+    /// Process instances `(pid, started)` currently frozen via Blue Team containment (`NtSuspendProcess`).
+    pub suspended_procs: HashSet<smooth_core::stats::Instance>,
+    /// Detailed CPU/Memory/Handle kernel counters for Performance tab.
+    pub perf_details: os::stats::PerfDetails,
+    /// Live memory usage history (0..1) for Performance sparkline.
+    pub mem_hist: std::collections::VecDeque<f32>,
+    /// Smooth's own RAM/CPU reading for Settings → About.
+    pub self_usage: Option<os::stats::Own>,
 }
 
 /// A screen, as the settings list it.
@@ -972,6 +1112,32 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            taskmgr_at: (0.0, 0.0),
+            privacy: false,
+            caffeine: false,
+            task_sort: smooth_core::stats::By::Memory,
+            task_col: TaskCol::Memory,
+            task_asc: false,
+            task_paused: false,
+            task_max: false,
+            task_expanded: HashSet::new(),
+            task_tab: TaskTab::Processes,
+            net_filter: NetFilter::All,
+            proc_filter: ProcFilter::All,
+            sec_filter: SecFilter::All,
+            sockets: vec![],
+            socket_baseline: None,
+            alerted_sockets: HashSet::new(),
+            startup: vec![],
+            persistence: vec![],
+            proc_findings: vec![],
+            cmdlines: vec![],
+            posture: vec![],
+            sec_events: std::collections::VecDeque::new(),
+            suspended_procs: HashSet::new(),
+            perf_details: Default::default(),
+            mem_hist: std::collections::VecDeque::new(),
+            self_usage: None,
         }
     }
     /// Whether things move, or are where they belong at once.

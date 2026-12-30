@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
-use windows::Win32::NetworkManagement::Ndis::IfOperStatusNotPresent;
+use windows::Win32::NetworkManagement::Ndis::{IfOperStatusNotPresent, IfOperStatusUp};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Ioctl::*;
 use windows::Win32::System::SystemInformation::*;
@@ -65,6 +65,8 @@ pub struct Ask {
     pub celsius: bool,
     /// The programs that take the most of something, and which processes have a window.
     pub top: Option<(By, HashSet<u32>)>,
+    /// Maximum number of processes to return when `top` is `Some` (0 defaults to 6).
+    pub top_limit: usize,
 }
 
 #[derive(Default)]
@@ -74,8 +76,8 @@ pub struct Sampler {
     net_at: Option<Instant>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
-    /// How long each process worked, and its path, for `top()`.
-    per_process: HashMap<Instance, (u64, String)>,
+    /// How long each process worked, its path, and elevation state, for `top()`.
+    per_process: HashMap<Instance, (u64, String, bool)>,
     answer: Vec<u64>,
     process_total: u64,
     top_at: Option<Instant>,
@@ -192,10 +194,13 @@ impl Sampler {
         for e in self.processes().into_iter().filter(|e| e.id.pid != 0) {
             let old = self.per_process.remove(&e.id);
             let cpu = old.as_ref().map_or(0.0, |o| e.used.saturating_sub(o.0) as f32 / dt as f32);
-            // The path stays the same. Those of Windows itself keep it to themselves.
-            let exe = old.map(|o| o.1).or_else(|| process_path(e.id.pid)).filter(|p| !p.is_empty()).unwrap_or(e.name);
-            seen.insert(e.id, (e.used, exe.clone()));
-            samples.push(Sample { id: e.id, parent: e.parent, exe, cpu, memory: e.memory });
+            // The path and elevation stay the same for a process lifetime.
+            let (exe, elevated) = match old {
+                Some((_, p, el)) => (p, el),
+                None => (process_path(e.id.pid).filter(|p| !p.is_empty()).unwrap_or(e.name), crate::ports::is_elevated_pid(e.id.pid)),
+            };
+            seen.insert(e.id, (e.used, exe.clone(), elevated));
+            samples.push(Sample { id: e.id, parent: e.parent, exe, cpu, memory: e.memory, threads: e.threads, elevated });
         }
         self.per_process = seen;
         self.process_total = total;
@@ -220,6 +225,75 @@ impl Sampler {
             }
         }
         vec![]
+    }
+}
+
+/// Smooth's own memory and cumulative CPU time, read on demand without polling.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Own {
+    pub ram: u64,
+    pub cpu_secs: f64,
+}
+pub fn own() -> Own {
+    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let p = GetCurrentProcess();
+        let mut mem = PROCESS_MEMORY_COUNTERS_EX { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+        let ram = if K32GetProcessMemoryInfo(p, &mut mem as *mut _ as *mut _, mem.cb).as_bool() { mem.WorkingSetSize as u64 } else { 0 };
+        let (mut _c, mut _e, mut k, mut u) = Default::default();
+        let cpu_secs = if GetProcessTimes(p, &mut _c, &mut _e, &mut k, &mut u).is_ok() { (ft(k) + ft(u)) as f64 / 10_000_000.0 } else { 0.0 };
+        Own { ram, cpu_secs }
+    }
+}
+
+/// Detailed system performance snapshot for Task Manager's Performance tab.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PerfDetails {
+    pub cpu_name: String,
+    pub cpu_mhz: u32,
+    pub logical_cores: u32,
+    pub processes: u32,
+    pub threads: u32,
+    pub handles: u32,
+    pub commit_used: u64,
+    pub commit_limit: u64,
+    pub cached: u64,
+    pub kernel_paged: u64,
+    pub kernel_nonpaged: u64,
+}
+
+pub fn perf_details() -> PerfDetails {
+    use std::sync::OnceLock;
+    use windows::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
+    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+
+    static CPU_INFO: OnceLock<(String, u32, u32)> = OnceLock::new();
+    let (cpu_name, cpu_mhz, logical_cores) = CPU_INFO
+        .get_or_init(|| {
+            const KEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+            let name = crate::util::reg_text(HKEY_LOCAL_MACHINE, KEY, "ProcessorNameString").map(|s| s.trim().to_string()).unwrap_or_default();
+            let mhz = crate::util::reg_u32(HKEY_LOCAL_MACHINE, KEY, "~MHz").unwrap_or(0);
+            let cores = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
+            (name, mhz, cores)
+        })
+        .clone();
+
+    let mut pi = PERFORMANCE_INFORMATION { cb: size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
+    let ok = unsafe { K32GetPerformanceInfo(&mut pi, pi.cb) }.as_bool();
+    let page = if ok { pi.PageSize as u64 } else { 4096 };
+    PerfDetails {
+        cpu_name,
+        cpu_mhz,
+        logical_cores,
+        processes: if ok { pi.ProcessCount } else { 0 },
+        threads: if ok { pi.ThreadCount } else { 0 },
+        handles: if ok { pi.HandleCount } else { 0 },
+        commit_used: if ok { (pi.CommitTotal as u64).saturating_mul(page) } else { 0 },
+        commit_limit: if ok { (pi.CommitLimit as u64).saturating_mul(page) } else { 0 },
+        cached: if ok { (pi.SystemCache as u64).saturating_mul(page) } else { 0 },
+        kernel_paged: if ok { (pi.KernelPaged as u64).saturating_mul(page) } else { 0 },
+        kernel_nonpaged: if ok { (pi.KernelNonpaged as u64).saturating_mul(page) } else { 0 },
     }
 }
 
@@ -256,19 +330,69 @@ fn end_one(i: &Instance) -> bool {
 /// What one adapter has counted, and its name if it was asked for. All together would count twice: what goes through a
 /// virtual one goes through a real one too.
 fn traffic(adapter: &str) -> (Option<Count>, String) {
-    let mut row = MIB_IF_ROW2::default();
+    if !adapter.is_empty() {
+        let mut row = MIB_IF_ROW2::default();
+        unsafe {
+            let known = u128::from_str_radix(&adapter.replace('-', ""), 16).is_ok_and(|id| ConvertInterfaceGuidToLuid(&GUID::from_u128(id), &mut row.InterfaceLuid).is_ok());
+            if !known || GetIfEntry2(&mut row).is_err() || row.OperStatus == IfOperStatusNotPresent {
+                return Default::default();
+            }
+        }
+        return (Some(Count { adapter: row.InterfaceIndex, down: row.InOctets, up: row.OutOctets }), text(&row.Alias));
+    }
+    // Auto mode: measure only `Up` physical hardware interfaces (excluding filters, loopback, tunnels, and virtual VPN/VMware NICs
+    // so VPN traffic is never double-counted and disconnected adapters are never picked). Fall back to any `Up` interface if none.
+    let mut table = std::ptr::null_mut();
+    let (mut hw_down, mut hw_up, mut hw_best, mut hw_name) = (0u64, 0u64, 0u64, String::new());
+    let (mut fb_down, mut fb_up, mut fb_best, mut fb_name) = (0u64, 0u64, 0u64, String::new());
+    let (mut hw_ids, mut fb_ids) = (Vec::new(), Vec::new());
     unsafe {
-        let known = if adapter.is_empty() {
-            GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut row.InterfaceIndex) == 0
-        } else {
-            u128::from_str_radix(&adapter.replace('-', ""), 16).is_ok_and(|id| ConvertInterfaceGuidToLuid(&GUID::from_u128(id), &mut row.InterfaceLuid).is_ok())
-        };
-        if !known || GetIfEntry2(&mut row).is_err() || row.OperStatus == IfOperStatusNotPresent {
-            return Default::default();
+        if GetIfTable2(&mut table).is_ok() && !table.is_null() {
+            for row in std::slice::from_raw_parts((&raw const (*table).Table).cast::<MIB_IF_ROW2>(), (*table).NumEntries as usize) {
+                let flags = row.InterfaceAndOperStatusFlags._bitfield;
+                let hardware = flags & 1 != 0;
+                let filter = flags & 2 != 0;
+                let up_real = !matches!(row.Type, IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL) && row.OperStatus == IfOperStatusUp;
+                if up_real && !filter {
+                    let alias = text(&row.Alias);
+                    let desc = text(&row.Description).to_ascii_lowercase();
+                    let virtual_nic = desc.contains("vmware") || desc.contains("wintun") || desc.contains("virtual") || desc.contains("loopback") || desc.contains("hyper-v");
+                    if !alias.is_empty() && !alias.contains('*') {
+                        let tot = row.InOctets.saturating_add(row.OutOctets);
+                        if hardware && !virtual_nic {
+                            hw_down = hw_down.saturating_add(row.InOctets);
+                            hw_up = hw_up.saturating_add(row.OutOctets);
+                            hw_ids.push(row.InterfaceIndex);
+                            if tot >= hw_best {
+                                hw_best = tot;
+                                hw_name = alias;
+                            }
+                        } else {
+                            fb_down = fb_down.saturating_add(row.InOctets);
+                            fb_up = fb_up.saturating_add(row.OutOctets);
+                            fb_ids.push(row.InterfaceIndex);
+                            if tot >= fb_best {
+                                fb_best = tot;
+                                fb_name = alias;
+                            }
+                        }
+                    }
+                }
+            }
+            FreeMibTable(table.cast());
         }
     }
-    let name = if adapter.is_empty() { String::new() } else { text(&row.Alias) };
-    (Some(Count { adapter: row.InterfaceIndex, down: row.InOctets, up: row.OutOctets }), name)
+    let set_id = |mut ids: Vec<u32>, tag: u32| -> u32 {
+        ids.sort_unstable();
+        ids.into_iter().fold(tag.wrapping_mul(2_654_435_761), |acc, id| acc.rotate_left(7) ^ id.wrapping_mul(2_246_822_519))
+    };
+    if !hw_name.is_empty() {
+        (Some(Count { adapter: set_id(hw_ids, 1), down: hw_down, up: hw_up }), hw_name)
+    } else if !fb_name.is_empty() {
+        (Some(Count { adapter: set_id(fb_ids, 2), down: fb_down, up: fb_up }), fb_name)
+    } else {
+        Default::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

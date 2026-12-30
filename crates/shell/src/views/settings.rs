@@ -35,6 +35,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::TaskManager => (g::SPEED, tr("Task Manager")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -482,6 +483,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
+        Page::TaskManager => {
+            &["taskmgr.replace_default", "taskmgr.start_maximized", "taskmgr.refresh", "taskmgr.live_alerts", "taskmgr.verify_signatures", "taskmgr.alert_unsigned", "taskmgr.deep_persistence"]
+        }
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
     }
@@ -518,6 +522,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Keys => keys(l),
         Page::Ai => ai(l),
         Page::Feeds => feeds(l),
+        Page::TaskManager => task_manager(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
     }
@@ -1334,6 +1339,25 @@ fn feeds(l: &mut List) {
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
 }
 
+fn task_manager(l: &mut List) {
+    let cfg = &l.ui.st.cfg;
+    l.section(tr("Task Manager"));
+    l.toggle(tr("Use Smooth Task Manager"), "", cfg.taskmgr.replace_default, |c| c.taskmgr.replace_default ^= true);
+    l.toggle(tr("Open maximized"), "", cfg.taskmgr.start_maximized, |c| c.taskmgr.start_maximized ^= true);
+    l.pick(tr("Refresh speed"), "", picks!(cfg.taskmgr.refresh, taskmgr.refresh; tr("Fast") => TaskRefresh::Fast, tr("Normal") => TaskRefresh::Normal, tr("Slow") => TaskRefresh::Slow));
+    l.section(tr("Security"));
+    l.toggle(tr("Live security alerts"), "", cfg.taskmgr.live_alerts, |c| c.taskmgr.live_alerts ^= true);
+    l.toggle(tr("Verify digital signatures"), "", cfg.taskmgr.verify_signatures, |c| c.taskmgr.verify_signatures ^= true);
+    if cfg.taskmgr.verify_signatures {
+        l.toggle(tr("Alert on unsigned connections"), "", cfg.taskmgr.alert_unsigned, |c| c.taskmgr.alert_unsigned ^= true);
+    }
+    l.toggle(tr("Deep persistence audit"), "", cfg.taskmgr.deep_persistence, |c| c.taskmgr.deep_persistence ^= true);
+    if !cfg.taskmgr.trusted.is_empty() {
+        let count = cfg.taskmgr.trusted.len().to_string();
+        l.button(tr("Trusted apps"), &count, tr("Clear"), Act::ClearTrusted);
+    }
+}
+
 fn privacy(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1375,6 +1399,11 @@ fn about(l: &mut List) {
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }
     l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+    if let Some(own) = st.self_usage {
+        let ram = bytes(own.ram);
+        let cpu = format!("{:.1} s", own.cpu_secs);
+        l.row(tr("Resource usage"), &format!("RAM: {ram} · CPU: {cpu}"), 0.0);
+    }
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
@@ -1459,6 +1488,7 @@ mod tests {
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",
+            "taskmgr.trusted",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();
