@@ -107,6 +107,41 @@ fn minutes(say: Say, m: &str) -> Option<i64> {
     ((1..=2).contains(&n) && (n == 2 && m.len() == 2 || has(say, |w| &w.minutes, &m[n..]))).then(|| m[..n].parse().ok())?
 }
 
+/// How a part of the day can begin that is also said beside a number of other things: "Abends 2 Tabletten".
+const ORDINARY: [&str; 32] = [
+    "am",
+    "in",
+    "en",
+    "por",
+    "ce",
+    "cet",
+    "matin",
+    "soir",
+    "morgens",
+    "vormittag",
+    "vormittags",
+    "nachmittag",
+    "nachmittags",
+    "abend",
+    "abends",
+    "früh",
+    "rano",
+    "wieczorem",
+    "po",
+    "popołudniu",
+    "przed",
+    "утром",
+    "днем",
+    "днём",
+    "вечером",
+    "di",
+    "del",
+    "della",
+    "ráno",
+    "večer",
+    "dopoledne",
+    "odpoledne",
+];
 /// A time that begins at this word: minutes after midnight, how many words it takes, and whether it could be a price.
 fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     // The part of the day and how many words it takes: "pm", "de la tarde".
@@ -136,7 +171,7 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
         t.m = Some(30);
         i += n;
     }
-    let before = before.filter(|(_, n)| t.sure || !["am", "in", "en", "por", "ce", "cet", "matin", "soir"].contains(&low[at].as_str()) || ends_with(say, |w| &w.at, &low[..at + n]) > 0);
+    let before = before.filter(|(_, n)| t.sure || !ORDINARY.contains(&low[at].as_str()) || ends_with(say, |w| &w.at, &low[..at + n]) > 0);
     let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
@@ -169,8 +204,8 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
     if midday {
         return (said > 0 || beside_day || before_day()).then_some((12 * 60, end - at));
     }
-    // "at 5 pm" says it all, "de las 9 a las 11" and "a las 9 y diez" are not understood.
-    let part = phrase(say, |w| &w.am, low, end).or_else(|| phrase(say, |w| &w.pm, low, end)).is_some();
+    // "at 5 pm" and "um 15 Uhr" say it all, "de las 9 a las 11" and "a las 9 y diez" are not understood.
+    let part = phrase(say, |w| &w.am, low, end).or_else(|| phrase(say, |w| &w.pm, low, end)).or_else(|| phrase(say, |w| &w.clock, low, end)).is_some();
     let more = |i: usize| low.get(i).is_some_and(|w| has(say, |w| &w.more, w));
     let range = at > 0 && (more(at - 1) || more(at) && number(&low[at - 1]));
     if said == 0 || !(beside_day || end == low.len() || before_day()) || part || range || more(end) {
@@ -1018,6 +1053,56 @@ mod tests {
             ("Meet at 221 tomorrow", "Meet at 221", 1, None),
         ] {
             assert_eq!(p(text), (title.into(), ahead, time), "{text}");
+        }
+    }
+    #[test]
+    fn hours_the_way_they_are_said() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let all = [
+            ("de", "Zahnarzt morgen um 9", "Zahnarzt", 1, Some(540)),
+            ("de", "Zahnarzt am Montag um 3", "Zahnarzt", 4, Some(900)),
+            ("de", "Kino heute Abend um 8", "Kino", 0, Some(1200)),
+            ("de", "Kino morgen Abend um 8 Uhr", "Kino", 1, Some(1200)),
+            ("de", "Kino morgen Abend 20 Uhr", "Kino", 1, Some(1200)),
+            ("de", "Kino morgen um 8 Uhr abends", "Kino", 1, Some(1200)),
+            ("de", "Arzt morgen früh um 8:30", "Arzt", 1, Some(510)),
+            ("de", "Abends 2 Tabletten", "Abends 2 Tabletten", 0, None),
+            ("de", "Um 5 Kisten bitten", "Um 5 Kisten bitten", 0, None),
+            ("de", "Treffen morgen um 9 oder 10", "Treffen um 9 oder 10", 1, None),
+            ("pl", "Dentysta jutro o 9", "Dentysta", 1, Some(540)),
+            ("pl", "Dentysta jutro o godz. 15", "Dentysta", 1, Some(900)),
+            ("pl", "Kino jutro o 8 wieczorem", "Kino", 1, Some(1200)),
+            ("pl", "Kino jutro wieczorem o 8:30", "Kino", 1, Some(1230)),
+            ("pl", "Dentysta jutro o 3 po południu", "Dentysta", 1, Some(900)),
+            ("pl", "Rano 2 tabletki", "Rano 2 tabletki", 0, None),
+            ("pl", "Artykuł o 3 miastach jutro", "Artykuł o 3 miastach", 1, None),
+            ("ru", "Врач завтра в 9", "Врач", 1, Some(540)),
+            ("ru", "Врач завтра в 9 утра", "Врач", 1, Some(540)),
+            ("ru", "Кино завтра в 7 вечера", "Кино", 1, Some(1140)),
+            ("ru", "Кино завтра в 7 часов вечера", "Кино", 1, Some(1140)),
+            ("ru", "Кино завтра вечером в 7:30", "Кино", 1, Some(1170)),
+            ("ru", "Обед в 2 часа дня", "Обед", 0, Some(840)),
+            ("ru", "Отпуск 3 дня", "Отпуск 3 дня", 0, None),
+            ("ru", "Вечером 2 таблетки", "Вечером 2 таблетки", 0, None),
+            ("it", "Dentista domani alle 15", "Dentista", 1, Some(900)),
+            ("it", "Dentista domani alle 9 e mezza", "Dentista", 1, Some(570)),
+            ("it", "Cinema domani sera alle 8", "Cinema", 1, Some(1200)),
+            ("it", "Cinema domani alle 8 di sera", "Cinema", 1, Some(1200)),
+            ("it", "Dentista domani alle 3 del pomeriggio", "Dentista", 1, Some(900)),
+            ("it", "Lavoro dalle 9 alle 11", "Lavoro dalle 9 alle 11", 0, None),
+            ("cs", "Zubař zítra v 9", "Zubař", 1, Some(540)),
+            ("cs", "Kino zítra v 8 večer", "Kino", 1, Some(1200)),
+            ("cs", "Kino zítra večer v 8:30", "Kino", 1, Some(1230)),
+            ("cs", "Oběd ve 2 odpoledne", "Oběd", 0, Some(840)),
+            ("cs", "Večer 2 prášky", "Večer 2 prášky", 0, None),
+            ("it", "Di sera 2 pastiglie", "Di sera 2 pastiglie", 0, None),
+            ("pt", "Dentista amanhã às 9", "Dentista", 1, Some(540)),
+            ("pt", "Dentista amanhã às 9 e meia", "Dentista", 1, Some(570)),
+            ("pt", "Trabalho das 9 às 11", "Trabalho das 9 às 11", 0, None),
+        ];
+        for (code, text, title, ahead, minutes) in all {
+            let e = read(&say(&["en", code]), text, t, t).unwrap();
+            assert_eq!((e.title.as_str(), e.day, e.minutes), (title, t.add(ahead), minutes), "{text}");
         }
     }
     #[test]

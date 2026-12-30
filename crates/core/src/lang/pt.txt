@@ -18,6 +18,9 @@
 @add_of = de
 @add_joiners = às, as, à, na, no, para, nesta, neste
 @add_at = às, as, à
+@add_plain = às
+@add_half = e meia
+@add_more = e, ou, menos, às
 @add_am = da manhã, da manha
 @add_pm = da tarde, da noite
 @add_clock = h, horas
