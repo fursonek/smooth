@@ -18,6 +18,7 @@ use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
+use smooth_core::touch_kb::{KeyAction, KeyLayer, KeyMap, ShiftState};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -26,6 +27,30 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TouchKbDock {
+    #[default]
+    Full,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TouchKbState {
+    pub map: Option<KeyMap>,
+    pub layer: KeyLayer,
+    pub shift: ShiftState,
+    pub ctrl: bool,
+    pub floating: bool,
+    pub dock: TouchKbDock,
+    pub pos: Option<(f32, f32)>,
+    pub dragging: bool,
+    pub trackpad: bool,
+    pub accents: Option<&'static [char]>,
+    pub show_clips: bool,
+    pub flash: Option<(KeyAction, Instant)>,
+}
 
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +68,8 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// Built-in focus-free touch keyboard.
+    TouchKeyboard,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -367,6 +394,13 @@ pub enum Act {
     Quiet(bool),
     /// Type with this layout.
     Keyboard(isize),
+    ToggleTouchKeyboard,
+    KeyTap(KeyAction),
+    KeyAccent(char),
+    KeyDrag,
+    KeyDismissAccents,
+    KeyClips,
+    KeyPaste(String),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -681,6 +715,7 @@ pub struct State {
     /// What the keyboard types; without any layouts while nobody wants to know.
     pub keyboard: os::keyboard::Now,
     pub keyboard_until: Option<Instant>,
+    pub touch_kb: TouchKbState,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -898,6 +933,7 @@ impl State {
             in_use: Default::default(),
             keyboard: Default::default(),
             keyboard_until: None,
+            touch_kb: TouchKbState::default(),
             stats: Default::default(),
             cpu: Default::default(),
             gpu: Default::default(),

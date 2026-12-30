@@ -491,6 +491,59 @@ impl Drop for Right {
         }
     }
 }
+/// Type arbitrary UTF-16 text into whichever window currently has focus.
+pub fn send_text(text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let mut inputs = Vec::with_capacity(text.len() * 2);
+    for u in text.encode_utf16() {
+        inputs.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: u, dwFlags: KEYEVENTF_UNICODE, dwExtraInfo: OURS, ..Default::default() } } });
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: u, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, dwExtraInfo: OURS, ..Default::default() } },
+        });
+    }
+    unsafe {
+        SendInput(&inputs, size_of::<INPUT>() as i32);
+    }
+}
+/// Send a virtual key with optional Ctrl, Alt or Shift modifiers.
+pub fn send_vk(vk: u16, ctrl: bool, alt: bool, shift: bool) {
+    let mut seq = Vec::with_capacity(8);
+    if ctrl {
+        seq.push(press(VK_CONTROL, false));
+    }
+    if alt {
+        seq.push(press(VK_MENU, false));
+    }
+    if shift {
+        seq.push(press(VK_SHIFT, false));
+    }
+    seq.push(press(VIRTUAL_KEY(vk), false));
+    seq.push(press(VIRTUAL_KEY(vk), true));
+    if shift {
+        seq.push(press(VK_SHIFT, true));
+    }
+    if alt {
+        seq.push(press(VK_MENU, true));
+    }
+    if ctrl {
+        seq.push(press(VK_CONTROL, true));
+    }
+    unsafe {
+        SendInput(&seq, size_of::<INPUT>() as i32);
+    }
+}
+/// Send a character, using a real virtual-key chord when Ctrl or Alt is latched (e.g. Ctrl+C, Ctrl+V).
+pub fn send_char(ch: char, ctrl: bool, alt: bool) {
+    if (ctrl || alt) && ch.is_ascii_alphanumeric() {
+        send_vk(ch.to_ascii_uppercase() as u16, ctrl, alt, false);
+    } else {
+        let mut buf = [0u8; 4];
+        send_text(ch.encode_utf8(&mut buf));
+    }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V])

@@ -738,6 +738,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.sized(&time, &like, 13.5, 600, c.text);
             });
+            if st.cfg.status.touch_keyboard && st.cfg.status.shows(Symbol::Clock) {
+                chunk(f, tr("Touch keyboard"), String::new(), Some(tr("Touch keyboard").into()), Act::ToggleTouchKeyboard, &mut |f| {
+                    f.icon(g::KEYBOARD, 15.0, c.dim);
+                });
+            }
             f.gap(6.0);
             return;
         }

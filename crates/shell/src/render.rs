@@ -280,6 +280,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "touch-keyboard" | "touch-keyboard-azerty" => {
+            st.touch_kb.map = Some(if name.ends_with("azerty") { smooth_core::touch_kb::KeyMap::Azerty } else { smooth_core::touch_kb::KeyMap::for_language(smooth_core::i18n::language_code()) });
+            What::TouchKeyboard
+        }
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
             match name {

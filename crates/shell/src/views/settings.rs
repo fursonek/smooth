@@ -401,6 +401,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.devices",
             "status.keyboard",
             "status.keyboard_pill",
+            "status.touch_keyboard",
             "pill.at_rest",
             "pill.brightness",
             "pill.changes",
@@ -871,6 +872,7 @@ fn islands(l: &mut List) {
     if cfg.status.keyboard != Shows::Never {
         l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
     }
+    l.toggle(tr("Touch keyboard button"), tr("Show a button on the bar to open the built-in touch keyboard"), cfg.status.touch_keyboard, |c| c.status.touch_keyboard ^= true);
     pill(l);
 }
 

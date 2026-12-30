@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -146,6 +146,98 @@ impl App {
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
+            Act::ToggleTouchKeyboard => {
+                if self.panel() == Some(&What::TouchKeyboard) {
+                    self.close(false);
+                } else {
+                    self.st.touch_kb.accents = None;
+                    self.open_soft(What::TouchKeyboard, at.monitor, at.from);
+                }
+            }
+            Act::KeyDrag => {}
+            Act::KeyDismissAccents => {
+                self.st.touch_kb.accents = None;
+                self.dirty |= topic::KEYBOARD;
+            }
+            Act::KeyClips => {
+                self.st.touch_kb.show_clips ^= true;
+                self.st.touch_kb.accents = None;
+                self.dirty |= topic::KEYBOARD;
+            }
+            Act::KeyPaste(text) => {
+                keys::send_text(&text);
+                self.st.touch_kb.show_clips = false;
+                self.dirty |= topic::KEYBOARD;
+            }
+            Act::KeyAccent(ch) => {
+                let ctrl = self.st.touch_kb.ctrl;
+                keys::send_char(ch, ctrl, false);
+                self.st.touch_kb.shift = self.st.touch_kb.shift.after_char();
+                self.st.touch_kb.ctrl = false;
+                self.st.touch_kb.accents = None;
+                self.dirty |= topic::KEYBOARD;
+            }
+            Act::KeyTap(act) => {
+                use smooth_core::touch_kb::{self, KeyAction as KA};
+                self.st.touch_kb.flash = Some((act, Instant::now() + Duration::from_millis(115)));
+                self.after(Tick::KeyFlash, 125);
+                match act {
+                    KA::Char(ch) => {
+                        let out = touch_kb::apply_case(ch, self.st.touch_kb.shift.upper());
+                        let ctrl = self.st.touch_kb.ctrl;
+                        keys::send_char(out, ctrl, false);
+                        self.st.touch_kb.shift = self.st.touch_kb.shift.after_char();
+                        self.st.touch_kb.ctrl = false;
+                        self.st.touch_kb.accents = None;
+                    }
+                    KA::Space => {
+                        let ctrl = self.st.touch_kb.ctrl;
+                        keys::send_vk(0x20, ctrl, false, false);
+                        self.st.touch_kb.ctrl = false;
+                    }
+                    KA::Backspace => {
+                        let ctrl = self.st.touch_kb.ctrl;
+                        keys::send_vk(0x08, ctrl, false, false);
+                        self.st.touch_kb.ctrl = false;
+                        self.st.touch_kb.accents = None;
+                    }
+                    KA::Enter => {
+                        let (ctrl, sh) = (self.st.touch_kb.ctrl, self.st.touch_kb.shift.upper());
+                        keys::send_vk(0x0D, ctrl, false, sh);
+                        self.st.touch_kb.ctrl = false;
+                        self.st.touch_kb.shift = self.st.touch_kb.shift.after_char();
+                        self.st.touch_kb.accents = None;
+                    }
+                    KA::Shift => {
+                        self.st.touch_kb.shift = self.st.touch_kb.shift.tap();
+                    }
+                    KA::Layer(l) => {
+                        self.st.touch_kb.layer = l;
+                        self.st.touch_kb.accents = None;
+                    }
+                    KA::Globe => {
+                        let next = crate::views::touch_kb::active_map(&self.st).next();
+                        self.st.touch_kb.map = Some(next);
+                        self.st.touch_kb.accents = None;
+                    }
+                    KA::Undo => {
+                        keys::send_vk(0x5A, true, false, false);
+                    }
+                    KA::Ctrl => {
+                        self.st.touch_kb.ctrl ^= true;
+                    }
+                    KA::Clips => {
+                        self.st.touch_kb.show_clips ^= true;
+                        self.st.touch_kb.accents = None;
+                    }
+                    KA::Close => {
+                        self.st.touch_kb.accents = None;
+                        self.st.touch_kb.show_clips = false;
+                        self.close(false);
+                    }
+                }
+                self.dirty |= topic::KEYBOARD;
+            }
 
             Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
                 let w = What::Windows(id);

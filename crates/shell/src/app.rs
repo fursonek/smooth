@@ -142,6 +142,10 @@ pub enum Tick {
     Start,
     /// Has a program done something about the click on its message?
     Answer,
+    /// Long-press on a touch keyboard key (accent bar or Backspace repeat).
+    KeyHold,
+    /// Clear the brief tactile highlight on a touch keyboard keycap.
+    KeyFlash,
 }
 
 struct TrayMenu {
@@ -291,6 +295,7 @@ pub struct App {
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     blinks: Blinks<(isize, u32)>,
+    pub key_hold: Option<(smooth_core::touch_kb::KeyAction, bool)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Another program's file or text hangs on it, over our windows.
@@ -499,6 +504,7 @@ impl App {
             agents: Default::default(),
             unanswered: None,
             blinks: Default::default(),
+            key_hold: None,
             hover: None,
             edge: None,
             dropping: false,
@@ -974,6 +980,33 @@ impl App {
                 self.dirty |= topic::PILL | topic::NOTES;
             }
             Tick::Paste => self.go_on_pasting(),
+            Tick::KeyFlash => {
+                if self.st.touch_kb.flash.is_some_and(|(_, until)| Instant::now() >= until) {
+                    self.st.touch_kb.flash = None;
+                    self.dirty |= topic::KEYBOARD;
+                }
+            }
+            Tick::KeyHold => {
+                if let Some((act, _)) = self.key_hold {
+                    use smooth_core::touch_kb::KeyAction as KA;
+                    match act {
+                        KA::Char(ch) => {
+                            let acc = smooth_core::touch_kb::accents_for(ch);
+                            if acc.is_some() {
+                                self.st.touch_kb.accents = acc;
+                                self.key_hold = Some((act, true));
+                                self.dirty |= topic::KEYBOARD;
+                            }
+                        }
+                        KA::Backspace => {
+                            keys::send_vk(0x08, self.st.touch_kb.ctrl, false, false);
+                            self.key_hold = Some((act, true));
+                            self.after(Tick::KeyHold, 55);
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Tick::Land => self.land(),
             Tick::Banner => {
                 if self.banner.missed() {

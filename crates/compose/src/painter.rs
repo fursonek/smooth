@@ -441,6 +441,22 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(self.at_x(x), y), radiusX: radius, radiusY: radius }, &b) }
         }
     }
+    /// A crisp anti-aliased vector stroke with rounded caps and joins.
+    pub fn polyline(&self, pts: &[(f32, f32)], width: f32, col: Color, closed: bool) {
+        if pts.len() < 2 || col.a <= 0.0 {
+            return;
+        }
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(self.at_x(pts[0].0), pts[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+            for &(x, y) in &pts[1..] {
+                s.AddLine(v2(self.at_x(x), y));
+            }
+            s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {
         unsafe {
             let g = self.gfx.factory.CreatePathGeometry().ok()?;
