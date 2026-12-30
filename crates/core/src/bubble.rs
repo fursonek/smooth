@@ -82,12 +82,17 @@ mod tests {
         let ago = |ms| Some(Duration::from_millis(ms));
         let old = |told, pressed| old_brightness(told, pressed);
         assert!(old(ago(20), None) && old(None, ago(20)), "the brightness");
+        assert!(old(ago(400), None) && old(None, ago(400)), "right at the edge");
+        assert!(!old(ago(401), None) && !old(None, ago(401)), "just past it");
         assert!(!old(ago(5000), ago(5000)), "the volume");
         assert!(!old(None, None), "flight mode");
         let speaks = |pressed, taken| pressed_speaks(pressed, taken);
         assert!(speaks(ago(20), None) && speaks(ago(20), ago(30)), "a key of its own");
+        assert!(speaks(ago(400), None) && speaks(ago(400), ago(410)), "right at the edge");
+        assert!(!speaks(ago(401), None), "just past it");
         assert!(!speaks(ago(500), None), "too long ago");
         assert!(!speaks(ago(20), ago(10)), "already said after the key");
+        assert!(!speaks(ago(20), ago(20)) && !speaks(ago(400), ago(400)), "said at the very same moment");
         assert!(!speaks(None, None) && !speaks(None, ago(10)));
     }
     fn at(start: Instant, ms: u64) -> Instant {

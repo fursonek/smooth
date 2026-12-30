@@ -550,14 +550,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
                 let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
-                if LOCKS.load(Relaxed) {
-                    if let Some(lock) = lock_key(vk, h) {
-                        // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
-                        let was = GetKeyState(v.0 as i32) & 1 != 0;
-                        if down && !held(v) {
-                            // The key has not done its work yet.
-                            STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(lock, !was))));
-                        }
+                if matches!(v, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_INSERT) && LOCKS.load(Relaxed) {
+                    // Asked when it is let go as well, and with Ctrl: only a thread that asks is told how the key stands the next time.
+                    let was = GetKeyState(v.0 as i32) & 1 != 0;
+                    if let Some(lock) = lock_key(vk, h).filter(|_| down && !held(v)) {
+                        // The key has not done its work yet.
+                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(lock, !was))));
                     }
                 }
                 let language = LANGUAGE.load(Relaxed);
@@ -674,8 +672,11 @@ mod tests {
         assert_eq!(lock_key(VK_INSERT.0, none), Some(Lock::Insert));
         for held in [Held { win: true, ..none }, Held { alt: true, ..none }, Held { shift: true, ..none }, Held { ctrl: true, ..none }] {
             assert_eq!(lock_key(VK_INSERT.0, held), None);
-            assert_eq!(lock_key(VK_CAPITAL.0, held), Some(Lock::Caps), "locks ignore modifiers");
+            for (vk, lock) in [(VK_CAPITAL, Lock::Caps), (VK_NUMLOCK, Lock::Num), (VK_SCROLL, Lock::Scroll)] {
+                assert_eq!(lock_key(vk.0, held), Some(lock), "locks ignore modifiers");
+            }
         }
+        assert_eq!(lock_key(VK_INSERT.0, Held { ctrl: true, shift: true, ..none }), None);
         assert_eq!(lock_key(VK_A.0, none), None);
     }
     #[test]

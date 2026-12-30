@@ -1,6 +1,6 @@
 //! The little window in which Windows shows how bright the screen is. Its keys never reach a program, so it
 //! cannot be kept from opening, and once it is open it has been seen. So it is kept transparent, and only
-//! becomes visible when it turns out to show something else, such as flight mode.
+//! becomes visible when it turns out to show something else, such as flight mode. The one of Windows 10 is only hidden.
 use crate::wins::{class, ISLAND};
 use crate::Post;
 use smooth_core::bubble::{brightness, old_brightness, pressed_speaks, GOES_ON};
@@ -149,11 +149,14 @@ pub fn told(level: u8, changed: bool) {
         wake();
     }
 }
-/// A brightness key was pressed. Windows tells the shell hook before any window appears, and with another program
-/// showing the brightness the window may never appear at all.
+/// A brightness key was pressed. The window may come before or after this, or never, when another program shows the
+/// brightness.
 pub fn pressed() {
-    *PRESSED.lock().unwrap() = Some(Instant::now());
-    wake();
+    // Otherwise it would be said later, when the pill does the talking again.
+    if VEIL.load(Relaxed) {
+        *PRESSED.lock().unwrap() = Some(Instant::now());
+        wake();
+    }
 }
 /// The volume can go no further. Then a window with a slider and no change may as well be about that.
 pub fn volume_ends(yes: bool) {
@@ -252,7 +255,9 @@ fn look() {
     all().into_iter().filter(|h| !open.contains(h)).for_each(|h| alpha(h, 0));
     // A brightness key speaks at once, though the level comes a moment later through `told`.
     if pressed_speaks(ago(*PRESSED.lock().unwrap()), ago(TAKEN.get())) {
-        return take(None);
+        // From now on a slider is about the brightness, also one that is seen already.
+        TAKEN.set(Some(Instant::now()));
+        return take(open.into_iter().find(|h| about(*h)));
     }
     // While a key is held down it may get brighter and brighter without another window.
     let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < GOES_ON);
