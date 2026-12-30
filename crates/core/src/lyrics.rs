@@ -95,6 +95,15 @@ pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
     let off = |s: &Song| (s.duration - duration).abs();
     songs.iter().filter(|s| duration > 0.0 && off(s) <= 3.0).min_by(|a, b| off(a).total_cmp(&off(b)))
 }
+/// Apple Music for Windows reports whole seconds. Lead the display only, so a click
+/// on a line still seeks to the time in the recording.
+pub fn display_time(app: &str, position: f64) -> f64 {
+    if app.eq_ignore_ascii_case("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App") {
+        position + 1.0
+    } else {
+        position
+    }
+}
 /// The line at `t`, unless the first one is still to come.
 pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
     lines.partition_point(|l| l.at <= t).checked_sub(1)
@@ -103,6 +112,15 @@ pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn apple_music_display_leads_by_one_second() {
+        let app = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+        let lines = parse("[00:10.00]First\n[00:12.00]Second");
+        assert_eq!(line_at(&lines, display_time(app, 8.999)), None);
+        assert_eq!(line_at(&lines, display_time(app, 9.0)), Some(0));
+        assert_eq!(line_at(&lines, display_time(app, 11.0)), Some(1));
+        assert_eq!(line_at(&lines, display_time("OtherPlayer", 11.0)), Some(0));
+    }
     #[test]
     fn reads_lines_in_order() {
         let l = parse("[ar:Somebody]\n[00:12.50] First\n[01:02.00][00:30:25] Again \n[00:20.00]\nno time\n[99] [00:61.0] odd\n[00:01.5");
