@@ -744,6 +744,9 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub clock_tab: Tab,
+    /// Animated split ratio (0.42..=0.58) for the hover-expanding Calendar cards.
+    pub clock_split: f32,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -941,6 +944,8 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
+            clock_tab: Tab::Notes,
+            clock_split: 0.58,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

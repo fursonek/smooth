@@ -408,6 +408,24 @@ impl App {
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         self.point_at_tray(n, hit, at);
+        let typing_todo = self.st.field == Some(Field::Todo) && self.st.drafts.get(&Field::Todo).is_some_and(|d| d.composing() || !d.text.trim().is_empty());
+        if self.panel() == Some(&What::Calendar) && !typing_todo {
+            if let (Some((_, Slot::Pop, _)), Some((px, py))) = (hit, at) {
+                let ctx = self.screens[n].ctx;
+                if let Some((lx, ly)) = self.screens[n].surface(Slot::Pop).and_then(|s| s.local(px, py)) {
+                    if ly >= crate::views::home::month_split_y(&self.st, ctx) {
+                        if let Some(t) = crate::views::home::month_hover_target(&self.st, lx) {
+                            if t == Tab::Notes && self.st.field == Some(Field::Todo) {
+                                self.set_field(None);
+                            }
+                            self.st.clock_tab = t;
+                            let target = if t == Tab::Todo { crate::views::home::CAL_SPLIT_TODO } else { crate::views::home::CAL_SPLIT_NOTES };
+                            self.animate_calendar_split(target);
+                        }
+                    }
+                }
+            }
+        }
         if hit == self.hover {
             if let (true, Some(at)) = (over_apps, at) {
                 self.screens[n].lens_to(at);
@@ -1160,7 +1178,7 @@ impl App {
             return;
         }
         let leaves = self.screens[n].surface(slot).filter(|s| s.page.out.leaves.zip(s.local(x, y)).is_some_and(|(r, (x, y))| r.contains(x, y)));
-        if let Some(whole) = leaves.map(|s| s.what == What::Calendar || self.st.month) {
+        if let Some(whole) = leaves.map(|_| self.st.month) {
             self.turned += turn.delta;
             let steps = self.turned / 120;
             if steps != 0 {

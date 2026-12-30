@@ -79,6 +79,8 @@ pub enum Tick {
     Keys,
     /// The next line of the song.
     Line,
+    /// Smoothly animate the Calendar card width split.
+    Split,
     /// Ask for the words of what has been playing for a moment.
     Lyrics,
     /// A shortcut has rested over another shortcut.
@@ -371,6 +373,7 @@ pub struct App {
     told: Option<String>,
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: tray::Hover,
+    clock_split: smooth_motion::Animated,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -545,6 +548,7 @@ impl App {
             told: None,
             tray_click: None,
             tray_hover: Default::default(),
+            clock_split: smooth_motion::Animated::new(0.58),
             starting: vec![],
             switch_all: vec![],
             recent: vec![],
@@ -811,7 +815,7 @@ impl App {
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
             Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
-            Some(What::Player) => true,
+            Some(What::Player) => self.st.track.is_some(),
             _ => false,
         };
         if mixing != std::mem::replace(&mut self.mixing, mixing) {
@@ -1016,6 +1020,7 @@ impl App {
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
+            Tick::Split => self.step_calendar_split(),
             Tick::Lyrics => self.ask_lyrics(),
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
@@ -1557,8 +1562,9 @@ impl App {
         st.track = t;
         self.dirty |= topic::MEDIA;
         self.lyrics();
-        if self.st.track.is_none() && self.panel() == Some(&What::Player) {
-            self.close(false);
+        if self.st.track.is_none() && self.panel() == Some(&What::Player) && self.st.tab == Tab::Lyrics {
+            self.st.tab = Tab::Stash;
+            self.dirty |= topic::VIEW;
         }
     }
 
@@ -2179,6 +2185,34 @@ impl App {
     pub fn music_card(&self) -> bool {
         matches!(self.panel(), Some(What::Home | What::Player))
     }
+    /// Smoothly animate the Calendar lower-card split ratio toward `target`.
+    pub fn animate_calendar_split(&mut self, target: f32) {
+        let now = Instant::now();
+        self.clock_split.go(now, target, self.motion.panel());
+        self.st.clock_split = self.clock_split.value(now);
+        self.dirty |= topic::VIEW;
+        if !self.clock_split.settled(now) {
+            self.after(Tick::Split, 16);
+        } else {
+            self.cancel(Tick::Split);
+        }
+    }
+    fn step_calendar_split(&mut self) {
+        if self.panel() != Some(&What::Calendar) {
+            self.cancel(Tick::Split);
+            return;
+        }
+        let now = Instant::now();
+        if self.clock_split.settled(now) {
+            self.st.clock_split = self.clock_split.target();
+            self.dirty |= topic::VIEW;
+            self.cancel(Tick::Split);
+        } else {
+            self.st.clock_split = self.clock_split.value(now);
+            self.dirty |= topic::VIEW;
+            self.after(Tick::Split, 16);
+        }
+    }
     fn sings(&self) -> bool {
         let read = self.music_card() && self.st.tab == Tab::Lyrics;
         let shown = self.sees_music() && crate::views::singing(&self.st);
@@ -2796,6 +2830,13 @@ impl App {
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
                     self.st.tab = Tab::Stash;
+                }
+                if *w == What::Calendar {
+                    self.st.month = false;
+                    self.st.clock_tab = Tab::Notes;
+                    self.clock_split.set(crate::views::home::CAL_SPLIT_NOTES);
+                    self.st.clock_split = crate::views::home::CAL_SPLIT_NOTES;
+                    self.cancel(Tick::Split);
                 }
                 self.st.day = self.st.today();
                 self.st.unfolded = None;

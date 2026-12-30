@@ -99,13 +99,31 @@ impl StashItem {
         let t = t.trim();
         (t.len() == 7 && t.starts_with('#')).then(|| Color::parse(t)).flatten()
     }
-    /// The beginning of a text in one line.
+    /// The beginning of a text in one line, skipping leading box-drawing or ASCII border lines.
     pub fn line(&self) -> String {
         let t = match &self.kind {
             StashKind::Text(t) => t,
             StashKind::Code { code, .. } => code,
             _ => return String::new(),
         };
+        let is_border = |s: &str| {
+            let trimmed = s.trim();
+            !trimmed.is_empty() && trimmed.chars().all(|c| c.is_whitespace() || matches!(c, '\u{2500}'..='\u{259F}' | '-' | '=' | '_' | '*' | '+' | '|' | ':'))
+        };
+        // Bound the scan so megabytes of blank lines stay instant.
+        let sample: String = t.chars().take(4096).collect();
+        let first_non_empty = sample.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        if is_border(first_non_empty) {
+            if let Some(content) = sample.lines().take(20).find(|l| !l.trim().is_empty() && !is_border(l)) {
+                let pipe_table = first_non_empty.contains('|');
+                let is_sep = |c: char| matches!(c, '│' | '║') || (pipe_table && c == '|');
+                let cleaned: String = content.trim_matches(|c: char| c.is_whitespace() || is_sep(c)).chars().take(400).collect();
+                let cells: Vec<String> = cleaned.split(is_sep).map(|cell| cell.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|cell| !cell.is_empty()).collect();
+                if !cells.is_empty() {
+                    return cells.join(" · ");
+                }
+            }
+        }
         // Someone may have copied a book.
         let head: String = t.trim_start().chars().take(400).collect();
         head.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -578,5 +596,15 @@ mod tests {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
         assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
         assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+    }
+    #[test]
+    fn line_skips_table_border_headers() {
+        let mut s = Stash::default();
+        s.push(text("┌───────┬─────────┬─────────┐\n│  PR   │  Head   │ Verdict │\n├───────┼─────────┼─────────┤\n│ #2097 │ eb73acf │ APPROVE │"), 1, None);
+        assert_eq!(s.items[0].line(), "PR · Head · Verdict");
+        s.push(text("---------\necho x | grep y"), 2, None);
+        assert_eq!(s.items[0].line(), "echo x | grep y");
+        s.push(text("---"), 3, None);
+        assert_eq!(s.items[0].line(), "---");
     }
 }
