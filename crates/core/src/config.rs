@@ -453,6 +453,8 @@ pub struct Look {
     pub tint: f32,
     /// How dark the shadows are, in per cent. At 0 there are none.
     pub shadows: f32,
+    /// How far shadows reach, 0.5 to 2.0.
+    pub shadow_size: f32,
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
     pub border: Border,
@@ -1113,6 +1115,7 @@ impl Default for Look {
             glass: Glass::Live,
             tint: 0.62,
             shadows: 100.0,
+            shadow_size: 1.0,
             corners: 100.0,
             border: Border::Normal,
             accent: String::new(),
@@ -1423,6 +1426,7 @@ impl Config {
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
+        self.look.shadow_size = if self.look.shadow_size.is_finite() { self.look.shadow_size.clamp(0.5, 2.0) } else { 1.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -1901,6 +1905,8 @@ mod tests {
             let of = |v: &str| part(&Config::parse(&format!("[look]\n{key} = {v}")).look);
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
+        let size = |v: &str| Config::parse(&format!("[look]\nshadow_size = {v}")).look.shadow_size;
+        assert_eq!(["0.2", "0.5", "1.7", "3.0", "nan", "\"wide\""].map(size), [0.5, 0.5, 1.7, 2.0, 1.0, 1.0]);
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

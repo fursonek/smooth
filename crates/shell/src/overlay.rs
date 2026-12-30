@@ -374,9 +374,9 @@ impl Overlay {
         let r = bar.page.out.sprites.iter().find(|s| s.key == id)?.r.offset(bar.rect.x, bar.rect.y);
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
-    /// How strong the shadows are, and how round.
-    fn shadow(st: &State) -> (f32, f32) {
-        (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
+    /// How strong the shadows are, how round, and how far they reach.
+    fn shadow(st: &State) -> (f32, f32, f32) {
+        (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0, st.cfg.look.shadow_size)
     }
     fn glow(st: &State) -> Color {
         st.pal.accent.alpha(0.55)

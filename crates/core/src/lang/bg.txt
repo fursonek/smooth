@@ -954,3 +954,4 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Shadow size = Shadow size
