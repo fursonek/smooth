@@ -245,6 +245,41 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     }
 }
 
+fn remember_icon(retired: &mut Vec<Icon>, icon: &Icon) {
+    if icon.image.is_none() {
+        return;
+    }
+    retired.retain(|i| i.pin_key != icon.pin_key);
+    if retired.len() >= 64 {
+        retired.remove(0);
+    }
+    retired.push(icon.clone());
+}
+
+/// Some programs remove their icon and add it again without a picture for a moment (WeCom does).
+/// Keep what the same icon showed last time instead of making it vanish.
+fn reuse_icon(retired: &[Icon], icon: &mut Icon) -> bool {
+    let Some(old) = retired.iter().rev().find(|i| i.pin_key == icon.pin_key) else { return false };
+    let mut changed = false;
+    if icon.image.is_none() && old.image.is_some() {
+        icon.image = old.image.clone();
+        changed = true;
+    }
+    if icon.tip.is_empty() && !old.tip.is_empty() {
+        icon.tip = old.tip.clone();
+        changed = true;
+    }
+    if icon.callback == 0 && old.callback != 0 {
+        icon.callback = old.callback;
+        changed = true;
+    }
+    if icon.version == 0 && old.version != 0 {
+        icon.version = old.version;
+        changed = true;
+    }
+    changed
+}
+
 /// A program that was running before us sent its icon to Explorer, and may from then on only change it. Such a change can say
 /// all there is to know, and then the icon is taken over.
 fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> bool {
@@ -373,6 +408,8 @@ struct Host {
     post: Post<Event>,
     restart: Restart,
     asked: Asked,
+    /// The last picture of icons that were removed, in case they come back without one.
+    retired: Vec<Icon>,
     /// How many of `CALLS` are over.
     calls: usize,
 }
@@ -679,36 +716,68 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut ok = through;
                 let mut events = vec![];
                 let mut ask = vec![];
+                let mut fallback = None;
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
+                    let Host { icons, post, restart, retired, asked, .. } = host;
                     let image = |i| image::from_hicon(HICON(i as _));
-                    match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
-                        Some(changed) => {
+                    let result = apply(&mut *icons, &r, image, |i| {
+                        remember_icon(retired, &i);
+                        restart.remember(&i, window_pid);
+                    });
+                    match result {
+                        Some(mut changed) => {
                             ok = LRESULT(1);
+                            if r.what <= MODIFY {
+                                let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
+                                let key = pin_key(&r, by_guid);
+                                if let Some(icon) = icons.iter_mut().find(|i| i.pin_key == key) {
+                                    if reuse_icon(retired, icon) {
+                                        changed = true;
+                                    }
+                                    if icon.image.is_none() && r.flags & NIF_ICON.0 != 0 && r.hicon == 0 {
+                                        fallback = Some((key, icon.hwnd));
+                                    }
+                                }
+                            }
                             if changed {
-                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                                events.push((post.clone(), Event::Icons(icons.clone())));
                             }
                         }
                         // Explorer knows this icon, so it is a real one that we missed. Its program hears that there is none, and
                         // may add it in the proper way, with all we cannot learn from a change.
                         None if r.what == MODIFY && through.0 != 0 => {
                             ok = LRESULT(0);
-                            if adopt(&mut host.icons, &r, image) {
-                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                            if adopt(&mut *icons, &r, image) {
+                                events.push((post.clone(), Event::Icons(icons.clone())));
                             }
-                            if host.asked.again(r.hwnd) {
+                            if asked.again(r.hwnd) {
                                 ask.push(r.hwnd);
                             }
                         }
                         None => {}
                     }
                     if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
-                        let icon = host.icons.iter().find(|i| i.matches(r.named(), r.hwnd, r.uid)).cloned();
+                        let icon = icons.iter().find(|i| i.matches(r.named(), r.hwnd, r.uid)).cloned();
                         // Without a window, it is the one that came with the icon.
                         let hwnd = if r.hwnd != 0 { r.hwnd } else { icon.as_ref().map_or(0, |i| i.hwnd) };
-                        events.push((host.post.clone(), Event::Balloon { hwnd, title: r.title.clone(), body: r.info.clone(), icon }));
+                        events.push((post.clone(), Event::Balloon { hwnd, title: r.title.clone(), body: r.info.clone(), icon }));
                     }
                 });
+                // Ask the window only outside the borrow: SendMessageTimeout can deliver messages here.
+                if let Some((key, hwnd)) = fallback {
+                    if let Some(p) = crate::wins::icon(hwnd) {
+                        let found = HOST.with_borrow_mut(|host| {
+                            let host = host.as_mut()?;
+                            let icon = host.icons.iter_mut().find(|i| i.pin_key == key && i.image.is_none())?;
+                            icon.image = Some(p.into());
+                            Some((host.post.clone(), host.icons.clone()))
+                        });
+                        if let Some((p, icons)) = found {
+                            p(Event::Icons(icons));
+                        }
+                    }
+                }
                 for (p, e) in events {
                     p(e);
                 }
@@ -799,7 +868,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), retired: vec![], calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1162,6 +1231,46 @@ mod tests {
         assert_eq!(pair(whereabouts(&ask(1, 0, 0, 5), &i)), Some((-300, 1030)));
         assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
         assert_eq!(whereabouts(&[], &i), None);
+    }
+    #[test]
+    fn an_icon_that_returns_without_a_picture_keeps_the_last_picture() {
+        let mut list = vec![];
+        let mut retired = vec![];
+        let go = |l: &mut Vec<Icon>, r: &Request, picture_it: bool, retired: &mut Vec<Icon>| {
+            let image = move |_: isize| picture_it.then_some(Pixels { w: 1, h: 1, bgra: vec![1, 2, 3, 255] });
+            let Some(mut changed) = apply(l, r, image, |i| remember_icon(retired, &i)) else {
+                return;
+            };
+            let key = pin_key(r, r.flags & NIF_GUID.0 != 0 && r.guid != 0);
+            if let Some(icon) = l.iter_mut().find(|i| i.pin_key == key) {
+                if reuse_icon(retired, icon) {
+                    changed = true;
+                }
+            }
+            assert!(changed);
+        };
+        let add = || {
+            let mut b = wire(ADD, 7, NIF_GUID.0 | NIF_ICON.0 | NIF_TIP.0, "WeCom");
+            let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            put(8 + 20, 1234);
+            b[8 + 936..8 + 952].copy_from_slice(&0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00u128.to_le_bytes());
+            parse(&b).unwrap()
+        };
+        // The first add has a real icon.
+        go(&mut list, &add(), true, &mut retired);
+        assert!(list[0].available());
+        // WeCom deletes it and adds it again without an image.
+        let mut delete = add();
+        delete.what = DELETE;
+        go(&mut list, &delete, false, &mut retired);
+        assert!(list.is_empty());
+        assert_eq!(retired.len(), 1);
+        let mut again = add();
+        again.hicon = 0;
+        go(&mut list, &again, false, &mut retired);
+        assert!(list[0].available());
+        assert!(list[0].image.is_some());
+        assert_eq!(list[0].tip, "WeCom");
     }
     #[test]
     fn a_blinking_icon_keeps_its_place() {
