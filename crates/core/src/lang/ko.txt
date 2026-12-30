@@ -949,3 +949,4 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Type to search while pointing at Start = 시작 버튼 위에서 입력하여 검색

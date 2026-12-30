@@ -956,3 +956,4 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Type to search while pointing at Start = اكتب للبحث عند الإشارة إلى زر البدء

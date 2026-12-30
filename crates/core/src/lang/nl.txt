@@ -952,3 +952,4 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Type to search while pointing at Start = Typ om te zoeken terwijl je Start aanwijst

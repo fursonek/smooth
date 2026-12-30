@@ -950,3 +950,4 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Type to search while pointing at Start = Ketik untuk mencari saat penunjuk berada di Mulai

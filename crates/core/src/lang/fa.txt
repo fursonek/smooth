@@ -956,3 +956,4 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Type to search while pointing at Start = برای جست‌وجو، هنگام اشاره به دکمهٔ شروع تایپ کنید

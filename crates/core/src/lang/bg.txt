@@ -954,3 +954,4 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Type to search while pointing at Start = Пиши за търсене, когато сочиш „Старт“

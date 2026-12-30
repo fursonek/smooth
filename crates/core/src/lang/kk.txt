@@ -952,3 +952,4 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Type to search while pointing at Start = Бастау түймесін меңзеп тұрғанда іздеу үшін теріңіз

@@ -950,3 +950,4 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Type to search while pointing at Start = স্টার্ট বোতামের ওপর মাউস রেখে লিখে খুঁজুন

@@ -946,3 +946,4 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Type to search while pointing at Start = Pisz, aby wyszukać, gdy wskaźnik jest na przycisku Start

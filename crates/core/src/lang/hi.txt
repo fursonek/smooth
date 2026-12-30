@@ -947,3 +947,4 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Type to search while pointing at Start = खोजने के लिए स्टार्ट बटन पर पॉइंटर रखकर टाइप करें
