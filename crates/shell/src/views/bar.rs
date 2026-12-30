@@ -1656,6 +1656,54 @@ fn level(f: &mut Flow, v: f32, wide: f32) {
     f.gap(16.0);
 }
 
+/// Size of the floating volume/brightness HUD.
+pub fn osd_size(st: &State) -> (f32, f32) {
+    if st.cfg.pill.levels.upright() {
+        (PILL_H, 210.0)
+    } else {
+        (246.0, PILL_H)
+    }
+}
+
+/// Floating volume/brightness HUD when shown at an edge of the screen.
+pub fn draw_osd(ui: &mut Ui) {
+    let (st, c, a) = (ui.st, ui.c, ui.p.area());
+    let Some(kind) = st.level() else { return };
+    let (app_icon, glyph, v) = match kind {
+        Pill::Volume => match &st.louder {
+            Some((id, v)) => (Some(id.clone()), g::BELL, *v),
+            None => (None, volume_glyph(st), if st.sound.muted { 0.0 } else { st.sound.volume }),
+        },
+        Pill::Light => (None, g::SUN, st.light.map_or(0.0, |l| l.0)),
+        _ => return,
+    };
+    let v = v.clamp(0.0, 1.0);
+    if st.cfg.pill.levels.upright() {
+        ui.center(&percent(v), rect(0.0, 12.0, a.w, 18.0), 12.0, 600, c.text);
+        let track_h = (a.h - 82.0).max(60.0);
+        let track = rect((a.w - 6.0) / 2.0, 38.0, 6.0, track_h);
+        ui.p.fill(track, 3.0, c.track);
+        let fill_h = (track.h * v).max(if v > 0.0 { 6.0 } else { 0.0 });
+        ui.p.fill(rect(track.x, track.bottom() - fill_h, track.w, fill_h), 3.0, c.accent);
+        let icon_r = rect(0.0, a.h - 36.0, a.w, 24.0);
+        match app_icon {
+            Some(id) => ui.picture(&IconRef::App(id), icon_r.center(18.0, 18.0)),
+            None => ui.p.icon(glyph, icon_r, 16.0, c.text),
+        }
+    } else {
+        let icon_r = rect(16.0, 0.0, 18.0, a.h);
+        match app_icon {
+            Some(id) => ui.picture(&IconRef::App(id), icon_r.center(18.0, 18.0)),
+            None => ui.p.icon(glyph, icon_r, 16.0, c.text),
+        }
+        let pct_w = 40.0;
+        let track = rect(46.0, a.cy() - 3.0, (a.w - 46.0 - 12.0 - pct_w - 14.0).max(80.0), 6.0);
+        ui.p.fill(track, 3.0, c.track);
+        ui.p.fill(rect(track.x, track.y, (track.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), track.h), 3.0, c.accent);
+        ui.text(&percent(v), rect(track.right() + 12.0, 0.0, pct_w, a.h), 13.0, 600, c.text);
+    }
+}
+
 /// `482913` → `482 913`.
 pub fn spaced(d: &str) -> String {
     let n = d.chars().count();

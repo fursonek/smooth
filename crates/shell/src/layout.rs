@@ -239,6 +239,17 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
     let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
     rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
 }
+/// Volume / brightness HUD at an edge of the screen, clear of the bar when it is shown there.
+pub fn level(st: &State, ctx: Ctx, at: Edge, s: (f32, f32), bar_here: bool) -> Rect {
+    let edge_gap = st.cfg.bar.distance.max(MARGIN);
+    let far = |edge: Edge| if bar_here && st.cfg.bar.edge == edge { strip(st) + MARGIN } else { edge_gap };
+    match at {
+        Edge::Top => rect(((ctx.w - s.0) / 2.0).round(), far(Edge::Top), s.0, s.1),
+        Edge::Bottom => rect(((ctx.w - s.0) / 2.0).round(), ctx.h - s.1 - far(Edge::Bottom), s.0, s.1),
+        Edge::Left => rect(far(Edge::Left), ((ctx.h - s.1) / 2.0).round(), s.0, s.1),
+        Edge::Right => rect(ctx.w - s.0 - far(Edge::Right), ((ctx.h - s.1) / 2.0).round(), s.0, s.1),
+    }
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -741,5 +752,20 @@ mod tests {
                 assert_eq!(strip(&st) - pill.far(), 4.0, "the windows end just above it");
             }
         }
+    }
+    #[test]
+    fn level_osd_stays_clear_of_the_bar() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.edge = Edge::Bottom;
+        let gap = st.cfg.bar.distance.max(MARGIN);
+        let top = level(&st, ctx, Edge::Top, (246.0, 46.0), true);
+        let bottom_bar = level(&st, ctx, Edge::Bottom, (246.0, 46.0), true);
+        let bottom_full = level(&st, ctx, Edge::Bottom, (246.0, 46.0), false);
+        let left = level(&st, ctx, Edge::Left, (46.0, 210.0), true);
+        let right = level(&st, ctx, Edge::Right, (46.0, 210.0), true);
+        assert_eq!((top.x, top.y), (837.0, gap));
+        assert!(bottom_bar.y < bottom_full.y);
+        assert_eq!((left.x, left.y), (gap, 435.0));
+        assert_eq!((right.x, right.y), (1920.0 - 46.0 - gap, 435.0));
     }
 }

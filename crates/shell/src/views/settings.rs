@@ -403,6 +403,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard_pill",
             "pill.at_rest",
             "pill.brightness",
+            "pill.levels",
             "pill.changes",
             "pill.music",
             "pill.keys",
@@ -909,6 +910,11 @@ fn pill(l: &mut List) {
     if st.bright.is_some() {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
+    l.pick(
+        tr("Over full screen"),
+        tr("Where volume and brightness show"),
+        picks!(cfg.pill.levels, pill.levels; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right),
+    );
     l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
 }
 
