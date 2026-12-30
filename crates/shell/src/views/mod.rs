@@ -233,6 +233,14 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
+/// How much larger than the rest of the interface a surface is drawn. Settings and menus stay at 100 %, whatever size the bar has.
+pub fn zoom(st: &State, what: &What) -> f32 {
+    match what {
+        What::Settings(_) | What::Menu(_) => 100.0 / st.cfg.general.size.max(1.0),
+        _ => 1.0,
+    }
+}
+
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {

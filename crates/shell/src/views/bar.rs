@@ -151,6 +151,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
+            Island::Pill if st.pill(ctx.monitor) == Pill::Agents => Some(s.label.clone()),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot => Some(s.label.clone()),
             Island::Pill if upright => Some(s.detail.clone()),
@@ -239,11 +240,10 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     match i {
         Island::Pill => Some(match st.pill(monitor) {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
-            Pill::Agents => match st.busy_agents()[..] {
-                [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
-            },
+            Pill::Agents => {
+                let a = st.leading_agent()?;
+                (agent_tip(st), Act::Agent(a.id.clone()))
+            }
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
@@ -1143,6 +1143,49 @@ pub fn doing(p: Phase) -> &'static str {
         Phase::Working | Phase::Idle => tr("At work"),
     }
 }
+fn agent_doing(p: Phase) -> &'static str {
+    match p {
+        Phase::Idle => tr("Idle"),
+        _ => doing(p),
+    }
+}
+/// Blue for idle or waiting, green while working, red for an error or when the user is needed.
+fn agent_color(c: &Palette, phase: Phase) -> Color {
+    match phase {
+        Phase::Working => c.good,
+        Phase::Failed | Phase::Question | Phase::Approval => c.bad,
+        Phase::Idle | Phase::Done => {
+            if c.dark {
+                smooth_core::color::rgb(0x60a5fa)
+            } else {
+                smooth_core::color::rgb(0x2563eb)
+            }
+        }
+    }
+}
+/// One compact icon for an agent program, in the colour of its state.
+fn agent_badge(ui: &mut Ui, r: Rect, by: Maker, col: Color) {
+    let q = r.center(24.0, 24.0);
+    if super::marks::known(by.name()).is_some() {
+        super::marks::draw(ui.p, by.name(), q.center(20.0, 20.0), col);
+    } else if let Some(app) = ui.st.app_by(by) {
+        ui.picture(&IconRef::App(app.id.clone()), q);
+        ui.p.ring(q.cx(), q.cy(), 11.5, 2.0, 1.0, col, col);
+    } else {
+        ui.p.icon(g::CODE, q, 17.0, col);
+    }
+}
+/// What each agent program is doing, for the tooltip and the name read aloud.
+fn agent_tip(st: &State) -> String {
+    st.agent_icons()
+        .iter()
+        .map(|ic| {
+            let list = ic.agents.iter().map(|a| if a.title.is_empty() { agent_doing(a.phase).to_string() } else { format!("{} ({})", a.title, agent_doing(a.phase)) }).collect::<Vec<_>>().join(", ");
+            format!("{}: {list}", ic.by.name())
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
 pub fn greeting(st: &State) -> String {
     let hello = match minutes(st.now) / 60 {
         5..=11 => tr("Good morning"),
@@ -1253,31 +1296,18 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             }
         },
         Pill::Agents => {
-            let list = st.busy_agents();
-            let Some(a) = list.first() else { return };
-            let waits = a.phase.waits();
-            f.gap(11.0);
-            f.add(26.0, |ui, r| match st.app_by(a.by) {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None if a.by != Maker::T3 => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
-                None => ui.p.icon(g::CODE, r, 16.0, c.dim),
-            });
-            f.gap(10.0);
-            let n = list.len() as u64;
-            let title = match n {
-                1 => a.title.clone(),
-                _ if waits => plural(n, "agent waits for you", "agents wait for you"),
-                _ => plural(n, "agent at work", "agents at work"),
-            };
-            let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
-            f.add(w.clamp(60.0, 230.0), |ui, r| {
-                if n > 1 {
-                    return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
-                }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
-            });
-            f.gap(18.0);
+            let icons = st.agent_icons();
+            if icons.is_empty() {
+                return;
+            }
+            f.gap(8.0);
+            for ic in &icons {
+                let col = agent_color(&f.c, ic.phase);
+                let by = ic.by;
+                f.add(26.0, |ui, r| agent_badge(ui, r, by, col));
+                f.gap(3.0);
+            }
+            f.gap(8.0);
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
@@ -1528,16 +1558,18 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             _ => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
         },
         Pill::Agents => {
-            let list = st.busy_agents();
-            let waits = list.first().is_some_and(|a| a.phase.waits());
-            f.gap(10.0);
-            f.add(26.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None => ui.p.icon(g::CODE, r, 16.0, c.dim),
-            });
-            f.gap(3.0);
-            f.text(&list.len().to_string(), 13.0, 600, if waits { c.warn } else { c.text });
-            f.gap(8.0);
+            let icons = st.agent_icons();
+            if icons.is_empty() {
+                return;
+            }
+            f.gap(4.0);
+            for ic in &icons {
+                let col = agent_color(&f.c, ic.phase);
+                let by = ic.by;
+                f.add(28.0, |ui, r| agent_badge(ui, r, by, col));
+                f.gap(2.0);
+            }
+            f.gap(2.0);
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };

@@ -201,6 +201,7 @@ pub enum Slide {
     Recent,
     Distance,
     Size,
+    PreviewSize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -837,6 +838,12 @@ pub struct NoteRow {
     /// All of that sender are listed.
     pub open: bool,
 }
+/// One agent program on the bar: its state is the most urgent of its agents.
+pub struct AgentIcon<'a> {
+    pub by: Maker,
+    pub phase: Phase,
+    pub agents: Vec<&'a Agent>,
+}
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
@@ -1348,7 +1355,7 @@ impl State {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
+        } else if !self.agent_icons().is_empty() {
             Pill::Agents
         } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
@@ -1361,7 +1368,7 @@ impl State {
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.agent_icons().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -1380,7 +1387,7 @@ impl State {
     pub fn pill_news(&self) -> Option<String> {
         match self.pill_rest() {
             Pill::Timer => self.timer.as_ref().map(|t| format!("timer{}{}", t.focus, t.total)),
-            Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
+            Pill::Agents => self.agent_icons().first().map(|i| format!("{}{:?}{}", i.by.name(), i.phase, i.agents.len())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
             Pill::Media => Some("music".into()),
             _ => None,
@@ -1398,10 +1405,6 @@ impl State {
     pub fn pill_away(&self, monitor: isize) -> bool {
         self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
     }
-    /// T3 Code, if it is installed.
-    pub fn t3(&self) -> Option<&os::apps::App> {
-        self.app_by(Maker::T3)
-    }
     /// The app agents of this kind belong to. One that is a command in a terminal has none.
     pub fn app_by(&self, by: Maker) -> Option<&os::apps::App> {
         by.apps().iter().find_map(|n| self.apps.iter().find(|a| a.name.starts_with(n)))
@@ -1414,15 +1417,39 @@ impl State {
     pub fn program(&self, a: &Agent) -> Option<&os::apps::App> {
         self.app_by(a.by).or_else(|| self.app(self.owner.get(&self.window(a)?.hwnd)?))
     }
-    /// The agents that wait for the user, or else those at work, if that is of interest.
-    pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
-        let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
-        if waiting.is_empty() {
-            all().filter(|a| a.phase == Phase::Working && self.cfg.alerts.of(a.by) == Agents::All).collect()
-        } else {
-            waiting
-        }
+    /// One compact status icon for each agent program that is watched and has sessions to tell about.
+    pub fn agent_icons(&self) -> Vec<AgentIcon<'_>> {
+        Maker::ALL
+            .into_iter()
+            .filter(|by| self.cfg.alerts.of(*by) != Agents::Off)
+            .filter_map(|by| {
+                let agents: Vec<&Agent> = self.agents.iter().flatten().filter(|a| a.by == by).collect();
+                if agents.is_empty() {
+                    return None;
+                }
+                let phase = if let Some(a) = agents.iter().find(|a| a.phase.waits()) {
+                    a.phase
+                } else if agents.iter().any(|a| a.phase == Phase::Failed) {
+                    Phase::Failed
+                } else if agents.iter().any(|a| a.phase == Phase::Working) {
+                    Phase::Working
+                } else {
+                    Phase::Idle
+                };
+                Some(AgentIcon { by, phase, agents })
+            })
+            .collect()
+    }
+    /// The agent that most needs the user, or else one at work, for a click on the status icon.
+    pub fn leading_agent(&self) -> Option<&Agent> {
+        let icons = self.agent_icons();
+        let rank = |p: Phase| match p {
+            Phase::Question | Phase::Approval => 4,
+            Phase::Failed => 3,
+            Phase::Working => 2,
+            Phase::Done | Phase::Idle => 1,
+        };
+        icons.iter().max_by_key(|i| rank(i.phase)).and_then(|i| i.agents.first().copied())
     }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {

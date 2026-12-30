@@ -748,6 +748,10 @@ impl App {
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
+                // Only when installing from here is allowed. The default only tells about a new version.
+                if self.st.cfg.general.updates != smooth_core::config::Updates::Auto {
+                    return;
+                }
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;

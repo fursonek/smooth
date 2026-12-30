@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, PreviewSize, Showing, Units};
+use smooth_core::config::{Bar, Count, Island, Showing, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
@@ -15,13 +15,10 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
-/// One window among those of an app, as big as the settings say.
+/// One window among those of an app, as big as the settings say, in per cent of the default width.
 pub fn preview_size(st: &State) -> (f32, f32) {
-    match st.cfg.bar.preview_size {
-        PreviewSize::Default => (230.0, 170.0),
-        PreviewSize::Large => (322.0, 238.0),
-        PreviewSize::ExtraLarge => (414.0, 306.0),
-    }
+    let k = st.cfg.bar.preview_size / 100.0;
+    (Bar::PREVIEW_WIDTH * k, Bar::PREVIEW_HEIGHT * k)
 }
 
 /// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar,
@@ -886,10 +883,10 @@ mod tests {
         let ctx = Ctx { apps: 10, monitor: 1, w: 1600.0, h: 900.0 };
         assert_eq!(preview_size(&st), (230.0, 170.0));
         assert_eq!(size(&st, ctx, &what), (4.0 * 236.0 + 20.0, 2.0 * 176.0 + 20.0));
-        st.cfg.bar.preview_size = PreviewSize::Large;
+        st.cfg.bar.preview_size = 140.0;
         assert_eq!(preview_size(&st), (322.0, 238.0));
         assert_eq!(size(&st, ctx, &what), (4.0 * 328.0 + 20.0, 2.0 * 244.0 + 20.0));
-        st.cfg.bar.preview_size = PreviewSize::ExtraLarge;
+        st.cfg.bar.preview_size = 180.0;
         assert_eq!(preview_size(&st), (414.0, 306.0));
         // Three abreast on 1600: four extra-large previews would not fit, and the height is capped.
         let s = size(&st, ctx, &what);
@@ -898,6 +895,13 @@ mod tests {
         // One window alone is one preview, at the chosen size.
         st.wins.truncate(1);
         assert_eq!(size(&st, ctx, &what), (420.0 + 20.0, 312.0 + 20.0));
+        // The slider goes well beyond what the three old sizes offered, and still fits.
+        st.cfg.bar.preview_size = Bar::PREVIEW_MAX;
+        assert_eq!(preview_size(&st), (690.0, 510.0));
+        let s = size(&st, ctx, &what);
+        assert!(s.0 <= ctx.w && s.1 <= ctx.h - 90.0, "{s:?}");
+        st.cfg.bar.preview_size = Bar::PREVIEW_MIN;
+        assert_eq!(preview_size(&st), (115.0, 85.0));
     }
 
     fn example() -> State {

@@ -16,6 +16,7 @@ use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Updates,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -1120,7 +1121,7 @@ impl App {
                 }
             }
             Tick::Update => {
-                if self.st.cfg.general.updates {
+                if self.st.cfg.general.updates != Updates::Off {
                     if !self.st.update.busy() {
                         crate::update::look(&self.link);
                     }
@@ -3387,7 +3388,7 @@ impl App {
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
         }
-        if self.st.cfg.general.updates {
+        if self.st.cfg.general.updates != Updates::Off {
             // The only start there is when this was switched on after the program had started.
             self.later(Tick::Update, LOOK);
         }
@@ -3418,7 +3419,11 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            let (title, body) = match self.st.cfg.general.updates {
+                Updates::Notify => (tr("Smooth {} is available").replace("{}", &v.to_string()), tr("Not auto-installed; update manually via your fork").to_string()),
+                _ => (tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new").to_string()),
+            };
+            self.say_update(&title, &body);
         }
     }
     /// Written down at once, so that it goes on after an update, a restart of Windows or a crash.
@@ -3588,7 +3593,7 @@ impl App {
             self.watch_sources();
             self.after(Tick::Limits, 0);
         }
-        if now.general.updates && !was.general.updates {
+        if now.general.updates != Updates::Off && was.general.updates == Updates::Off {
             self.look_for_update();
         }
         if was.feeds.github != now.feeds.github {

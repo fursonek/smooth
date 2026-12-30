@@ -232,10 +232,11 @@ impl List<'_, '_, '_> {
     }
     /// A slider with the number it stands for.
     fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
-        let Some(q) = self.row(title, "", 250.0) else { return };
-        self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
+        let lw = self.ui.p.measure(label, 12.5, 400).ceil().max(58.0);
+        let Some(q) = self.row(title, "", (140.0 + lw).max(250.0)) else { return };
+        self.ui.slider(rect(q.right() - lw - 140.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
         let color = self.ui.c.text;
-        self.ui.right(label, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+        self.ui.right(label, rect(q.right() - lw, q.y, lw, q.h), 12.5, 400, color);
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
@@ -933,8 +934,10 @@ fn apps(l: &mut List) {
         let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
         l.pick(tr("Window previews"), tr("While pointing at an app"), which);
         if cfg.bar.previews != Previews::Never {
-            let size = picks!(cfg.bar.preview_size, bar.preview_size; tr("Default") => PreviewSize::Default, tr("Large") => PreviewSize::Large, tr("Extra large") => PreviewSize::ExtraLarge);
-            l.pick(tr("Preview size"), tr("How big a window preview is"), size);
+            let pct = cfg.bar.preview_size;
+            let (pw, ph) = super::widgets::preview_size(st);
+            let label = format!("{} · {}×{}", percent(pct.round() as u32), pw.round() as u32, ph.round() as u32);
+            l.amount(tr("Preview size"), &label, (pct - Bar::PREVIEW_MIN) / (Bar::PREVIEW_MAX - Bar::PREVIEW_MIN), Slide::PreviewSize);
         }
     }
     l.toggle(tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), cfg.bar.peek, |c| c.bar.peek ^= true);
@@ -1373,13 +1376,21 @@ fn about(l: &mut List) {
     let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
     match (&u.stage, u.newer()) {
         (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
+        (_, Some(r)) if cfg.general.updates == Updates::Notify => l.button(&title, &tr("Smooth {} is available").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
         (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
         (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
         (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }
-    l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+    l.pick(
+        tr("Look for new versions"),
+        tr("Asks GitHub a few times a day; nothing is installed by itself"),
+        picks!(cfg.general.updates, general.updates; tr("Off") => Updates::Off, tr("Notify only") => Updates::Notify, tr("Allow install") => Updates::Auto),
+    );
+    if cfg.general.updates == Updates::Notify {
+        l.note(tr("Not auto-installed; update manually via your fork"));
+    }
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }

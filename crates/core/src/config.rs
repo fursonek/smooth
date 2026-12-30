@@ -36,10 +36,6 @@ choice!(
     Previews { Always, Several, Never }
 );
 choice!(
-    /// How big the preview of a window is while somebody points at its app.
-    PreviewSize { Default, Large, ExtraLarge }
-);
-choice!(
     /// What is under the icon of an open app. Without marks there is still one when the app wants attention.
     Marks { Dots, Lines, None }
 );
@@ -390,6 +386,57 @@ impl Tool {
     }
 }
 
+/// What Smooth does about new versions: nothing, only tell about one, or also let it be installed from here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Updates {
+    Off,
+    #[default]
+    Notify,
+    Auto,
+}
+impl<'de> Deserialize<'de> for Updates {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = Updates;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a boolean, or off, notify or auto")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Updates, E> {
+                Ok(if v { Updates::Notify } else { Updates::Off })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Updates, E> {
+                match v.to_ascii_lowercase().as_str() {
+                    "true" | "notify" | "notify-only" => Ok(Updates::Notify),
+                    "false" | "off" => Ok(Updates::Off),
+                    "auto" => Ok(Updates::Auto),
+                    _ => Err(E::custom(format!("unknown update mode {v}"))),
+                }
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// How big a preview of a window is, in per cent of the default width. Up to 0.7.1 there were three sizes with names.
+fn preview_percent<'a, D: serde::Deserializer<'a>>(d: D) -> Result<f32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Size {
+        Number(f32),
+        Name(String),
+    }
+    Ok(match Size::deserialize(d)? {
+        Size::Number(n) => n,
+        Size::Name(n) => match n.as_str() {
+            "large" => 140.0,
+            "extra-large" => 180.0,
+            _ => 100.0,
+        },
+    })
+}
+
 /// Up to 0.6 there were four sizes, and they had names.
 fn percent<'a, D: serde::Deserializer<'a>>(d: D) -> Result<f32, D::Error> {
     #[derive(Deserialize)]
@@ -431,8 +478,8 @@ pub struct General {
     /// Another one, whose days stand below those of the month.
     pub second_calendar: Calendar,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
-    pub updates: bool,
+    /// Ask GitHub for new versions, and whether they may be installed from here.
+    pub updates: Updates,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -525,7 +572,8 @@ pub struct Bar {
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
     pub previews: Previews,
-    pub preview_size: PreviewSize,
+    #[serde(deserialize_with = "preview_percent")]
+    pub preview_size: f32,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub meters: Meters,
@@ -773,6 +821,7 @@ impl Bar {
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.preview_size = if self.preview_size.is_finite() { self.preview_size.clamp(Bar::PREVIEW_MIN, Bar::PREVIEW_MAX).round() } else { 100.0 };
     }
 }
 
@@ -833,6 +882,11 @@ impl Bar {
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
+    /// Width of a window preview, in per cent of `PREVIEW_WIDTH`.
+    pub const PREVIEW_MIN: f32 = 50.0;
+    pub const PREVIEW_MAX: f32 = 300.0;
+    pub const PREVIEW_WIDTH: f32 = 230.0;
+    pub const PREVIEW_HEIGHT: f32 = 170.0;
 
     /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
     /// are so high that hardly an island would keep its place.
@@ -1107,7 +1161,7 @@ impl Default for General {
             calendar: Calendar::Gregorian,
             second_calendar: Calendar::Off,
             welcomed: false,
-            updates: true,
+            updates: Updates::Notify,
         }
     }
 }
@@ -1167,7 +1221,7 @@ impl Default for Bar {
             jumps: true,
             badges: true,
             previews: Previews::Always,
-            preview_size: PreviewSize::Default,
+            preview_size: 100.0,
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,
@@ -1812,6 +1866,23 @@ mod tests {
             assert_eq!(Config::parse(&format!("[general]\nsize = {raw}")).general.size, is, "size = {raw}");
         }
         assert_eq!([0.0, 0.374, 0.38, 1.0].map(General::size_at), [70.0, 100.0, 100.0, 150.0]);
+    }
+    #[test]
+    fn updates_only_notify_unless_asked() {
+        let u = |raw: &str| Config::parse(&format!("[general]\nupdates = {raw}")).general.updates;
+        assert_eq!(Config::default().general.updates, Updates::Notify);
+        assert_eq!(u("true"), Updates::Notify, "an old true only tells");
+        assert_eq!(u("false"), Updates::Off);
+        assert_eq!([u("'off'"), u("'notify'"), u("'notify-only'"), u("'auto'")], [Updates::Off, Updates::Notify, Updates::Notify, Updates::Auto]);
+        assert_eq!(u("'lots'"), Updates::Notify);
+        let c = Config::parse("[general]\nupdates = 'auto'");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).general.updates, Updates::Auto);
+    }
+    #[test]
+    fn preview_size_is_a_percentage_with_the_old_names_kept() {
+        let p = |raw: &str| Config::parse(&format!("[bar]\npreview_size = {raw}")).bar.preview_size;
+        assert_eq!([p("'default'"), p("'large'"), p("'extra-large'")], [100.0, 140.0, 180.0]);
+        assert_eq!([p("150"), p("50"), p("300"), p("20"), p("500"), p("'huge'"), p("nan")], [150.0, 50.0, 300.0, 50.0, 300.0, 100.0, 100.0]);
     }
     #[test]
     fn the_distance_stays_sane() {

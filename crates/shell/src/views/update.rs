@@ -3,6 +3,7 @@ use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::config::Updates;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::{rect, Rect};
@@ -31,6 +32,15 @@ fn places<'a>(sh: &Shared, r: &'a Release, w: f32) -> (Vec<(&'a Note, Rect)>, f3
     });
     (list.collect(), y)
 }
+/// What to do about a new version that is not installed from here.
+fn notice(st: &State, sh: &Shared) -> f32 {
+    if st.update.newer().is_some() && st.cfg.general.updates != Updates::Auto {
+        let text = tr("Not installed automatically. Update manually: fetch upstream, merge it into your fork, rebuild, then replace smooth.exe.");
+        14.0 + sh.measure(text, 12.0, 400, Some(W - 2.0 * PAD)).1.ceil()
+    } else {
+        0.0
+    }
+}
 /// Room for what went wrong, if something did.
 fn trouble(st: &State, sh: &Shared) -> f32 {
     match &st.update.stage {
@@ -42,7 +52,7 @@ fn trouble(st: &State, sh: &Shared) -> f32 {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let notes = st.update.release.as_ref().map_or(0.0, |r| places(sh, r, W - 2.0 * PAD).1);
     let notes = if notes > 0.0 { notes.min(NOTES) + 16.0 } else { 0.0 };
-    (W, (PAD + HEAD + notes + trouble(st, sh) + 18.0 + FOOT + PAD - 4.0).min(ctx.h - 24.0))
+    (W, (PAD + HEAD + notice(st, sh) + notes + trouble(st, sh) + 18.0 + FOOT + PAD - 4.0).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -65,6 +75,11 @@ pub fn draw(ui: &mut Ui) {
         _ => tr("This is the newest version").into(),
     };
     ui.text(&sub, rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim);
+    let n = notice(st, ui.p.shared());
+    if n > 0.0 {
+        let r = a.cut_top(n);
+        ui.para(tr("Not installed automatically. Update manually: fetch upstream, merge it into your fork, rebuild, then replace smooth.exe."), rect(r.x, r.y + 2.0, r.w, n - 14.0), 12.0, c.warn);
+    }
 
     let mut foot = a.cut_bottom(FOOT);
     a.cut_bottom(18.0);
@@ -106,12 +121,13 @@ pub fn draw(ui: &mut Ui) {
         (s.role, s.value, s.glow) = (Role::Progress, v, None);
         return;
     }
+    let allow_install = ui.st.cfg.general.updates == Updates::Auto;
     let mut last = |label: &str, kind, act| {
         let w = (ui.p.measure(label, 13.0, 600) + 36.0).max(92.0);
         ui.button(foot.cut_right(w), None, label, kind, act);
         foot.cut_right(6.0);
     };
-    if newer {
+    if newer && allow_install {
         last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);
         last(tr("Not now"), Kind::Quiet, Act::Close);
     } else {

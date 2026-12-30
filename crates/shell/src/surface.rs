@@ -1178,6 +1178,13 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// How much larger than the overlay this surface is drawn: settings and menus stay at 100 %.
+    zoom: f32,
+}
+
+/// The same context at another scale, with the screen it sees scaled to match.
+fn zoomed<'a>(cx: &Cx<'a>, zoom: f32) -> Cx<'a> {
+    Cx { gfx: cx.gfx, st: cx.st, motion: cx.motion, ctx: Ctx { w: cx.ctx.w * zoom, h: cx.ctx.h * zoom, ..cx.ctx }, scale: cx.scale * zoom, lens: cx.lens }
 }
 
 impl Surface {
@@ -1189,13 +1196,36 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
-        s.glass.move_to(s.shape(cx, r), None)?;
-        s.page.paint(cx, &s.glass, what, r, false)?;
+        let zoom = views::zoom(cx.st, what);
+        let ccx = zoomed(cx, zoom);
+        let zr = rect(r.x / zoom, r.y / zoom, r.w / zoom, r.h / zoom);
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(&ccx, &glass)?, glass, old: vec![], rect: r, zoom };
+        s.glass.move_to(s.shape(&ccx, zr), None)?;
+        s.page.paint(&ccx, &s.glass, what, zr, false)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, (r.w, r.h)) * cx.scale }
+    }
+    fn content_cx<'a>(&self, cx: &Cx<'a>) -> Cx<'a> {
+        zoomed(cx, self.zoom)
+    }
+    fn content_rect(&self, r: Rect) -> Rect {
+        let z = self.zoom;
+        rect(r.x / z, r.y / z, r.w / z, r.h / z)
+    }
+    /// Where a rectangle of the page lies on the screen, in units of the interface.
+    pub fn spot_rect(&self, r: Rect) -> Rect {
+        let z = self.zoom;
+        rect(self.rect.x + r.x * z, self.rect.y + r.y * z, r.w * z, r.h * z)
+    }
+    /// The place of a spot, in units of the interface.
+    pub fn place_rect(&self, p: Place) -> Option<Rect> {
+        self.page.place(p).map(|r| self.spot_rect(r))
+    }
+    /// The caret of a field, in units of the interface.
+    pub fn caret_rect(&self) -> Option<Rect> {
+        self.page.caret().map(|r| self.spot_rect(r))
     }
     /// Find the icon on the current page, including its scroll offset and monitor scale.
     pub fn folder_icon(&self, id: u32, scale: f32) -> Option<Shape> {
@@ -1203,22 +1233,23 @@ impl Surface {
         let index = body.out.spots.iter().position(|s| matches!(s.act, Act::StartTile(Tile::Folder(f)) if f == id))?;
         let at = Place::Body(index);
         let icon = views::start::tile_icon(self.page.place(at)?);
-        self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * scale })
+        self.page.in_view(at, icon).then(|| Shape { rect: px(self.spot_rect(icon), scale), radius: views::start::FOLDER_RADIUS * scale * self.zoom })
     }
     pub fn unfold(&self, cx: &Cx, icon: Option<Shape>) -> Result<()> {
+        let ccx = self.content_cx(cx);
         if self.glass.leaving() {
             // Reverse both fades and the shape spring without jumping back to the icon.
             for v in [&self.page.root, &self.page.above] {
-                fade(v, None, 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                fade(v, None, 1.0, ccx.motion.content_in(), Duration::ZERO)?;
             }
         } else {
-            if let Some(from) = icon.filter(|_| !cx.motion.reduced) {
+            if let Some(from) = icon.filter(|_| !ccx.motion.reduced) {
                 self.glass.move_to(from, None)?;
             }
-            self.page.enter(cx.motion, self.glass.anchor())?;
+            self.page.enter(ccx.motion, self.glass.anchor())?;
         }
-        self.glass.move_to(self.shape(cx, self.rect), cx.motion.panel())?;
-        self.glass.fade_in(cx.motion.content_in())
+        self.glass.move_to(self.shape(&ccx, self.content_rect(self.rect)), ccx.motion.panel())?;
+        self.glass.fade_in(ccx.motion.content_in())
     }
     pub fn fold(&self, motion: Motion, icon: Option<Shape>) -> Result<()> {
         let out = motion.content_out();
@@ -1239,64 +1270,75 @@ impl Surface {
             change = views::Change::Page;
         }
         self.what = what.clone();
-        let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
+        let ccx = self.content_cx(cx);
+        let cr = self.content_rect(r);
+        let sized = (px(cr, ccx.scale).w, px(cr, ccx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;
             self.swapped = true;
-            self.page.paint(cx, &self.glass, what, r, true)?;
+            self.page.paint(&ccx, &self.glass, what, cr, true)?;
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
-            let mut next = Page::new(cx, &self.glass)?;
+            let mut next = Page::new(&ccx, &self.glass)?;
             let mut fill = || -> Result<()> {
                 // The selection frame crosses over from the old page.
                 if let Some(at) = ring {
-                    let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
-                    f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
+                    let f = Frame::new(ccx.gfx, (px(cr, ccx.scale).w, px(cr, ccx.scale).h), (2.0 * ccx.scale).round(), ccx.st.pal.accent)?;
+                    f.go(at, 12.0 * ccx.scale, None, Duration::ZERO)?;
                     next.root.Children()?.InsertAtTop(&f.visual)?;
-                    next.size = px(r, cx.scale);
+                    next.size = px(cr, ccx.scale);
                     self.glass.pin(&next.root, next.size.w, next.size.h)?;
                     self.glass.pin(&next.above, next.size.w, next.size.h)?;
                     next.ring = Some(f);
                 }
-                next.paint(cx, &self.glass, what, r, false)
+                next.paint(&ccx, &self.glass, what, cr, false)
             };
             // Half a page must not stay behind.
             fill().inspect_err(|_| next.remove(&self.glass))?;
-            let out = cx.motion.content_out();
+            let out = ccx.motion.content_out();
             // The pages change places even if they do not move: one of them would stay for good.
-            let entered = next.enter(cx.motion, self.glass.anchor());
+            let entered = next.enter(ccx.motion, self.glass.anchor());
             let was = std::mem::replace(&mut self.page, next);
             let left = was.leave(out);
             self.old.push((was, Instant::now() + out));
             entered.and(left)?;
         } else if sized || other || dirty & views::topics(what) != 0 {
-            self.page.paint(cx, &self.glass, what, r, false)?;
+            self.page.paint(&ccx, &self.glass, what, cr, false)?;
         }
         self.rect = r;
-        self.glass.move_to(self.shape(cx, r), spring)
+        self.glass.move_to(self.shape(&ccx, cr), spring)
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        let ccx = self.content_cx(cx);
+        let cr = self.content_rect(self.rect);
+        self.glass.style(style, &ccx.st.pal)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
-        let mut next = Page::new(cx, &self.glass)?;
-        next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
+        let mut next = Page::new(&ccx, &self.glass)?;
+        next.paint(&ccx, &self.glass, &self.what, cr, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
-            b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
+            b.resume(&ccx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
         }
         if let (Some(b), Some(old)) = (&mut next.day, &self.page.day) {
-            b.resume(cx, &self.what, old.scroll)?;
+            b.resume(&ccx, &self.what, old.scroll)?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        self.rect.contains(x, y).then_some((x - self.rect.x, y - self.rect.y))
+        self.rect.contains(x, y).then(|| self.point(x, y))
+    }
+    /// A point of the overlay as a point of the page, whether it is on the glass or not.
+    pub fn point(&self, x: f32, y: f32) -> (f32, f32) {
+        ((x - self.rect.x) / self.zoom, (y - self.rect.y) / self.zoom)
+    }
+    pub fn zoom(&self) -> f32 {
+        self.zoom
     }
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let glass = &self.glass;
