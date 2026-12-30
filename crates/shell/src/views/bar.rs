@@ -1175,16 +1175,22 @@ fn agent_badge(ui: &mut Ui, r: Rect, by: Maker, col: Color) {
         ui.p.icon(g::CODE, q, 17.0, col);
     }
 }
+/// What one agent program is doing, for the tooltip and the name read aloud.
+fn agent_tip_of(ic: &AgentIcon) -> String {
+    let list = ic.agents.iter().map(|a| if a.title.is_empty() { agent_doing(a.phase).to_string() } else { format!("{} ({})", a.title, agent_doing(a.phase)) }).collect::<Vec<_>>().join(", ");
+    format!("{}: {list}", ic.by.name())
+}
 /// What each agent program is doing, for the tooltip and the name read aloud.
 fn agent_tip(st: &State) -> String {
-    st.agent_icons()
-        .iter()
-        .map(|ic| {
-            let list = ic.agents.iter().map(|a| if a.title.is_empty() { agent_doing(a.phase).to_string() } else { format!("{} ({})", a.title, agent_doing(a.phase)) }).collect::<Vec<_>>().join(", ");
-            format!("{}: {list}", ic.by.name())
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
+    st.agent_icons().iter().map(agent_tip_of).collect::<Vec<_>>().join(" · ")
+}
+/// One agent program in the pill: its picture in the colour of its state, and a click that goes to that program's agent.
+fn agent_icon(ui: &mut Ui, r: Rect, ic: &AgentIcon, col: Color) {
+    agent_badge(ui, r, ic.by, col);
+    let Some(a) = ic.agents.first() else { return };
+    let tip = agent_tip_of(ic);
+    let s = ui.spot(r, &tip, 12.0, Act::Agent(a.id.clone()));
+    s.tip = Some(tip);
 }
 pub fn greeting(st: &State) -> String {
     let hello = match minutes(st.now) / 60 {
@@ -1303,8 +1309,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(8.0);
             for ic in &icons {
                 let col = agent_color(&f.c, ic.phase);
-                let by = ic.by;
-                f.add(26.0, |ui, r| agent_badge(ui, r, by, col));
+                f.add(26.0, |ui, r| agent_icon(ui, r, ic, col));
                 f.gap(3.0);
             }
             f.gap(8.0);
@@ -1565,8 +1570,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             f.gap(4.0);
             for ic in &icons {
                 let col = agent_color(&f.c, ic.phase);
-                let by = ic.by;
-                f.add(28.0, |ui, r| agent_badge(ui, r, by, col));
+                f.add(28.0, |ui, r| agent_icon(ui, r, ic, col));
                 f.gap(2.0);
             }
             f.gap(2.0);
