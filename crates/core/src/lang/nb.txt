@@ -766,6 +766,7 @@ Download = Nedlasting
 Upload = Opplasting
 Disk = Disk
 Free up space = Frigjør plass
+Show the “{}” button = Vis knappen «{}»
 Personalisation = Personliggjøring
 Takes the most memory = Bruker mest minne
 Works the hardest = Jobber hardest

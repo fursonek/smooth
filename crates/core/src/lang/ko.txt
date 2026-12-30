@@ -764,6 +764,7 @@ Download = 다운로드
 Upload = 업로드
 Disk = 디스크
 Free up space = 공간 확보
+Show the “{}” button = ‘{}’ 버튼 표시
 Personalisation = 개인 설정
 Takes the most memory = 메모리 사용량이 가장 많은 앱
 Works the hardest = CPU 사용량이 가장 많은 앱

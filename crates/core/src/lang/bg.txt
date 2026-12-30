@@ -768,6 +768,7 @@ Download = Изтегляне
 Upload = Качване
 Disk = Диск
 Free up space = Освобождаване на място
+Show the “{}” button = Показване на бутона „{}“
 Personalisation = Персонализиране
 Takes the most memory = Заема най-много памет
 Works the hardest = Натоварва най-много процесора

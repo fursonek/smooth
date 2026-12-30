@@ -766,6 +766,7 @@ Download = ดาวน์โหลด
 Upload = อัปโหลด
 Disk = ดิสก์
 Free up space = เพิ่มพื้นที่ว่าง
+Show the “{}” button = แสดงปุ่ม “{}”
 Personalisation = การปรับแต่ง
 Takes the most memory = ใช้หน่วยความจำมากที่สุด
 Works the hardest = ใช้ตัวประมวลผลมากที่สุด

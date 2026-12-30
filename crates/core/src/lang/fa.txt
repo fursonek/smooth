@@ -771,6 +771,7 @@ Download = دریافت
 Upload = ارسال
 Disk = دیسک
 Free up space = آزادسازی فضا
+Show the “{}” button = نمایش دکمهٔ «{}»
 Personalisation = شخصی‌سازی
 Takes the most memory = بیشترین مصرف حافظه
 Works the hardest = بیشترین بار پردازنده

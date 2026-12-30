@@ -767,6 +767,7 @@ Download = Sťahovanie
 Upload = Nahrávanie
 Disk = Disk
 Free up space = Uvoľniť miesto
+Show the “{}” button = Zobraziť tlačidlo „{}“
 Personalisation = Prispôsobenie
 Takes the most memory = Zaberá najviac pamäte
 Works the hardest = Najviac zaťažuje procesor

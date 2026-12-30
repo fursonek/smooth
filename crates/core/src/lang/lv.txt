@@ -767,6 +767,7 @@ Download = Lejupielāde
 Upload = Augšupielāde
 Disk = Disks
 Free up space = Atbrīvot vietu
+Show the “{}” button = Rādīt pogu “{}”
 Personalisation = Personalizēšana
 Takes the most memory = Aizņem visvairāk atmiņas
 Works the hardest = Visvairāk noslogo procesoru

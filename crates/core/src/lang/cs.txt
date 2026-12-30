@@ -762,6 +762,7 @@ Download = Stahování
 Upload = Nahrávání
 Disk = Disk
 Free up space = Uvolnit místo
+Show the “{}” button = Zobrazit tlačítko „{}“
 Personalisation = Přizpůsobení
 Takes the most memory = Zabírají nejvíce paměti
 Works the hardest = Nejvíc zatěžují procesor

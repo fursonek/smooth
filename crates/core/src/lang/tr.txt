@@ -766,6 +766,7 @@ Download = İndirme
 Upload = Yükleme
 Disk = Disk
 Free up space = Yer aç
+Show the “{}” button = “{}” düğmesini göster
 Personalisation = Kişiselleştirme
 Takes the most memory = En çok bellek kullananlar
 Works the hardest = İşlemciyi en çok kullananlar

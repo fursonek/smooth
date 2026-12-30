@@ -765,6 +765,7 @@ Download = 下载
 Upload = 上传
 Disk = 磁盘
 Free up space = 释放空间
+Show the “{}” button = 显示“{}”按钮
 Personalisation = 个性化
 Takes the most memory = 内存占用最高
 Works the hardest = 处理器占用最高

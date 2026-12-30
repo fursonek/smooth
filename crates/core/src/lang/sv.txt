@@ -765,6 +765,7 @@ Download = Hämtning
 Upload = Sändning
 Disk = Disk
 Free up space = Frigör utrymme
+Show the “{}” button = Visa knappen ”{}”
 Personalisation = Anpassning
 Takes the most memory = Använder mest minne
 Works the hardest = Arbetar hårdast

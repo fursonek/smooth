@@ -766,6 +766,7 @@ Download = Download
 Upload = Upload
 Disk = Schijf
 Free up space = Ruimte vrijmaken
+Show the “{}” button = Knop ‘{}’ tonen
 Personalisation = Persoonlijke instellingen
 Takes the most memory = Gebruikt het meeste geheugen
 Works the hardest = Werkt het hardst

@@ -761,6 +761,7 @@ Download = Download
 Upload = Upload
 Disk = Disco
 Free up space = Libera spazio
+Show the “{}” button = Mostra il pulsante «{}»
 Personalisation = Personalizzazione
 Takes the most memory = Usano più memoria
 Works the hardest = Usano più CPU

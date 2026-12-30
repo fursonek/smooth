@@ -762,6 +762,7 @@ Download = Download
 Upload = Upload
 Disk = Laufwerk
 Free up space = Speicher freigeben
+Show the “{}” button = Schaltfläche „{}“ anzeigen
 Personalisation = Personalisierung
 Takes the most memory = Meister Arbeitsspeicher
 Works the hardest = Höchste CPU-Last

@@ -771,6 +771,7 @@ Download = تنزيل
 Upload = رفع
 Disk = القرص
 Free up space = تفريغ مساحة
+Show the “{}” button = إظهار زر «{}»
 Personalisation = تخصيص
 Takes the most memory = الأكثر استهلاكًا للذاكرة
 Works the hardest = الأعلى نشاطًا

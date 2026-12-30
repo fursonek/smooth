@@ -763,6 +763,7 @@ Download = Descărcare
 Upload = Încărcare
 Disk = Disc
 Free up space = Eliberează spațiu
+Show the “{}” button = Arată butonul „{}”
 Personalisation = Personalizare
 Takes the most memory = Ocupă cea mai multă memorie
 Works the hardest = Solicită cel mai mult procesorul

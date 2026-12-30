@@ -767,6 +767,7 @@ Download = Atsiuntimas
 Upload = Išsiuntimas
 Disk = Diskas
 Free up space = Atlaisvinti vietos
+Show the “{}” button = Rodyti mygtuką „{}“
 Personalisation = Personalizavimas
 Takes the most memory = Naudoja daugiausia atminties
 Works the hardest = Labiausiai apkrauna procesorių

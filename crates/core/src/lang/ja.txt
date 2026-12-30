@@ -765,6 +765,7 @@ Download = ダウンロード
 Upload = アップロード
 Disk = ディスク
 Free up space = 空き領域を増やす
+Show the “{}” button = 「{}」ボタンを表示
 Personalisation = 個人用設定
 Takes the most memory = メモリ使用量が多いアプリ
 Works the hardest = CPU 使用率が高いアプリ

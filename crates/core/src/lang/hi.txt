@@ -761,6 +761,7 @@ Download = डाउनलोड
 Upload = अपलोड
 Disk = डिस्क
 Free up space = जगह खाली करें
+Show the “{}” button = “{}” बटन दिखाएँ
 Personalisation = वैयक्तिकरण
 Takes the most memory = सबसे ज़्यादा मेमोरी लेता है
 Works the hardest = प्रोसेसर सबसे ज़्यादा इस्तेमाल करता है

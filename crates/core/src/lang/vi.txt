@@ -767,6 +767,7 @@ Download = Tải xuống
 Upload = Tải lên
 Disk = Đĩa
 Free up space = Giải phóng không gian
+Show the “{}” button = Hiển thị nút “{}”
 Personalisation = Cá nhân hóa
 Takes the most memory = Dùng nhiều bộ nhớ nhất
 Works the hardest = Dùng CPU nhiều nhất

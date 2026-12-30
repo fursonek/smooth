@@ -768,6 +768,7 @@ Download = Preuzimanje
 Upload = Slanje
 Disk = Disk
 Free up space = Oslobodi prostor
+Show the “{}” button = Prikaži gumb „{}”
 Personalisation = Personalizacija
 Takes the most memory = Zauzima najviše memorije
 Works the hardest = Najviše opterećuje procesor

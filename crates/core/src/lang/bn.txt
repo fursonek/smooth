@@ -764,6 +764,7 @@ Download = ডাউনলোড
 Upload = আপলোড
 Disk = ডিস্ক
 Free up space = জায়গা খালি করো
+Show the “{}” button = “{}” বোতাম দেখান
 Personalisation = পার্সোনালাইজেশন
 Takes the most memory = সবচেয়ে বেশি মেমরি নেয়
 Works the hardest = সবচেয়ে বেশি খাটে

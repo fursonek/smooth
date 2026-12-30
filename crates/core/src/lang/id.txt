@@ -764,6 +764,7 @@ Download = Unduh
 Upload = Unggah
 Disk = Disk
 Free up space = Bebaskan ruang
+Show the “{}” button = Tampilkan tombol “{}”
 Personalisation = Personalisasi
 Takes the most memory = Memakai memori paling banyak
 Works the hardest = Bekerja paling keras

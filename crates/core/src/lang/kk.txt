@@ -766,6 +766,7 @@ Download = Жүктеп алу
 Upload = Жүктеп салу
 Disk = Диск
 Free up space = Орын босату
+Show the “{}” button = «{}» түймесін көрсету
 Personalisation = Жекелендіру
 Takes the most memory = Жадты ең көп алатындар
 Works the hardest = Ең көп жүктейтіндер

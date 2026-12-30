@@ -766,6 +766,7 @@ Download = Lataus
 Upload = Lähetys
 Disk = Levy
 Free up space = Vapauta tilaa
+Show the “{}” button = Näytä painike ”{}”
 Personalisation = Mukauttaminen
 Takes the most memory = Käyttää eniten muistia
 Works the hardest = Kuormittaa eniten

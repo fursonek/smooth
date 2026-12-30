@@ -41,7 +41,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + if st.cfg.bar.storage_button { 40.0 } else { 0.0 }),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -155,8 +155,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 level(ui, b, 1.0 - part(d.free, d.total));
                 ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
             }
-            a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            if st.cfg.bar.storage_button {
+                a.cut_top(6.0);
+                ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            }
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -793,6 +795,24 @@ mod tests {
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
 
+    #[test]
+    fn hiding_the_storage_shortcut_removes_the_row_and_its_space() {
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let panel = What::Widget(Island::Disk);
+        let check = |st: &State| {
+            let bounds = size(st, ctx, &panel);
+            let view = easel.draw(st, ctx, bounds, |ui| draw(ui, &panel));
+            (bounds.1, view.spots.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:storagesense")))
+        };
+        let (height, present) = check(&st);
+        assert!(present);
+        st.cfg = st.cfg.with("bar.storage_button=false").unwrap();
+        assert_eq!(check(&st), (height - 40.0, false));
+        st.cfg = st.cfg.reset(&["bar.storage_button"]);
+        assert_eq!(check(&st), (height, true));
+    }
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {
         let mut st = example();

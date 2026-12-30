@@ -765,6 +765,7 @@ Download = Λήψη
 Upload = Αποστολή
 Disk = Δίσκος
 Free up space = Απελευθέρωση χώρου
+Show the “{}” button = Εμφάνιση του κουμπιού «{}»
 Personalisation = Εξατομίκευση
 Takes the most memory = Χρησιμοποιεί την περισσότερη μνήμη
 Works the hardest = Επιβαρύνει περισσότερο τον επεξεργαστή

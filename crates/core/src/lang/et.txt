@@ -765,6 +765,7 @@ Download = Allalaadimine
 Upload = Üleslaadimine
 Disk = Ketas
 Free up space = Vabasta ruumi
+Show the “{}” button = Kuva nupp „{}“
 Personalisation = Isikupärastamine
 Takes the most memory = Kasutab enim mälu
 Works the hardest = Koormab protsessorit enim
