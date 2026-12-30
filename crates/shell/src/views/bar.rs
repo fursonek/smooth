@@ -1301,7 +1301,32 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
-            let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
+            let keys = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys);
+            let stay = st.cfg.pill.keys && st.cfg.pill.keys_stay;
+            let (step, end) = if stay {
+                let words = if singing(st) { LYRIC.min(ctx.w * 0.16) } else { shown };
+                // Whatever comes on, the keys stay under a pointer that is there.
+                let around = COVER + 14.0 + 26.0 + 10.0 + 3.0 * KEY + 8.0;
+                f.add(keys.map_or(words, |k| (k.width - around).max(40.0)), |ui, r| if singing(st) { sung(ui, st, t, r) } else { song(ui, st, t, r) });
+                f.gap(14.0);
+                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+                f.gap(10.0);
+                (KEY, keys.map(|k| k.width))
+            } else if let Some(keys) = keys {
+                // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
+                let room = keys.width - COVER;
+                let left = room - 3.0 * KEY - 14.0;
+                let step = if left >= 84.0 {
+                    f.add(left, |ui, r| song(ui, st, t, r));
+                    f.gap(6.0);
+                    KEY
+                } else {
+                    let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
+                    f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
+                    step
+                };
+                (step, Some(keys.width))
+            } else {
                 if singing(st) {
                     f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
                 } else {
@@ -1311,18 +1336,6 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
                 f.gap(16.0);
                 return;
-            };
-            // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
-            let left = room - 3.0 * KEY - 14.0;
-            let step = if left >= 84.0 {
-                f.add(left, |ui, r| song(ui, st, t, r));
-                f.gap(6.0);
-                KEY
-            } else {
-                let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
-                f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
-                step
             };
             let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
             let mut all = [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)];
@@ -1342,7 +1355,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     }
                 });
             }
-            f.x = keys.width;
+            f.gap(8.0);
+            f.x = end.unwrap_or(f.x);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -1862,6 +1876,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_keys_of_the_music_can_stay() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("player", true));
+        let plainly = pill_width(&st, &sh, ctx);
+        st.cfg.pill.keys_stay = true;
+        let wide = pill_width(&st, &sh, ctx);
+        assert_eq!(wide, plainly + 3.0 * KEY + 2.0, "the keys come on top of what was there");
+        // Pointing at them moves nothing.
+        st.keys = Some(Keys { monitor: 0, width: wide, hold: false });
+        assert_eq!(pill_width(&st, &sh, ctx), wide);
+        // Without keys there are none to stay.
+        (st.cfg.pill.keys, st.keys) = (false, None);
+        assert_eq!(pill_width(&st, &sh, ctx), plainly);
+    }
     #[test]
     fn a_magnified_icon_leaves_its_dot_free() {
         use super::*;
