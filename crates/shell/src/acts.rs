@@ -746,6 +746,29 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
+            Act::CodexPickerOpen => {
+                if self.codex_allowed() || self.codex_switch.needs_recovery() {
+                    self.codex_event(smooth_core::codex_sessions::SwitchEvent::Open);
+                }
+            }
+            Act::CodexPickerClose => self.codex_event(smooth_core::codex_sessions::SwitchEvent::Close),
+            Act::CodexPickerDetails => self.codex_event(smooth_core::codex_sessions::SwitchEvent::ToggleDetails),
+            Act::CodexPickerSelect(generation, handle) => {
+                if self.codex_allowed() {
+                    self.codex_event(smooth_core::codex_sessions::SwitchEvent::Select { generation, handle });
+                }
+            }
+            Act::CodexPickerConfirm(op_id) => {
+                if self.codex_allowed() {
+                    self.codex_event(smooth_core::codex_sessions::SwitchEvent::Confirm { op_id });
+                }
+            }
+            Act::CodexPickerCancel => self.codex_event(smooth_core::codex_sessions::SwitchEvent::Cancel),
+            Act::CodexPickerRecheck => {
+                if self.codex_allowed() || self.codex_switch.needs_recovery() {
+                    self.codex_event(smooth_core::codex_sessions::SwitchEvent::Recheck);
+                }
+            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {

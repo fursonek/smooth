@@ -1448,6 +1448,12 @@ impl App {
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if self.panel() == Some(&What::Widget(Island::Ai)) && self.st.codex_picker.open => {
+                if self.st.codex_picker.phase == crate::state::CodexPickerPhase::Confirming {
+                    return self.codex_event(smooth_core::codex_sessions::SwitchEvent::Cancel);
+                }
+                return self.codex_event(smooth_core::codex_sessions::SwitchEvent::Close);
+            }
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);

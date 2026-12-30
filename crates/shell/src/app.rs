@@ -285,6 +285,11 @@ pub struct App {
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
+    /// Optional Codex account-switching state machine and lazy serialized worker.
+    pub(crate) codex_switch: smooth_core::codex_sessions::SwitchState,
+    codex_worker: Option<jobs::CodexWorker>,
+    codex_req_gen: u64,
+    codex_checked_open: bool,
     /// The files with limits of one's own.
     sources: Vec<(String, Option<os::files::Watch>)>,
     agents: [AgentsOf; Maker::ALL.len()],
@@ -495,6 +500,10 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            codex_switch: Default::default(),
+            codex_worker: None,
+            codex_req_gen: 0,
+            codex_checked_open: false,
             sources: vec![],
             agents: Default::default(),
             unanswered: None,
@@ -1876,8 +1885,11 @@ impl App {
                     self.dirty |= topic::GITHUB;
                 }
             }
-            Msg::Limits(accounts, found) => {
-                if st.found.codex_since != found.codex_since {
+            Msg::Limits(mut accounts, found) => {
+                let stale_codex = !jobs::CODEX_GEN.counts(found.codex_gen) || jobs::codex_hold();
+                if stale_codex {
+                    accounts.retain(|p| p.id != "codex");
+                } else if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
                 }
@@ -1889,6 +1901,18 @@ impl App {
             }
             // Not at once, as many write in pieces.
             Msg::MoreLimits => self.after(Tick::Limits, 1000),
+            Msg::CodexSwitch(req_gen, ev) => {
+                if req_gen == self.codex_req_gen || matches!(ev, jobs::CodexEvent::SwitchReplied(_) | jobs::CodexEvent::Verified(_) | jobs::CodexEvent::LimitsRefreshed(_)) {
+                    let sev = match ev {
+                        jobs::CodexEvent::Listed(r) => smooth_core::codex_sessions::SwitchEvent::Loaded(r),
+                        jobs::CodexEvent::Prechecked(r) => smooth_core::codex_sessions::SwitchEvent::Precheck(r),
+                        jobs::CodexEvent::SwitchReplied(r) => smooth_core::codex_sessions::SwitchEvent::SwitchReplied(r),
+                        jobs::CodexEvent::Verified(r) => smooth_core::codex_sessions::SwitchEvent::Verified(r),
+                        jobs::CodexEvent::LimitsRefreshed(ok) => smooth_core::codex_sessions::SwitchEvent::LimitsRefreshed(ok),
+                    };
+                    self.codex_event(sev);
+                }
+            }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
                 if st.update.busy() {
@@ -2826,7 +2850,15 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
-            What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Ai) => {
+                self.after(Tick::Limits, 0);
+                if self.codex_allowed() && !self.codex_checked_open && !self.codex_switch.is_busy() && !self.codex_switch.needs_recovery() {
+                    self.codex_checked_open = true;
+                    let req_gen = self.codex_req_gen;
+                    let snap_gen = self.codex_switch.alloc_gen();
+                    self.ensure_codex_worker().list(req_gen, snap_gen);
+                }
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -2862,6 +2894,10 @@ impl App {
         match p.what {
             What::Switcher => self.clear_switch(),
             What::Start => self.theirs.closed(),
+            What::Widget(Island::Ai) => {
+                self.codex_checked_open = false;
+                self.codex_event(smooth_core::codex_sessions::SwitchEvent::Close);
+            }
             _ => {}
         }
         self.commit_field();
@@ -3282,6 +3318,85 @@ impl App {
             }
         }
     }
+    pub(crate) fn codex_allowed(&self) -> bool {
+        self.st.cfg.ai.codex && self.st.cfg.ai.ask_codex
+    }
+    fn ensure_codex_worker(&mut self) -> &jobs::CodexWorker {
+        self.codex_worker.get_or_insert_with(|| jobs::CodexWorker::start(&self.link))
+    }
+    fn invalidate_codex_limits(&mut self) {
+        jobs::CODEX_GEN.next();
+        crate::ask::invalidate_codex();
+        jobs::set_codex_hold(true);
+        self.st.accounts.retain(|p| p.id != "codex");
+        self.used_up.retain(|(id, _, _), _| id != "codex");
+        self.dirty |= topic::LIMITS;
+    }
+    pub(crate) fn codex_event(&mut self, ev: smooth_core::codex_sessions::SwitchEvent) {
+        use smooth_core::codex_sessions::{reduce, Effect};
+        let effects = reduce(&mut self.codex_switch, ev);
+        self.sync_codex_picker();
+        for fx in effects {
+            let req_gen = self.codex_req_gen;
+            match fx {
+                Effect::ListSessions => {
+                    let snap_gen = self.codex_switch.alloc_gen();
+                    self.ensure_codex_worker().list(req_gen, snap_gen);
+                }
+                Effect::PrecheckList { .. } => {
+                    let snap_gen = self.codex_switch.alloc_gen();
+                    self.ensure_codex_worker().precheck(req_gen, snap_gen);
+                }
+                Effect::InvalidateLimits => self.invalidate_codex_limits(),
+                Effect::DispatchSwitch { target } => {
+                    self.ensure_codex_worker().switch(req_gen, target);
+                }
+                Effect::VerifyList { .. } => {
+                    let snap_gen = self.codex_switch.alloc_gen();
+                    self.ensure_codex_worker().verify(req_gen, snap_gen);
+                }
+                Effect::RefreshLimits { expected } => {
+                    let snap_gen = self.codex_switch.alloc_gen();
+                    let limits_gen = crate::ask::codex_gen();
+                    self.ensure_codex_worker().refresh_limits(req_gen, snap_gen, expected, limits_gen);
+                }
+                Effect::ClearDetails => {
+                    self.st.codex_picker.show_details = false;
+                }
+            }
+        }
+    }
+    fn sync_codex_picker(&mut self) {
+        use crate::state::CodexPickerPhase;
+        use smooth_core::codex_sessions::SwitchPhase;
+        let sw = &self.codex_switch;
+        let (phase, source_label, target_label, op_id) = match &sw.phase {
+            SwitchPhase::Idle => (CodexPickerPhase::Idle, String::new(), String::new(), None),
+            SwitchPhase::Loading => (CodexPickerPhase::Loading, String::new(), String::new(), None),
+            SwitchPhase::Ready => (CodexPickerPhase::Ready, String::new(), String::new(), None),
+            SwitchPhase::Confirming { op, source_label, target_label } => (CodexPickerPhase::Confirming, source_label.clone(), target_label.clone(), Some(op.id)),
+            SwitchPhase::Checking { .. } => (CodexPickerPhase::Checking, String::new(), String::new(), None),
+            SwitchPhase::Switching { .. } => (CodexPickerPhase::Switching, String::new(), String::new(), None),
+            SwitchPhase::Verifying { .. } => (CodexPickerPhase::Verifying, String::new(), String::new(), None),
+            SwitchPhase::Refreshing { .. } => (CodexPickerPhase::Refreshing, String::new(), String::new(), None),
+            SwitchPhase::RecoveryRequired { .. } => (CodexPickerPhase::RecoveryRequired, String::new(), String::new(), None),
+        };
+        let rows = sw.snapshot.as_ref().map_or_else(Vec::new, |s| s.redact_rows());
+        self.st.codex_picker = crate::state::CodexPickerView {
+            open: sw.open,
+            supported: sw.supported,
+            phase,
+            rows,
+            show_details: sw.show_details,
+            source_label,
+            target_label,
+            op_id,
+            notice: sw.notice,
+            limits_unavailable: sw.limits_unavailable,
+            actions: sw.allowed_actions(),
+        };
+        self.dirty |= topic::LIMITS;
+    }
     /// Asks for the agents of a program when it has written something, or forgets them when nobody wants to know.
     fn look_at_agents(&mut self, by: Maker) {
         /// How often to look without a sign. A session of GitHub Copilot may be new, and one of any program may have died without a word.
@@ -3585,6 +3700,21 @@ impl App {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
+            if (was.ai.codex, was.ai.ask_codex) != (now.ai.codex, now.ai.ask_codex) {
+                self.codex_req_gen = self.codex_req_gen.saturating_add(1);
+                self.codex_checked_open = false;
+                if !now.ai.codex || !now.ai.ask_codex {
+                    self.codex_event(smooth_core::codex_sessions::SwitchEvent::Disable);
+                    if !self.codex_switch.is_busy() {
+                        jobs::set_codex_hold(false);
+                    }
+                } else {
+                    self.invalidate_codex_limits();
+                    self.codex_switch.snapshot = None;
+                    self.codex_switch.supported = false;
+                    self.sync_codex_picker();
+                }
+            }
             self.watch_sources();
             self.after(Tick::Limits, 0);
         }
