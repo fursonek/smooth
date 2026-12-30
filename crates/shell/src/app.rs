@@ -2019,17 +2019,13 @@ impl App {
         }
         self.tray_pictures();
     }
-    /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
-    fn solid(&self) -> bool {
-        !self.st.look.transparency || self.st.contrast.is_some() || self.st.cfg.look.glass == Glass::Solid
-    }
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
     }
     pub fn restyle(&mut self) {
-        let solid = self.solid();
+        let solid = self.st.solid_glass();
         let use_wall = self.wallpaper_glass();
-        self.gfx.set_ground(self.st.cleartype.then(|| self.st.pal.ground(solid)).flatten());
+        self.gfx.set_ground(self.st.ground());
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);

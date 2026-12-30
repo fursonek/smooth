@@ -615,12 +615,16 @@ impl<'a> Painter<'a> {
             let (under, full) = (bytes(ground), bytes(ground.mix(col.alpha(1.0), col.a)));
             let bgra = self.gfx.desk(w, h, |d| {
                 d.dc.BeginDraw();
-                d.dc.SetTransform(&Matrix3x2 { M31: self.base.M31 - left, M32: self.base.M32 - top, ..self.base });
+                // Only this corner is read, however large an earlier text has made the rest.
+                d.dc.SetTransform(&Matrix3x2::identity());
+                d.dc.PushAxisAlignedClip(&r(rect(0.0, 0.0, w as f32, h as f32)), D2D1_ANTIALIAS_MODE_ALIASED);
                 d.dc.Clear(Some(&c(ground)));
+                d.dc.SetTransform(&Matrix3x2 { M31: self.base.M31 - left, M32: self.base.M32 - top, ..self.base });
                 let ink = d.dc.CreateSolidColorBrush(&c(col), None);
                 if let Ok(ink) = &ink {
                     d.dc.DrawTextLayout(v2(at.0, at.1), l, ink, options);
                 }
+                d.dc.PopAxisAlignedClip();
                 d.dc.EndDraw(None, None)?;
                 ink?;
                 d.read.CopyFromBitmap(None, &d.target, Some(&D2D_RECT_U { left: 0, top: 0, right: w, bottom: h }))?;
