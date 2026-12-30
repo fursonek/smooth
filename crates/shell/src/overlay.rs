@@ -183,6 +183,8 @@ pub struct Shown {
     pub panel: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
+    /// The preview that floats above the extra-apps panel.
+    pub hover_preview: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
     /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
@@ -196,6 +198,7 @@ pub enum Slot {
     Menu,
     Note,
     Sheet,
+    Hover,
     Pop,
     Bar(Island),
 }
@@ -581,7 +584,7 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.hover_preview).or_else(|| mine(&shown.picker)).or_else(|| mine(&shown.tip)));
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o));
@@ -938,7 +941,7 @@ impl Overlay {
     }
     /// The open popover and what is between it and the edge, on the desktop.
     pub fn nest(&self) -> Option<Rect> {
-        let s = self.seat(self.pop.as_ref()?.rect);
+        let s = self.seat(self.tip.as_ref().filter(|s| matches!(s.what, What::Windows(_))).or(self.pop.as_ref())?.rect);
         let r = self.edge.place((self.ctx.w, self.ctx.h), Seat { off: 0.0, deep: s.far(), ..s });
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
@@ -996,7 +999,7 @@ impl Overlay {
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
         let k = self.scale;
-        [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
+        [&self.sheet, &self.pop, &self.tip, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
     }
 
     /// How thick the part of a hidden bar is that waits for the pointer.
@@ -1028,7 +1031,14 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter()
+            .filter(|b| self.side.shows(b.0))
+            .map(|b| &b.1)
+            .chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten())
+            .chain(self.tip.iter().filter(|s| matches!(s.what, What::Windows(_))))
+        {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
         }
@@ -1089,6 +1099,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Note => self.note.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
+            Slot::Hover => self.tip.as_ref().filter(|s| matches!(s.what, What::Windows(_))),
             Slot::Pop => self.pop.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
@@ -1100,6 +1111,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Note => self.note.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
+            Slot::Hover => self.tip.as_mut().filter(|s| matches!(s.what, What::Windows(_))),
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
@@ -1131,7 +1143,11 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note];
+        let mut slots = vec![Slot::Menu, Slot::Sheet];
+        if self.tip.as_ref().is_some_and(|s| matches!(s.what, What::Windows(_))) {
+            slots.push(Slot::Hover);
+        }
+        slots.extend([Slot::Pop, Slot::Note]);
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));

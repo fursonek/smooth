@@ -253,11 +253,11 @@ impl App {
                         self.feel(n, Slot::Bar(i), place, None);
                         self.take_island(n, i, from, at);
                     }
-                    (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
-                        let (place, px, py) = (*place, *px, *py);
-                        let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
+                    (slot @ (Slot::Pop | Slot::Hover), None) if far > WINDOW_DRAG && self.screens[n].surface(*slot).is_some_and(|s| matches!(s.what, What::Windows(_))) => {
+                        let (slot, place, px, py) = (*slot, *place, *px, *py);
+                        let Some((Act::Window(win), r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         let home = self.screens[n].nest().unwrap_or_default();
-                        self.feel(n, Slot::Pop, place, None);
+                        self.feel(n, slot, place, None);
                         self.close(false);
                         self.point(n, None);
                         // An earlier press does not count.
@@ -527,12 +527,40 @@ impl App {
         }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
+        let overflow = self.panel() == Some(&What::Widget(Island::Apps));
         let windows = match &spot {
-            Some((Act::App(id), _)) => hit.filter(|h| matches!(h.1, Slot::Bar(_))).and_then(|h| self.index(h.0)).filter(|n| self.st.previewed(id, self.screens[*n].m.id)).map(|_| id.clone()),
+            Some((Act::App(id), _)) if matches!(hit, Some((_, s, _)) if matches!(s, Slot::Bar(_)) || (s == Slot::Pop && overflow)) => {
+                hit.and_then(|h| self.index(h.0)).filter(|n| self.st.previewed(id, self.screens[*n].m.id)).map(|_| id.clone())
+            }
             _ => None,
         };
         // The pictures of its windows are what one points at an app for.
         let rest = if calling { 1000 } else { [450, 250][windows.is_some() as usize] };
+        if self.shown.hover_preview.is_some() {
+            let over_hover = matches!(hit, Some((_, Slot::Hover, _)));
+            let over_pop = matches!(hit, Some((_, Slot::Pop, _)));
+            let same = match (self.shown.hover_preview.as_ref(), &windows) {
+                (Some(p), Some(a)) => matches!(&p.what, What::Windows(b) if a == b),
+                _ => false,
+            };
+            if over_hover || over_pop && same {
+                self.cancel(Tick::Unhover);
+            } else if over_pop && windows.is_some() {
+                self.cancel(Tick::Unhover);
+                self.after(Tick::Tip, 60);
+            } else if over_pop && spot.as_ref().is_some_and(|s| s.1.is_some()) {
+                self.close_hover_preview();
+                self.after(Tick::Tip, rest);
+            } else if over_pop {
+                self.cancel(Tick::Unhover);
+            } else {
+                self.after(Tick::Unhover, 260);
+            }
+            if !over_pop && windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
+                self.after(Tick::Tip, rest);
+            }
+            return;
+        }
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
@@ -551,7 +579,7 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && (self.shown.panel.is_none() || overflow) || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
@@ -601,8 +629,17 @@ impl App {
             }
             return;
         }
-        if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
-            if self.st.previewed(id, mon) {
+        if let Act::App(id) = &s.act {
+            let has = self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty());
+            let from_more = slot == Slot::Pop && self.panel() == Some(&What::Widget(Island::Apps));
+            if from_more && has && self.st.previewed(id, mon) {
+                // The panel of extra apps stays; the preview floats above the icon it belongs to.
+                self.shown.hover_preview = Some(Panel { what: What::Windows(id.clone()), monitor: mon, from: r });
+                self.shown.tip = None;
+                self.dirty |= topic::VIEW;
+                return;
+            }
+            if matches!(slot, Slot::Bar(_)) && self.st.previewed(id, mon) {
                 if self.soft || self.shown.panel.is_none() {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
