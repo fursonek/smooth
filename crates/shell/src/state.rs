@@ -687,6 +687,7 @@ pub struct State {
     /// The load of the graphics card that is shown.
     pub gpu: smooth_core::gpu::Past,
     pub traffic: VecDeque<(f32, f32)>,
+    pub traffic_history: smooth_core::traffic::TrafficHistory,
     /// Those to choose from, as they were when somebody last wanted to.
     pub adapters: Vec<os::stats::Adapter>,
     pub top: Vec<os::stats::Process>,
@@ -902,6 +903,7 @@ impl State {
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),
+            traffic_history: Default::default(),
             adapters: vec![],
             top: vec![],
             notes: vec![],

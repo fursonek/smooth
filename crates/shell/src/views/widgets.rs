@@ -40,7 +40,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Network => (340.0, PAD * 2.0 + 30.0 + 108.0 + 24.0 + 78.0 + 74.0 + 4.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -121,8 +121,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let bar = &st.cfg.bar;
             let name = if bar.adapter.is_empty() { &st.net.name } else { &st.stats.adapter };
             meter_title(ui, &mut a, tr("Network"), if name.is_empty() { tr("Not connected") } else { name });
-            let r = a.cut_top(138.0);
-            a.cut_top(12.0);
+            let r = a.cut_top(96.0);
+            a.cut_top(8.0);
             ui.card(r);
             let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
             for (k, col) in [(0, c.accent), (1, c.good)] {
@@ -132,12 +132,30 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 }
                 ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
             }
-            ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
+            ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 4.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
+            ui.text(tr("Last 7 days"), a.cut_top(18.0), 11.5, 600, c.dim);
+            a.cut_top(6.0);
+let history = st.traffic_history.week(&bar.adapter, st.today());
+            let max = history.iter().flat_map(|day| [day.down, day.up]).max().unwrap_or(1).max(1) as f64;
+            let graph = a.cut_top(78.0);
+            let base = graph.bottom() - 15.0;
+            for (index, day) in history.iter().enumerate() {
+                let x = graph.x + graph.w * (index as f32 + 0.5) / 7.0;
+                for (offset, value, col) in [(-4.0, day.down, c.accent), (1.0, day.up, c.good)] {
+                    let h = (value as f64 / max * 38.0) as f32;
+                    ui.p.fill(rect(x + offset, base - h, 3.0, h.max(1.0)), 1.5, col);
+                }
+                ui.center(weekday_short(day.date.weekday()).trim_end_matches('.'), rect(x - 10.0, base + 3.0, 20.0, 12.0), 9.0, 400, c.faint);
+            }
+            for (r, (l, v, total, col)) in a.columns(2, 10.0).into_iter().zip([
+                (tr("Download"), st.stats.down, st.traffic_history.day(&bar.adapter, st.day).down, c.accent),
+                (tr("Upload"), st.stats.up, st.traffic_history.day(&bar.adapter, st.day).up, c.good),
+            ]) {
                 ui.card(r);
                 ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
                 ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+                ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 30.0, r.w - 20.0, 19.0), 14.0, 600, c.text);
+                ui.text(&format!("{} {}", tr("Today"), bytes(total)), rect(r.x + 14.0, r.y + 51.0, r.w - 20.0, 16.0), 10.5, 400, c.faint);
             }
         }
         Island::Disk => {

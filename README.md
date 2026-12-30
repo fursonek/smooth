@@ -232,6 +232,9 @@ else talks to the network only once you switch it on:
 | Lyrics | title and artist of each song you play, once, to [LRCLIB](https://lrclib.net) |
 | AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
 
+Network usage history is kept locally in `%LOCALAPPDATA%\Smooth\traffic-history.json`. Smooth records totals for the selected adapter
+while it is running and keeps the last 30 days; it is never sent anywhere.
+
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted for your Windows account; a picture
 you drag out or open is an ordinary file from then on. The list can be switched off, and

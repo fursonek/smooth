@@ -47,8 +47,13 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    /// Bytes counted since the previous sample.
+    pub down_bytes: u64,
+    pub up_bytes: u64,
     /// The name of the network adapter that was asked for, if it is there.
     pub adapter: String,
+    /// The configured adapter key used to group local history.
+    pub adapter_key: String,
     /// The one that stands for all comes first.
     pub gpus: Vec<Gpu>,
 }
@@ -135,7 +140,7 @@ impl Sampler {
         let (traffic, adapter) = traffic(&ask.adapter);
         let now = Instant::now();
         let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
-        let (down, up) = self.net.speed(traffic, secs);
+        let flow = self.net.sample(traffic, secs);
         let mut list = if ask.disks { disks() } else { vec![] };
         if ask.disk_activity && !list.is_empty() {
             self.activity(&mut list);
@@ -149,7 +154,20 @@ impl Sampler {
             vec![]
         };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, adapter, gpus }
+        Stats {
+            cpu,
+            uptime,
+            mem_used: m.ullTotalPhys - m.ullAvailPhys,
+            mem_total: m.ullTotalPhys,
+            disks: list,
+            down: flow.down,
+            up: flow.up,
+            down_bytes: flow.down_bytes,
+            up_bytes: flow.up_bytes,
+            adapter,
+            adapter_key: ask.adapter.clone(),
+            gpus,
+        }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {

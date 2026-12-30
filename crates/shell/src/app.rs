@@ -169,6 +169,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const TRAFFIC_HISTORY: &str = "traffic-history.json";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -276,6 +277,10 @@ pub struct App {
     microphones: bool,
     /// What the network thread keeps an eye on.
     watched: net::Watch,
+    /// Whether computer stats are being sampled for a visible meter.
+    stats_fast: bool,
+    /// Last time local traffic history was saved.
+    traffic_saved_at: Option<Instant>,
     timers: Vec<(Tick, Instant)>,
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
@@ -449,6 +454,7 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        st.traffic_history = store::load(&file(TRAFFIC_HISTORY));
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -488,6 +494,8 @@ impl App {
             switched: 0,
             microphones: false,
             watched: Default::default(),
+            stats_fast: false,
+            traffic_saved_at: None,
             timers: vec![],
             next_track: None,
             unsaved: Unsaved::default(),
@@ -791,14 +799,25 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        let ms = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks);
+        let fast = ms.is_some();
+        if fast != self.stats_fast {
+            self.cancel(Tick::Stats);
+            self.stats_fast = fast;
+            if fast {
+                self.looks = 0;
+                self.st.cpu.clear();
+                self.st.traffic.clear();
+            }
+        }
+        if let Some(ms) = ms {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
         } else {
-            self.cancel(Tick::Stats);
-            if std::mem::take(&mut self.looks) > 0 {
-                let _ = self.to.stats.send(None);
+            // A low-rate sample keeps daily totals continuous while the panel is closed.
+            if !self.waiting(Tick::Stats) {
+                self.after(Tick::Stats, 30_000);
             }
         }
         if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
@@ -1717,6 +1736,12 @@ impl App {
                 }
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
+                }
+st.traffic_history.record(&s.adapter_key, st.today(), s.down_bytes, s.up_bytes);
+                let save_traffic = self.traffic_saved_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
+                if save_traffic {
+                    self.traffic_saved_at = Some(Instant::now());
+                    let _ = self.writer.save(file(TRAFFIC_HISTORY), &st.traffic_history);
                 }
                 st.stats = s;
                 if let Some(t) = top {
@@ -3694,6 +3719,7 @@ impl App {
     }
     /// Save, and wait for the disk: the program or the computer may be gone in a moment.
     pub fn save_now(&mut self) {
+        let _ = self.writer.save(file(TRAFFIC_HISTORY), &self.st.traffic_history);
         self.save();
         self.writer.finish();
     }
