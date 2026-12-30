@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
-use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use smooth_core::layout::{fit_apps, grow, left_over, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -71,12 +71,25 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
     }
+    let least = long(*ctx, Island::Apps);
+    let (mut apps, mut settled) = (least, false);
+    if bar.wide && !edge.upright() {
+        let room = |items: &[Item<Island>]| left_over(items, Island::Apps, width, GAP, margin);
+        // The apps give way to an open panel as long as they can, so that nobody has to leave the screen.
+        if let Some((k, s)) = grown {
+            let wider: Vec<_> = items.iter().map(|i| if i.kind == k { Item { w: s.0, ..*i } } else { *i }).collect();
+            if room(&wider) >= least {
+                (items, settled) = (wider, true);
+            }
+        }
+        apps = room(&items).max(least);
+    }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = long(*ctx, Island::Apps);
+        i.w = apps;
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin);
-    if let Some((i, s)) = grown {
+    if let Some((i, s)) = grown.filter(|_| !settled) {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
             Some(Zone::Left) => 0.0,
@@ -270,6 +283,31 @@ mod tests {
     }
     fn apart(a: Rect, b: Rect) -> bool {
         a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom()
+    }
+    #[test]
+    fn wide_apps_fill_the_bar() {
+        let sh = shared();
+        for (w, h) in [(2560.0, 1440.0), (1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0)] {
+            for rest in [AtRest::Nothing, AtRest::Greeting] {
+                for grown in [None, Some((Island::Status, (384.0, 500.0)))] {
+                    // On a narrow screen an open panel pushes others out, as it does without this setting.
+                    if grown.is_some() && w < 1300.0 {
+                        continue;
+                    }
+                    let (mut ctx, mut st) = screen(w, h);
+                    st.cfg.bar.arrange(smooth_core::config::Layout::Windows);
+                    (st.cfg.bar.wide, st.cfg.pill.at_rest) = (true, rest);
+                    let v = islands(&st, &sh, &mut ctx, grown);
+                    assert_eq!((v[0].0, v.iter().any(|i| i.0 == Island::Pill)), (Island::Apps, rest == AtRest::Greeting));
+                    if let Some((i, s)) = grown {
+                        assert_eq!(v.iter().find(|x| x.0 == i).unwrap().1.w, s.0);
+                    }
+                    let (first, last) = (v[0].1, v[v.len() - 1].1);
+                    assert!((first.x - MARGIN).abs() <= 1.0 && (last.right() - (w - MARGIN)).abs() <= 1.5, "{v:?} on {w}");
+                    assert!(v.windows(2).all(|p| (p[1].1.x - p[0].1.right() - GAP).abs() <= 1.5), "{v:?}");
+                }
+            }
+        }
     }
     #[test]
     fn the_pill_can_rest_in_other_ways() {
