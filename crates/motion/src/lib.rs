@@ -1,6 +1,8 @@
 //! Springs that can be interrupted at any moment without a jump, and the motion
 //! tokens the shell is built from. No OS code.
 
+pub mod genie;
+
 use std::time::{Duration, Instant};
 
 /// A mass-1 spring. `omega` is the undamped angular frequency in rad/s, `zeta` the damping ratio.

@@ -15,6 +15,7 @@ pub mod desks;
 pub mod downloads;
 pub mod drives;
 pub mod files;
+pub mod genie_win;
 mod gpu;
 mod headset;
 pub mod hotspot;

@@ -73,6 +73,10 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name == "genie" {
+            let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
+            return render_genie_frames(&dir);
+        }
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
         }
@@ -1199,4 +1203,87 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+fn render_genie_frames(dir: &std::path::Path) -> Result<()> {
+    use smooth_compose::genie::{render_debug_frame, GenieFrameImage};
+    use smooth_motion::genie::{MinimizeDirection, MinimizeEffect, RectF};
+
+    let _ = std::fs::create_dir_all(dir);
+    let (ww, wh) = (560u32, 380u32);
+    let mut win_bgra = vec![0u8; (ww * wh * 4) as usize];
+    for y in 0..wh {
+        for x in 0..ww {
+            let i = ((y * ww + x) * 4) as usize;
+            let (r, g, b) = if y < 38 {
+                // Dark macOS-like titlebar with traffic lights
+                let dx_r = x as i32 - 20;
+                let dy = y as i32 - 19;
+                let dx_y = x as i32 - 42;
+                let dx_g = x as i32 - 64;
+                if dx_r * dx_r + dy * dy <= 49 {
+                    (255u8, 95u8, 86u8)
+                } else if dx_y * dx_y + dy * dy <= 49 {
+                    (255, 189, 46)
+                } else if dx_g * dx_g + dy * dy <= 49 {
+                    (39, 201, 63)
+                } else {
+                    (46, 48, 56)
+                }
+            } else {
+                // Crisp window body with sidebar + code lines so warp deformation is crystal clear
+                if x < 140 {
+                    (32, 34, 42)
+                } else if ((y - 38) % 24) < 6 && x > 164 && x < 510 && ((y / 24 + x / 60) % 3 != 0) {
+                    (125, 185, 255)
+                } else {
+                    (24, 26, 33)
+                }
+            };
+            win_bgra[i] = b;
+            win_bgra[i + 1] = g;
+            win_bgra[i + 2] = r;
+            win_bgra[i + 3] = 255;
+        }
+    }
+    let img = GenieFrameImage { w: ww, h: wh, bgra: std::sync::Arc::new(win_bgra) };
+    let (cw, ch) = (1280u32, 720u32);
+    let canvas = RectF::new(0.0, 0.0, cw as f64, ch as f64);
+    let src = RectF::new(140.0, 70.0, ww as f64, wh as f64);
+    let dst = RectF::new(920.0, 654.0, 48.0, 48.0);
+
+    for (name, p) in [("genie_00.png", 0.0f32), ("genie_25.png", 0.25), ("genie_50.png", 0.50), ("genie_75.png", 0.75), ("genie_90.png", 0.90)] {
+        let fg = render_debug_frame(&img, src, dst, MinimizeDirection::Bottom, MinimizeEffect::Genie, p, canvas)?;
+        // Composite premultiplied Genie frame over a soft dark gradient desktop + dock icon marker.
+        let mut comp = vec![0u8; (cw * ch * 4) as usize];
+        for y in 0..ch {
+            let fy = y as f32 / ch as f32;
+            for x in 0..cw {
+                let fx = x as f32 / cw as f32;
+                let mut br = (22.0 + 38.0 * fx) as u32;
+                let mut bg = (28.0 + 26.0 * (1.0 - fy)) as u32;
+                let mut bb = (48.0 + 52.0 * fy) as u32;
+                // Draw dock pill & target icon slot
+                if (646..=710).contains(&y) && (340..=1040).contains(&x) {
+                    br = (br + 50) / 2;
+                    bg = (bg + 55) / 2;
+                    bb = (bb + 70) / 2;
+                }
+                if (920..968).contains(&x) && (654..702).contains(&y) {
+                    br = 70;
+                    bg = 150;
+                    bb = 245;
+                }
+                let i = ((y * cw + x) * 4) as usize;
+                let sa = fg[i + 3] as u32;
+                let inv = 255 - sa;
+                comp[i] = (fg[i] as u32 + (bb * inv) / 255).min(255) as u8;
+                comp[i + 1] = (fg[i + 1] as u32 + (bg * inv) / 255).min(255) as u8;
+                comp[i + 2] = (fg[i + 2] as u32 + (br * inv) / 255).min(255) as u8;
+                comp[i + 3] = 255;
+            }
+        }
+        os::image::save_png(&dir.join(name), &Pixels { w: cw, h: ch, bgra: comp })?;
+    }
+    Ok(())
 }

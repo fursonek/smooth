@@ -142,6 +142,10 @@ pub enum Tick {
     Start,
     /// Has a program done something about the click on its message?
     Answer,
+    /// Capture foreground window snapshot asynchronously for instant external minimize Genie.
+    GenieSnap,
+    /// Retry capturing a newly opened window once its first frame / dock icon settles.
+    GenieOpen,
 }
 
 struct TrayMenu {
@@ -262,6 +266,7 @@ pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
     pub motion: Motion,
+    pub genie: crate::genie::GenieController,
     pub run: Run,
     pub link: Link,
     rx: Receiver<Msg>,
@@ -477,6 +482,7 @@ impl App {
             gfx,
             st,
             motion: Motion::default(),
+            genie: crate::genie::GenieController::new(),
             run,
             link,
             rx,
@@ -986,6 +992,8 @@ impl App {
                 self.windows();
                 self.look_around();
             }
+            Tick::GenieSnap => self.genie_on_snap_tick(),
+            Tick::GenieOpen => self.genie_on_open_tick(),
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
@@ -1365,7 +1373,14 @@ impl App {
         // Some programs count in their title, many times a second. A window that is not known yet cannot wait: it may have
         // had no title until now.
         let only_words = code == REDRAW && self.st.owner.contains_key(&h);
-        self.after(Tick::Windows, if only_words { 500 } else { 40 });
+        let delay = if code == 1 {
+            16
+        } else if only_words {
+            500
+        } else {
+            40
+        };
+        self.after(Tick::Windows, delay);
     }
     /// How long until the next look at something that does not say when it changes. While nobody can see the screen that
     /// is seldom, but not never.
@@ -1679,15 +1694,28 @@ impl App {
             }
             Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::MinimizeStart(h)) => {
+                self.genie_on_minimize_start(h);
+                self.after(Tick::Windows, 40);
+            }
+            Msg::Windows(wins::Change::MinimizeEnd(h)) => {
+                self.genie_on_minimize_end(h);
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
+                self.genie_schedule_snapshot();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
             }
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::GenieSnapshot(h, cap) => self.genie_store_snapshot(h, cap),
+            Msg::Windows(wins::Change::Moved) => {
+                self.after(Tick::Look, 60);
+                self.genie_schedule_snapshot();
+            }
             Msg::Windows(wins::Change::Banner) => {
                 self.to.notes(notify::Cmd::Look);
                 if self.banner.shown(Instant::now()) {
@@ -2011,6 +2039,7 @@ impl App {
             reduced: !self.st.moves(),
         };
         let round = cfg.bar.round_icons;
+        self.genie_sync_system();
         self.st.colour(dark, accent);
         let dark = self.st.pal.dark;
         if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
@@ -2435,8 +2464,9 @@ impl App {
         st.opened.retain(|h| owner.contains_key(h));
         // Older windows are at the back.
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
-        st.opened.extend(new);
+        st.opened.extend(new.iter().copied());
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.genie_on_windows_updated(&new);
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
@@ -2853,6 +2883,10 @@ impl App {
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
+        }
+        let had_popup = self.shown.panel.is_some() || self.shown.menu.is_some() || self.shown.tip.is_some();
+        if had_popup {
+            self.genie.note_popup_closed();
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -3702,6 +3736,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.genie_shutdown();
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.
