@@ -707,7 +707,7 @@ impl App {
 
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.
     fn tell(&mut self) {
-        let news = self.st.cfg.bar.edge.upright().then(|| self.st.pill_news()).flatten();
+        let news = self.st.any_upright().then(|| self.st.pill_news()).flatten();
         if news != self.told {
             self.st.told_until = news.is_some().then(|| Instant::now() + TOLD);
             self.told = news;
@@ -2292,8 +2292,8 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        let follow = |m: isize, h: Hide| h == Hide::Covered || h == Hide::Always && matches!(self.st.edge_on(m), Edge::Top | Edge::Right);
+        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(s.m.id, self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -3507,12 +3507,44 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
+        let edges = |c: &Config| self.st.displays.iter().map(|d| c.bar.edge_on(&d.key)).collect::<Vec<_>>();
+        let moved = was.bar.edge != now.bar.edge || edges(&was) != edges(&now);
+        if was.general.size != now.general.size || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
+            }
+        } else if moved {
+            // Only the bar turns: its windows and whatever is open stay, so the settings do not flash.
+            let turns: Vec<(usize, Edge)> = self
+                .screens
+                .iter()
+                .enumerate()
+                .filter_map(|(n, s)| {
+                    let key = self.st.displays.iter().find(|d| d.monitor == s.m.id).map(|d| &d.key)?;
+                    let (old, new) = (was.bar.edge_on(key), now.bar.edge_on(key));
+                    (old != new).then_some((n, new))
+                })
+                .collect();
+            let mut turned = true;
+            for (n, edge) in turns {
+                if self.screens[n].turn(&self.st, edge).is_err() {
+                    turned = false;
+                    break;
+                }
+            }
+            if turned {
+                self.restyle();
+                self.reserve();
+                self.look_around();
+            } else {
+                let open = self.shown.panel.clone();
+                self.start_over();
+                if let Some(p) = open {
+                    self.open(p.what, Some(p.monitor), None);
+                }
             }
         }
         let g = |c: &Config| {

@@ -119,7 +119,7 @@ impl App {
                         self.close(false);
                         self.before = before;
                         if let Some((was, is)) = was.zip(self.screen(at.monitor).and_then(|s| s.resting_island(&self.st, i))) {
-                            point = crate::layout::follow_island(self.st.cfg.bar.edge, point, was, is);
+                            point = crate::layout::follow_island(self.st.edge_on(at.monitor), point, was, is);
                         }
                     }
                 }

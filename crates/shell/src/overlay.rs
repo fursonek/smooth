@@ -98,7 +98,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
         What::Switcher if st.cfg.switcher.place == SwitcherAt::Bar => {
-            let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+            let (edge, screen) = (st.edge_on(ctx.monitor), (ctx.w, ctx.h));
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
             layout::above(st, ctx, edge.place(screen, middle), s, 10.0)
         }
@@ -223,6 +223,8 @@ pub struct Overlay {
     pub input_bounds: (i32, i32, i32, i32),
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
+    /// Everything at its place on the screen, whatever the size of `show`.
+    desk: ContainerVisual,
     /// A point of glass above the bar, see `feel`.
     feeler: SpriteVisual,
     /// One piece of glass from side to side, under the islands.
@@ -290,7 +292,7 @@ impl Overlay {
         })
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, covered: bool, game: bool) -> Result<Overlay> {
-        let (scale, edge) = (m.scale * st.cfg.general.size / 100.0, st.cfg.bar.edge);
+        let (scale, edge) = (m.scale * st.cfg.general.size / 100.0, st.edge_on(m.id));
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
@@ -321,6 +323,7 @@ impl Overlay {
             input_bounds: (0, 0, 1, 1),
             gfx: gfx.clone(),
             _target: target,
+            desk,
             feeler,
             band: None,
             line: None,
@@ -367,6 +370,41 @@ impl Overlay {
             win::visible(input, true);
         }
         Ok(o)
+    }
+    /// Put the bar on another edge of the screen without making the windows or the open panels again.
+    pub fn turn(&mut self, st: &State, edge: Edge) -> Result<()> {
+        if self.edge == edge {
+            return Ok(());
+        }
+        self.edge = edge;
+        self.depth = layout::strip(st);
+        // Let `fit` size the window for the new edge at once.
+        self.reach = 0;
+        pin(&self.desk, edge, &self.m)?;
+        self.touch.resize(edge.turn((620.0 * self.scale, 150.0 * self.scale)))?;
+        self.forget_strip();
+        // The islands move to the other side at once instead of flying over the screen.
+        self.unseen = true;
+        let grow = edge.anchor();
+        for (_, s) in &self.bar {
+            s.glass.set_anchor(grow.0, grow.1)?;
+        }
+        if let Some(s) = &self.pop {
+            let anchor = if centred(st, &s.what) { (0.5, 0.5) } else { grow };
+            s.glass.set_anchor(anchor.0, anchor.1)?;
+        }
+        if let Some(s) = &self.sheet {
+            let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && s.what == What::Switcher;
+            let anchor = if at_bar { grow } else { (0.5, 0.5) };
+            s.glass.set_anchor(anchor.0, anchor.1)?;
+        }
+        if let Some(s) = &self.menu {
+            s.glass.set_anchor(st.rtl as u8 as f32, 0.0)?;
+        }
+        if let Some(s) = &self.tip {
+            s.glass.set_anchor(grow.0, grow.1)?;
+        }
+        Ok(())
     }
     /// Where the icon of an app rests, in pixels of the desktop.
     pub fn icon(&self, id: &str) -> Option<[i16; 4]> {
@@ -1125,7 +1163,7 @@ impl Overlay {
         }
         let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
         // The gap for the one on the pointer does not count.
-        let along = |p: (f32, f32)| self.edge.turn(p).0 * if layout::mirrored(st) { -1.0 } else { 1.0 };
+        let along = |p: (f32, f32)| self.edge.turn(p).0 * if layout::mirrored(st, self.m.id) { -1.0 } else { 1.0 };
         let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, along(p.r.offset(tray.rect.x, tray.rect.y).center_point())))).filter(|p| p.0 != key);
         TrayDrop::Pin(centres.filter(|p| p.1 > along((x, y))).map(|p| p.0.clone()).next())
     }

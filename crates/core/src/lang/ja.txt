@@ -460,6 +460,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Windows で透明効果がオフになっているため、ガラスは単色で表示されます。
 Power is being saved, so the glass is made from the wallpaper for now. = 電力を節約しているため、今は壁紙からガラスを作っています。
 Place on the screen = 画面での位置
+Taskbar position = タスクバーの位置
 Bottom = 下
 Top = 上
 Distance from the edge = 画面の端からの距離

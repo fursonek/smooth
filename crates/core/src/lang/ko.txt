@@ -459,6 +459,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Windows에서 투명 효과를 꺼서 유리가 단색으로 표시됩니다.
 Power is being saved, so the glass is made from the wallpaper for now. = 전력을 절약하는 중이라 지금은 배경 화면으로 유리를 만듭니다.
 Place on the screen = 화면 위치
+Taskbar position = 작업 표시줄 위치
 Bottom = 아래쪽
 Top = 위쪽
 Distance from the edge = 화면 가장자리로부터의 거리

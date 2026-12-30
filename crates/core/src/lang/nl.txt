@@ -462,6 +462,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Transparantie-effecten staan uit in Windows, dus het glas is effen.
 Power is being saved, so the glass is made from the wallpaper for now. = Er wordt energie bespaard, dus het glas wordt voorlopig van de wallpaper gemaakt.
 Place on the screen = Plaats op het scherm
+Taskbar position = Positie van de taakbalk
 Bottom = Onder
 Top = Boven
 Distance from the edge = Afstand tot de rand

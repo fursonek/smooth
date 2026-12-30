@@ -463,6 +463,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Skaidrumas „Windows“ sistemoje išjungtas, todėl stiklas nepermatomas.
 Power is being saved, so the glass is made from the wallpaper for now. = Taupoma energija, todėl stiklas kol kas daromas iš darbalaukio fono.
 Place on the screen = Vieta ekrane
+Taskbar position = Užduočių juostos vieta
 Bottom = Apačioje
 Top = Viršuje
 Distance from the edge = Tarpas nuo krašto

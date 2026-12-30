@@ -462,6 +462,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Windows-та мөлдірлік әсерлері өшірулі, сондықтан шыны тұтас.
 Power is being saved, so the glass is made from the wallpaper for now. = Қуат үнемделуде, сондықтан шыны әзірге тұсқағаздан жасалады.
 Place on the screen = Экрандағы орны
+Taskbar position = Тапсырмалар тақтасының орны
 Bottom = Төменде
 Top = Жоғарыда
 Distance from the edge = Шеттен қашықтығы

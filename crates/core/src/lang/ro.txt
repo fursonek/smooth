@@ -459,6 +459,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Efectele de transparență sunt dezactivate în Windows, așa că sticla este uni.
 Power is being saved, so the glass is made from the wallpaper for now. = Se economisește energie, așa că deocamdată sticla se face din imaginea de fundal.
 Place on the screen = Loc pe ecran
+Taskbar position = Poziția barei de activități
 Bottom = Jos
 Top = Sus
 Distance from the edge = Distanța față de margine

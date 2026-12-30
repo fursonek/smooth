@@ -462,6 +462,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Windows ปิดเอฟเฟกต์ความโปร่งใสอยู่ กระจกจึงเป็นสีทึบ
 Power is being saved, so the glass is made from the wallpaper for now. = กำลังประหยัดพลังงาน ตอนนี้กระจกจึงทำจากวอลเปเปอร์
 Place on the screen = ตำแหน่งบนหน้าจอ
+Taskbar position = ตำแหน่งแถบงาน
 Bottom = ด้านล่าง
 Top = ด้านบน
 Distance from the edge = ระยะห่างจากขอบจอ

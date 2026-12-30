@@ -47,7 +47,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 &[(tr("Dark").into(), t == Theme::Dark, set(Theme::Dark)), (tr("Light").into(), t == Theme::Light, set(Theme::Light)), (tr("Like Windows").into(), t == Theme::Auto, set(Theme::Auto))],
             );
             a.cut_top(14.0);
-            ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
+            ui.text(tr("Taskbar position"), a.cut_top(26.0), 12.5, 600, c.dim);
             let e = st.cfg.bar.edge;
             let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
             let edges = [(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)];

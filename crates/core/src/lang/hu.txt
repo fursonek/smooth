@@ -458,6 +458,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Az áttetszőségi effektusok ki vannak kapcsolva a Windowsban, ezért az üveg átlátszatlan.
 Power is being saved, so the glass is made from the wallpaper for now. = Energiatakarékosság van bekapcsolva, ezért az üveg most a háttérképből készül.
 Place on the screen = Hely a képernyőn
+Taskbar position = Tálca helye
 Bottom = Alul
 Top = Felül
 Distance from the edge = Távolság a széltől

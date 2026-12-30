@@ -463,6 +463,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Les effets de transparence sont désactivés dans Windows, le verre est donc opaque.
 Power is being saved, so the glass is made from the wallpaper for now. = L'énergie est économisée, le verre est donc tiré du fond d'écran pour l'instant.
 Place on the screen = Position à l'écran
+Taskbar position = Position de la barre des tâches
 Bottom = Bas
 Top = Haut
 Distance from the edge = Distance du bord

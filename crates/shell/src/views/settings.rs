@@ -659,6 +659,13 @@ fn bar(l: &mut List) {
     let cfg = &st.cfg;
     if let Some(key) = only(l) {
         if has_bar(l, &key) {
+            // Where this bar stands, and what is like on it on the other screens goes on following them.
+            let (now, all) = (cfg.bar.edge_on(&key), cfg.bar.edge);
+            let set = |e: Edge| -> Change {
+                let key = key.clone();
+                Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.edge = (e != all).then_some(e)))
+            };
+            l.pick(tr("Taskbar position"), "", &[(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)].map(|(name, e)| (name, now == e, set(e))));
             let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
             // What is like on the other screens goes on following them.
             hiding(l, now, |h| {
@@ -670,7 +677,7 @@ fn bar(l: &mut List) {
         return;
     }
     l.section(tr("Position"));
-    l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
+    l.pick(tr("Taskbar position"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
     l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     if cfg.bar.all_screens {

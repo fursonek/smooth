@@ -464,6 +464,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Prozirnost je isključena u sustavu Windows pa je staklo neprozirno.
 Power is being saved, so the glass is made from the wallpaper for now. = Štedi se energija pa se staklo zasad radi od pozadinske slike.
 Place on the screen = Mjesto na zaslonu
+Taskbar position = Položaj trake zadataka
 Bottom = Dolje
 Top = Gore
 Distance from the edge = Razmak od ruba

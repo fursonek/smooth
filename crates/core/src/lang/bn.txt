@@ -460,6 +460,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Windows-এ স্বচ্ছতার ইফেক্ট বন্ধ আছে, তাই গ্লাসটা সলিড।
 Power is being saved, so the glass is made from the wallpaper for now. = পাওয়ার বাঁচানো হচ্ছে, তাই আপাতত ওয়ালপেপার থেকে গ্লাস তৈরি হচ্ছে।
 Place on the screen = স্ক্রিনে অবস্থান
+Taskbar position = টাস্কবারের অবস্থান
 Bottom = নিচে
 Top = উপরে
 Distance from the edge = কিনারা থেকে দূরত্ব

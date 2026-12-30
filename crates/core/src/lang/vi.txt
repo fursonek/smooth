@@ -462,6 +462,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Hiệu ứng trong suốt đang tắt trong Windows nên kính có màu đặc.
 Power is being saved, so the glass is made from the wallpaper for now. = Đang tiết kiệm pin nên tạm thời kính được lấy từ hình nền.
 Place on the screen = Vị trí trên màn hình
+Taskbar position = Vị trí thanh tác vụ
 Bottom = Dưới cùng
 Top = Trên cùng
 Distance from the edge = Khoảng cách từ mép

@@ -460,6 +460,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Efek transparansi dinonaktifkan di Windows, jadi kacanya solid.
 Power is being saved, so the glass is made from the wallpaper for now. = Daya sedang dihemat, jadi untuk sementara kaca dibuat dari wallpaper.
 Place on the screen = Letak di layar
+Taskbar position = Posisi bilah tugas
 Bottom = Bawah
 Top = Atas
 Distance from the edge = Jarak dari tepi

@@ -746,7 +746,7 @@ impl Page {
     fn sprites(&mut self, cx: &Cx) -> Result<()> {
         let k = cx.scale;
         let kids = self.above.Children()?;
-        let edge = cx.st.cfg.bar.edge;
+        let edge = cx.st.edge_on(cx.ctx.monitor);
         let (long, deep) = edge.turn((self.size.w, self.size.h));
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
@@ -856,7 +856,7 @@ impl Page {
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
         let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = |by: f32| cx.st.cfg.bar.edge.inward(by * cx.scale);
+        let up = |by: f32| cx.st.edge_on(cx.ctx.monitor).inward(by * cx.scale);
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
@@ -870,7 +870,7 @@ impl Page {
     }
     /// The pictures come out one after another, starting at the pointer. `at` is where along the page that is.
     pub fn emerge(&self, cx: &Cx, at: f32, after: Duration) -> Result<()> {
-        let edge = cx.st.cfg.bar.edge;
+        let edge = cx.st.edge_on(cx.ctx.monitor);
         let (x, y) = edge.inward(-30.0 * cx.scale);
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };

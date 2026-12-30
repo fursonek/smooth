@@ -462,6 +462,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Läpinäkyvyystehosteet on poistettu käytöstä Windowsissa, joten lasi on yksivärinen.
 Power is being saved, so the glass is made from the wallpaper for now. = Virtaa säästetään, joten lasi tehdään toistaiseksi taustakuvasta.
 Place on the screen = Paikka näytöllä
+Taskbar position = Tehtäväpalkin sijainti
 Bottom = Alhaalla
 Top = Ylhäällä
 Distance from the edge = Etäisyys reunasta

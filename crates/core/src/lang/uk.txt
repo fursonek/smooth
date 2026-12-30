@@ -462,6 +462,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Ефекти прозорості вимкнено у Windows, тому скло непрозоре
 Power is being saved, so the glass is made from the wallpaper for now. = Зараз заощаджується енергія, тому скло створюється зі шпалер
 Place on the screen = Розташування на екрані
+Taskbar position = Положення панелі завдань
 Bottom = Унизу
 Top = Угорі
 Distance from the edge = Відстань від краю

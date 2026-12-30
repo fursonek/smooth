@@ -466,6 +466,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = الشفافية معطلة في Windows، لذا فالزجاج معتم.
 Power is being saved, so the glass is made from the wallpaper for now. = توفير الطاقة مفعّل، لذا نستخدم خلفية الشاشة للزجاج مؤقتًا.
 Place on the screen = الموضع على الشاشة
+Taskbar position = موضع شريط المهام
 Bottom = أسفل
 Top = أعلى
 Distance from the edge = البعد عن الحافة

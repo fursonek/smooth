@@ -460,6 +460,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Windows 已关闭透明效果，因此玻璃显示为纯色。
 Power is being saved, so the glass is made from the wallpaper for now. = 正在节省电量，因此玻璃暂时取自壁纸。
 Place on the screen = 屏幕位置
+Taskbar position = 状态栏位置
 Bottom = 底部
 Top = 顶部
 Distance from the edge = 与屏幕边缘的距离

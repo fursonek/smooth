@@ -457,6 +457,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Windows में पारदर्शिता बंद है, इसलिए काँच के आर-पार नहीं दिखता।
 Power is being saved, so the glass is made from the wallpaper for now. = ऊर्जा बचाई जा रही है, इसलिए अभी काँच वॉलपेपर से बनाया जाता है।
 Place on the screen = स्क्रीन पर जगह
+Taskbar position = टास्कबार की स्थिति
 Bottom = नीचे
 Top = ऊपर
 Distance from the edge = किनारे से दूरी

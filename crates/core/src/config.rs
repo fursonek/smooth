@@ -568,6 +568,9 @@ pub struct OnScreen {
     pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
+    /// Where its bar is, if not where the bars of the other screens are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
     /// Islands that are left out there.
     pub without: Vec<Island>,
 }
@@ -614,6 +617,10 @@ impl Bar {
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    /// Where the bar of this screen is. A screen that has not been told otherwise follows the others.
+    pub fn edge_on(&self, screen: &str) -> Edge {
+        self.screens.get(screen).and_then(|s| s.edge).unwrap_or(self.edge)
     }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
@@ -1784,19 +1791,31 @@ mod tests {
     fn a_screen_differs_only_where_it_was_told_to() {
         let mut c = Config::parse("[bar]\nhide = 'covered'");
         c.bar.on_screen("tv", |s| s.hide = Some(Hide::Always));
+        c.bar.on_screen("tv", |s| s.edge = Some(Edge::Left));
         c.bar.on_screen("desk", |s| s.without = vec![Island::Disk, Island::Pill]);
         c.repair();
         let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         c.bar.hide = Hide::Never;
+        c.bar.edge = Edge::Top;
         assert_eq!((c.bar.hide_on("tv"), c.bar.hide_on("desk"), c.bar.hide_on("new")), (Hide::Always, Hide::Never, Hide::Never));
+        assert_eq!((c.bar.edge_on("tv"), c.bar.edge_on("desk"), c.bar.edge_on("new")), (Edge::Left, Edge::Top, Edge::Top));
         assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, true, true));
-        c.bar.on_screen("tv", |s| s.hide = None);
+        c.bar.on_screen("tv", |s| {
+            s.hide = None;
+            s.edge = None;
+        });
+        assert!(!c.bar.screens.contains_key("tv"));
+        // A screen that is put back where the others are follows them again.
+        c.bar.on_screen("tv", |s| s.edge = Some(Edge::Left));
+        assert_eq!(c.bar.edge_on("tv"), Edge::Left);
+        c.bar.on_screen("tv", |s| s.edge = None);
         assert!(!c.bar.screens.contains_key("tv"));
         c.bar.reset_layout();
         c.repair();
         assert!(c.bar.screens.is_empty());
         // One value of a newer version does not lose the others.
         assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
+        assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nedge = 'left'").bar.edge_on("tv") == Edge::Left);
     }
     #[test]
     fn a_size_with_a_name_is_understood() {

@@ -457,6 +457,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Efekty průhlednosti jsou ve Windows vypnuté, takže sklo je neprůhledné.
 Power is being saved, so the glass is made from the wallpaper for now. = Šetří se energie, takže sklo teď vzniká z tapety.
 Place on the screen = Umístění na obrazovce
+Taskbar position = Umístění hlavního panelu
 Bottom = Dole
 Top = Nahoře
 Distance from the edge = Vzdálenost od okraje

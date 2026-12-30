@@ -461,6 +461,7 @@ A contrast theme is switched on in Windows, so its colours are used here too. = 
 Transparency effects are switched off in Windows, so the glass is solid. = Genomskinlighetseffekter är avstängda i Windows, så glaset är heltäckande.
 Power is being saved, so the glass is made from the wallpaper for now. = Energi sparas, så glaset görs av bakgrundsbilden så länge.
 Place on the screen = Plats på skärmen
+Taskbar position = Placering av aktivitetsfältet
 Bottom = Nederst
 Top = Överst
 Distance from the edge = Avstånd från kanten

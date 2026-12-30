@@ -247,6 +247,12 @@ impl Touch {
     pub fn tint(&self, col: Color) -> Result<()> {
         self.visual.SetBrush(&light(&self.visual.Compositor()?, col)?)
     }
+    /// The same glow along another edge of the screen.
+    pub fn resize(&mut self, size: (f32, f32)) -> Result<()> {
+        self.size = size;
+        self.visual.SetSize(Vector2 { X: size.0, Y: size.1 })?;
+        self.visual.SetCenterPoint(Vector3 { X: size.0 / 2.0, Y: size.1 / 2.0, Z: 0.0 })
+    }
     /// Light up around a point and go out again.
     pub fn at(&self, x: f32, y: f32, time: Duration) -> Result<()> {
         if time.is_zero() {

@@ -1024,7 +1024,7 @@ impl App {
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let start = edge.turn((s.rect.x, s.rect.y)).0;
         // In the order of the icons, which can be from right to left.
-        let way = if crate::layout::mirrored(&self.st) { -1.0 } else { 1.0 };
+        let way = if crate::layout::mirrored(&self.st, self.screens[n].m.id) { -1.0 } else { 1.0 };
         let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
         let Some(from) = all.iter().position(|c| *c.1 == key) else { return };
         let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), way * (edge.turn(p.r.center_point()).0 + start))).collect();
@@ -1083,7 +1083,7 @@ impl App {
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
         // From where the bar begins.
-        let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
+        let x = if crate::layout::mirrored(&self.st, s.m.id) { whole - x } else { x };
         let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance);
         if to != now {
             let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
@@ -1681,8 +1681,8 @@ impl App {
         crate::uia::focused(self);
     }
     /// Where something opens that nobody has pointed at: below its button, or beside the middle of one on an upright bar.
-    fn below(&self, slot: Slot, r: Rect) -> (f32, f32) {
-        if matches!(slot, Slot::Bar(_)) && self.st.cfg.bar.edge.upright() {
+    fn below(&self, monitor: isize, slot: Slot, r: Rect) -> (f32, f32) {
+        if matches!(slot, Slot::Bar(_)) && self.st.edge_on(monitor).upright() {
             r.center_point()
         } else {
             (if self.st.rtl { r.right() } else { r.x }, r.bottom())
@@ -1698,7 +1698,7 @@ impl App {
             self.close_menu();
             return self.go_to_letter(self.screens[n].m.id, l, true);
         }
-        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { self.below(slot, r) };
+        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { self.below(self.screens[n].m.id, slot, r) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
     /// Arrow keys on a slider change it.
@@ -2300,7 +2300,7 @@ impl App {
                 self.edited(*f);
             }
             _ => {
-                let (x, y) = self.below(slot, r);
+                let (x, y) = self.below(self.screens[n].m.id, slot, r);
                 self.act(s.act, At { monitor: self.screens[n].m.id, slot, from: r, x, y })
             }
         }
