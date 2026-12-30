@@ -862,14 +862,14 @@ impl Overlay {
     }
 
     /// The picture of a carried window, if any of it is on this screen.
-    fn carried(&self, c: &Cargo) -> Option<Rect> {
+    fn carried(&self, st: &State, c: &Cargo) -> Option<Rect> {
         let (x, y) = self.point(c.at.0 - self.m.x, c.at.1 - self.m.y);
-        let (w, h) = views::widgets::PREVIEW;
+        let (w, h) = views::widgets::preview_size(st);
         let r = rect(x - c.grip.0, y - c.grip.1, w, h);
         (r.right() > 0.0 && r.x < self.ctx.w && r.bottom() > 0.0 && r.y < self.ctx.h).then_some(r)
     }
-    pub fn concerns(&self, c: &Cargo) -> bool {
-        c.to.is_some_and(|l| l.monitor == self.m.id) || self.carried(c).is_some()
+    pub fn concerns(&self, st: &State, c: &Cargo) -> bool {
+        c.to.is_some_and(|l| l.monitor == self.m.id) || self.carried(st, c).is_some()
     }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
@@ -879,7 +879,7 @@ impl Overlay {
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
-        let card = cargo.and_then(|c| Some((What::Carried(c.win), self.carried(c)?)));
+        let card = cargo.and_then(|c| Some((What::Carried(c.win), self.carried(st, c)?)));
         match (self.cargo.as_mut(), &card) {
             (Some(s), Some((what, r))) => s.update(&cx, what, *r, dirty, None)?,
             (None, Some((what, r))) => {

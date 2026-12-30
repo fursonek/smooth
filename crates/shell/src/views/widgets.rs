@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Showing, Units};
+use smooth_core::config::{Count, Island, PreviewSize, Showing, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
@@ -15,15 +15,23 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
-/// One window among those of an app.
-pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+/// One window among those of an app, as big as the settings say.
+pub fn preview_size(st: &State) -> (f32, f32) {
+    match st.cfg.bar.preview_size {
+        PreviewSize::Default => (230.0, 170.0),
+        PreviewSize::Large => (322.0, 238.0),
+        PreviewSize::ExtraLarge => (414.0, 306.0),
+    }
+}
 
-/// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar.
+/// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar,
+/// and never more than fit on the screen at the chosen preview size.
 fn abreast(st: &State, ctx: Ctx) -> usize {
+    let pitch = preview_size(st).0 + 6.0;
     if st.cfg.bar.edge.upright() {
-        (((ctx.w - crate::layout::strip(st) - 36.0) / 236.0) as usize).clamp(1, 4)
+        (((ctx.w - crate::layout::strip(st) - 36.0) / pitch) as usize).clamp(1, 4)
     } else {
-        4
+        (((ctx.w - 20.0) / pitch) as usize).clamp(1, 4)
     }
 }
 
@@ -34,8 +42,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let most = abreast(st, ctx);
+            let (pw, ph) = preview_size(st);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
+            (n.min(most) as f32 * (pw + 6.0) + 20.0, (n.div_ceil(most) as f32 * (ph + 6.0) + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -705,9 +714,10 @@ fn app_windows(ui: &mut Ui, id: &str) {
     }
     let most = abreast(st, ui.ctx);
     let rows = list.len().div_ceil(most).max(1);
-    let step = ((area.h - 20.0) / rows as f32).min(176.0);
+    let (pw, ph) = preview_size(st);
+    let step = ((area.h - 20.0) / rows as f32).min(ph + 6.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % most) as f32 * 236.0, 13.0 + (n / most) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = rect(13.0 + (n % most) as f32 * (pw + 6.0), 13.0 + (n / most) as f32 * step, pw, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.chosen(r, 15.0, 0.18);
@@ -859,7 +869,35 @@ mod tests {
             }
         }
         st.cfg.bar.edge = Edge::Bottom;
-        assert_eq!(size(&st, Ctx { apps: 10, monitor: 1, w: 720.0, h: 1280.0 }, &what).0, 4.0 * 236.0 + 20.0);
+        // Never wider than the screen: two abreast on 720, four where they fit.
+        assert_eq!(size(&st, Ctx { apps: 10, monitor: 1, w: 720.0, h: 1280.0 }, &what).0, 2.0 * 236.0 + 20.0);
+        assert_eq!(size(&st, Ctx { apps: 10, monitor: 1, w: 1600.0, h: 900.0 }, &what).0, 4.0 * 236.0 + 20.0);
+    }
+
+    #[test]
+    fn preview_size_setting_makes_previews_bigger_and_still_fits() {
+        let mut st = example();
+        for hwnd in 10..16 {
+            st.owner.insert(hwnd, "Player".into());
+            st.wins.push(Win { hwnd, ..st.wins[0].clone() });
+        }
+        st.cfg.home.media = false;
+        let what = What::Windows("Player".into());
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1600.0, h: 900.0 };
+        assert_eq!(preview_size(&st), (230.0, 170.0));
+        assert_eq!(size(&st, ctx, &what), (4.0 * 236.0 + 20.0, 2.0 * 176.0 + 20.0));
+        st.cfg.bar.preview_size = PreviewSize::Large;
+        assert_eq!(preview_size(&st), (322.0, 238.0));
+        assert_eq!(size(&st, ctx, &what), (4.0 * 328.0 + 20.0, 2.0 * 244.0 + 20.0));
+        st.cfg.bar.preview_size = PreviewSize::ExtraLarge;
+        assert_eq!(preview_size(&st), (414.0, 306.0));
+        // Three abreast on 1600: four extra-large previews would not fit, and the height is capped.
+        let s = size(&st, ctx, &what);
+        assert_eq!(s, (3.0 * 420.0 + 20.0, ctx.h - 90.0));
+        assert!(s.0 <= ctx.w && s.1 <= ctx.h - 90.0);
+        // One window alone is one preview, at the chosen size.
+        st.wins.truncate(1);
+        assert_eq!(size(&st, ctx, &what), (420.0 + 20.0, 312.0 + 20.0));
     }
 
     fn example() -> State {
