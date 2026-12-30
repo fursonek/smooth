@@ -316,9 +316,24 @@ pub fn trim(p: Pixels) -> Pixels {
     Pixels { w: s as u32, h: s as u32, bgra: out }
 }
 
+/// The size of an icon mark: small enough to compare in a moment, large enough to tell icons apart.
+pub const MARK: (u32, u32) = (16, 16);
+
+/// A small picture of an icon for telling two apart: premultiplied BGRA, `MARK` large.
+pub fn mark(p: &Pixels) -> Vec<u8> {
+    p.shrink(MARK.0, MARK.1).bgra
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn marks_are_small_pictures_of_icons() {
+        let p = Pixels { w: 48, h: 48, bgra: [220, 120, 20, 255].repeat(48 * 48) };
+        let m = mark(&p);
+        assert_eq!(m.len(), (MARK.0 * MARK.1 * 4) as usize);
+        assert!(m.chunks_exact(4).all(|q| q == [220, 120, 20, 255]));
+    }
     #[test]
     fn only_full_squares_lose_their_corners() {
         let alpha = |p: &Pixels, x: usize, y: usize| p.bgra[(y * 32 + x) * 4 + 3];

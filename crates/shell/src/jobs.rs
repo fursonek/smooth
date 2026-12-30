@@ -90,6 +90,8 @@ pub enum Msg {
     /// A file that could not be written.
     NotSaved(PathBuf),
     Icon(String, Option<Pixels>),
+    /// The mark of the icon that a window shows, and whether it is its own.
+    Mark(isize, u32, Option<os::wins::IconMark>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
@@ -172,24 +174,42 @@ impl Link {
     }
 }
 
+/// What the picture threads do.
+enum PictureJob {
+    Icon(String, Option<isize>),
+    /// The mark of a window's icon, with the window's process and program.
+    Mark(isize, u32, String),
+}
+
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+pub struct Loader(Sender<PictureJob>);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<(String, Option<isize>)>();
+        let (tx, rx) = channel::<PictureJob>();
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..4 {
             let (rx, link) = (rx.clone(), link.clone());
             thread("pictures", move || loop {
-                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
-                let p = crate::icons::load(&key, window);
-                link.send(Msg::Icon(key, p));
+                let Ok(job) = rx.lock().unwrap().recv() else { return };
+                match job {
+                    PictureJob::Icon(key, window) => {
+                        let p = crate::icons::load(&key, window);
+                        link.send(Msg::Icon(key, p));
+                    }
+                    PictureJob::Mark(hwnd, pid, exe) => {
+                        let m = os::wins::icon_mark(hwnd, &exe);
+                        link.send(Msg::Mark(hwnd, pid, m));
+                    }
+                }
             });
         }
         Loader(tx)
     }
     pub fn load(&self, key: String, window: Option<isize>) {
-        let _ = self.0.send((key, window));
+        let _ = self.0.send(PictureJob::Icon(key, window));
+    }
+    pub fn mark(&self, hwnd: isize, pid: u32, exe: String) {
+        let _ = self.0.send(PictureJob::Mark(hwnd, pid, exe));
     }
 }
 

@@ -230,21 +230,92 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
         return Some(i);
     }
     // Launchers that update themselves: `…\Name\Update.exe` or `…\Name\Name.exe` starts `…\Name\app-1.2\Name.exe`.
+    // Only the `app-…` folders count: other subfolders such as the environments of a runtime hold other programs.
     let split = |p: &str| p.rfind('\\').map(|i| (p[..=i].to_lowercase(), p[i + 1..].to_lowercase()));
     let (dir, name) = split(exe)?;
-    let same_name = apps.iter().position(|a| split(a.1).is_some_and(|(d, n)| (n == "update.exe" || n == name) && dir.starts_with(&d)));
+    let under_app_folder = |d: &str| dir.strip_prefix(d).is_some_and(|rest| rest.starts_with("app-"));
+    let same_name = apps.iter().position(|a| split(a.1).is_some_and(|(d, n)| (n == "update.exe" || n == name) && under_app_folder(&d)));
     // Games are below the folder of Steam, but they are not Steam.
     if same_name.is_some() || dir.contains("\\steamapps\\") {
         return same_name;
     }
     // Programs that leave their windows to a helper further down: `…\Steam.exe` to `…\bin\steamwebhelper.exe`,
-    // `…\Name.Launcher.exe` to `…\v1.2\Name.Client.exe`.
+    // `…\Name.Launcher.exe` to `…\v1.2\Name.Client.exe`. A program of the same name in a folder below is another
+    // program, such as another Python environment under the same runtime.
     apps.iter().position(|a| {
         split(a.1).is_some_and(|(d, n)| {
             let own = own_name(&n);
-            own.len() > 2 && name.starts_with(own) && dir.len() > d.len() && dir.starts_with(&d)
+            own.len() > 2 && name != n && name.starts_with(own) && dir.len() > d.len() && dir.starts_with(&d)
         })
     })
+}
+
+/// Whether a program only hosts the windows of another: an interpreter or launcher that runs a script or archive.
+/// Such a window may be the only sign of the program it belongs to, and its icon tells which.
+pub fn host(exe: &str) -> bool {
+    let file = exe.rsplit(|c| c == '\\' || c == '/').next().unwrap_or(exe).to_ascii_lowercase();
+    matches!(
+        file.as_str(),
+        "python.exe"
+            | "pythonw.exe"
+            | "python3.exe"
+            | "py.exe"
+            | "pyw.exe"
+            | "node.exe"
+            | "bun.exe"
+            | "deno.exe"
+            | "java.exe"
+            | "javaw.exe"
+            | "dotnet.exe"
+            | "electron.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "cmd.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+            | "mshta.exe"
+    )
+}
+
+/// The length of an icon mark: a 16 by 16 picture in premultiplied BGRA, as `image::mark` makes it.
+pub const MARK_LEN: usize = 16 * 16 * 4;
+
+/// Whether two icon marks show the same picture, within the rounding of its sizes.
+pub fn alike(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != MARK_LEN || b.len() != MARK_LEN || !a.chunks_exact(4).any(|p| p[3] > 0) || !b.chunks_exact(4).any(|p| p[3] > 0) {
+        return false;
+    }
+    let diff: u64 = a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as u64).sum();
+    diff as f32 / MARK_LEN as f32 <= 4.0
+}
+
+/// The apps that windows of hosting programs take, as `(window, owner)`: the one app of another window that shows the
+/// same icon, when it is an icon of the window's own. Windows are `(window, exe, owner, mark and whether it is the
+/// window's own, only hosted)`.
+pub fn icons_join(windows: &[(isize, &str, &str, Option<(&[u8], bool)>, bool)]) -> Vec<(isize, String)> {
+    let hosted = |i: usize| windows[i].4 && host(windows[i].1);
+    let mut out = vec![];
+    for (i, w) in windows.iter().enumerate() {
+        if !hosted(i) {
+            continue;
+        }
+        let Some((sig, true)) = w.3 else { continue };
+        let mut ids: Vec<&str> = windows
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i && !hosted(*j))
+            .filter_map(|(_, o)| {
+                let (other, _) = o.3?;
+                alike(sig, other).then_some(o.2)
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() == 1 {
+            out.push((w.0, ids[0].to_string()));
+        }
+    }
+    out
 }
 
 /// What a program calls itself: `name.launcher.exe` is `name`.
@@ -775,5 +846,48 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn an_environment_of_a_runtime_is_not_the_app_of_the_runtime() {
+        let apps = [("Git Bash", r"C:\Users\A\AppData\Local\miniforge3\python.exe"), ("MetOceanVis", r"C:\Program Files\MetOceanVis\MetOceanVis.exe")];
+        // An environment under the same folder runs another Python program, not the app that the base interpreter belongs to.
+        assert_eq!(match_app("", r"C:\Users\A\AppData\Local\miniforge3\envs\METOCEANVIS\python.exe", &apps), None);
+        assert_eq!(match_app("", r"C:\Program Files\MetOceanVis\MetOceanVis.exe", &apps), Some(1));
+        assert!(host(r"C:\Users\A\AppData\Local\miniforge3\envs\METOCEANVIS\python.exe"));
+        assert!(!host(r"C:\Program Files\MetOceanVis\MetOceanVis.exe"));
+        assert!(host(r"D:\Apps\Node\node.exe") && host(r"C:\Java\javaw.exe"));
+    }
+    #[test]
+    fn a_hosted_window_joins_the_app_with_the_same_icon() {
+        let tile = |v: u8| vec![v; MARK_LEN];
+        let (blue, red) = (tile(200), tile(20));
+        assert!(alike(&blue, &tile(201)) && !alike(&blue, &red) && !alike(&blue, &vec![0; MARK_LEN]) && !alike(&blue, &blue[..20]));
+        let py = r"C:\Users\A\miniforge3\envs\METOCEANVIS\python.exe";
+        let app = r"C:\Program Files\MetOceanVis\MetOceanVis.exe";
+        let visual_studio = r"C:\Program Files\Microsoft Visual Studio\devenv.exe";
+        fn view<'a>(h: isize, exe: &'a str, owner: &'a str, mark: Option<(&'a [u8], bool)>, hosted: bool) -> (isize, &'a str, &'a str, Option<(&'a [u8], bool)>, bool) {
+            (h, exe, owner, mark, hosted)
+        }
+        // The source run shows the icon of the installed app, not its own, and joins it.
+        let (app_mark, hosted_mark) = (Some((&blue[..], false)), Some((&blue[..], true)));
+        let windows = [view(1, app, "MetOceanVis", app_mark, false), view(2, py, py, hosted_mark, true)];
+        assert_eq!(icons_join(&windows), [(2, "MetOceanVis".to_string())]);
+        // Its own icon is the interpreter's: it is no other app.
+        let own = [view(1, app, "MetOceanVis", app_mark, false), view(2, py, py, Some((&blue[..], false)), true)];
+        assert!(icons_join(&own).is_empty());
+        // Another picture is another app.
+        let other = [view(1, app, "MetOceanVis", app_mark, false), view(2, py, py, Some((&red[..], true)), true)];
+        assert!(icons_join(&other).is_empty());
+        // Two apps with that picture leave it open.
+        let twice = [view(1, app, "MetOceanVis", app_mark, false), view(3, visual_studio, "Visual Studio", app_mark, false), view(2, py, py, hosted_mark, true)];
+        assert!(icons_join(&twice).is_empty());
+        // A window of an ordinary program never joins another: only an interpreter or launcher hosts one.
+        let plain = [view(1, app, "MetOceanVis", app_mark, false), view(2, visual_studio, "Visual Studio", hosted_mark, false)];
+        assert!(icons_join(&plain).is_empty());
+        // A window without a mark, or no window of the app, changes nothing.
+        let bare = [view(1, app, "MetOceanVis", None, false), view(2, py, py, hosted_mark, true)];
+        assert!(icons_join(&bare).is_empty());
+        let alone = [view(2, py, py, hosted_mark, true)];
+        assert!(icons_join(&alone).is_empty());
     }
 }
