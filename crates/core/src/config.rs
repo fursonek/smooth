@@ -889,7 +889,7 @@ pub struct PillCfg {
     pub words: String,
     /// Show the brightness, and not the bubble of Windows.
     pub brightness: bool,
-    /// Caps Lock, Num Lock and another sound output show for a moment.
+    /// Caps Lock, Num Lock, Scroll Lock, Insert and another sound output show for a moment.
     pub changes: bool,
     pub music: bool,
     /// Players whose music it leaves out, by the names Windows has for them.

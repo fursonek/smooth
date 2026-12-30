@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 /// Windows uses the same window for the brightness and more. It is about the volume when that changed at the same time.
-const TOGETHER: Duration = Duration::from_millis(400);
+pub const TOGETHER: Duration = Duration::from_millis(400);
 /// A gesture goes on for a while, and at its end, all the way up or down, nothing changes any more.
 pub const GOES_ON: Duration = Duration::from_millis(1500);
 
@@ -46,6 +46,22 @@ pub fn brightness(told: Option<Duration>, taken: Option<Duration>, ends: bool, s
     within(told, TOGETHER) || slider && (ends || within(taken, GOES_ON))
 }
 
+/// The host of Windows 10 is shared with the volume, and nothing in it says which it is. It is about the brightness only
+/// when the brightness changed or its key was pressed just now. `told`, `pressed`: how long ago each happened.
+pub fn old_brightness(told: Option<Duration>, pressed: Option<Duration>) -> bool {
+    let within = |t: Option<Duration>| t.is_some_and(|t| t <= TOGETHER);
+    within(told) || within(pressed)
+}
+
+/// Whether a brightness key that has just been pressed makes the pill speak, even when Windows shows no window at all.
+/// `pressed`, `taken`: how long ago the key was pressed and the pill last spoke.
+pub fn pressed_speaks(pressed: Option<Duration>, taken: Option<Duration>) -> bool {
+    match pressed {
+        Some(pressed) if pressed <= TOGETHER => taken.is_none_or(|taken| pressed < taken),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,6 +76,19 @@ mod tests {
         for ends in [true, false] {
             assert!(!brightness(None, None, ends, other), "flight mode");
         }
+    }
+    #[test]
+    fn the_old_host_and_a_key_of_its_own() {
+        let ago = |ms| Some(Duration::from_millis(ms));
+        let old = |told, pressed| old_brightness(told, pressed);
+        assert!(old(ago(20), None) && old(None, ago(20)), "the brightness");
+        assert!(!old(ago(5000), ago(5000)), "the volume");
+        assert!(!old(None, None), "flight mode");
+        let speaks = |pressed, taken| pressed_speaks(pressed, taken);
+        assert!(speaks(ago(20), None) && speaks(ago(20), ago(30)), "a key of its own");
+        assert!(!speaks(ago(500), None), "too long ago");
+        assert!(!speaks(ago(20), ago(10)), "already said after the key");
+        assert!(!speaks(None, None) && !speaks(None, ago(10)));
     }
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)

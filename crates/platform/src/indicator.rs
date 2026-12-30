@@ -3,11 +3,11 @@
 //! becomes visible when it turns out to show something else, such as flight mode.
 use crate::wins::{class, ISLAND};
 use crate::Post;
-use smooth_core::bubble::brightness;
+use smooth_core::bubble::{brightness, old_brightness, pressed_speaks, GOES_ON};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -18,6 +18,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The layer above everything, even the lock screen. Of the windows of this class only these indicators are there.
 const LAYER: u32 = 18;
+/// Its host on Windows 10, with a `DirectUIHWND` inside. It is shared with the volume.
+const OLD: &str = "NativeHWNDHost";
+const DIRECT: &str = "DirectUIHWND";
 /// Windows may tell of the change a little after it opened the window.
 const DOUBT: u32 = 150;
 /// Something is different: the brightness, the setting, or Explorer.
@@ -28,6 +31,7 @@ static VEIL: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(50);
 static VOLUME_ENDS: AtomicBool = AtomicBool::new(false);
 static TOLD: Mutex<Option<Instant>> = Mutex::new(None);
+static PRESSED: Mutex<Option<Instant>> = Mutex::new(None);
 thread_local! {
     static POST: RefCell<Option<Post<u8>>> = const { RefCell::new(None) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
@@ -51,6 +55,9 @@ fn layer(h: HWND) -> Option<u32> {
 fn ours(h: HWND) -> bool {
     class(h) == ISLAND && layer(h) == Some(LAYER)
 }
+fn old(h: HWND) -> bool {
+    class(h) == OLD && layer(h) == Some(LAYER) && unsafe { FindWindowExW(Some(h), None, &HSTRING::from(DIRECT), None).is_ok() }
+}
 fn all() -> Vec<HWND> {
     let (name, mut v, mut last) = (HSTRING::from(ISLAND), vec![], None);
     while let Ok(h) = unsafe { FindWindowExW(None, last, &name, None) } {
@@ -63,6 +70,19 @@ fn all() -> Vec<HWND> {
 }
 fn open() -> Vec<HWND> {
     all().into_iter().filter(|h| unsafe { IsWindowVisible(*h).as_bool() }).collect()
+}
+/// The old host as it is seen, not as it is kept minimised by a program that shows the brightness itself.
+fn old_open() -> Option<HWND> {
+    let (name, mut last) = (HSTRING::from(OLD), None);
+    let mut found = None;
+    while let Ok(h) = unsafe { FindWindowExW(None, last, &name, None) } {
+        if old(h) && unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() } {
+            found = Some(h);
+            break;
+        }
+        last = Some(h);
+    }
+    found
 }
 /// How much of a window of Explorer can be seen. Waits for Explorer.
 fn alpha(h: HWND, a: u8) {
@@ -129,27 +149,35 @@ pub fn told(level: u8, changed: bool) {
         wake();
     }
 }
+/// A brightness key was pressed. Windows tells the shell hook before any window appears, and with another program
+/// showing the brightness the window may never appear at all.
+pub fn pressed() {
+    *PRESSED.lock().unwrap() = Some(Instant::now());
+    wake();
+}
 /// The volume can go no further. Then a window with a slider and no change may as well be about that.
 pub fn volume_ends(yes: bool) {
     VOLUME_ENDS.store(yes, Relaxed);
 }
 
+fn ago(t: Option<Instant>) -> Option<Duration> {
+    t.map(|t| t.elapsed())
+}
 fn about(h: HWND) -> bool {
     let mut r = RECT::default();
     let k = unsafe {
         let _ = GetWindowRect(h, &mut r);
         GetDpiForWindow(h).max(96) as f32 / 96.0
     };
-    let ago = |t: Option<Instant>| t.map(|t| t.elapsed());
     let ends = matches!(LEVEL.load(Relaxed), 0 | 100) && !VOLUME_ENDS.load(Relaxed);
     brightness(ago(*TOLD.lock().unwrap()), ago(TAKEN.get()), ends, ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k))
 }
-/// The pill says it. Closed, the window opens anew with the next key, and that can be heard.
-fn take(h: Option<HWND>) {
-    if let Some(h) = h {
-        alpha(h, 0);
-        let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
-    }
+/// The old host is shared with the volume and may be layered already, so its styles are not ours to change.
+fn about_old() -> bool {
+    old_brightness(ago(*TOLD.lock().unwrap()), ago(*PRESSED.lock().unwrap()))
+}
+/// The pill says it, with the level known so far. Closed, the window opens anew with the next key, and that can be heard.
+fn say() {
     TAKEN.set(Some(Instant::now()));
     POST.with_borrow(|p| {
         if let Some(p) = p {
@@ -157,19 +185,35 @@ fn take(h: Option<HWND>) {
         }
     });
 }
+fn take(h: Option<HWND>) {
+    if let Some(h) = h {
+        alpha(h, 0);
+        let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+    }
+    say();
+}
+/// Only hide the old host. Whether it is layered is not known, and `restore` must not strip a style we did not set.
+fn take_old(h: HWND) {
+    let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+    say();
+}
 
 unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-    if obj != OBJID_WINDOW.0 || child != 0 || !VEIL.load(Relaxed) || !ours(h) {
+    if obj != OBJID_WINDOW.0 || child != 0 || !VEIL.load(Relaxed) {
         return;
     }
-    // Also when it closes, for the next time.
-    alpha(h, 0);
-    if ev == EVENT_OBJECT_SHOW {
-        if about(h) {
-            take(Some(h));
-        } else {
-            TIMER.set(unsafe { SetTimer(None, TIMER.get(), DOUBT, None) });
+    if ours(h) {
+        // Also when it closes, for the next time.
+        alpha(h, 0);
+        if ev == EVENT_OBJECT_SHOW {
+            if about(h) {
+                take(Some(h));
+            } else {
+                TIMER.set(unsafe { SetTimer(None, TIMER.get(), DOUBT, None) });
+            }
         }
+    } else if ev == EVENT_OBJECT_SHOW && old(h) && !unsafe { IsIconic(h).as_bool() } && about_old() {
+        take_old(h);
     }
 }
 /// Listen to the Explorer that is there now, and to nobody else.
@@ -196,13 +240,22 @@ fn look() {
     if !on {
         return restore();
     }
+    if about_old() {
+        if let Some(h) = old_open() {
+            return take_old(h);
+        }
+    }
     let open = open();
     if let Some(h) = open.iter().find(|h| about(**h)) {
         return take(Some(*h));
     }
     all().into_iter().filter(|h| !open.contains(h)).for_each(|h| alpha(h, 0));
+    // A brightness key speaks at once, though the level comes a moment later through `told`.
+    if pressed_speaks(ago(*PRESSED.lock().unwrap()), ago(TAKEN.get())) {
+        return take(None);
+    }
     // While a key is held down it may get brighter and brighter without another window.
-    let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < smooth_core::bubble::GOES_ON);
+    let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < GOES_ON);
     if open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
         take(None);
     }

@@ -566,6 +566,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
+                    "overtype" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: tr("Overtype").into(), how: tr("On"), until: soon }),
                     "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
                     "light" => st.light = Some((0.7, soon)),
                     "greeting" | "date" | "weather" | "words" | "dot" => {
