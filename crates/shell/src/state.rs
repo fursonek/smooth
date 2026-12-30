@@ -182,6 +182,8 @@ pub enum Field {
     Words,
     /// The address of a search engine of one's own.
     Engine,
+    /// Maximum number of file-search results.
+    SearchResults,
     Filter,
     /// The search in what was copied.
     Clips,

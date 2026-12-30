@@ -425,25 +425,25 @@ pub fn wallpapers(link: &Link) {
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
 /// `everything`: ask the program of that name first, if it runs.
-pub fn files(link: &Link, query: String, everything: bool, everything_sort: u32) {
+pub fn files(link: &Link, query: String, max: usize, everything: bool, everything_sort: u32) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
-        const MAX: usize = 8;
+        let max = max.clamp(1, 100);
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
-        if let Some(hits) = everything.then(|| os::files::everything(&query, MAX, everything_sort)).flatten() {
+        if let Some(hits) = everything.then(|| os::files::everything(&query, max, everything_sort)).flatten() {
             if current() {
                 link.send(Msg::Files(query, hits));
             }
             return;
         }
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
+        let mut hits = os::files::search(&query, max).unwrap_or_default();
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));
         }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
+        if hits.len() < max && current() {
+            let more = os::files::elsewhere(&query, max - hits.len());
             if !more.is_empty() && current() {
                 hits.extend(more);
                 link.send(Msg::Files(query, hits));
