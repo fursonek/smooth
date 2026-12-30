@@ -137,7 +137,7 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
-    if q.is_empty() {
+    if q.is_empty() || smooth_platform::files::path_query(q).is_some() {
         return vec![];
     }
     let mut v = vec![];
@@ -254,7 +254,7 @@ pub fn sort(v: &mut [Hit]) {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
+    if !query.trim().is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
         sort(&mut v);
     }
@@ -284,6 +284,25 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn a_filesystem_address_never_becomes_a_web_search() {
+        let st = state();
+        let dir = std::env::current_dir().unwrap();
+        let query = format!("\"{}\"", dir.display());
+        assert!(results(&st, &query).is_empty());
+        let path = smooth_platform::files::path_query(&query).unwrap();
+        let found = smooth_platform::files::by_path(path).unwrap();
+        assert!(found.folder);
+        let refreshed = refresh(&st, &query, &[file_hit(&found)]);
+        assert!(matches!(&refreshed[0].act, Act::Url(url) if url == &found.path));
+
+        let file = dir.join("Cargo.toml");
+        let found = smooth_platform::files::by_path(&file).unwrap();
+        assert!(!found.folder);
+        assert!(results(&st, r"C:\a missing folder").is_empty());
+        assert!(smooth_platform::files::path_query("https://example.com").is_none());
+        assert!(smooth_platform::files::path_query(r"\\server\share").is_some());
     }
     #[test]
     fn an_app_hidden_from_the_bar_can_be_pinned_there_again() {

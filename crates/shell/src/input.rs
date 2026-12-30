@@ -1412,7 +1412,8 @@ impl App {
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
+                let delay = if smooth_platform::files::path_query(self.st.draft(f)).is_some() { 0 } else { 120 };
+                self.later(Tick::Files, delay);
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),

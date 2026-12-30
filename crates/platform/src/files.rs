@@ -46,6 +46,20 @@ pub struct Hit {
     pub folder: bool,
 }
 
+/// An absolute filesystem address, including one copied with Explorer's quotes.
+pub fn path_query(query: &str) -> Option<&std::path::Path> {
+    let q = query.trim();
+    let q = q.strip_prefix('"').and_then(|q| q.strip_suffix('"')).unwrap_or(q);
+    let p = std::path::Path::new(q);
+    p.is_absolute().then_some(p)
+}
+
+pub fn by_path(path: &std::path::Path) -> Option<Hit> {
+    let folder = std::fs::metadata(path).ok()?.is_dir();
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+    Some(Hit { name, path: path.to_string_lossy().into_owned(), folder })
+}
+
 /// Files and folders under the user's profile whose name contains every word of `query`.
 pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {
     let Some((home, names)) = home().zip(names(query)) else { return Ok(vec![]) };
