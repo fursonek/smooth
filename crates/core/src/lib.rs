@@ -8,6 +8,7 @@ pub mod bubble;
 pub mod calc;
 pub mod calendars;
 pub mod codes;
+pub mod codex_sessions;
 pub mod config;
 pub mod copilot;
 pub mod counters;
