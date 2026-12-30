@@ -217,6 +217,21 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
+/// Whether something is in the strip of the bar and not in a panel.
+pub fn on_the_bar(st: &State, ctx: Ctx, r: Rect) -> bool {
+    st.cfg.bar.edge.seat((ctx.w, ctx.h), r).off < strip(st)
+}
+/// Next to something, on the side with more room and at the same height, clear of the bar.
+pub fn beside(st: &State, ctx: Ctx, from: Rect, s: (f32, f32)) -> Rect {
+    let x = if ctx.w - from.right() >= from.x { from.right() + 10.0 } else { from.x - 10.0 - s.0 };
+    let (above, below) = match st.cfg.bar.edge {
+        Edge::Top => (strip(st), MARGIN),
+        Edge::Bottom => (MARGIN, strip(st)),
+        Edge::Left | Edge::Right => (MARGIN, MARGIN),
+    };
+    let y = (from.cy() - s.1 / 2.0).clamp(above, (ctx.h - s.1 - below).max(above));
+    within(ctx, rect(x, y, s.0, s.1))
+}
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -257,6 +272,18 @@ mod tests {
     use smooth_core::config::DiskShows;
     use smooth_platform::power::Battery;
     use smooth_platform::stats::{Disk, Stats};
+    #[test]
+    fn a_day_stands_beside_its_panel() {
+        let (ctx, st) = screen(1920.0, 1080.0);
+        for x in [300.0, 1200.0] {
+            let from = rect(x, 900.0, 456.0, 36.0);
+            assert!(!on_the_bar(&st, ctx, from));
+            let r = beside(&st, ctx, from, (388.0, 420.0));
+            assert!(r.x >= from.right() || r.right() <= from.x, "{r:?}");
+            assert!(r.x >= 0.0 && r.right() <= ctx.w && r.bottom() <= ctx.h - strip(&st), "{r:?}");
+        }
+        assert!(on_the_bar(&st, ctx, rect(900.0, 1036.0, 80.0, 32.0)));
+    }
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))

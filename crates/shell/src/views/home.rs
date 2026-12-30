@@ -654,6 +654,8 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
             }
             let spot = ui.spot(q, &st.long_date(d), 12.0, Act::Day(d));
             spot.role = Role::Radio(on);
+            spot.day = st.almanac(d);
+            spot.tip = spot.day.map(|_| detail.clone());
             spot.detail = detail;
         }
     }

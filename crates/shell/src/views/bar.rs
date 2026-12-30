@@ -711,6 +711,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
             // With everything hidden there would be no island left to click on.
             let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty() && f.x == 6.0;
+            let date = match st.almanac(day).and_then(|d| st.second(d)) {
+                Some(l) if !f.down && !date.is_empty() => format!("{date}  {}", l.digits),
+                _ => date,
+            };
             if !clock && date.is_empty() {
                 f.gap(6.0);
                 return;
@@ -738,6 +742,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.sized(&time, &like, 13.5, 600, c.text);
             });
+            if let Some(s) = f.ui.as_mut().and_then(|ui| ui.out.spots.last_mut()) {
+                s.day = st.almanac(day);
+            }
             f.gap(6.0);
             return;
         }

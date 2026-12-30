@@ -4,6 +4,7 @@ use crate::state::*;
 use smooth_compose::reading::starts_rtl;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
+use smooth_core::date::Date;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -136,6 +137,8 @@ pub struct Spot {
     pub value: f32,
     /// Shown in a bubble while hovering.
     pub tip: Option<String>,
+    /// The almanac has more to tell about this day than the bubble.
+    pub day: Option<Date>,
     /// Can be dragged along the bar.
     pub drag: Option<String>,
     /// Something of the stash that can be dragged into other programs.
@@ -367,6 +370,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             glow: Some(glow),
             value: 0.0,
             tip: None,
+            day: None,
             drag: None,
             take: None,
             pic: None,

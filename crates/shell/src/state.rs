@@ -55,6 +55,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// A day in the almanac, while pointing at it.
+    Day(Date),
     /// A notification on a card in a corner of the screen.
     Note,
     Settings(Page),
@@ -1051,6 +1053,10 @@ impl State {
     pub fn second(&self, day: Date) -> Option<Rc<Day>> {
         let of = self.cfg.general.second_calendar;
         (of != self.cfg.general.calendar).then(|| os::calendars::day(of, day))?
+    }
+    /// The day to look up in the almanac, for those who have chosen the calendar it belongs to.
+    pub fn almanac(&self, day: Date) -> Option<Date> {
+        (self.cfg.general.second_calendar == Calendar::Vietnamese && self.cfg.general.calendar != Calendar::Vietnamese).then_some(day)
     }
     /// `24`, `Thursday, December 24` and `December 2026`, in the calendar in use.
     pub fn day_number(&self, day: Date) -> String {
