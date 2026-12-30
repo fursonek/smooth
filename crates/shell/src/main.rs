@@ -9,6 +9,7 @@ mod icons;
 mod input;
 mod install;
 mod jobs;
+mod jump;
 mod layout;
 mod overlay;
 mod pick;

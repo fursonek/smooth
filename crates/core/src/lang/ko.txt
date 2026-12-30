@@ -949,3 +949,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Frequent = 자주 사용하는 항목
+Tasks = 작업

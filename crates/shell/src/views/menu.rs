@@ -18,6 +18,9 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    /// Where the picture is, instead of a glyph.
+    picture: String,
+    tip: String,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -26,6 +29,9 @@ const QUESTION: char = ' ';
 /// And one below it that says more.
 const NOTE: char = '\u{1}';
 const NOTE_H: f32 = 22.0;
+/// Stands above a group.
+const HEADING: char = '\u{2}';
+const HEAD: f32 = 26.0;
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 
@@ -44,10 +50,39 @@ pub fn ending(st: &State, p: &Process) -> String {
 pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
+fn line(glyph: char, label: &str, act: Act, bad: bool) -> Option<Item> {
+    Some(Item { glyph, label: label.into(), act, bad, picture: String::new(), tip: String::new() })
+}
+/// The menu of an app starts with its jump list, as far as there is room for it.
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let mut own = basic(st, ctx, m);
+    let (Menu::App(id) | Menu::One(id, _) | Menu::StartApp(id)) = m else { return own };
+    if !st.cfg.bar.jumps || !st.jump_list.is_for(id) {
+        return own;
+    }
+    let groups = &st.jump_list.groups;
+    // Many apps offer a new window themselves.
+    let same = |label: &str| groups.iter().any(|g| g.items.iter().any(|i| i.title.eq_ignore_ascii_case(label)));
+    own.retain(|i| !i.as_ref().is_some_and(|i| matches!(i.act, Act::NewWindow(_)) && same(&i.label)));
+    let room = ctx.h - 90.0 - height(&own, ROW) - GAP;
+    let mut v = vec![];
+    for (g, (group, n)) in groups.iter().zip(crate::jump::fit(groups, room, HEAD, ROW)).enumerate().filter(|(_, (_, n))| *n > 0) {
+        v.push(line(HEADING, crate::jump::heading(&group.name), Act::None, false));
+        v.extend(group.items.iter().take(n).enumerate().map(|(i, x)| {
+            let title = x.title.split_whitespace().collect::<Vec<_>>().join(" ");
+            Some(Item { glyph: NONE, label: title, act: Act::Listed(g, i), bad: false, picture: crate::jump::picture(st.jump_list.turn, g, i), tip: x.path.clone() })
+        }));
+    }
+    if !v.is_empty() {
+        v.push(None);
+    }
+    v.extend(own);
+    v
+}
+fn basic(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
+    let i = |glyph, label: &str, act| line(glyph, label, act, false);
+    let bad = |glyph, label: &str, act| line(glyph, label, act, true);
+    let says = |glyph, label: String| line(glyph, &label, Act::None, false);
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -103,7 +138,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::One(id, window) => {
-            let mut v = items(st, ctx, &Menu::App(id.clone()));
+            let mut v = basic(st, ctx, &Menu::App(id.clone()));
             if st.windows_on(id, ctx.monitor).len() > 1 {
                 v.push(i(g::CLOSE, tr("Close window"), Act::CloseWindow(*window)));
             }
@@ -140,8 +175,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
-            vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+            vec![says(QUESTION, question(st, id)), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
             let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone()))];
@@ -409,6 +443,7 @@ fn tall(i: &Option<Item>, row: f32) -> f32 {
     match i {
         None => GAP,
         Some(i) if i.glyph == NOTE => NOTE_H,
+        Some(i) if i.glyph == HEADING => HEAD,
         Some(_) => row,
     }
 }
@@ -417,8 +452,9 @@ fn height(items: &[Option<Item>], row: f32) -> f32 {
 }
 /// Less where a long menu would not fit above the bar otherwise.
 fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
-    let rows = items.iter().flatten().count().max(1);
-    let room = ctx.h - 90.0 - (items.len() - rows) as f32 * GAP;
+    let heads = items.iter().flatten().filter(|i| i.glyph == HEADING).count();
+    let rows = (items.iter().flatten().count() - heads).max(1);
+    let room = ctx.h - 90.0 - items.iter().filter(|i| i.is_none()).count() as f32 * GAP - heads as f32 * HEAD;
     (room / rows as f32).floor().clamp(20.0, ROW)
 }
 
@@ -473,15 +509,26 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, rect(r.x + 11.0, r.y - 5.0, r.w - 22.0, 18.0), 12.0, 400, c.dim);
             continue;
         }
+        if i.glyph == HEADING {
+            ui.text(&i.label, r.inset(11.0, 0.0), 12.0, 600, c.faint);
+            continue;
+        }
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        let s = ui.spot(r, &i.label, 11.0, i.act);
+        if !i.tip.is_empty() {
+            s.tip = Some(i.tip);
+        }
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
+        if !i.picture.is_empty() {
+            if let Some(b) = ui.st.icon(&i.picture) {
+                ui.p.image_fit(&b, place, 1.0);
+            }
+        } else if i.glyph != NONE {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
@@ -492,6 +539,45 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::tests::screen;
+    use smooth_platform::jump::{Group, Item as Entry, Name};
+
+    fn listed(titles: &[&str]) -> State {
+        let mut st = crate::ui::tests::state();
+        st.wins.push(smooth_platform::wins::Win { hwnd: 5, title: "x".into(), aumid: "Browser".into(), exe: String::new(), pid: 1, minimized: false, monitor: 0 });
+        st.owner.insert(5, "Browser".into());
+        st.jump_list.of = "Browser".into();
+        st.jump_list.groups = vec![Group { name: Name::Own("Recently closed".into()), items: titles.iter().map(|t| Entry::new(t, "")).collect() }];
+        st
+    }
+    fn labels(v: &[Option<Item>]) -> Vec<&str> {
+        v.iter().flatten().map(|i| i.label.as_str()).collect()
+    }
+    #[test]
+    fn a_jump_list_comes_first_and_can_be_switched_off() {
+        let mut st = listed(&["A page", "New window"]);
+        for menu in [Menu::App("Browser".into()), Menu::One("Browser".into(), 5)] {
+            let v = items(&st, screen(1080.0), &menu);
+            assert_eq!(labels(&v)[..3], ["Recently closed", "A page", "New window"]);
+            assert!(matches!(v[1].as_ref().unwrap().act, Act::Listed(0, 0)));
+            assert_eq!(labels(&v).iter().filter(|l| **l == "New window").count(), 1, "not twice");
+        }
+        assert!(!labels(&items(&st, screen(1080.0), &Menu::App("Other".into()))).contains(&"A page"));
+        st.cfg.bar.jumps = false;
+        let v = items(&st, screen(1080.0), &Menu::App("Browser".into()));
+        assert_eq!(labels(&v)[0], "New window");
+        assert!(!labels(&v).contains(&"A page"));
+    }
+    #[test]
+    fn a_long_list_stays_on_the_screen() {
+        let (st, menu) = (listed(&["page"; 40]), Menu::App("Browser".into()));
+        for h in [300.0, 600.0, 1080.0] {
+            let (v, own) = (items(&st, screen(h), &menu), basic(&st, screen(h), &menu));
+            assert!(height(&v, ROW) <= (h - 90.0).max(height(&own, ROW)), "{h}");
+            assert!(labels(&v).contains(&"End task"));
+        }
+        assert!(labels(&items(&st, screen(1080.0), &menu)).contains(&"page"));
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

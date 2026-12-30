@@ -952,3 +952,5 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Frequent = Vaak gebruikt
+Tasks = Taken

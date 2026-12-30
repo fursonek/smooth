@@ -952,3 +952,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Frequent = Часті
+Tasks = Завдання

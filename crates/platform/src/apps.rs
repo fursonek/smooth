@@ -382,9 +382,11 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(p) = bare(id, px, light) {
         return Some(image::trim(p));
     }
+    icon_of(&item(id).ok()?, px)
+}
+pub(crate) fn icon_of(it: &IShellItem, px: i32) -> Option<Pixels> {
     unsafe {
-        let it = item(id).ok()?;
-        if let Some(p) = drawn(&it, px) {
+        if let Some(p) = drawn(it, px) {
             return Some(image::trim(p));
         }
         let f: IShellItemImageFactory = it.cast().ok()?;

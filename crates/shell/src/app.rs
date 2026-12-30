@@ -370,6 +370,8 @@ pub struct App {
     /// What the pill of an upright bar has said last, see `State::pill_news`.
     told: Option<String>,
     pub tray_click: Option<(usize, Instant)>,
+    /// A menu that is to come with its jump list.
+    pub waiting_jump: Option<crate::jump::Waiting>,
     pub tray_hover: tray::Hover,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
@@ -544,6 +546,7 @@ impl App {
             unpainted: 0,
             told: None,
             tray_click: None,
+            waiting_jump: None,
             tray_hover: Default::default(),
             starting: vec![],
             switch_all: vec![],
@@ -1822,6 +1825,7 @@ impl App {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
             }
+            Msg::Jump(turn, v) => self.list_came(turn, v),
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
@@ -2932,12 +2936,15 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.waiting_jump = None;
         self.clear_tray_menu();
         // What was asked for another menu does not belong into this one.
         jobs::DOCUMENTS.next();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
-            self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(id) } else { vec![] };
-            if self.st.cfg.bar.jumps && !has_recent(&self.st.jumps) && self.st.app(id).is_some() && smooth_platform::apps::opens_files(id) {
+            // Not twice, if the list is there already.
+            let read = self.st.cfg.bar.jumps && !self.st.jump_list.is_for(id);
+            self.st.jumps = if read { smooth_platform::jumps::read(id) } else { vec![] };
+            if read && !has_recent(&self.st.jumps) && self.st.app(id).is_some() && smooth_platform::apps::opens_files(id) {
                 jobs::documents(&self.link, id.clone());
             }
         }
