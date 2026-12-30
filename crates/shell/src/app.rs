@@ -2398,7 +2398,17 @@ impl App {
                 jobs::describe(&self.link, id.clone());
             }
         }
-        let list: Vec<wins::Win> = all.into_iter().filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show)).map(|w| w.0).collect();
+        let list: Vec<wins::Win> = all
+            .into_iter()
+            .filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show))
+            .map(|(mut w, _)| {
+                // Match the original title first. Only the UI needs a fallback.
+                if w.title.trim().is_empty() {
+                    w.title = st.app_name(&owner[&w.hwnd]);
+                }
+                w
+            })
+            .collect();
         // From here on the others do not exist.
         owner.retain(|h, _| list.iter().any(|w| w.hwnd == *h));
         st.away = list.iter().map(|w| w.hwnd).filter(|h| !on_bar && wins::elsewhere(*h)).collect();
