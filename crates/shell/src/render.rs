@@ -206,6 +206,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "calendar" => What::Calendar,
+        "almanac" => What::Day(Date::new(2026, 12, 30)),
+        "almanac-feast" => What::Day(Date::new(2026, 2, 17)),
+        "almanac-month" | "almanac-bar" => {
+            st.cfg.general.second_calendar = smooth_core::config::Calendar::Vietnamese;
+            if name.ends_with("bar") {
+                return Some(vec![]);
+            }
+            What::Calendar
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;

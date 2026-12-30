@@ -626,7 +626,13 @@ impl App {
             if self.soft && slot != Slot::Pop {
                 self.close(false);
             }
-            self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+            // In a panel it stands beside that, or it would cover the other days.
+            let (what, from) = match (s.day, self.screens[n].surface(slot)) {
+                (Some(d), Some(p)) if self.shown.panel.is_some() => (What::Day(d), rect(p.rect.x, r.y, p.rect.w, r.h)),
+                (Some(d), _) => (What::Day(d), r),
+                _ => (What::Tip(t), r),
+            };
+            self.shown.tip = Some(Panel { what, monitor: mon, from });
             self.dirty |= topic::VIEW;
         }
     }

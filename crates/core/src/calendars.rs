@@ -98,14 +98,14 @@ pub fn vietnamese(day: Date) -> Day {
 }
 
 /// Days are counted from 1970.
-struct Month {
-    first: i64,
-    number: i64,
-    leap: bool,
+pub(crate) struct Month {
+    pub first: i64,
+    pub number: i64,
+    pub leap: bool,
 }
 
 /// The month a day is in, by a clock that is so many hours ahead of UTC.
-fn lunar(day: i64, hours: f64) -> Month {
+pub(crate) fn lunar(day: i64, hours: f64) -> Month {
     let moon = |k| new_moon(k, hours);
     // The last new moon up to the end of a day.
     let last = |day: i64| {
@@ -166,11 +166,15 @@ fn new_moon(k: i64, hours: f64) -> i64 {
 }
 /// In which twelfth of its way, from the spring equinox on, the sun is when a day begins.
 fn sign(day: i64, hours: f64) -> i64 {
+    sector(day, hours, 12)
+}
+/// The same for a way divided into so many parts.
+pub(crate) fn sector(day: i64, hours: f64, parts: i64) -> i64 {
     let t = (day as f64 - hours / 24.0 + EPOCH - 2_451_545.0) / 36_525.0;
     let anomaly = 357.52911 + 35999.05029 * t - 0.0001537 * t * t;
     let centre = (1.914602 - 0.004817 * t) * sin(anomaly) + (0.019993 - 0.000101 * t) * sin(2.0 * anomaly) + 0.000289 * sin(3.0 * anomaly);
     let place = 280.46646 + 36000.76983 * t + 0.0003032 * t * t + centre - 0.00569 - 0.00478 * sin(125.04 - 1934.136 * t);
-    (place.rem_euclid(360.0) / 30.0) as i64
+    (place.rem_euclid(360.0) / 360.0 * parts as f64) as i64
 }
 fn sin(degrees: f64) -> f64 {
     degrees.to_radians().sin()
