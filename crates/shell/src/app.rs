@@ -1,6 +1,7 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
 use crate::ask::Audience;
+use crate::guard;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -70,6 +71,7 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    GuardTimeout,
     /// The room for windows has changed.
     Rooms,
     /// The pointer has rested on the preview of a window.
@@ -250,6 +252,7 @@ impl Services {
 /// How it was started.
 #[derive(Clone, Copy, Default)]
 pub struct Run {
+    pub crashes: u32,
     /// Beside the Windows taskbar: no keys taken, nothing hidden.
     pub trial: bool,
     /// Never take the keyboard; for automatic checks.
@@ -407,6 +410,8 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    guard: guard::State,
+    retried: bool,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -566,7 +571,10 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
+            guard: guard::State::Off,
+            retried: false,
         };
+        a.run.trial = true;
         a.tidy();
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
@@ -576,6 +584,9 @@ impl App {
         a.look();
         a.windows();
         a.build()?;
+        if !run.trial {
+            a.start_guard();
+        }
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
@@ -1012,7 +1023,16 @@ impl App {
                 }
                 self.after(Tick::Look, self.pause());
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => {
+                if !self.run.trial {
+                    taskbar::cover_again()
+                }
+            }
+            Tick::GuardTimeout => {
+                if matches!(self.guard, guard::State::Waiting(_)) {
+                    self.guard_lost()
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
@@ -1565,6 +1585,17 @@ impl App {
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
+            Msg::GuardReady(reply) => {
+                if !self.quit && self.guard.accept(reply, Instant::now()) {
+                    self.cancel(Tick::GuardTimeout);
+                    self.run.trial = false;
+                    self.take_over();
+                    self.banners();
+                }
+            }
+            Msg::GuardLost => self.guard_lost(),
+            // Ignore events queued by hooks that were stopped on losing the watcher.
+            Msg::Key(_) | Msg::Tray(_) if self.run.trial => {}
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
                 st.players = players;
@@ -2264,6 +2295,40 @@ impl App {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
+        }
+    }
+    /// Stay beside Explorer until the detached watcher has opened this process.
+    fn start_guard(&mut self) {
+        self.run.trial = true;
+        let until = Instant::now() + Duration::from_secs(8);
+        self.guard = guard::State::Waiting(until);
+        self.at(Tick::GuardTimeout, until);
+        guard::start(self.link.clone(), self.run.crashes);
+    }
+    fn guard_lost(&mut self) {
+        let replace = self.guard.can_replace(self.retried, self.quit);
+        let active = self.guard.watching();
+        if !self.guard.disconnect() {
+            return;
+        }
+        self.cancel(Tick::GuardTimeout);
+        if !active {
+            return;
+        }
+        self.run.trial = true;
+        self.cancel(Tick::Cover);
+        tray::stop();
+        self.tray_hover.end();
+        self.st.tray.clear();
+        self.st.badges.clear();
+        self.st.progress.clear();
+        self.dirty |= topic::APPS | topic::TRAY;
+        self.take_over();
+        self.banners();
+        taskbar::give_back(Duration::from_millis(300));
+        if replace {
+            self.retried = true;
+            self.start_guard();
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
