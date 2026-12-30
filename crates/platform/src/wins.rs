@@ -138,6 +138,23 @@ fn on_taskbar(h: HWND, away: impl FnOnce() -> bool) -> Option<Option<Aside>> {
     }
 }
 
+/// Some apps draw their own caption and leave the native title empty. Keep
+/// real app windows without admitting anonymous popups and helper surfaces.
+fn untitled_app_window(h: HWND) -> bool {
+    unsafe {
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+        if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
+            return false;
+        }
+        if !ex.contains(WS_EX_APPWINDOW) && !style.contains(WS_CAPTION | WS_SYSMENU) {
+            return false;
+        }
+        let mut r = RECT::default();
+        IsIconic(h).as_bool() || GetClientRect(h, &mut r).is_ok() && r.right > r.left && r.bottom > r.top
+    }
+}
+
 fn window_aumid(h: HWND) -> Option<String> {
     unsafe {
         let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
@@ -203,17 +220,24 @@ impl Lister {
     }
     /// Front to back, with those that are to be left out and why. `all_desktops`: also the windows on other virtual desktops.
     pub fn list(&self, all_desktops: bool) -> Vec<(Win, Option<Aside>)> {
+        self.list_from(all(), all_desktops)
+    }
+    fn list_from(&self, windows: impl IntoIterator<Item = HWND>, all_desktops: bool) -> Vec<(Win, Option<Aside>)> {
         let mut owners = self.owners.borrow_mut();
         self.away.borrow_mut().retain(|h| elsewhere(*h));
-        let out: Vec<(Win, Option<Aside>)> = all()
+        let out: Vec<(Win, Option<Aside>)> = windows
             .into_iter()
             .filter_map(|h| Some((h, on_taskbar(h, || all_desktops && self.away(h))?)))
             .filter_map(|(h, aside)| {
                 let t = title(id(h));
-                if t.is_empty() {
+                let untitled = t.trim().is_empty();
+                if untitled && !untitled_app_window(h) {
                     return None;
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
+                if untitled && (o.pid == 0 || o.exe.is_empty() && o.aumid.is_empty()) {
+                    return None;
+                }
                 let monitor = monitor_of(id(h));
                 Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor }, aside))
             })
@@ -1059,6 +1083,40 @@ mod tests {
             assert!(icon(id(w)).is_some_and(|p| p.w > 0 && p.bgra.iter().any(|b| *b != 0)));
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
+        }
+    }
+    #[test]
+    fn an_untitled_main_window_stays_on_the_bar() {
+        unsafe {
+            let make = |ex, style, size| {
+                let h = CreateWindowExW(ex, w!("STATIC"), None, style, -9000, -9000, size, size, None, None, None, None).unwrap();
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                h
+            };
+            let main = make(WS_EX_WINDOWEDGE, WS_OVERLAPPEDWINDOW, 400);
+            let explicit = make(WS_EX_APPWINDOW, WS_POPUP, 100);
+            let popup = make(WINDOW_EX_STYLE(0), WS_POPUP, 100);
+            let empty = make(WS_EX_APPWINDOW, WS_POPUP, 0);
+            let tool = make(WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, 400);
+            let overlay = make(WS_EX_APPWINDOW | WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW, 400);
+            let lister = Lister::default();
+            let listed = |h| lister.list_from([h], false).into_iter().next().map(|(w, _)| w.title);
+            assert_eq!(listed(main).as_deref(), Some(""));
+            assert_eq!(listed(explicit).as_deref(), Some(""));
+            for h in [popup, empty, tool, overlay] {
+                assert_eq!(listed(h), None);
+            }
+            SetWindowTextW(main, w!("Document")).unwrap();
+            assert_eq!(listed(main).as_deref(), Some("Document"));
+            SetWindowTextW(main, w!("")).unwrap();
+            let _ = ShowWindow(main, SW_SHOWMINNOACTIVE);
+            assert!(IsIconic(main).as_bool());
+            assert_eq!(listed(main).as_deref(), Some(""));
+            let _ = ShowWindow(main, SW_HIDE);
+            assert_eq!(listed(main), None);
+            for h in [main, explicit, popup, empty, tool, overlay] {
+                DestroyWindow(h).unwrap();
+            }
         }
     }
     #[test]
