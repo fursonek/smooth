@@ -124,6 +124,14 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+/// The same with lines that need more than one row.
+fn sing_long(st: &mut State) {
+    sing(st);
+    let mut lines = st.lyrics.take().map_or(vec![], |l| l.to_vec());
+    lines[1].text = "Swaying in the rain that came with the evening, over the boats and the empty square".into();
+    lines[3].text = "And somebody is humming the song that we both knew, on the way to the very last train".into();
+    st.lyrics = Some(lines.into());
+}
 /// Words made up for the picture.
 fn sing(st: &mut State) {
     let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
@@ -432,8 +440,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Vpn)
         }
         "sound" => What::Quick(Quick::Sound),
-        "player-lyrics" => {
-            sing(st);
+        "player-lyrics" | "player-lyrics-long" => {
+            if name == "player-lyrics" {
+                sing(st)
+            } else {
+                sing_long(st)
+            }
             st.tab = Tab::Lyrics;
             What::Player
         }
@@ -549,6 +561,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
                     "music-lyrics" => sing(st),
+                    "music-lyrics-long" => sing_long(st),
                     "music-keys" => st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false }),
                     "music-long" => {
                         st.track.as_mut()?.title = "Northern Lights over the Old Harbour".into();
@@ -718,6 +731,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         let mut ui = Ui::new(p, &st, ctx);
                         views::draw(&mut ui, &what);
                         out = ui.done();
+                        for (r, glyph, c) in &out.keys {
+                            p.icon(*glyph, *r, views::bar::KEY_SIGN, *c);
+                        }
                     });
                     if let Some((a, h)) = out.body {
                         p.clip(a);
@@ -812,6 +828,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
                 p.fill(rect(r.x + i as f32 * 5.6, r.cy() - h / 2.0, 3.4, h), 1.7, c);
             }
+        }
+        for (r, glyph, c) in &out.keys {
+            p.icon(*glyph, *r, views::bar::KEY_SIGN, *c);
         }
         for (r, t, s) in out.marquee.iter().chain(&out.verse) {
             p.mirror(st.rtl);

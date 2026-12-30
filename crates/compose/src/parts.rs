@@ -91,10 +91,14 @@ impl Frame {
     }
     /// Glides when it can be seen, otherwise appears in place.
     pub fn go(&self, r: Rect, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.go_after(r, radius, on, time, Duration::ZERO)
+    }
+    /// The same, but if it cannot be seen yet, it waits a little.
+    pub fn go_after(&self, r: Rect, radius: f32, on: Option<Spring>, time: Duration, wait: Duration) -> Result<()> {
         let (was, shown) = (self.seen(), self.at().is_some());
         self.at.set(Some((r, None)));
         if !shown {
-            fade(&self.visual, None, 1.0, time, Duration::ZERO)?;
+            fade(&self.visual, None, 1.0, time, wait)?;
         }
         if was == Some(r) {
             return Ok(());
@@ -203,16 +207,18 @@ pub struct Marquee {
     _mask: Layer,
 }
 impl Marquee {
+    /// The edge where it begins lies before the text, so its first letter is whole at rest.
+    const SOFT: f32 = 8.0;
     /// `rtl`: the text is read from right to left, so it begins there and passes the other way.
     pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle, rtl: bool) -> Result<Marquee> {
         let c = &gfx.compositor;
-        // The edge where it begins lies before the text, so its first letter is whole at rest.
-        const SOFT: f32 = 8.0;
+        const SOFT: f32 = Marquee::SOFT;
         let r = rect(if rtl { r.x } else { r.x - SOFT * scale }, r.y, r.w + SOFT * scale, r.h);
         let one = gfx.shared.measure(text, style.size, style.weight, None).0.ceil() + 36.0;
         let (w, h) = (r.w / scale, r.h / scale);
         let line = gfx.layer()?;
-        line.paint(one + w, h, scale, |p| {
+        // Enough for any place that is too small for it, as that may change (`fit`).
+        line.paint(one + w.max(one), h, scale, |p| {
             p.mirror(rtl);
             p.text(text, rect(SOFT, 0.0, one, h), style);
             p.text(text, rect(SOFT + one, 0.0, one, h), style);
@@ -223,6 +229,7 @@ impl Marquee {
             p.mirror(rtl);
             p.fill_gradient(p.area(), 0.0, &[(0.0, white.alpha(0.0)), (SOFT / w, white), (0.9, white), (1.0, white.alpha(0.0))], true)
         })?;
+        mask.stretch()?;
         let b = c.CreateMaskBrush()?;
         b.SetSource(line.brush())?;
         b.SetMask(mask.brush())?;
@@ -243,6 +250,10 @@ impl Marquee {
         a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
         Ok(Marquee { visual, _text: line, _mask: mask })
+    }
+    /// Give it more or less room to the right, `w` in all, `after` a while. The text goes on passing by meanwhile.
+    pub fn fit(&self, w: f32, scale: f32, on: Option<Spring>, after: Duration) -> Result<()> {
+        go(&self.visual, h!("Size.X"), None, w + Self::SOFT * scale, on, after)
     }
 }
 

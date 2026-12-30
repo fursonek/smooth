@@ -3,7 +3,7 @@
 use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
-use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::glass::{fade, fade_late, go, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
@@ -108,6 +108,8 @@ struct Body {
     scroll: f32,
     /// What was brought into the middle last.
     centre: Option<Rect>,
+    /// The line of the song that is lit up in it.
+    sung: Option<usize>,
     /// A finger has pushed it: when, from where, how fast, and how it comes to rest.
     pushed: Option<(Instant, f32, f32, Spring)>,
     /// Whose list it is, if it is the list of a day.
@@ -159,6 +161,7 @@ impl Body {
             total,
             scroll: 0.0,
             centre: None,
+            sung: None,
             pushed: None,
             day,
             rtl: cx.st.rtl,
@@ -464,9 +467,14 @@ pub struct Page {
     /// The list of the day, which scrolls apart from the other one.
     day: Option<Body>,
     hover: Option<Frame>,
+    /// The light on the place that others lie on.
+    ground: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
     caret: Option<Caret>,
+    /// Where each is, what it shows, and when the first of them can be seen.
+    keys: Vec<(Rect, char, Color, Layer)>,
+    keys_from: Instant,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
@@ -500,9 +508,12 @@ impl Page {
             body: None,
             day: None,
             hover: None,
+            ground: None,
             ring: None,
             focus: None,
             caret: None,
+            keys: vec![],
+            keys_from: Instant::now(),
             wave: None,
             marquee: None,
             verse: None,
@@ -559,7 +570,24 @@ impl Page {
                 b
             }
         };
+        // The light goes softly from one line of a song to the next, while the list moves on.
+        let sung = views::sung(cx.st, w);
+        let time = cx.motion.verse().1;
+        let soft = b.sung != sung && !b.strips.is_empty() && !time.is_zero();
+        b.sung = sung;
+        if soft {
+            let after = time.mul_f32(0.3);
+            for l in std::mem::take(&mut b.strips).into_values() {
+                fade(&l.visual, None, 0.0, time, after)?;
+                self.gone.push((b.scroller.clone(), l.visual.cast()?, Instant::now() + after + time));
+            }
+        }
         b.paint(cx, w, true)?;
+        if soft {
+            for l in b.strips.values() {
+                fade(&l.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
+            }
+        }
         b.middle(cx, w)?;
         Ok(Some(b))
     }
@@ -582,18 +610,21 @@ impl Page {
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
             // These are as large as the page.
-            for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
+            for f in [self.hover.take(), self.ground.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
             }
         }
         // An island a little different: the new picture is there before the old one goes, so what is in both does not move.
         let soft = swap && matches!(w, What::Island(_)) && !cx.motion.content_in().is_zero();
-        if soft {
+        // The keys of the music go first, and what comes in their place waits for that, unless they were not to be seen yet.
+        let left = !self.keys.is_empty() && Instant::now() > self.keys_from && !views::bar::keyed(cx.st, cx.ctx.monitor);
+        let soft = soft.then(|| if left { cx.motion.after_keys() } else { Duration::ZERO });
+        if let Some(after) = soft {
             let new = cx.gfx.layer()?;
             self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
             let old = std::mem::replace(&mut self.chrome, new);
-            fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-            self.part_out(cx, old.visual.cast()?, true)?;
+            fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in(), after)?;
+            self.part_out(cx, old.visual.cast()?, soft)?;
         }
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
@@ -615,19 +646,74 @@ impl Page {
         Ok(())
     }
 
-    /// Take a part away. `soft`: while another one comes in its place.
-    fn part_out(&mut self, cx: &Cx, v: Visual, soft: bool) -> Result<()> {
-        if !soft {
+    /// Take a part away. `soft`: while another one comes in its place, which sets out after that time.
+    fn part_out(&mut self, cx: &Cx, v: Visual, soft: Option<Duration>) -> Result<()> {
+        let time = cx.motion.content_in();
+        self.part_fades(v, soft.map(|after| (time, after + time.mul_f32(0.3))))
+    }
+    /// Take a part away that nothing follows: at once, so that it is not in the way of what comes.
+    fn part_ends(&mut self, cx: &Cx, v: Visual, soft: Option<Duration>) -> Result<()> {
+        self.part_fades(v, soft.map(|_| (cx.motion.content_out(), Duration::ZERO)))
+    }
+    /// `how`: how long it takes, and after what time.
+    fn part_fades(&mut self, v: Visual, how: Option<(Duration, Duration)>) -> Result<()> {
+        let Some((time, after)) = how else {
             self.drop_part(&v);
             return Ok(());
-        }
-        let time = cx.motion.content_in();
-        fade(&v, None, 0.0, time, time.mul_f32(0.5))?;
-        self.gone.push((self.root.clone(), v, Instant::now() + time.mul_f32(1.5)));
+        };
+        fade(&v, None, 0.0, time, after)?;
+        self.gone.push((self.root.clone(), v, Instant::now() + after + time));
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx, soft: bool) -> Result<()> {
+    /// The signs of the keys. With `soft` they come one after the other.
+    fn keys(&mut self, cx: &Cx, soft: Option<Duration>) -> Result<()> {
+        let k = cx.scale;
+        let list: Vec<_> = self.out.keys.iter().map(|&(r, glyph, c)| (r, px(r, k), glyph, c)).collect();
+        let sign = |l: &Layer, r: Rect, glyph, c| l.paint(r.w, r.h, k, |p| p.icon(glyph, p.area(), views::bar::KEY_SIGN, c));
+        if self.keys.iter().map(|x| x.0).eq(list.iter().map(|x| x.1)) {
+            for (old, (r, _, glyph, c)) in self.keys.iter_mut().zip(list) {
+                if (old.1, old.2) != (glyph, c) || old.3.stale() {
+                    sign(&old.3, r, glyph, c)?;
+                    (old.1, old.2) = (glyph, c);
+                }
+            }
+            return Ok(());
+        }
+        let last = self.keys.len().saturating_sub(1);
+        for (i, old) in std::mem::take(&mut self.keys).into_iter().enumerate() {
+            let v: Visual = old.3.visual.cast()?;
+            if soft.is_none_or(|after| after.is_zero()) {
+                self.part_ends(cx, v, soft)?;
+                continue;
+            }
+            // As they came, the other way round.
+            let (after, time, on) = cx.motion.key_out(last - i);
+            fade_late(&v, 0.0, time, after)?;
+            scale(&v, None, 0.8, on, after)?;
+            self.gone.push((self.root.clone(), v, Instant::now() + after + time));
+        }
+        if soft.is_some() {
+            self.keys_from = Instant::now() + cx.motion.key(0).0;
+        }
+        for (i, (r, at, glyph, c)) in list.into_iter().enumerate() {
+            let l = cx.gfx.layer()?;
+            sign(&l, r, glyph, c)?;
+            l.visual.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
+            if soft.is_some() {
+                let (after, time, on) = cx.motion.key(i);
+                l.visual.SetCenterPoint(Vector3 { X: at.w / 2.0, Y: at.h / 2.0, Z: 0.0 })?;
+                fade(&l.visual, Some(0.0), 1.0, time, after)?;
+                scale(&l.visual, Some(0.8), 1.0, on, after)?;
+            }
+            self.root.Children()?.InsertAtTop(&l.visual)?;
+            self.keys.push((at, glyph, c, l));
+        }
+        Ok(())
+    }
+
+    fn parts(&mut self, cx: &Cx, soft: Option<Duration>) -> Result<()> {
+        self.keys(cx, soft)?;
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
         match self.out.ring {
@@ -661,8 +747,8 @@ impl Page {
                             self.part_out(cx, w.2.visual.cast()?, soft)?;
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
-                        if soft {
-                            fade(&w.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                        if let Some(after) = soft {
+                            fade(&w.visual, Some(0.0), 1.0, cx.motion.content_in(), after)?;
                         }
                         kids.InsertAtTop(&w.visual)?;
                         self.wave = Some((r, c, w));
@@ -671,20 +757,25 @@ impl Page {
             }
             None => {
                 if let Some(w) = self.wave.take() {
-                    self.part_out(cx, w.2.visual.cast()?, soft)?;
+                    self.part_ends(cx, w.2.visual.cast()?, soft)?;
                 }
             }
         }
         match self.out.marquee.clone() {
             Some((r, t, s)) => {
                 let r = px(r, k);
-                if self.marquee.as_ref().is_none_or(|m| m.0 != r || m.1 != t) {
+                // The same text with more or less room goes on where it is.
+                let same = |a: Rect| (a.x, a.y, a.h) == (r.x, r.y, r.h);
+                if let Some(m) = self.marquee.as_mut().filter(|m| m.0 != r && same(m.0) && m.1 == t) {
+                    m.2.fit(r.w, k, cx.motion.follow().map(|s| Spring::new(s.omega, 1.0)), soft.unwrap_or_default())?;
+                    m.0 = r;
+                } else if self.marquee.as_ref().is_none_or(|m| m.0 != r || m.1 != t) {
                     if let Some(m) = self.marquee.take() {
                         self.part_out(cx, m.2.visual.cast()?, soft)?;
                     }
                     let m = Marquee::new(cx.gfx, r, k, &t, s, cx.st.rtl && reads_rtl(&t))?;
-                    if soft {
-                        fade(&m.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                    if let Some(after) = soft {
+                        fade(&m.visual, Some(0.0), 1.0, cx.motion.content_in(), after)?;
                     }
                     kids.InsertAtTop(&m.visual)?;
                     self.marquee = Some((r, t, m));
@@ -692,7 +783,9 @@ impl Page {
             }
             None => {
                 if let Some(m) = self.marquee.take() {
-                    self.part_out(cx, m.2.visual.cast()?, soft)?;
+                    // It may have passed by a bit, so it goes just before the same words come back at rest.
+                    let out = cx.motion.content_out();
+                    self.part_fades(m.2.visual.cast()?, soft.map(|after| (out, after.saturating_sub(out / 2))))?;
                 }
             }
         }
@@ -704,8 +797,8 @@ impl Page {
                         self.part_out(cx, v.2.visual.cast()?, soft)?;
                     }
                     let v = Verse::new(cx.gfx, r)?;
-                    if soft {
-                        fade(&v.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                    if let Some(after) = soft {
+                        fade(&v.visual, Some(0.0), 1.0, cx.motion.content_in(), after)?;
                     }
                     kids.InsertAtTop(&v.visual)?;
                     self.verse = Some((r, String::new(), v));
@@ -720,7 +813,7 @@ impl Page {
             }
             None => {
                 if let Some(v) = self.verse.take() {
-                    self.part_out(cx, v.2.visual.cast()?, soft)?;
+                    self.part_ends(cx, v.2.visual.cast()?, soft)?;
                 }
             }
         }
@@ -898,6 +991,7 @@ impl Page {
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
         let k = cx.scale;
         let frame = match p {
+            Place::Chrome(_) if self.spot(p).is_some_and(|s| s.ground) => self.ground.as_ref(),
             Place::Chrome(_) => self.hover.as_ref(),
             _ => self.part(p).map(|b| &b.hover),
         };
@@ -946,6 +1040,12 @@ impl Page {
             }
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+    }
+    /// Whether there is nothing at a point of the page, nor so close that it may have been meant. A list counts as something.
+    pub fn bare(&self, x: f32, y: f32) -> bool {
+        const NEAR: f32 = 9.0;
+        let near = |r: Rect| r.inset(-NEAR, -NEAR).contains(x, y);
+        !self.out.spots.iter().any(|s| near(s.r)) && ![&self.body, &self.day].into_iter().flatten().any(|b| near(b.area))
     }
     /// Grid position including the gutters, in the same coordinates as the painted cells.
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
@@ -1001,8 +1101,20 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
-        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
+        // What others lie on is lit from the first of them to the last, by a light of its own.
+        let under = self.out.spots.iter().find(|s| s.ground).filter(|_| p.is_some()).and_then(|s| Some((s.r, s.glow?)));
+        if let Some((r, q)) = under {
+            if self.ground.is_none() {
+                let f = hover(cx, (self.size.w, self.size.h))?;
+                self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
+                self.ground = Some(f);
+            }
+            self.ground.as_ref().unwrap().go(px(r, k), q * k, None, time)?;
+        } else if let Some(f) = &self.ground {
+            f.hide(time)?;
+        }
+        let glow = p.and_then(|p| self.spot(p).filter(|s| !s.ground).and_then(|s| Some((p, s.r, s.glow?))));
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
         match glow {
@@ -1014,7 +1126,9 @@ impl Page {
                 }
                 let f = self.hover.as_ref().unwrap();
                 let r = px(r, k);
-                f.go(r, q * k, near(f, r), time)?;
+                // Not before there is a key to light.
+                let wait = if self.keys.is_empty() { Duration::ZERO } else { self.keys_from.saturating_duration_since(Instant::now()) };
+                f.go_after(r, q * k, near(f, r), time, wait)?;
             }
             Some((p, r, q)) => {
                 if let Some(b) = self.part(p) {
@@ -1331,6 +1445,41 @@ mod tests {
         assert!(!hover_neighbors(a, c));
         assert!(!hover_neighbors(a, b.offset(0.0, 2.0)));
         assert!(!hover_neighbors(a, rect(b.x, b.y, a.w + 2.0, b.h)));
+    }
+    #[test]
+    fn the_light_goes_softly_from_line_to_line_of_a_song() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let (gfx, lens) = (&easel.gfx, Lens::new(&easel.gfx).unwrap());
+        let mut st = state();
+        st.track = Some(crate::state::tests::track("player", true));
+        st.track.as_mut().unwrap().playing = false;
+        st.cfg.pill.lyrics = true;
+        st.tab = crate::state::Tab::Lyrics;
+        st.lyrics = Some((0..20).map(|i| smooth_core::lyrics::Line { at: i as f64 * 10.0, text: format!("Line {i}") }).collect());
+        let (w, h) = views::home::player_size(&st);
+        let glass = Glass::new(gfx, (w, h)).unwrap();
+        let still = Motion { reduced: true, ..Default::default() };
+        let mut page = None;
+        let mut paint = |st: &State, motion: Motion| {
+            let cx = Cx { gfx, st, motion, ctx: screen(1080.0), scale: 1.0, lens: &lens };
+            let page = page.get_or_insert_with(|| Page::new(&cx, &glass).unwrap());
+            page.paint(&cx, &glass, &What::Player, rect(0.0, 0.0, w, h), false).unwrap();
+            let b = page.body.as_ref().unwrap();
+            (page.gone.len(), b.sung, b.scroll)
+        };
+        let at = |st: &mut State, s: f64| st.track.as_mut().unwrap().position = s;
+        at(&mut st, 51.0);
+        let first = paint(&st, Motion::default());
+        assert_eq!((first.0, first.1), (0, Some(5)), "what has just come has nothing to give way");
+        assert!(first.2 > 0.0, "it begins with the line that is sung");
+        at(&mut st, 55.0);
+        assert_eq!(paint(&st, Motion::default()), first, "the same line");
+        at(&mut st, 61.0);
+        let next = paint(&st, Motion::default());
+        assert!(next.0 == 1 && next.1 == Some(6) && next.2 > first.2, "{next:?}");
+        at(&mut st, 71.0);
+        assert_eq!(paint(&st, still).0, 1, "without motion it is simply replaced");
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

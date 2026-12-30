@@ -142,6 +142,8 @@ pub struct Spot {
     pub take: Option<u64>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
+    /// Other places lie on it. It stays lit while one of them is pointed at.
+    pub ground: bool,
 }
 
 /// A picture that keeps its identity between redraws, so it can glide to its new place.
@@ -243,6 +245,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// Signs of keys that come and go one by one, over the picture.
+    pub keys: Vec<(Rect, char, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
@@ -264,6 +268,7 @@ impl Out {
         self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
+        self.keys.iter_mut().for_each(|k| flip(&mut k.0));
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
     }
 }
@@ -370,6 +375,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             drag: None,
             take: None,
             pic: None,
+            ground: false,
         });
         self.out.spots.last_mut().unwrap()
     }
@@ -647,7 +653,7 @@ pub mod tests {
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
-        gfx: Rc<smooth_compose::Gfx>,
+        pub gfx: Rc<smooth_compose::Gfx>,
         _queue: DispatcherQueueController,
     }
     impl Easel {

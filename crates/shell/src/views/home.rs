@@ -15,6 +15,13 @@ const LIST: f32 = 186.0;
 const LIST_MOST: f32 = 406.0;
 /// Shorter than this a list is of no use.
 const SHORT: f32 = 120.0;
+/// The words of the song below the player alone: the line that is sung, and a little of what is around it. They fade out at
+/// their edges, so they may reach into the margin below them.
+const VERSES: f32 = 110.0;
+const VERSES_OVER: f32 = 10.0;
+/// All lines are written alike and differ in colour only, so that none of them changes its height when its turn comes.
+const VERSE: f32 = 15.0;
+const VERSE_GAP: f32 = 12.0;
 /// A row in the list of the day, and how many of them show at once.
 const EVENT: f32 = 40.0;
 const EVENTS: usize = 4;
@@ -34,6 +41,10 @@ fn tab(st: &State) -> Option<Tab> {
     }
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
+}
+/// The line of the song that is lit up in the list of a panel, if it shows the words.
+pub fn sung(st: &State, w: &What) -> Option<usize> {
+    st.line().filter(|_| matches!(w, What::Home | What::Player) && tab(st) == Some(Tab::Lyrics))
 }
 fn weeks(st: &State) -> usize {
     if !st.month {
@@ -109,17 +120,40 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn player_size(st: &State) -> (f32, f32) {
-    (W, PAD * 2.0 + 116.0 + if tab(st) == Some(Tab::Lyrics) { 10.0 + LIST } else { 0.0 })
+    (W, PAD * 2.0 + 116.0 + if tab(st) == Some(Tab::Lyrics) { 8.0 + VERSES - VERSES_OVER } else { 0.0 })
 }
 pub fn draw_player(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     media(ui, a.cut_top(116.0));
-    a.cut_top(10.0);
+    a.cut_top(8.0);
     if tab(ui.st) == Some(Tab::Lyrics) {
+        a.h += VERSES_OVER;
         match rows(ui.st, Tab::Lyrics) {
             0 => no_words(ui, a),
-            n => ui.out.body = Some((a, n as f32 * row_height(Tab::Lyrics))),
+            _ => ui.out.body = Some((a, tall(ui, Tab::Lyrics, a.w))),
         }
+    }
+}
+/// What a line of the song says, also while nobody sings.
+fn words(l: &smooth_core::lyrics::Line) -> &str {
+    if l.text.is_empty() {
+        "♪"
+    } else {
+        &l.text
+    }
+}
+/// How much height a line of the song takes in a list of width `w`. A long one goes on in the next row.
+fn verse_height(ui: &Ui, text: &str, w: f32) -> f32 {
+    let w = w - 24.0;
+    // One that fits is only measured once.
+    let one = ui.p.shared().measure(text, VERSE, 600, None);
+    VERSE_GAP + if one.0 <= w { one.1 } else { ui.p.height(text, VERSE, 600, w) }.ceil()
+}
+/// How tall all rows of a list are together.
+fn tall(ui: &Ui, t: Tab, w: f32) -> f32 {
+    match t {
+        Tab::Lyrics => ui.st.lyrics.iter().flat_map(|l| l.iter()).map(|l| verse_height(ui, words(l), w)).sum(),
+        t => rows(ui.st, t) as f32 * row_height(t),
     }
 }
 fn no_words(ui: &mut Ui, list: Rect) {
@@ -205,7 +239,7 @@ pub fn draw(ui: &mut Ui) {
             }
         } else {
             let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            ui.out.body = Some((list, tall(ui, on, list.w) + extra));
         }
     }
     if st.cfg.home.calendar {
@@ -456,7 +490,8 @@ fn row_height(t: Tab) -> f32 {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
-        Tab::Lyrics => 34.0,
+        // At least: a long line takes more.
+        Tab::Lyrics => 32.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -527,16 +562,21 @@ pub fn body(ui: &mut Ui) {
             let now = st.line();
             let seek = st.track.as_ref().is_some_and(|t| t.can_seek);
             for (i, l) in st.lyrics.iter().flat_map(|l| l.iter()).enumerate() {
-                let r = a.cut_top(h);
-                let words = if l.text.is_empty() { "♪" } else { &l.text };
+                let words = words(l);
+                let r = a.cut_top(verse_height(ui, words, a.w));
                 if i == now.unwrap_or(0) {
                     ui.out.centre = Some(r);
                 }
                 if seek {
                     ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(l.at));
                 }
-                let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
-                ui.text(words, r.inset(12.0, 0.0), size, weight, color);
+                let color = match now {
+                    Some(n) if n == i => c.text,
+                    Some(n) if n.abs_diff(i) > 1 => c.faint,
+                    _ => c.dim,
+                };
+                let style = smooth_compose::TextStyle { wrap: true, ..Ui::style(VERSE, 600, color, Align::Center) };
+                ui.p.text(words, r.inset(12.0, VERSE_GAP / 2.0), style);
             }
         }
         Tab::Notes => {
@@ -737,6 +777,28 @@ mod tests {
         let (list, total) = out.body.unwrap();
         assert!(clear(&out).unwrap().y >= list.bottom());
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
+    }
+    #[test]
+    fn long_lines_of_a_song_are_shown_whole() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.track = Some(crate::state::tests::track("player", true));
+        st.cfg.pill.lyrics = true;
+        let alone = player_size(&st).1;
+        st.tab = Tab::Lyrics;
+        let long = "And all the lamps along the harbour were swaying in the rain while somebody was humming on the way to the last train";
+        let line = |at, text: &str| smooth_core::lyrics::Line { at, text: text.into() };
+        st.lyrics = Some([line(0.0, "La"), line(1.0, long), line(2.0, "")].into());
+        let size = player_size(&st);
+        assert!(size.1 - alone < 116.0, "less than the player itself");
+        let (list, total) = easel.draw(&st, ctx, size, draw_player).body.unwrap();
+        assert!(list.bottom() < size.1);
+        let rows = |st: &State| easel.draw(st, ctx, (list.w, total), body).spots.iter().map(|s| s.r).collect::<Vec<_>>();
+        st.track.as_mut().unwrap().can_seek = true;
+        let r = rows(&st);
+        assert!(r[1].h > r[0].h + VERSE && (r[2].bottom() - total).abs() < 2.0, "{r:?} in {total}");
+        st.track.as_mut().unwrap().position = 1.5;
+        assert_eq!(rows(&st), r, "nothing moves when it is the turn of another line");
     }
     #[test]
     fn older_ones_of_a_sender_wait_behind_the_newest() {

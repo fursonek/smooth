@@ -139,6 +139,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let toast = st.toast.as_ref().filter(|_| i == Island::Pill && st.pill(ctx.monitor) == Pill::Toast);
         s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Bar)));
         s.detail = detail(st, i, ctx.monitor);
+        s.ground = i == Island::Pill && st.pill(ctx.monitor) == Pill::Media;
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
             Pill::Toast if i == Island::Pill => offered(st),
@@ -1177,6 +1178,13 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// Whether the pill of that screen shows the keys of the music.
+pub fn keyed(st: &State, monitor: isize) -> bool {
+    st.cfg.pill.keys && st.keys.is_some_and(|k| k.monitor == monitor) && st.pill(monitor) == Pill::Media
+}
+
+/// How large their signs are.
+pub const KEY_SIGN: f32 = 15.0;
 /// How wide a key of the music is, and what is before the title.
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
@@ -1205,12 +1213,29 @@ pub fn singing(st: &State) -> bool {
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
     let song = [t.title.as_str(), t.artist.as_str()];
+    let whole = |s: &str, size| ui.p.measure(s, size, 600) <= r.w;
+    // With a line that is too long for one row, the whole song has both rows for its words, so that nothing jumps in between.
+    if st.lyrics.iter().flat_map(|l| l.iter()).any(|l| !whole(&l.text, 11.5)) {
+        const ROWS: f32 = 36.0;
+        let name;
+        let line = match line {
+            Some(l) => l,
+            None => {
+                name = song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ");
+                &name
+            }
+        };
+        let size = [13.5, 12.5, 11.5].into_iter().find(|s| whole(line, *s) || ui.p.height(line, *s, 600, r.w) <= ROWS).unwrap_or(11.5);
+        let style = smooth_compose::TextStyle { wrap: !whole(line, size), ..Ui::style(size, 600, ui.c.text, Align::Center) };
+        ui.out.verse = Some((r.center(r.w, ROWS), line.into(), style));
+        return;
+    }
     let (line, below) = match line {
         Some(l) => (l, song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
         None => (song[0], song[1].to_string()),
     };
-    // A long line is written smaller before it is cut short.
-    let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
+    // A long line is written smaller before it takes a second row.
+    let size = [13.5, 12.5, 11.5].into_iter().find(|s| whole(line, *s)).unwrap_or(11.5);
     let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
     ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
@@ -1333,11 +1358,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             for (can, glyph, label, cmd) in all {
                 f.add(step, |ui, r| {
                     let r = r.center(30.0, 30.0);
+                    ui.out.keys.push((r, glyph, if can { c.dim } else { c.faint }));
                     if can {
-                        ui.icon_button(r, glyph, label, Act::Media(cmd));
+                        ui.spot(r, label, r.h / 2.0, Act::Media(cmd)).tip = Some(label.into());
                     } else {
                         // It keeps its place, so that the others keep theirs.
-                        ui.p.icon(glyph, r, 15.0, c.faint);
                         ui.spot(r, label, 0.0, Act::None).glow = None;
                     }
                 });

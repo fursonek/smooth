@@ -61,6 +61,8 @@ pub enum Grab {
     Tray,
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
+    /// Pressed on the player where there is nothing.
+    Player(Slot, f32, f32),
     /// An island being moved, and how far from its middle it is held.
     Island(Island, f32),
     /// A window hanging on the pointer by its picture.
@@ -289,7 +291,7 @@ impl App {
                 }
             }
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
-            Grab::Window | Grab::Beside => {}
+            Grab::Window | Grab::Beside | Grab::Player(..) => {}
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
@@ -705,6 +707,11 @@ impl App {
                 self.grab = Grab::Sheet((x, y), self.st.settings_at);
                 return;
             }
+            if button == Button::Left && self.bare_player(n, slot, x, y) {
+                win::capture(Some(h));
+                self.grab = Grab::Player(slot, x, y);
+                return;
+            }
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
@@ -770,6 +777,10 @@ impl App {
                 None => Ok(()),
             }
         });
+    }
+    /// Whether that is the player of the music, at a point where it has nothing to click.
+    fn bare_player(&self, n: usize, slot: Slot, x: f32, y: f32) -> bool {
+        self.screens[n].surface(slot).filter(|s| s.what == What::Player).is_some_and(|s| s.local(x, y).is_some_and(|(x, y)| s.page.bare(x, y)))
     }
     /// A panel that has grown out of an island takes its place, but is not the bar.
     fn is_island(&self, n: usize, slot: Slot) -> bool {
@@ -864,6 +875,8 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            // A click there makes it small again, as one on the pill made it large.
+            Grab::Player(slot, px, py) if button == Button::Left && (x - px).hypot(y - py) <= ISLAND_DRAG && self.bare_player(n, slot, x, y) => self.close(true),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -904,7 +917,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside | Grab::Player(..) => {}
         }
     }
 

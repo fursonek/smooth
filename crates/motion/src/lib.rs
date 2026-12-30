@@ -187,6 +187,19 @@ impl Motion {
     pub fn verse(&self) -> (Option<Spring>, Duration) {
         (self.spring(11.0, 0.85), self.time(240.0))
     }
+    /// Key number `i` of the music: when it sets out, how long it takes to be seen, and how it grows to its size. What was
+    /// in its place is all but gone by then, and nothing swings.
+    pub fn key(&self, i: usize) -> (Duration, Duration, Option<Spring>) {
+        (self.time(110.0 + 35.0 * i as f32), self.time(260.0), self.spring(15.0, 1.0))
+    }
+    /// The same for going. They go the other way round, so number 0 is the last one.
+    pub fn key_out(&self, i: usize) -> (Duration, Duration, Option<Spring>) {
+        (self.time(30.0 * i as f32), self.time(170.0), self.spring(15.0, 1.0))
+    }
+    /// When what was there before the keys comes back: the last of them is hardly to be seen any more.
+    pub fn after_keys(&self) -> Duration {
+        self.time(200.0)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
@@ -257,6 +270,20 @@ impl Motion {
 mod tests {
     use super::*;
 
+    #[test]
+    fn keys_wait_for_what_was_in_their_place() {
+        for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
+            let m = Motion { speed, ..Default::default() };
+            // The end of the title starts to fade at 0.3 of this time, and most of that happens at once.
+            assert!(m.key(0).0 > m.content_in().mul_f32(0.6), "{speed:?}");
+            assert!(m.key(0).0 < m.key(1).0 && m.key(1).0 < m.key(2).0);
+            assert!(m.key(2).2.is_some_and(|s| s.zeta >= 1.0), "nothing swings");
+            let (after, time, _) = m.key_out(2);
+            assert!(m.after_keys() > after + time.mul_f32(0.75) && m.after_keys() < after + time, "neither on top of them nor after a gap");
+        }
+        let still = Motion { reduced: true, ..Default::default() };
+        assert_eq!((still.key(2), still.key_out(2)), ((Duration::ZERO, Duration::ZERO, None), (Duration::ZERO, Duration::ZERO, None)));
+    }
     #[test]
     fn arrives_and_overshoots_as_configured() {
         let s = Spring::new(15.0, 0.7);
