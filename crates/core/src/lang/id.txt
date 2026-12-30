@@ -453,6 +453,7 @@ Calm = Tenang
 Speed = Kecepatan
 Relaxed = Santai
 Snappy = Gesit
+Liquid glass controls = Kontrol kaca
 Scroll long titles = Gulirkan judul panjang
 Colour from the album cover = Warna dari sampul album
 Animation effects are switched off in Windows, so everything appears at once here too. = Efek animasi dinonaktifkan di Windows, jadi di sini pun semuanya langsung muncul.

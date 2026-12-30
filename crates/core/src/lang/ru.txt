@@ -451,6 +451,7 @@ Calm = Спокойная
 Speed = Скорость
 Relaxed = Медленная
 Snappy = Быстрая
+Liquid glass controls = Стеклянные элементы управления
 Scroll long titles = Прокручивать длинные заголовки
 Colour from the album cover = Цвет обложки альбома
 Animation effects are switched off in Windows, so everything appears at once here too. = Анимация отключена в Windows, поэтому здесь элементы тоже появляются сразу

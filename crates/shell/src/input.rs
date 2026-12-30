@@ -24,6 +24,41 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+use smooth_motion::Animated;
+
+pub struct Switch {
+    pub monitor: isize,
+    pub label: String,
+    slot: Slot,
+    place: Place,
+    pos: Animated,
+    press: Animated,
+    held: bool,
+    moved: bool,
+    on: bool,
+    trail: std::collections::VecDeque<(Instant, f32)>,
+}
+
+impl Switch {
+    pub fn values(&self) -> (f32, f32) {
+        let now = Instant::now();
+        (self.pos.value(now), self.press.value(now).clamp(0.0, 1.0))
+    }
+
+    fn next(&self, now: Instant, x: f32) -> bool {
+        if !self.moved {
+            return !self.on;
+        }
+        if let Some(&(t, start)) = self.trail.front() {
+            let dt = now.duration_since(t).as_secs_f32();
+            if dt > 0.0 && dt <= 0.16 && (x - start).abs() >= 110.0 * dt {
+                return x > start;
+            }
+        }
+        self.pos.target() > 0.5
+    }
+}
+
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
     None,
@@ -126,6 +161,68 @@ const WINDOW_DRAG: f32 = 14.0;
 const LEVEL: Duration = Duration::from_millis(1500);
 
 impl App {
+    fn start_switch(&mut self, n: usize, slot: Slot, place: Place, spot: &crate::ui::Spot, x: Option<f32>) {
+        let (true, Role::Toggle(on)) = (spot.glass_control, spot.role) else { return };
+        let monitor = self.screens[n].m.id;
+        let now = Instant::now();
+        let old = self.st.toggle.take();
+        self.dirty |= topic::VIEW;
+        let mut s = old.filter(|s| s.monitor == monitor && s.slot == slot && s.place == place && s.label == spot.label).unwrap_or_else(|| Switch {
+            monitor,
+            slot,
+            place,
+            label: spot.label.clone(),
+            pos: Animated::new(on as u8 as f32),
+            press: Animated::new(0.0),
+            held: false,
+            moved: false,
+            on,
+            trail: Default::default(),
+        });
+        s.on = on;
+        s.held = x.is_some();
+        s.moved = false;
+        s.trail.clear();
+        if let Some(x) = x {
+            s.trail.push_back((now, if self.st.rtl { -x } else { x }));
+        } else {
+            s.pos.go(now, (!on) as u8 as f32, self.motion.switch_position());
+        }
+        s.press.go(now, 1.0, self.motion.switch_press());
+        self.st.toggle = Some(s);
+        self.request_slider_frame();
+    }
+
+    pub fn switch_frame(&mut self) {
+        let Some(s) = &mut self.st.toggle else { return };
+        let (slot, place) = (s.slot, s.place);
+        let Some(n) = self.screens.iter().position(|screen| screen.m.id == s.monitor) else {
+            self.st.toggle = None;
+            return;
+        };
+        let Some((spot, _)) = self.screens[n].spot(slot, place).filter(|(p, _)| p.glass_control && matches!(p.role, Role::Toggle(_)) && p.label == s.label) else {
+            self.st.toggle = None;
+            return;
+        };
+        let now = Instant::now();
+        if !s.held {
+            let target = matches!(spot.role, Role::Toggle(true)) as u8 as f32;
+            // A pending layout still reports the old checked state.
+            if self.dirty == 0 && s.pos.target() != target {
+                s.pos.go(now, target, self.motion.switch_position());
+            }
+            if (s.pos.value(now) - s.pos.target()).abs() <= 0.25 && s.press.target() != 0.0 {
+                s.press.go(now, 0.0, self.motion.switch_press());
+            }
+        }
+        if !s.pos.settled(now) || !s.press.settled(now) {
+            self.request_slider_frame();
+        } else if !s.held {
+            self.st.toggle = None;
+        }
+        self.dirty |= topic::VIEW;
+    }
+
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
     }
@@ -226,6 +323,21 @@ impl App {
             Grab::Press { slot, place, x: px, y: py, drag, button, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
+                    return;
+                }
+                if let Some(s) = self.st.toggle.as_mut().filter(|s| s.held) {
+                    let now = Instant::now();
+                    s.trail.push_back((now, if self.st.rtl { -x } else { x }));
+                    while s.trail.len() > 2 && now.duration_since(s.trail[0].0) > Duration::from_millis(80) {
+                        s.trail.pop_front();
+                    }
+                    let dx = if self.st.rtl { px - x } else { x - px };
+                    if s.moved || dx.abs() >= 3.0 {
+                        s.moved = true;
+                        let target = (s.on as u8 as f32 + dx / crate::ui::SWITCH_TRAVEL).clamp(0.0, 1.0);
+                        s.pos.set(target);
+                        self.request_slider_frame();
+                    }
                     return;
                 }
                 match (slot, drag.clone()) {
@@ -733,11 +845,32 @@ impl App {
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
+        if button == Button::Left {
+            self.start_switch(n, slot, place, &spot, Some(x));
+        }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
-                let thick = spot.r.h > 26.0;
-                self.slide(s, r, thick, x);
+                let thick = spot.r.h > 26.0 || spot.glass_control;
+                let mut r = r;
+                if spot.glass_control {
+                    if self.st.held_slider.as_ref() != Some(s) {
+                        self.st.slider_press.set(0.0);
+                        self.st.slider_position.set(spot.value);
+                        self.st.slider_velocity = 0.0;
+                        self.st.slider_time = Instant::now();
+                    }
+                    self.st.held_slider = Some(s.clone());
+                    self.press_slider(1.0);
+                    // Preserve the grab point on the thumb. A track click seeks immediately.
+                    if let Some(offset) = crate::ui::grab_offset(r, spot.value, if self.leftward(s) { r.x + r.right() - x } else { x }) {
+                        r = r.offset(if self.leftward(s) { -offset } else { offset }, 0.0);
+                    } else {
+                        self.slide(s, r, thick, x);
+                    }
+                } else {
+                    self.slide(s, r, thick, x);
+                }
                 Grab::Slide(s.clone(), r, thick)
             }
             (Act::Field(f), Button::Left) => {
@@ -795,6 +928,13 @@ impl App {
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
+        let switch = self.st.toggle.as_mut().filter(|s| s.held).map(|s| {
+            s.held = false;
+            s.next(Instant::now(), if self.st.rtl { -x } else { x })
+        });
+        if switch.is_some() {
+            self.request_slider_frame();
+        }
         match grab {
             Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
@@ -807,6 +947,12 @@ impl App {
                 }
                 if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
                     return;
+                }
+                if let (Some(next), Some(s)) = (switch, &mut self.st.toggle) {
+                    s.pos.go(Instant::now(), next as u8 as f32, self.motion.switch_position());
+                    if next == s.on {
+                        return;
+                    }
                 }
                 let at = At { monitor, slot, from, x, y };
                 match button {
@@ -873,6 +1019,10 @@ impl App {
     }
     /// The button was released where we could not see it.
     pub fn let_go(&mut self) {
+        if let Some(s) = self.st.toggle.as_mut().filter(|s| s.held) {
+            s.held = false;
+            self.request_slider_frame();
+        }
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
             Grab::Press { win, slot, place, .. } => {
@@ -908,6 +1058,13 @@ impl App {
         }
     }
 
+    fn press_slider(&mut self, target: f32) {
+        let spring = self.motion.slider_press();
+        self.st.slider_press.go(Instant::now(), target, spring);
+        self.dirty |= topic::SOUND;
+        self.request_slider_frame();
+    }
+
     /// Whether that slider fills up from the right. A song runs from left to right in every language.
     fn leftward(&self, s: &Slide) -> bool {
         self.st.rtl && !matches!(s, Slide::Seek)
@@ -915,7 +1072,12 @@ impl App {
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
         let x = if self.leftward(s) { r.x + r.right() - x } else { x };
         let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
-        self.slide_to(s, v.clamp(0.0, 1.0));
+        let v = v.clamp(0.0, 1.0);
+        if self.st.held_slider.as_ref() == Some(s) {
+            self.st.slider_position.go(Instant::now(), v, self.motion.slider_position());
+            self.request_slider_frame();
+        }
+        self.slide_to(s, v);
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
         match s {
@@ -963,6 +1125,10 @@ impl App {
         }
     }
     fn slide_end(&mut self, s: &Slide) {
+        if self.st.held_slider.as_ref() == Some(s) {
+            self.press_slider(0.0);
+            self.dirty |= topic::SOUND;
+        }
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
             (Slide::Seek, Some(t)) => {
@@ -1693,6 +1859,9 @@ impl App {
         let Some(n) = self.index(w) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
+        if !menu {
+            self.start_switch(n, slot, p, &s, None);
+        }
         let act = if menu { s.alt } else { s.act };
         if let Act::Letter(l) = act {
             self.close_menu();
@@ -2415,6 +2584,30 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_tap_drag_and_flick() {
+        let now = Instant::now();
+        let mut s = Switch {
+            monitor: 0,
+            slot: Slot::Sheet,
+            place: Place::Body(0),
+            label: String::new(),
+            pos: Animated::new(0.25),
+            press: Animated::new(1.0),
+            held: true,
+            moved: false,
+            on: false,
+            trail: [(now, 0.0)].into(),
+        };
+        assert!(s.next(now, 0.0));
+        s.moved = true;
+        assert!(s.next(now + Duration::from_millis(30), 4.0));
+        assert!(!s.next(now + Duration::from_millis(200), 4.0));
+        s.pos.set(0.75);
+        assert!(s.next(now + Duration::from_millis(200), 4.0));
+        assert!(!s.next(now + Duration::from_millis(30), -4.0));
+    }
 
     #[test]
     fn a_whole_window_shows_after_a_rest_and_changes_at_once() {

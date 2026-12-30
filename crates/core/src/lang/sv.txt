@@ -454,6 +454,7 @@ Calm = Lugn
 Speed = Hastighet
 Relaxed = Avslappnad
 Snappy = Rapp
+Liquid glass controls = Glasreglage
 Scroll long titles = Rulla långa titlar
 Colour from the album cover = Färg från albumomslaget
 Animation effects are switched off in Windows, so everything appears at once here too. = Animeringseffekter är avstängda i Windows, så allt visas direkt även här.

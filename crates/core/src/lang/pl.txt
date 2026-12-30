@@ -449,6 +449,7 @@ Calm = Spokojny
 Speed = Szybkość
 Relaxed = Wolny
 Snappy = Szybki
+Liquid glass controls = Szklane kontrolki
 Scroll long titles = Przewijaj długie tytuły
 Colour from the album cover = Kolor z okładki albumu
 Animation effects are switched off in Windows, so everything appears at once here too. = Efekty animacji są wyłączone w Windows, więc tu też wszystko pojawia się od razu.

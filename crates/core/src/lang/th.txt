@@ -455,6 +455,7 @@ Calm = นุ่มนวล
 Speed = ความเร็ว
 Relaxed = ช้า
 Snappy = ฉับไว
+Liquid glass controls = ตัวควบคุมแบบกระจก
 Scroll long titles = เลื่อนชื่อที่ยาว
 Colour from the album cover = ใช้สีจากปกอัลบั้ม
 Animation effects are switched off in Windows, so everything appears at once here too. = เอฟเฟกต์ภาพเคลื่อนไหวปิดอยู่ใน Windows ทุกอย่างที่นี่จึงปรากฏทันทีเช่นกัน

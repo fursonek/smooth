@@ -455,6 +455,7 @@ Calm = Rauhallinen
 Speed = Nopeus
 Relaxed = Verkkainen
 Snappy = Ripeä
+Liquid glass controls = Lasimaiset säätimet
 Scroll long titles = Vieritä pitkiä otsikoita
 Colour from the album cover = Väri albumin kannesta
 Animation effects are switched off in Windows, so everything appears at once here too. = Animaatiotehosteet on poistettu käytöstä Windowsissa, joten täälläkin kaikki näkyy heti.

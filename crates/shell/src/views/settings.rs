@@ -359,6 +359,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.animations",
             "look.style",
             "look.speed",
+            "look.liquid_controls",
             "look.marquee",
             "look.saving",
             "look.album_colour",
@@ -617,6 +618,7 @@ fn look(l: &mut List) {
     }
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+    l.toggle(tr("Liquid glass controls"), "", cfg.look.liquid_controls, |c| c.look.liquid_controls ^= true);
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
 }
 

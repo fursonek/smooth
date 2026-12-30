@@ -454,6 +454,7 @@ Calm = Rahulik
 Speed = Kiirus
 Relaxed = Aeglane
 Snappy = Kiire
+Liquid glass controls = Klaasjad juhtelemendid
 Scroll long titles = Keri pikki pealkirju
 Colour from the album cover = Värv albumi kaanelt
 Animation effects are switched off in Windows, so everything appears at once here too. = Animatsioonid on Windowsis välja lülitatud, seega ilmub ka siin kõik kohe.

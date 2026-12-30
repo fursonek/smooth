@@ -183,6 +183,18 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    pub fn switch_position(&self) -> Option<Spring> {
+        self.spring(32.0, 0.83)
+    }
+    pub fn switch_press(&self) -> Option<Spring> {
+        self.spring(46.0, 1.0)
+    }
+    pub fn slider_press(&self) -> Option<Spring> {
+        self.spring(16.0, 0.6)
+    }
+    pub fn slider_position(&self) -> Option<Spring> {
+        self.spring(30.0, 1.0)
+    }
     /// One line of a song giving way to the next: slow enough to be seen, done long before the one after it.
     pub fn verse(&self) -> (Option<Spring>, Duration) {
         (self.spring(11.0, 0.85), self.time(240.0))
@@ -255,7 +267,34 @@ impl Motion {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn switch_reaches_the_stop_quickly_with_subpixel_bounce() {
+        let spring = super::Motion::default().switch_position().unwrap();
+        assert!(spring.sample(0.0, 0.0, 1.0, 0.12).0 > 0.94);
+        assert!(spring.overshoot() < 0.02);
+        assert!(spring.settle(0.0005) < 0.30);
+        let press = Motion::default().switch_press().unwrap();
+        assert!(press.sample(0.0, 0.0, 1.0, 0.04).0 > 0.5);
+        let reduced = Motion { reduced: true, ..Default::default() };
+        assert!(reduced.switch_press().is_none() && reduced.switch_position().is_none());
+    }
+
     use super::*;
+
+    #[test]
+    fn slider_follows_rapid_targets_without_jumping_or_losing_the_last_value() {
+        let motion = Motion::default();
+        let mut slider = Animated::new(0.0);
+        let start = Instant::now();
+        for i in 1..=200 {
+            let t = start + Duration::from_millis(i);
+            let before = slider.at(t);
+            slider.go(t, i as f32 / 200.0, motion.slider_position());
+            assert!((slider.value(t) - before.0).abs() < 0.00001);
+            assert!((slider.at(t).1 - before.1).abs() < 0.0001);
+        }
+        assert_eq!(slider.value(start + Duration::from_secs(1)), 1.0);
+    }
 
     #[test]
     fn arrives_and_overshoots_as_configured() {

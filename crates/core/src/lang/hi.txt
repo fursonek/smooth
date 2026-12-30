@@ -450,6 +450,7 @@ Calm = शांत
 Speed = रफ़्तार
 Relaxed = आरामदेह
 Snappy = फुर्तीला
+Liquid glass controls = काँच जैसे नियंत्रण
 Scroll long titles = लंबे शीर्षक स्क्रॉल करें
 Colour from the album cover = एल्बम कवर से रंग
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows में एनिमेशन बंद हैं, इसलिए यहाँ भी सब कुछ तुरंत दिखता है।

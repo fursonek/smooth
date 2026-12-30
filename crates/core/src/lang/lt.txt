@@ -456,6 +456,7 @@ Calm = Ramus
 Speed = Greitis
 Relaxed = Lėtas
 Snappy = Spartus
+Liquid glass controls = Stikliniai valdikliai
 Scroll long titles = Slinkti ilgus pavadinimus
 Colour from the album cover = Spalva iš albumo viršelio
 Animation effects are switched off in Windows, so everything appears at once here too. = Animacijos „Windows“ sistemoje išjungtos, todėl ir čia viskas pasirodo iškart.

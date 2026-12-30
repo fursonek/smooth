@@ -454,6 +454,7 @@ Calm = Ήρεμη
 Speed = Ταχύτητα
 Relaxed = Χαλαρή
 Snappy = Γρήγορη
+Liquid glass controls = Γυάλινα χειριστήρια
 Scroll long titles = Κύλιση μεγάλων τίτλων
 Colour from the album cover = Χρώμα από το εξώφυλλο
 Animation effects are switched off in Windows, so everything appears at once here too. = Τα εφέ κίνησης είναι ανενεργά στα Windows, οπότε και εδώ όλα εμφανίζονται αμέσως.

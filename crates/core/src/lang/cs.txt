@@ -450,6 +450,7 @@ Calm = Klidný
 Speed = Rychlost
 Relaxed = Volná
 Snappy = Rychlá
+Liquid glass controls = Skleněné ovládací prvky
 Scroll long titles = Posouvat dlouhé názvy
 Colour from the album cover = Barva z obalu alba
 Animation effects are switched off in Windows, so everything appears at once here too. = Efekty animací jsou ve Windows vypnuté, takže se i tady vše zobrazuje hned.

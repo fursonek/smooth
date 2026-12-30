@@ -462,6 +462,7 @@ pub struct Look {
     pub animations: Animations,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub liquid_controls: bool,
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
@@ -1121,6 +1122,7 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             saving: Saving::Windows,
+            liquid_controls: false,
             marquee: true,
             album_colour: true,
         }

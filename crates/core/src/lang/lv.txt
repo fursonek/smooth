@@ -456,6 +456,7 @@ Calm = Mierīgs
 Speed = Ātrums
 Relaxed = Lēnāks
 Snappy = Žigls
+Liquid glass controls = Stikla vadīklas
 Scroll long titles = Ritināt garus nosaukumus
 Colour from the album cover = Krāsa no albuma vāka
 Animation effects are switched off in Windows, so everything appears at once here too. = Animācijas sistēmā Windows ir izslēgtas, tāpēc arī šeit viss parādās uzreiz.

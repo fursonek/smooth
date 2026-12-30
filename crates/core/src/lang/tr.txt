@@ -454,6 +454,7 @@ Calm = Sakin
 Speed = Hız
 Relaxed = Yavaş
 Snappy = Hızlı
+Liquid glass controls = Cam görünümlü denetimler
 Scroll long titles = Uzun başlıkları kaydır
 Colour from the album cover = Rengi albüm kapağından al
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows’ta animasyonlar kapalı olduğu için burada da her şey anında görünür.

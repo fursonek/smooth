@@ -57,6 +57,7 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Slider,
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -892,6 +893,32 @@ impl App {
         }
     }
 
+    pub fn request_slider_frame(&mut self) {
+        self.after(Tick::Slider, 8);
+    }
+    fn slider_frame(&mut self) {
+        self.switch_frame();
+        if self.st.held_slider.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        let dt = now.duration_since(self.st.slider_time).as_secs_f32();
+        self.st.slider_time = now;
+        let speed = self.st.slider_position.at(now).1;
+        self.st.slider_velocity += (speed - self.st.slider_velocity) * (18.0 * dt).min(1.0);
+        let moving = !self.st.slider_press.settled(now) || !self.st.slider_position.settled(now);
+        if moving {
+            self.request_slider_frame();
+        } else if self.st.slider_press.target() == 0.0 {
+            self.st.held_slider = None;
+            self.dirty |= topic::VIEW;
+            return;
+        }
+        if !moving {
+            self.st.slider_velocity = 0.0;
+        }
+        self.dirty |= topic::VIEW;
+    }
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::StartGroup => self.arm_start_group(),
@@ -1018,6 +1045,7 @@ impl App {
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Lyrics => self.ask_lyrics(),
             // Nothing may change between press and release.
+            Tick::Slider => self.slider_frame(),
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
             Tick::Keys => {
                 if let Some((monitor, width)) = self.over_music() {

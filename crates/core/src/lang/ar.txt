@@ -459,6 +459,7 @@ Calm = هادئ
 Speed = السرعة
 Relaxed = متمهلة
 Snappy = سريعة
+Liquid glass controls = عناصر تحكم زجاجية
 Scroll long titles = تمرير العناوين الطويلة
 Colour from the album cover = استخدام لون غلاف الألبوم
 Animation effects are switched off in Windows, so everything appears at once here too. = الحركات معطلة في Windows، لذا يظهر كل شيء فورًا هنا أيضًا.

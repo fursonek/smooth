@@ -453,6 +453,7 @@ Calm = 沉穩
 Speed = 速度
 Relaxed = 從容
 Snappy = 俐落
+Liquid glass controls = 液態玻璃控制項
 Scroll long titles = 捲動顯示過長的標題
 Colour from the album cover = 使用專輯封面的顏色
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows 已關閉動畫效果，因此這裡的內容也會直接顯示。

@@ -429,6 +429,34 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
+    // Only the curved sides of the lens displace the rail. Leave its rounded fill cap intact.
+    pub fn lens_edges(&self, thumb: Rect, track: Rect, end: f32, accent: Color, rest: Color) {
+        let r = thumb.h * 0.5;
+        let half = track.h * 0.5;
+        for (edge, direction) in [(thumb.x, 1.0), (thumb.right(), -1.0)] {
+            let x = edge + direction * r * 0.25;
+            if x < track.x + half || x > track.right() - half {
+                continue;
+            }
+            let color = if x < end - half { accent } else { rest };
+            let Some(brush) = self.brush(color) else { continue };
+            for sign in [-1.0, 1.0] {
+                let point = |dx: f32, dy: f32| v2(self.at_x(edge + direction * dx), thumb.cy() + sign * dy);
+                let flare = self.path(|s| unsafe {
+                    let outer = point(0.28 * r, 0.69 * r);
+                    s.BeginFigure(outer, D2D1_FIGURE_BEGIN_FILLED);
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: point(0.18 * r, 0.42 * r), point2: point(0.18 * r, half), point3: point(0.43 * r, half) });
+                    s.AddLine(point(0.04 * r, half));
+                    s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: point(0.08 * r, 0.42 * r), point2: point(0.16 * r, 0.57 * r), point3: outer });
+                    s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                });
+                if let Some(g) = flare {
+                    unsafe { self.dc.FillGeometry(&g, &brush, None) }
+                }
+            }
+        }
+    }
+
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
         let a = self.at(a).inset(width / 2.0, width / 2.0);
         let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);

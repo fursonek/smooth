@@ -452,6 +452,7 @@ Calm = Calm
 Speed = Viteză
 Relaxed = Relaxat
 Snappy = Rapid
+Liquid glass controls = Comenzi din sticlă
 Scroll long titles = Derulează titlurile lungi
 Colour from the album cover = Culoare de pe coperta albumului
 Animation effects are switched off in Windows, so everything appears at once here too. = Efectele de animație sunt dezactivate în Windows, așa că și aici totul apare imediat.

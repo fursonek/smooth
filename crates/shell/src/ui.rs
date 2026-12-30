@@ -7,6 +7,59 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
+// RangeSlider proportions from bilalgursen/liquid-glass, scaled to the native row heights.
+fn slider_unit(r: Rect) -> f32 {
+    if r.h <= 26.0 {
+        0.135
+    } else if r.h <= 30.0 {
+        0.20
+    } else {
+        9.0 / 32.0
+    }
+}
+
+fn thumb_rect(r: Rect, v: f32, press: f32, velocity: f32) -> Rect {
+    let u = slider_unit(r);
+    let p = press.clamp(-0.12, 1.15);
+    let clear = p.clamp(0.0, 1.0);
+    let length = r.w - r.h;
+    let stretch = (velocity * length / u * 0.00009).clamp(-0.04, 0.04);
+    let w = (132.0 + 113.0 * p) * u * (1.0 + stretch.abs());
+    let h = (68.0 + 52.0 * p) * u * (1.0 - stretch.abs() * 0.45);
+    let x = r.x + r.h * 0.5 + length * v - u * (22.0 * clear + stretch * 60.0);
+    let inset = (w * 0.5 * (1.0 - 0.44 * clear)).max(w * 0.5 - 6.0);
+    rect((if r.w <= 2.0 * inset { r.cx() } else { x.clamp(r.x + inset, r.right() - inset) }) - w * 0.5, r.cy() - h * 0.5, w, h)
+}
+
+pub fn grab_offset(r: Rect, v: f32, x: f32) -> Option<f32> {
+    let thumb = thumb_rect(r, v, 0.0, 0.0);
+    let dx = x - thumb.cx();
+    (dx.abs() <= thumb.w * 0.5 + slider_unit(r) * 8.0).then_some(dx)
+}
+
+#[test]
+fn slider_grab_preserves_value_and_lens_fits() {
+    let main = rect(0.0, 0.0, 272.0, 38.0);
+    assert_eq!(thumb_rect(rect(0.0, 0.0, 40.0, 38.0), 0.5, 1.0, 0.0).cx(), 20.0);
+    let lens = thumb_rect(main, 0.56, 1.0, 0.0);
+    assert_eq!(lens.h, 33.75);
+    assert!((main.x + 19.0 + 234.0 * 0.56 - lens.cx() - 6.1875).abs() < 0.001);
+    for (w, h) in [(272.0, 18.0), (132.0, 28.0), (220.0, 30.0), (272.0, 38.0)] {
+        let row = rect(5.0, 0.0, w, h);
+        for v in [0.0, 0.25, 0.5, 1.0] {
+            let idle = thumb_rect(row, v, 0.0, 0.0);
+            let held = thumb_rect(row, v, 1.0, 0.0);
+            assert!(held.w > idle.w && held.h <= h);
+            let x = idle.cx() + 5.0;
+            let offset = grab_offset(row, v, x).unwrap();
+            assert_eq!((x - offset - row.x - h / 2.0) / (row.w - h), v);
+            assert!(grab_offset(row, v, idle.cx() + 30.0).is_none());
+        }
+    }
+}
+
+pub const SWITCH_TRAVEL: f32 = 47.0 * 22.0 / 60.0;
+
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
     pub const SETTINGS: char = '\u{E713}';
@@ -130,6 +183,7 @@ pub struct Spot {
     /// What it shows at the moment, also for them; may change while the button is held.
     pub detail: String,
     pub role: Role,
+    pub glass_control: bool,
     /// Corner radius of the hover highlight; `None`: no highlight.
     pub glow: Option<f32>,
     /// A slider's value.
@@ -364,6 +418,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             label: label.into(),
             detail: String::new(),
             role: Role::Button,
+            glass_control: false,
             glow: Some(glow),
             value: 0.0,
             tip: None,
@@ -407,6 +462,13 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// The whole row is interactive. Padding positions only the switch itself.
     pub fn toggle(&mut self, r: Rect, pad: f32, radius: f32, on: bool, label: &str, act: Act) {
+        if self.liquid() {
+            self.glass_toggle(r, pad, on, label);
+            let spot = self.spot(r, label, radius, act);
+            spot.role = Role::Toggle(on);
+            spot.glass_control = true;
+            return;
+        }
         self.draw_toggle(r, pad, on);
         self.spot(r, label, radius, act).role = Role::Toggle(on);
     }
@@ -420,17 +482,80 @@ impl<'a, 'p> Ui<'a, 'p> {
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
+    fn glass_toggle(&self, r: Rect, pad: f32, on: bool, label: &str) {
+        let (pos, press) = self.st.toggle.as_ref().filter(|s| s.label == label && s.monitor == self.ctx.monitor).map_or((on as u8 as f32, 0.0), |s| s.values());
+        let unit = 22.0 / 60.0;
+        let track = rect(r.right() - pad - 137.0 * unit, r.cy() - 11.0, 137.0 * unit, 22.0);
+        let color = self.c.track.mix(self.c.accent, pos.clamp(0.0, 1.0));
+        let size = unit * (1.0 + 0.55 * press);
+        let thumb = track.center(81.0 * size, 51.0 * size).offset((pos - 0.5) * SWITCH_TRAVEL, 0.0);
+        let radius = thumb.h * 0.5;
+        self.p.fill(track, 11.0, color);
+        self.p.fill(thumb.offset(0.0, 1.0), radius, Color::BLACK.alpha(0.16 - 0.11 * press));
+        if press > 0.0 {
+            let tint = color.alpha(color.a * press * 0.55);
+            self.p.lens_edges(thumb, track, track.right(), tint, tint);
+            self.p.stroke(thumb, radius, 1.0, Color::WHITE.alpha(0.55 * press));
+        }
+        let edge = smooth_core::color::rgb(0xe9ebef).alpha(1.0 - 0.8 * press);
+        let center = Color::WHITE.alpha(1.0 - 0.96 * press);
+        self.p.fill_gradient(thumb, radius, &[(0.0, edge), (0.3, center), (0.72, center), (1.0, edge)], false);
+    }
+    pub fn liquid(&self) -> bool {
+        self.st.cfg.look.liquid_controls && self.c.edge.is_none()
+    }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
-        self.plate(r, q, self.c.track);
-        let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
-        if let Some(gl) = glyph {
-            self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
+        let mut r = r;
+        if self.liquid() {
+            if let Some(gl) = glyph {
+                self.p.icon(gl, r.cut_left(32.0), 17.0, self.c.text);
+                if self.st.cfg.quick.percent {
+                    r.cut_right(56.0);
+                }
+            }
+            let (press, position, velocity) = if self.st.held_slider.as_ref() == Some(&slide) {
+                let now = std::time::Instant::now();
+                let x = self.st.slider_position.value(now);
+                (self.st.slider_press.value(now), x.clamp(0.0, 1.0), self.st.slider_velocity)
+            } else {
+                (0.0, v, 0.0)
+            };
+            let thumb = thumb_rect(r, position, press, velocity);
+            let h = 32.0 * slider_unit(r);
+            let track = r.center(r.w - r.h + h, h);
+            let end = r.x + r.h * 0.5 + (r.w - r.h) * position;
+            let clear = press.clamp(0.0, 1.0);
+            let radius = thumb.h * 0.5;
+            let c = self.c;
+            let rest = c.text.alpha(0.15);
+            self.p.fill(thumb.offset(0.0, 1.2), radius, Color::BLACK.alpha(0.14));
+            self.p.fill(track, h * 0.5, rest);
+            if position > 0.0 {
+                self.p.fill(rect(track.x, track.y, end - track.x, h), h * 0.5, c.accent);
+            }
+            if clear > 0.0 {
+                self.p.lens_edges(thumb, track, end, c.accent, rest);
+                self.p.fill_gradient(thumb, radius, &[(0.0, Color::WHITE.alpha(0.025)), (0.42, Color::WHITE.alpha(0.115)), (1.0, Color::WHITE.alpha(0.035))], true);
+                self.p.stroke(thumb, radius, 0.95, Color::WHITE.alpha(clear * 0.22));
+            }
+            if clear < 1.0 {
+                let edge = smooth_core::color::rgb(0xe9ebef).alpha(1.0 - clear);
+                self.p.fill_gradient(thumb, radius, &[(0.0, edge), (0.28, Color::WHITE.alpha(1.0 - clear)), (0.7, Color::WHITE.alpha(1.0 - clear)), (1.0, edge)], false);
+            }
+        } else {
+            self.plate(r, q, self.c.track);
+            let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
+            self.p.fill(fill, q, self.c.accent);
+            if let Some(gl) = glyph {
+                self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
+            }
         }
+        let glass = self.liquid();
         let s = self.spot(r, label, q, Act::Slide(slide));
+        s.glass_control = glass;
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;

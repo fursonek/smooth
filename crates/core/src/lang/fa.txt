@@ -459,6 +459,7 @@ Calm = آرام
 Speed = سرعت
 Relaxed = آهسته
 Snappy = تند
+Liquid glass controls = کنترل‌های شیشه‌ای
 Scroll long titles = حرکت عنوان‌های طولانی
 Colour from the album cover = رنگ از جلد آلبوم
 Animation effects are switched off in Windows, so everything appears at once here too. = جلوه‌های حرکتی در ویندوز خاموش است، پس اینجا هم همه‌چیز فوری ظاهر می‌شود.

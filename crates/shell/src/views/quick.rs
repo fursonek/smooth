@@ -448,6 +448,10 @@ fn level(ui: &mut Ui, r: Rect, v: f32, text: &str) {
     if !ui.st.cfg.quick.percent {
         return;
     }
+    if ui.liquid() {
+        ui.right(text, r.inset(6.0, 0.0), 12.5, 600, ui.c.text);
+        return;
+    }
     let (mut rest, c) = (r, ui.c);
     let full = rest.cut_left(r.h + (r.w - r.h) * v.clamp(0.0, 1.0));
     for (part, ink) in [(full, c.on_accent), (rest, c.text)] {
@@ -901,6 +905,10 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         ui.text(&name, top, 12.5, 600, c.text);
         let line = r.cut_top(18.0);
         let v = if s.muted { 0.0 } else { s.volume };
+        if ui.liquid() {
+            ui.slider(line, v, None, &name, Slide::App(s.exe.clone()));
+            continue;
+        }
         let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);

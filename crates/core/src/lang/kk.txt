@@ -455,6 +455,7 @@ Calm = Байсалды
 Speed = Жылдамдық
 Relaxed = Баяу
 Snappy = Жылдам
+Liquid glass controls = Шыны басқару элементтері
 Scroll long titles = Ұзын атауларды жылжыту
 Colour from the album cover = Альбом мұқабасының түсі
 Animation effects are switched off in Windows, so everything appears at once here too. = Windows-та анимация өшірілген, сондықтан мұнда да бәрі бірден көрінеді.

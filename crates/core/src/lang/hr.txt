@@ -457,6 +457,7 @@ Calm = Mirno
 Speed = Brzina
 Relaxed = Opušteno
 Snappy = Žustro
+Liquid glass controls = Staklene kontrole
 Scroll long titles = Pomiči duge naslove
 Colour from the album cover = Boja s omota albuma
 Animation effects are switched off in Windows, so everything appears at once here too. = Animacije su isključene u sustavu Windows pa se i ovdje sve pojavljuje odmah.

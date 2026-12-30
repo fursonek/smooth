@@ -455,6 +455,7 @@ Calm = Kalm
 Speed = Snelheid
 Relaxed = Ontspannen
 Snappy = Vlot
+Liquid glass controls = Glazen bedieningselementen
 Scroll long titles = Lange titels laten scrollen
 Colour from the album cover = Kleur van de albumhoes
 Animation effects are switched off in Windows, so everything appears at once here too. = Animaties staan uit in Windows, dus ook hier verschijnt alles meteen.
