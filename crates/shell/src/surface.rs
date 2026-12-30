@@ -947,6 +947,14 @@ impl Page {
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
     }
+    /// The button of an island that is meant when none is hit: a small one is easily missed by a little. Not one that can be
+    /// moved by itself, because beside it is where its island is taken.
+    pub fn close_to(&self, x: f32, y: f32) -> Option<Place> {
+        let far = |r: Rect| (r.x - x).max(x - r.right()).max(0.0).hypot((r.y - y).max(y - r.bottom()).max(0.0));
+        let (i, s) = self.out.spots.iter().enumerate().min_by(|a, b| far(a.1.r).total_cmp(&far(b.1.r)))?;
+        let still = s.drag.is_none() && s.take.is_none() && !matches!(s.act, Act::Slide(_) | Act::None);
+        (still && far(s.r) <= 8.0).then_some(Place::Chrome(i))
+    }
     /// Grid position including the gutters, in the same coordinates as the painted cells.
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
         let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;

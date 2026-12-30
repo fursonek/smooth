@@ -1150,7 +1150,8 @@ impl Overlay {
                 Some((r.x, r.y))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
-            Some((s, f.page.hit(lx, ly)))
+            let close = || matches!(f.what, What::Island(_)).then(|| f.page.close_to(lx, ly)).flatten();
+            Some((s, f.page.hit(lx, ly).or_else(close)))
         })
     }
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
@@ -1557,6 +1558,47 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A screen far away from all others, so that nobody sees anything of it. `play` gets it with something to show.
+    fn far_away(edge: Edge, play: impl FnOnce(&mut Overlay, &mut State)) {
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let _ = win::register();
+        let mut st = crate::render::demo(true, None, None);
+        st.cfg.bar.edge = edge;
+        let gfx = Gfx::new().unwrap();
+        let m = Monitor { id: 0, name: String::new(), x: -31000, y: -31000, w: 1920, h: 1080, scale: 1.0, primary: false };
+        let mut o = Overlay::new(&gfx, &st, &m, false, false).unwrap();
+        play(&mut o, &mut st);
+    }
+    #[test]
+    fn a_small_button_is_hit_all_over_its_island() {
+        for edge in [Edge::Top, Edge::Left] {
+            far_away(edge, |o, st| {
+                st.cfg.bar.order = vec![Island::ShowDesktop, Island::Tray, Island::Apps];
+                // Only the arrow to those that are not shown.
+                let mut icon = smooth_platform::tray::Icon::default();
+                icon.pin_key = "app:chat:1".into();
+                icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+                st.tray.push(icon);
+                st.cfg.bar.tray_arrow = true;
+                st.cfg.bar.tray_pins.clear();
+                let motion = Motion { style: smooth_motion::Style::Springy, speed: smooth_motion::Speed::Normal, reduced: true };
+                o.refresh(st, motion, &Shown::default(), views::topic::ALL).unwrap();
+                for i in [Island::ShowDesktop, Island::Tray] {
+                    let r = o.island(i).unwrap();
+                    let points = (1..r.w as i32).flat_map(|x| (1..r.h as i32).map(move |y| (r.x + x as f32, r.y + y as f32)));
+                    let missed: Vec<_> = points.filter(|p| !matches!(o.hit(st, p.0, p.1), Some((Slot::Bar(k), Some(_))) if k == i)).collect();
+                    assert!(missed.is_empty(), "{edge:?}, {i:?} at {r:?}: {:?}", &missed[..missed.len().min(5)]);
+                }
+                // Beside an app its island is taken.
+                let apps = o.surface(Slot::Bar(Island::Apps)).unwrap();
+                let app = apps.page.out.spots.iter().filter(|s| s.drag.is_some()).map(|s| s.r).next().unwrap();
+                let (x, y) = if edge.upright() { (apps.rect.x + 1.0, apps.rect.y + app.cy()) } else { (apps.rect.x + app.cx(), apps.rect.y + 1.0) };
+                assert_eq!(o.hit(st, x, y).map(|h| h.1), Some(None), "{edge:?}");
+            });
+        }
+    }
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);
