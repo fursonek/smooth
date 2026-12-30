@@ -1,5 +1,54 @@
 //! What a notification says and shows, taken from its original text (XML).
 
+use std::time::{Duration, Instant};
+
+/// A notification's countdown runs only while nobody is reading it.
+#[derive(Clone, Copy, Debug)]
+pub struct Dismissal {
+    until: Instant,
+    order: Instant,
+    paused: Option<Instant>,
+}
+
+impl Dismissal {
+    pub fn new(until: Instant) -> Self {
+        Self { until, order: until, paused: None }
+    }
+    /// When to wake for expiry, if the countdown is running.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.paused.is_none().then_some(self.until)
+    }
+    pub fn active(&self, now: Instant) -> bool {
+        self.paused.is_some() || self.until > now
+    }
+    /// The deadline used to choose between this notification and a screenshot.
+    /// Merely hovering does not make an old message newer.
+    pub fn order(&self) -> Instant {
+        self.order
+    }
+    /// Returns whether the countdown changed, so its wake-up can be replaced.
+    pub fn hover(&mut self, now: Instant, over: bool) -> bool {
+        match (self.paused, over) {
+            (None, true) if self.active(now) => self.paused = Some(now),
+            (Some(since), false) => {
+                self.until += now.saturating_duration_since(since);
+                self.paused = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+    pub fn extend(&mut self, by: Duration) {
+        self.until += by;
+        self.order += by;
+    }
+    pub fn at_least(&mut self, now: Instant, left: Duration) {
+        let until = self.paused.unwrap_or(now) + left;
+        self.until = self.until.max(until);
+        self.order = self.order.max(until);
+    }
+}
+
 /// The words in it, one entry for each piece of text that is not empty. `values` are the names and words
 /// that Windows keeps beside the text, for the places where it only says `{name}`.
 pub fn lines(xml: &str, values: &[(String, String)]) -> Vec<String> {
@@ -443,5 +492,59 @@ mod tests {
         ] {
             assert_eq!(face(x), None, "{x}");
         }
+    }
+}
+
+#[cfg(test)]
+mod dismissal_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_remaining_time_while_hovered() {
+        let now = Instant::now();
+        let sec = |n| Duration::from_secs(n);
+        let mut timer = Dismissal::new(now + sec(6));
+        assert_eq!(timer.deadline(), Some(now + sec(6)));
+        assert!(timer.hover(now + sec(2), true));
+        assert_eq!(timer.deadline(), None);
+        assert!(timer.active(now + sec(30)));
+        assert!(!timer.hover(now + sec(30), true));
+        assert_eq!(timer.order(), now + sec(6));
+        assert!(timer.hover(now + sec(32), false));
+        assert_eq!(timer.deadline(), Some(now + sec(36)));
+        assert_eq!(timer.order(), now + sec(6));
+        assert!(timer.active(now + sec(35)));
+        assert!(!timer.active(now + sec(36)));
+    }
+
+    #[test]
+    fn hover_can_repeat_and_expiry_is_not_revived() {
+        let now = Instant::now();
+        let sec = |n| Duration::from_secs(n);
+        let mut timer = Dismissal::new(now + sec(6));
+        assert!(timer.hover(now + sec(1), true));
+        assert!(timer.hover(now + sec(10), false));
+        assert!(!timer.hover(now + sec(11), false));
+        assert!(timer.hover(now + sec(12), true));
+        assert!(timer.hover(now + sec(20), false));
+        assert_eq!(timer.deadline(), Some(now + sec(23)));
+        assert!(!timer.hover(now + sec(23), true));
+        assert!(!timer.active(now + sec(23)));
+    }
+
+    #[test]
+    fn longer_notifications_keep_their_budget_and_a_replacement_starts_fresh() {
+        let now = Instant::now();
+        let sec = |n| Duration::from_secs(n);
+        let mut timer = Dismissal::new(now + sec(6));
+        timer.hover(now + sec(2), true);
+        timer.extend(sec(6));
+        timer.at_least(now + sec(20), sec(20));
+        assert!(timer.hover(now + sec(22), false));
+        assert_eq!(timer.deadline(), Some(now + sec(42)));
+
+        let replacement = Dismissal::new(now + sec(28));
+        assert_eq!(replacement.deadline(), Some(now + sec(28)));
+        assert!(!replacement.active(now + sec(28)));
     }
 }

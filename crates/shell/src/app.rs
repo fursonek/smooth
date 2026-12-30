@@ -666,6 +666,7 @@ impl App {
             while let Ok(m) = self.rx.try_recv() {
                 self.message(m);
             }
+            self.update_toast_hover();
             let now = Instant::now();
             let due: Vec<Tick> = self.timers.iter().filter(|t| t.1 <= now).map(|t| t.0).collect();
             for t in due {
@@ -759,6 +760,7 @@ impl App {
             }
         }
         self.check_focus();
+        self.update_toast_hover();
         self.demand();
         self.aim();
         crate::uia::publish(self);
@@ -853,25 +855,7 @@ impl App {
         }
         let light = self.tells_brightness();
         smooth_platform::indicator::replace(light, || self.link.post(Msg::Brightness));
-        // When does what the pill shows run out?
-        let now = Instant::now();
-        let st = &self.st;
-        let ends = [
-            st.volume_until,
-            st.keyboard_until,
-            st.song_until,
-            st.told_until,
-            st.light.map(|l| l.1),
-            st.hint.as_ref().map(|h| h.until),
-            st.toast.as_ref().map(|t| t.until),
-            st.code.as_ref().map(|c| c.until),
-            st.shot.map(|s| s.until),
-            st.gives_way(),
-        ];
-        if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
-            self.cancel(Tick::Pill);
-            self.at(Tick::Pill, t);
-        }
+        self.arm_pill();
         // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
         // the music are there, the wave is only away for a moment.
         let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
@@ -889,6 +873,52 @@ impl App {
                     s.levels(&[0.0; 5], time);
                 }
             }
+        }
+    }
+
+    /// When does what the pill shows run out? Leave a tick that is already due
+    /// alone; it will clear expired items before a new wake-up is scheduled.
+    fn arm_pill(&mut self) {
+        let now = Instant::now();
+        let st = &self.st;
+        let ends = [
+            st.volume_until,
+            st.keyboard_until,
+            st.song_until,
+            st.told_until,
+            st.light.map(|l| l.1),
+            st.hint.as_ref().map(|h| h.until),
+            st.code.as_ref().map(|c| c.until),
+            st.shot.map(|s| s.until),
+            st.gives_way(),
+        ];
+        if self.timers.iter().any(|&(t, at)| t == Tick::Pill && at <= now) {
+            return;
+        }
+        // A toast whose deadline passed before it could be scheduled must
+        // still be removed; the other entries are harmless once expired.
+        let next = ends.into_iter().flatten().filter(|t| *t > now).chain(st.toast.as_ref().and_then(|t| t.timer.deadline())).min();
+        self.cancel(Tick::Pill);
+        if let Some(t) = next {
+            self.at(Tick::Pill, t);
+        }
+    }
+
+    /// Only pause a notification that is actually shown at the hovered place.
+    /// An open panel, another screen, or a temporary volume hint does not count.
+    pub fn update_toast_hover(&mut self) {
+        if self.st.toast.is_none() {
+            return;
+        }
+        let over = self.hover.is_some_and(|(win, slot, _)| {
+            self.screens.iter().find(|s| s.input == win).is_some_and(|s| match slot {
+                Slot::Note => self.st.holds_toast(s.m.id, true) && s.card(&self.st).is_some() && s.surface(slot).is_some(),
+                Slot::Bar(Island::Pill) => s.side.shows(Island::Pill) && self.st.holds_toast(s.m.id, false) && s.surface(slot).is_some_and(|f| f.what == What::Island(Island::Pill)),
+                _ => false,
+            })
+        });
+        if self.st.toast.as_mut().is_some_and(|t| t.timer.hover(Instant::now(), over)) {
+            self.arm_pill();
         }
     }
 
@@ -957,11 +987,7 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                // A card stays while it is pointed at.
-                if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
-                    t.until = t.until.max(now + Duration::from_secs(1));
-                }
-                if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
+                if self.st.toast.as_ref().is_some_and(|t| !t.timer.active(now)) {
                     self.st.toast = None;
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
@@ -2592,7 +2618,7 @@ impl App {
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
-        let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
+        let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.timer.active(now));
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
@@ -3055,7 +3081,7 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+            self.st.toast = Some(Toast::new(n, Instant::now() + secs, To::Sender));
             self.st.told_on = self.teller();
             self.dirty |= topic::NOTES;
         }
@@ -3130,7 +3156,7 @@ impl App {
             tray: None,
             asks: false,
         };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        self.st.toast = Some(Toast::new(n, Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), To::Sender));
         self.st.told_on = self.teller();
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -3378,7 +3404,7 @@ impl App {
         self.say(title, body);
         if let Some(t) = &mut self.st.toast {
             t.to = To::Update;
-            t.until += Duration::from_secs(6);
+            t.timer.extend(Duration::from_secs(6));
         }
     }
     pub fn look_for_update(&mut self) {
@@ -3452,7 +3478,8 @@ impl App {
     fn say_long(&mut self, title: &str, body: &str, to: To) {
         self.say(title, body);
         if let Some(t) = &mut self.st.toast {
-            (t.to, t.until) = (to, t.until.max(Instant::now() + Duration::from_secs(20)));
+            t.to = to;
+            t.timer.at_least(Instant::now(), Duration::from_secs(20));
         }
     }
     fn timer_done(&mut self) {

@@ -18,6 +18,7 @@ use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
+use smooth_core::toast::Dismissal;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -468,9 +469,14 @@ impl Timer {
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub note: os::notify::Note,
-    pub until: Instant,
+    pub timer: Dismissal,
     /// Where a click leads.
     pub to: To,
+}
+impl Toast {
+    pub fn new(note: os::notify::Note, until: Instant, to: To) -> Self {
+        Self { note, timer: Dismissal::new(until), to }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -1304,8 +1310,12 @@ impl State {
     }
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
-        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
+        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.timer.active(Instant::now()));
         Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
+    }
+    /// Whether the hovered surface can hold the current notification.
+    pub fn holds_toast(&self, monitor: isize, corner: bool) -> bool {
+        self.cfg.alerts.in_pill && !self.cfg.alerts.do_not_disturb && if corner { self.card(monitor).is_some() } else { self.pill(monitor) == Pill::Toast }
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
@@ -1325,7 +1335,7 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
+        let toast = self.toast.as_ref().filter(|t| t.timer.active(now) && self.tells(monitor) && self.cfg.alerts.card == Corner::Off).map(|t| t.timer.order());
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -1640,7 +1650,7 @@ pub mod tests {
         let note =
             |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
         st.notes.push(note(1));
-        st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
+        st.toast = Some(Toast::new(note(2), Instant::now(), To::Sender));
         assert_eq!(st.note(1), Some(&note(1)));
         assert_eq!(st.note(2), Some(&note(2)));
         st.notes.clear();
@@ -1671,12 +1681,52 @@ pub mod tests {
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
-        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(60), To::Sender));
         assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
         st.cfg.alerts.card = Corner::TopRight;
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+    }
+    #[test]
+    fn a_paused_notification_still_shows_only_on_its_screen() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        // Its original timeout is in the past, but it was hovered before then.
+        let now = Instant::now();
+        let mut toast = Toast::new(note, now - Duration::from_secs(10), To::Sender);
+        assert!(toast.timer.hover(now - Duration::from_secs(12), true));
+        assert_eq!(toast.timer.deadline(), None);
+        st.toast = Some(toast);
+        st.told_on = Some(2);
+        st.cfg.alerts.in_pill = true;
+        assert_eq!([st.pill(1), st.pill(2)], [Pill::Idle, Pill::Toast]);
+        assert!(!st.holds_toast(1, false) && st.holds_toast(2, false));
+        st.volume_until = Some(now + Duration::from_secs(60));
+        assert_eq!(st.pill(2), Pill::Volume);
+        assert!(!st.holds_toast(2, false));
+        st.volume_until = None;
+        st.shot = Some(Shot { id: 1, until: now + Duration::from_secs(10), away: false });
+        assert_eq!(st.pill(2), Pill::Shot);
+        assert!(!st.holds_toast(2, false));
+        // A screenshot must not be displaced by the time added upon resuming.
+        let timer = &mut st.toast.as_mut().unwrap().timer;
+        assert!(timer.hover(now, false));
+        assert_eq!(timer.deadline(), Some(now + Duration::from_secs(2)));
+        assert_eq!(st.pill(2), Pill::Shot);
+        st.shot = None;
+        st.cfg.alerts.card = Corner::TopRight;
+        assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+        assert!(!st.holds_toast(2, false) && st.holds_toast(2, true));
+        st.cfg.alerts.do_not_disturb = true;
+        assert!(!st.holds_toast(2, true));
+        st.cfg.alerts.do_not_disturb = false;
+        st.cfg.alerts.in_pill = false;
+        assert!(!st.holds_toast(2, true));
+        // Changing the setting affects subsequent notifications, not the
+        // remaining time of a notification that was already on screen.
+        st.cfg.alerts.seconds = 20;
+        assert_eq!(st.toast.as_ref().unwrap().timer.deadline(), Some(now + Duration::from_secs(2)));
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());
