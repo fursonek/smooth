@@ -3141,18 +3141,21 @@ impl App {
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
-    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32) {
+    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32, grant_focus: bool) {
         if pid == 0 || self.run.hands_off {
             return;
         }
         let panel = self.tray_in_panel();
-        if panel && wins::foreground() != input {
+        if should_focus_tray_input(panel, grant_focus, wins::foreground() == input) {
             win::focus(input);
         }
         self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
         self.make_way(0);
         // On the bar nothing waits to be closed, so a slow program may take its time.
         self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
+        if wins::pid(util::hwnd(wins::foreground())) == pid {
+            self.tray_foreground(false);
+        }
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -3765,6 +3768,10 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+fn should_focus_tray_input(in_panel: bool, grant_focus: bool, already_focused: bool) -> bool {
+    (in_panel || grant_focus) && !already_focused
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3863,5 +3870,14 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn tray_input_focuses_on_panel_or_right_click_when_unfocused() {
+        assert!(should_focus_tray_input(false, true, false));
+        assert!(!should_focus_tray_input(false, false, false));
+        assert!(should_focus_tray_input(true, false, false));
+        assert!(!should_focus_tray_input(true, true, true));
+        assert!(!should_focus_tray_input(false, true, true));
     }
 }

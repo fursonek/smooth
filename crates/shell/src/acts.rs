@@ -7,7 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
 use smooth_core::agents::Maker;
-use smooth_core::config::{Island, Several, Tool, Tools};
+use smooth_core::config::{Edge, Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::layout::Seat;
@@ -931,17 +931,11 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            let mut point = (at.x, at.y);
-            if screen.edge.upright() && matches!(at.slot, Slot::Bar(_)) {
-                // Programs open their menus at that point, above or below it. This way it is beside the bar.
-                let s = Seat { off: crate::layout::strip(&self.st), ..screen.seat(rect(at.x, at.y, 0.0, 0.0)) };
-                let r = screen.edge.place((screen.ctx.w, screen.ctx.h), s);
-                point = (r.x, r.y);
-            }
+            let point = tray_anchor(screen.edge, (screen.ctx.w, screen.ctx.h), crate::layout::strip(&self.st), (at.x, at.y), matches!(at.slot, Slot::Bar(_)));
             let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || self.shown.panel.is_none() {
-                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
+                self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t), c == tray::Click::Right);
             }
             tray::click(&t, c, x, y, place);
         }
@@ -1132,5 +1126,31 @@ impl App {
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
+    }
+}
+
+/// Place a bar tray click on the inner edge of the bar so native menus open clear of it instead of underneath it.
+fn tray_anchor(edge: Edge, screen: (f32, f32), strip: f32, at: (f32, f32), on_bar: bool) -> (f32, f32) {
+    if !on_bar {
+        return at;
+    }
+    let s = Seat { off: strip, ..edge.seat(screen, rect(at.0, at.1, 0.0, 0.0)) };
+    let r = edge.place(screen, s);
+    (r.x, r.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bar_tray_clicks_anchor_on_inner_edge() {
+        let screen = (1920.0, 1080.0);
+        let strip = 42.0;
+        assert_eq!(tray_anchor(Edge::Top, screen, strip, (1600.0, 20.0), true), (1600.0, 42.0));
+        assert_eq!(tray_anchor(Edge::Bottom, screen, strip, (1600.0, 1060.0), true), (1600.0, 1038.0));
+        assert_eq!(tray_anchor(Edge::Left, screen, strip, (20.0, 600.0), true), (42.0, 600.0));
+        assert_eq!(tray_anchor(Edge::Right, screen, strip, (1900.0, 600.0), true), (1878.0, 600.0));
+        assert_eq!(tray_anchor(Edge::Top, screen, strip, (1600.0, 200.0), false), (1600.0, 200.0));
     }
 }
