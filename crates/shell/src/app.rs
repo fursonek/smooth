@@ -781,7 +781,7 @@ impl App {
 
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
     /// another screen.
-    fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
+    pub(crate) fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
     }
     /// Start and stop whatever costs something, depending on what is on show.
@@ -1110,7 +1110,7 @@ impl App {
                     _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
                     _ => Audience::Nobody,
                 };
-                jobs::limits(&self.link, &self.st.cfg.ai, by);
+                jobs::limits(&self.link, &self.st.cfg.ai, by, false);
                 self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
             }
             Tick::Agents => {
@@ -1881,8 +1881,9 @@ impl App {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
                 }
-                if st.accounts != accounts || st.found != found {
+                if st.accounts != accounts || st.found != found || st.limits_busy {
                     (st.accounts, st.found) = (accounts, found);
+                    st.limits_busy = false;
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();

@@ -579,10 +579,11 @@ pub fn agents(link: &Link, by: Maker) {
     });
 }
 /// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
-pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
+/// `fresh` asks custom web sources again without using the short cache.
+pub fn limits(link: &Link, cfg: &Ai, by: Audience, fresh: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
-        let Some((all, found)) = read_limits(&cfg) else { return };
+        let Some((all, found)) = read_limits(&cfg, fresh) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
         let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
         // Nobody waits for the answers.
@@ -601,7 +602,7 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
-fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
+fn read_limits(cfg: &Ai, fresh: bool) -> Option<(Vec<Plan>, Found)> {
     let app = claude_app_file();
     let claude = app.is_some();
     let mut all = vec![];
@@ -645,7 +646,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     all.extend(orca.into_iter().flatten());
     for s in &cfg.sources {
         let own = match s.starts_with("https://") {
-            true => usage::own(&fetched(s), s, os::util::now()),
+            true => usage::own(&fetched(s, fresh), s, os::util::now()),
             false => os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
         };
         found.own.push(own.len());
@@ -674,9 +675,12 @@ struct Page {
     /// When it came. `None` while somebody is still waiting for it.
     at: Option<Instant>,
 }
-/// A page, asked for at most every five minutes.
-fn fetched(url: &str) -> String {
+/// A page, asked for at most every five minutes. `fresh` ignores what was kept.
+fn fetched(url: &str, fresh: bool) -> String {
     static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
+    if fresh {
+        KEPT.lock().unwrap().retain(|p| p.url != url);
+    }
     kept(&KEPT, url, || os::web::get(url).unwrap_or_default())
 }
 /// Nobody waits for a page that somebody else is fetching: a server may take very long, and the other limits have nothing to do with it.

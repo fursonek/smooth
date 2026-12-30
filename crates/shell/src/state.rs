@@ -340,6 +340,7 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     RefreshWifi,
+    RefreshLimits,
     Bluetooth(bool),
     Airplane(bool),
     Hotspot(bool),
@@ -732,6 +733,8 @@ pub struct State {
     pub habits: Habits,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    /// A manual limits refresh is waiting for its answer.
+    pub limits_busy: bool,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
@@ -933,6 +936,7 @@ impl State {
             habits: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            limits_busy: false,
             github: vec![],
             update: Update::default(),
             desktops: Default::default(),
