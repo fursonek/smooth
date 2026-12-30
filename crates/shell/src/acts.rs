@@ -520,6 +520,18 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
+            Act::RefreshLimits => {
+                if !self.st.limits_busy {
+                    self.st.limits_busy = true;
+                    self.dirty |= topic::LIMITS;
+                    let by = match self.panel() {
+                        Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => crate::ask::Audience::Panel,
+                        _ if self.shows(|i| i == Island::Ai) => crate::ask::Audience::Bar,
+                        _ => crate::ask::Audience::Nobody,
+                    };
+                    jobs::limits(&self.link, &self.st.cfg.ai, by, true);
+                }
+            }
             Act::Airplane(on) => {
                 self.st.net.airplane = Some(on);
                 if on {
