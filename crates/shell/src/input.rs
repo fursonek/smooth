@@ -15,8 +15,9 @@ use smooth_compose::reading::starts_rtl;
 use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
+use smooth_core::folders;
 use smooth_core::i18n::{plural, tr};
-use smooth_core::layout::{drop_at, drop_index, move_item, Item, Seat};
+use smooth_core::layout::{drop_at, drop_index, Item, Seat};
 use smooth_core::start::{Drag, Target, Tile};
 use smooth_core::{rect, Rect};
 use smooth_platform::{apps, audio, clipboard, keys, util, wins};
@@ -86,7 +87,7 @@ fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
             [w] => Some(Reach::Window(w.hwnd)),
             _ => Some(Reach::Panel(What::Windows(id.clone()))),
         },
-        (Slot::Bar(_), Act::Toggle(w @ What::Widget(Island::Apps))) => Some(Reach::Panel(w.clone())),
+        (Slot::Bar(_), Act::Toggle(w @ What::Widget(Island::Apps))) | (Slot::Bar(_) | Slot::Pop, Act::Toggle(w @ What::BarFolder(_))) => Some(Reach::Panel(w.clone())),
         (Slot::Bar(_), Act::ShowDesktop) => Some(Reach::Desktop),
         (Slot::Pop, Act::Window(w)) | (Slot::Bar(_) | Slot::Pop, Act::One(_, w)) => Some(Reach::Window(*w)),
         _ => None,
@@ -118,6 +119,8 @@ pub const RESTS: Duration = Duration::from_secs(4);
 const APP_DRAG: f32 = 5.0;
 /// How long an app rests on another one before the folder of the two shows.
 const GROUP_DELAY: u64 = 220;
+/// The same on the bar, where one passes over the others on the way to another place.
+const REST_DELAY: u64 = 380;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
@@ -883,6 +886,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, win) => {
+                self.st.group_onto = None;
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
@@ -1007,6 +1011,11 @@ impl App {
     }
 
     pub fn arm_start_group(&mut self) {
+        if let (Grab::App(..), Some(onto)) = (&self.grab, &mut self.st.group_onto) {
+            onto.1 = true;
+            self.dirty |= topic::APPS;
+            return;
+        }
         let Grab::Start { icon, .. } = &self.grab else { return };
         let Some(d) = self.st.pin_drag.as_mut().filter(|d| matches!(d.target, Target::Wait(_))) else { return };
         d.arm();
@@ -1025,29 +1034,45 @@ impl App {
         let start = edge.turn((s.rect.x, s.rect.y)).0;
         // In the order of the icons, which can be from right to left.
         let way = if crate::layout::mirrored(&self.st) { -1.0 } else { 1.0 };
-        let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
+        let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.button()?))).collect();
         let Some(from) = all.iter().position(|c| *c.1 == key) else { return };
         let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), way * (edge.turn(p.r.center_point()).0 + start))).collect();
         // Not over the Start button or another island.
         let at = way * (way * x).clamp(centres[0].1, centres[centres.len() - 1].1) - start;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(edge, &key, at, scale));
-        // The others make room.
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, way * x);
-        // The windows of an app stay together.
-        if centres[to].0 != centres[from].0 {
-            let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
-            if let (Some(a), Some(b)) = (place(&self.st, &centres[from].0), place(&self.st, &centres[to].0)) {
-                move_item(&mut self.st.order, a, b);
-                self.windows();
+        // The others make room, unless the pointer rests on one of them. Folders do not go into each other.
+        let row = centres.iter().map(|c| c.1).collect::<Vec<_>>();
+        let sure = self.st.group_onto.as_ref().filter(|g| g.1).and_then(|g| centres.iter().position(|c| c.0 == g.0));
+        let to = if folders::of_key(&centres[from].0).is_some() { Ok(drop_index(&row, from, way * x)) } else { folders::aim(&row, from, way * x, sure) };
+        let onto = to.err().map(|i| &centres[i].0).filter(|o| **o != centres[from].0);
+        if self.st.group_onto.as_ref().map(|g| &g.0) != onto {
+            self.cancel(Tick::StartGroup);
+            if self.st.group_onto.take().is_some_and(|g| g.1) {
+                self.dirty |= topic::APPS;
+            }
+            if let Some(o) = onto {
+                self.st.group_onto = Some((o.clone(), false));
+                self.after(Tick::StartGroup, REST_DELAY);
             }
         }
+        let Ok(to) = to else { return };
+        // The windows of an app stay together.
+        if centres[to].0 != centres[from].0 && folders::shift(&mut self.st.order, &self.st.cfg.bar.folders, &centres[from].0, &centres[to].0) {
+            self.windows();
+        }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
+    fn drop_app(&mut self, n: usize, key: &str) {
+        self.cancel(Tick::StartGroup);
+        let onto = self.st.group_onto.take().filter(|g| g.1).map(|g| folders::of_key(&g.0).map_or(Tile::App(g.0), Tile::Folder));
+        let app = self.screens[n].surface(Slot::Bar(Island::Apps)).and_then(|s| s.page.out.spots.iter().find(|p| p.drag.as_deref() == Some(key))?.act.app().cloned());
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
+        }
+        if let (Some(app), Some(onto)) = (app, onto) {
+            self.group_on_bar(&app, &onto, self.screens[n].m.id);
         }
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
@@ -1448,6 +1473,10 @@ impl App {
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if self.st.naming.take().is_some() => {
+                self.st.drafts.remove(&Field::FolderName);
+                self.set_field(None);
+            }
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
@@ -1833,8 +1862,9 @@ impl App {
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
-                if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                if let Some(id) = folders::gather(self.st.apps_on(at.monitor), &self.st.cfg.bar.folders).get(n).map(|t| t.id.clone()) {
+                    let folder = folders::of_key(&id).map(|f| Act::Toggle(What::BarFolder(f)));
+                    self.act(folder.unwrap_or(if new { Act::NewWindow(id) } else { Act::App(id) }), at);
                 }
             }
             Key::VolumeUp => self.volume(2),
@@ -2238,7 +2268,10 @@ impl App {
             let s = self.screens[n].surface(slot)?;
             let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
             let at = along((x - s.rect.x, y - s.rect.y));
-            let mut before = s.page.out.spots.iter().filter(|p| along(p.r.center_point()) < at).filter_map(|p| p.act.app().cloned());
+            let mut before = s.page.out.spots.iter().filter(|p| along(p.r.center_point()) < at).filter_map(|p| match &p.act {
+                Act::Toggle(What::BarFolder(f)) => self.st.bar_folder(*f)?.apps.last().cloned(),
+                act => act.app().cloned(),
+            });
             return Some(Goal::Pin(before.next_back()));
         }
         on?.app().filter(|id| files && apps::opens_files(id)).map(|id| Goal::Open(id.clone()))

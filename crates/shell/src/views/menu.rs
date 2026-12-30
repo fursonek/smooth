@@ -4,10 +4,11 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::folders;
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
-use smooth_core::start::Tile;
+use smooth_core::start::{Folder, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::stats::{may_end, Process};
@@ -44,6 +45,23 @@ pub fn ending(st: &State, p: &Process) -> String {
 pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
+/// What dragging one icon onto another does, for the keyboard.
+fn grouping(st: &State, id: &str, monitor: isize) -> Vec<(char, String, Act)> {
+    let all = &st.cfg.bar.folders;
+    if folders::holding(all, id).is_some() {
+        return vec![(g::BACK, tr("Move out of folder").into(), Act::BarOut(id.into()))];
+    }
+    let into = |f: &Folder| (g::FOLDER, tr("Move to {}").replacen("{}", &f.name, 1), Act::BarGroup(id.into(), Tile::Folder(f.id)));
+    let mut v: Vec<_> = all.iter().take(4).map(into).collect();
+    // The app next to it, or the one before the last.
+    let row: Vec<String> = folders::gather(st.apps_on(monitor), all).into_iter().map(|t| t.id).collect();
+    let next = row.iter().position(|t| t == id).and_then(|at| {
+        let near = [Some(at + 1), at.checked_sub(1)].into_iter().flatten();
+        near.filter_map(|i| row.get(i)).find(|t| folders::of_key(t).is_none())
+    });
+    v.extend(next.map(|n| (g::ADD, tr("New folder with {}").replacen("{}", &st.app_name(n), 1), Act::BarGroup(id.into(), Tile::App(n.clone())))));
+    v
+}
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
@@ -56,7 +74,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let game = id.starts_with("steam:");
             let mut v = vec![];
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
-            let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
+            let groups = grouping(st, id, ctx.monitor);
+            let most = (((ctx.h - 480.0 - ROW * groups.len() as f32) / ROW).max(0.0) as usize).clamp(3, 12);
             for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
                 let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
                 if !group.title.is_empty() {
@@ -86,6 +105,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            v.extend(groups.into_iter().map(|(glyph, label, act)| i(glyph, &label, act)));
             v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())));
             if st.cfg.bar.icons.contains_key(id) {
                 v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())));
@@ -135,6 +155,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Letters => vec![],
+        Menu::BarFolder(id) => {
+            vec![i(g::FOLDER, tr("Open folder"), Act::Open(What::BarFolder(*id))), i(g::EDIT, tr("Rename"), Act::NameBarFolder(*id)), i(g::APPS, tr("Ungroup"), Act::BarUngroup(*id))]
+        }
         Menu::StartFolder(id) => {
             vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
         }

@@ -2,7 +2,6 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::applist::{self, Row};
-use smooth_core::color::{rgb, Color};
 use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::Tile;
@@ -184,50 +183,15 @@ fn app_icon(ui: &Ui, r: Rect, id: &str) {
     ui.picture(&IconRef::App(id.into()), r);
 }
 
-/// Centre incomplete rows and let a single row use slightly larger icons.
-fn miniature(r: Rect, count: usize, i: usize) -> Rect {
-    let size = if count <= 2 { 16.0 } else { 14.0 };
-    let x = match (count, i) {
-        (1, _) | (3, 2) => 0.0,
-        (_, 0 | 2) => -8.0,
-        _ => 8.0,
-    };
-    let y = if count <= 2 {
-        0.0
-    } else if i < 2 {
-        -8.0
-    } else {
-        8.0
-    };
-    r.center(size, size).offset(x, y)
-}
-
 fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone) {
     if !ui.p.sees(r.inset(-4.0, -4.0)) {
         return;
     }
-    if ui.c.edge.is_some() {
-        ui.plate(r, FOLDER_RADIUS, ui.c.card);
-    }
-    let (shadow, top, bottom, rim) = if ui.c.edge.is_some() {
-        (0.0, Color::WHITE.alpha(0.0), Color::WHITE.alpha(0.0), 0.0)
-    } else if ui.c.dark {
-        (0.24, Color::WHITE.alpha(0.33), rgb(0xb9c9ec).alpha(0.18), 0.26)
-    } else {
-        (0.115, Color::WHITE.alpha(0.90), rgb(0xfafcff).alpha(0.46), 0.84)
-    };
-    for i in (0..5).rev() {
-        let spread = i as f32 * 0.42;
-        let shade = rgb(0x02091b).alpha(shadow * (5 - i) as f32 / 15.0);
-        ui.p.fill(r.inset(-spread, -spread).offset(0.0, 1.35), FOLDER_RADIUS + spread, shade);
-    }
-    ui.p.fill_gradient(r, FOLDER_RADIUS, &[(0.0, top), (1.0, bottom)], false);
-    ui.p.stroke(r, FOLDER_RADIUS, 0.9, Color::WHITE.alpha(rim));
-    ui.p.stroke(r.inset(1.0, 1.0), FOLDER_RADIUS - 1.0, 0.5, Color::WHITE.alpha(0.08));
+    folder_plate(ui.p, &ui.c, r, FOLDER_RADIUS);
     let preview = apps.take(4);
     let count = preview.clone().count();
     for (i, id) in preview.enumerate() {
-        app_icon(ui, miniature(r, count, i), id);
+        app_icon(ui, miniature(r, 1.0, count, i), id);
     }
 }
 
@@ -544,7 +508,7 @@ mod tests {
     fn folder_previews_centre_each_row_inside_the_tile() {
         let r = rect(31.5, 72.0, ICON_SIZE, ICON_SIZE);
         for count in 1..=4 {
-            let icons: Vec<_> = (0..count).map(|i| miniature(r, count, i)).collect();
+            let icons: Vec<_> = (0..count).map(|i| miniature(r, 1.0, count, i)).collect();
             for row in icons.chunks(2) {
                 assert_eq!((row[0].x + row.last().unwrap().right()) / 2.0, r.cx());
                 if row.len() == 2 {

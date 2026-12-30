@@ -9,6 +9,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
+use smooth_core::folders;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
 use smooth_core::stash::StashKind;
 use smooth_core::usage::{seats, Plan, Window};
@@ -998,9 +999,21 @@ pub struct AppButton {
 }
 pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
     let id = t.id.clone();
+    if let Some(f) = folders::of_key(&id).and_then(|f| st.bar_folder(f)) {
+        return AppButton { name: f.name.clone(), act: Act::Toggle(What::BarFolder(f.id)), key: id, menu: Act::Open(What::Menu(Menu::BarFolder(f.id))) };
+    }
     match st.one(t) {
         Some(w) => AppButton { name: w.title.clone(), act: Act::One(id.clone(), w.hwnd), key: st.icon_of(&id, w.hwnd), menu: Act::Open(What::Menu(Menu::One(id, w.hwnd))) },
         None => AppButton { name: st.app_name(&id), act: Act::App(id.clone()), key: id.clone(), menu: Act::Open(What::Menu(Menu::App(id))) },
+    }
+}
+
+/// The picture of a button: of its app, or of the first ones in a folder.
+pub fn picture(st: &State, t: &smooth_core::tasks::Task, name: &str) -> Drawn {
+    let one = |id: &str, name: &str| st.app_icon(id).map_or_else(|| Drawn::Letter(name.into()), |b| Drawn::Icon(b, 1.0));
+    match folders::of_key(&t.id).and_then(|f| st.bar_folder(f)) {
+        Some(f) => Drawn::Folder(f.apps.iter().take(4).map(|a| one(a, &st.app_name(a))).collect()),
+        None => one(&t.id, name),
     }
 }
 
@@ -1011,13 +1024,18 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
         return (0.0, 0.0);
     }
     let all = st.tasks_on(ctx.monitor);
-    let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
+    let n = all.iter().filter(|t| titled(t)).count() as f32;
     let each = ((ctx.w * 0.42 - all.len() as f32 * SLOT) / n.max(1.0)).min(130.0).floor();
     if each < 44.0 {
         (0.0, 0.0)
     } else {
         (each, each * n)
     }
+}
+
+/// A folder is no window, whatever is open in it.
+fn titled(t: &smooth_core::tasks::Task) -> bool {
+    !t.windows.is_empty() && folders::of_key(&t.id).is_none()
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -1044,7 +1062,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
-        let title = if t.windows.is_empty() { 0.0 } else { title };
+        let title = if titled(t) { title } else { 0.0 };
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
@@ -1071,13 +1089,19 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 (Some(p), _) => p,
                 (_, Some(Badge::Number(n))) => n.clone(),
                 _ if alert => tr("Wants your attention").into(),
+                _ if folders::of_key(&t.id).is_some() => tr("Folder").into(),
                 _ => String::new(),
             };
             let icon = place(r, icon, edge);
-            let draw = match st.app_icon(&t.id) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
-            };
+            let mut draw = picture(st, t, &name);
+            // Letting go now would make the two a folder, or put the held one into this.
+            let grouping = st.group_onto.as_ref().is_some_and(|(onto, sure)| *sure && *onto == t.id);
+            if grouping {
+                if !matches!(draw, Drawn::Folder(_)) {
+                    draw = Drawn::Folder(vec![draw]);
+                }
+                ui.p.fill(cell(r, edge, 38.0, 36.0), 12.0, c.accent.alpha(0.34));
+            }
             ui.out.sprites.push(Sprite { key: key.clone(), r: icon, draw, badge, magnify: true });
             if alert {
                 ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0, c.warn.alpha(0.22));

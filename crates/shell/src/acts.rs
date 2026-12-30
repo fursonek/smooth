@@ -9,10 +9,11 @@ use crate::win;
 use smooth_core::agents::Maker;
 use smooth_core::config::{Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
+use smooth_core::folders;
 use smooth_core::i18n::tr;
 use smooth_core::layout::Seat;
 use smooth_core::removal::Remove;
-use smooth_core::start::{StartPins, Tile};
+use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
@@ -156,6 +157,11 @@ impl App {
                     self.open(w, Some(at.monitor), Some(at.from))
                 }
             }
+            // In a folder there is no room for their pictures, so they take its place.
+            Act::App(id) if at.slot == Slot::Pop && matches!(self.panel(), Some(What::BarFolder(_))) && self.st.cfg.bar.several != Several::Next && self.windows_of(&id, at.monitor).len() > 1 => {
+                let from = self.shown.panel.as_ref().map(|p| p.from);
+                self.open(What::Windows(id), Some(at.monitor), from)
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Seek(to) => {
                 if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
@@ -212,6 +218,18 @@ impl App {
                 self.st.drafts.insert(Field::FolderName, name);
                 self.set_field(Some(Field::FolderName));
             }
+            Act::BarGroup(id, onto) => self.group_on_bar(&id, &onto, at.monitor),
+            Act::BarOut(id) => {
+                let mut all = self.st.cfg.bar.folders.clone();
+                folders::take_out(&mut all, &mut self.st.order, &id);
+                self.regroup(all);
+            }
+            Act::BarUngroup(id) => {
+                let mut all = self.st.cfg.bar.folders.clone();
+                all.retain(|f| f.id != id);
+                self.regroup(all);
+            }
+            Act::NameBarFolder(id) => self.name_bar_folder(id, at.monitor),
             Act::TakePins => jobs::start_pins(&self.link),
             Act::AppFolder(name) => {
                 if !self.st.open_folders.remove(&name) {
@@ -985,6 +1003,41 @@ impl App {
             self.show_folder(None);
         }
     }
+    /// Put an app of the bar into a folder, or make one of two apps. Whoever makes a folder may want to give it a name.
+    pub fn group_on_bar(&mut self, app: &str, onto: &Tile, monitor: isize) {
+        let mut all = self.st.cfg.bar.folders.clone();
+        let Some(id) = folders::group(&mut all, &mut self.st.order, app, onto, tr("New folder")) else { return };
+        let fresh = self.st.bar_folder(id).is_none();
+        self.regroup(all);
+        if fresh && self.st.bar_folder(id).is_some() {
+            self.name_bar_folder(id, monitor);
+        }
+    }
+    /// Other folders on the bar. What is in one is pinned.
+    fn regroup(&mut self, all: Vec<Folder>) {
+        let st = &self.st;
+        let inside = |id: &String| folders::holding(&all, id).is_some();
+        let pins = st.order.iter().filter(|o| st.pins().contains(o) || inside(o)).cloned().collect();
+        let profiles: Vec<_> = st.order.iter().filter(|o| inside(o)).filter_map(|o| Some((o.clone(), st.profile(o)?.clone()))).collect();
+        self.set(|c| {
+            (c.bar.pins, c.bar.folders) = (Some(pins), all);
+            c.bar.profiles.extend(profiles);
+        });
+    }
+    fn name_bar_folder(&mut self, id: u32, monitor: isize) {
+        let w = What::BarFolder(id);
+        if !self.is_open(&w, monitor) || self.soft {
+            self.open(w, Some(monitor), None);
+        }
+        // Another name that is being typed is finished first.
+        self.set_field(None);
+        let Some(f) = self.st.bar_folder(id) else { return };
+        let mut name = TextBox::new(&f.name);
+        name.select_all();
+        self.st.drafts.insert(Field::FolderName, name);
+        self.st.naming = Some(id);
+        self.set_field(Some(Field::FolderName));
+    }
     pub fn show_folder(&mut self, id: Option<u32>) {
         self.show_focus(None);
         self.set_field(id.is_none().then_some(Field::Search));
@@ -1089,6 +1142,14 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::FolderName if self.st.naming.is_some() => {
+                let id = self.st.naming.take();
+                self.set(|c| {
+                    if let Some(f) = c.bar.folders.iter_mut().find(|f| Some(f.id) == id && !t.is_empty()) {
+                        f.name = t;
+                    }
+                });
+            }
             Field::FolderName => {
                 if let Some(id) = self.st.start_folder().map(|f| f.id) {
                     self.arrange(|p| p.rename(id, &t));

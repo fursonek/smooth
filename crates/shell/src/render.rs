@@ -139,6 +139,11 @@ fn over(st: &State) -> Toast {
     Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Timer(false) }
 }
 
+/// Some of the apps on the bar in a folder.
+fn folder(st: &mut State) {
+    let apps = [1, 2, 3, 4].map(|i| st.taskbar_pins[i].clone()).to_vec();
+    st.cfg.bar.folders = vec![smooth_core::start::Folder { id: 1, name: tr("Apps").into(), apps }];
+}
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
@@ -155,6 +160,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "bar-apart" | "bar-titles" => {
             (st.cfg.bar.several, st.cfg.bar.titles) = (Several::Apart, name == "bar-titles");
             return Some(vec![]);
+        }
+        "bar-folder" => {
+            folder(st);
+            return Some(vec![]);
+        }
+        // An icon rests on another one, which is about to become a folder.
+        "bar-grouping" => {
+            st.group_onto = Some((st.taskbar_pins[1].clone(), true));
+            return Some(vec![]);
+        }
+        "folder" | "folder-rename" => {
+            folder(st);
+            if name == "folder-rename" {
+                let mut field = TextBox::new(tr("Apps"));
+                field.select_all();
+                (st.field, st.naming) = (Some(Field::FolderName), Some(1));
+                st.drafts.insert(Field::FolderName, field);
+            }
+            What::BarFolder(1)
         }
         "bar-lines" => {
             st.cfg.bar.marks = smooth_core::config::Marks::Lines;

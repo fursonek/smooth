@@ -538,6 +538,8 @@ pub struct Bar {
     pub card: String,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// Which of the pins are behind one icon.
+    pub folders: Vec<crate::start::Folder>,
     pub hidden_apps: Vec<String>,
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
@@ -757,6 +759,7 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        crate::folders::repair(&mut self.folders, self.pins.as_deref().unwrap_or_default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
@@ -1173,6 +1176,7 @@ impl Default for Bar {
             gpu: GpuShows::Load,
             card: String::new(),
             pins: None,
+            folders: vec![],
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),

@@ -49,7 +49,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                (n.min(5) as f32 * APP_W + 24.0, (n.div_ceil(5) as f32 * APP_H + 24.0).min(max))
             }
             _ => (300.0, 200.0),
         },
@@ -171,7 +171,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
-            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
+            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * APP_H));
         }
         _ => {}
     }
@@ -179,26 +179,30 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 /// The apps there was no room for on the bar.
 fn more_apps(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let tasks = st.tasks_on(ui.ctx.monitor);
     let mut a = ui.p.area();
     for row in tasks[ui.ctx.apps.min(tasks.len())..].chunks(5) {
-        let mut line = a.cut_top(86.0);
+        let mut line = a.cut_top(APP_H);
         for t in row {
-            let r = line.cut_left(84.0).inset(2.0, 2.0);
             let AppButton { name, act, menu, .. } = button(st, t);
-            ui.spot(r, &name, 14.0, act).alt = menu;
-            let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
-            ui.picture(&IconRef::App(t.id.clone()), icon);
-            if let Some(b) = st.badge(t) {
-                b.draw(ui.p, b.place(icon));
-            }
-            ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-            if !t.windows.is_empty() {
-                let col = if st.alert(t) { c.warn } else { c.accent };
-                ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-            }
+            app_tile(ui, line.cut_left(APP_W), t, &name, act, menu);
         }
+    }
+}
+/// An app that is not on the bar itself, with its name.
+pub fn app_tile(ui: &mut Ui, r: Rect, t: &smooth_core::tasks::Task, name: &str, act: Act, menu: Act) {
+    let (st, c, r) = (ui.st, ui.c, r.inset(2.0, 2.0));
+    ui.spot(r, name, 14.0, act).alt = menu;
+    let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+    draw_sprite(ui.p, &c, &super::bar::picture(st, t, name), icon);
+    if let Some(b) = st.badge(t) {
+        b.draw(ui.p, b.place(icon));
+    }
+    ui.center(name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
+    if !t.windows.is_empty() {
+        let col = if st.alert(t) { c.warn } else { c.accent };
+        ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
     }
 }
 

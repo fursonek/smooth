@@ -155,6 +155,10 @@ pub struct Sprite {
     /// Grows when the pointer comes near.
     pub magnify: bool,
 }
+/// The place of an app with its name below it, in a panel of the bar.
+pub const APP_W: f32 = 84.0;
+pub const APP_H: f32 = 86.0;
+
 /// What an app wants to say on its icon.
 #[derive(Clone)]
 pub enum Badge {
@@ -207,6 +211,8 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// A folder with the pictures of the first apps in it.
+    Folder(Vec<Drawn>),
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
@@ -220,6 +226,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Folder(a), Drawn::Folder(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
         }
@@ -596,11 +603,58 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// What the icons of a folder lie on.
+pub fn folder_plate(p: &Painter, c: &Palette, r: Rect, radius: f32) {
+    if c.edge.is_some() {
+        plate(p, c, r, radius, c.card);
+    }
+    let (shadow, top, bottom, rim) = if c.edge.is_some() {
+        (0.0, Color::WHITE.alpha(0.0), Color::WHITE.alpha(0.0), 0.0)
+    } else if c.dark {
+        (0.24, Color::WHITE.alpha(0.33), smooth_core::color::rgb(0xb9c9ec).alpha(0.18), 0.26)
+    } else {
+        (0.115, Color::WHITE.alpha(0.90), smooth_core::color::rgb(0xfafcff).alpha(0.46), 0.84)
+    };
+    for i in (0..5).rev() {
+        let spread = i as f32 * 0.42;
+        let shade = smooth_core::color::rgb(0x02091b).alpha(shadow * (5 - i) as f32 / 15.0);
+        p.fill(r.inset(-spread, -spread).offset(0.0, 1.35), radius + spread, shade);
+    }
+    p.fill_gradient(r, radius, &[(0.0, top), (1.0, bottom)], false);
+    p.stroke(r, radius, 0.9, Color::WHITE.alpha(rim));
+    p.stroke(r.inset(1.0, 1.0), radius - 1.0, 0.5, Color::WHITE.alpha(0.08));
+}
+
+/// Where the small icons of a folder go. Centre incomplete rows and let a single row use slightly larger icons.
+pub fn miniature(r: Rect, k: f32, count: usize, i: usize) -> Rect {
+    let size = if count <= 2 { 16.0 } else { 14.0 };
+    let x = match (count, i) {
+        (1, _) | (3, 2) => 0.0,
+        (_, 0 | 2) => -8.0,
+        _ => 8.0,
+    };
+    let y = if count <= 2 {
+        0.0
+    } else if i < 2 {
+        -8.0
+    } else {
+        8.0
+    };
+    r.center(size * k, size * k).offset(x * k, y * k)
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Folder(apps) => {
+            folder_plate(p, c, r, r.h * 0.28);
+            let n = apps.len().min(4);
+            for (i, a) in apps[..n].iter().enumerate() {
+                draw_sprite(p, c, a, miniature(r, r.h / 44.0, n, i));
+            }
+        }
         // Four drops around a point, or four squares; the same in every language.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
