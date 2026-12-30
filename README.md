@@ -131,6 +131,10 @@ and *Islands* chooses one of them: whether it has a bar, when that hides, and wh
 Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
+Push an island into another one and the two flow together into one long tile. Drag a part of it out over the end and it comes off again. The weather, the
+connection, the sound, the battery and the clock can be dragged out of the status the same way. To move the whole tile, hold it for a moment before you
+drag.
+
 *Settings → Islands → Virtual desktops* shows them as dots or numbers. Click one to go there, or the one you are on for Task View. The wheel
 goes to the next, and a right click opens a menu to add or close one.
 

@@ -230,6 +230,8 @@ impl PartialEq for Drawn {
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
+    /// Which pieces of the status are where in it, to take one out by.
+    pub parts: Vec<(smooth_core::config::Island, Rect)>,
     /// Full cells, including the spaces between shortcuts and the end of the last row.
     pub pin_cells: Vec<Rect>,
     /// Where the scrolled part goes and how tall it is.
@@ -258,6 +260,7 @@ impl Out {
     fn mirror(&mut self, w: f32) {
         let flip = |r: &mut Rect| *r = r.mirror(w);
         self.spots.iter_mut().for_each(|s| flip(&mut s.r));
+        self.parts.iter_mut().for_each(|p| flip(&mut p.1));
         self.sprites.iter_mut().for_each(|s| flip(&mut s.r));
         self.thumbs.iter_mut().for_each(|t| flip(&mut t.1));
         self.edits.iter_mut().for_each(|e| flip(&mut e.1));

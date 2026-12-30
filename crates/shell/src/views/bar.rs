@@ -146,7 +146,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Ai | Island::Connection | Island::Sound | Island::Battery => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Clock => Some(clock_words(st).2),
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
@@ -229,6 +230,9 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
         },
+        Island::Weather => st.weather.as_ref().map(|w| degrees(st, w.temp)).unwrap_or_default(),
+        Island::Clock => clock_words(st).1,
+        Island::Connection | Island::Sound | Island::Battery => i.piece().and_then(|s| symbol_words(st, s)).unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -260,6 +264,14 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Weather => Some((tr("Weather").into(), Act::Toggle(What::Weather))),
+        Island::Connection => Some((tr("Network").into(), Act::Toggle(What::Quick(if st.net.wifi.is_some() { Quick::Wifi } else { Quick::Main })))),
+        Island::Sound => Some((tr("Sound").into(), Act::Toggle(What::Quick(Quick::Sound)))),
+        Island::Battery => Some((tr("Battery").into(), Act::Toggle(What::Quick(Quick::Power)))),
+        Island::Clock => {
+            let (name, _, _, opens) = clock_words(st);
+            Some((tr(name).into(), Act::Toggle(opens)))
+        }
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -455,22 +467,37 @@ pub fn device_color(percent: u8, c: &Palette) -> Color {
 
 /// The symbols that open the quick settings, from left to right.
 fn symbols(st: &State) -> Vec<Symbol> {
-    let all = [
-        (Symbol::Microphone, !st.in_use.microphone.is_empty()),
-        (Symbol::Camera, !st.in_use.camera.is_empty()),
-        (Symbol::Network, true),
-        (Symbol::Sound, true),
-        (Symbol::Battery, st.battery.is_some()),
-    ];
-    all.into_iter().filter(|(s, there)| *there && st.cfg.status.shows(*s)).map(|(s, _)| s).collect()
+    let all = [Symbol::Microphone, Symbol::Camera, Symbol::Network, Symbol::Sound, Symbol::Battery];
+    all.into_iter().filter(|s| there(st, *s) && st.cfg.bar.home(*s) == Island::Status).collect()
 }
-/// Is there always one of them to click on? What is only in use now and then does not count.
+/// Has this symbol something to show, and is it wanted?
+fn there(st: &State, s: Symbol) -> bool {
+    st.cfg.status.shows(s)
+        && match s {
+            Symbol::Microphone => !st.in_use.microphone.is_empty(),
+            Symbol::Camera => !st.in_use.camera.is_empty(),
+            Symbol::Battery => st.battery.is_some(),
+            _ => true,
+        }
+}
+/// Is there always one of them to click on, in the status or on its own? What is only in use now and then does not count.
 pub fn opens_quick(st: &State) -> bool {
-    symbols(st).iter().any(|s| !matches!(s, Symbol::Microphone | Symbol::Camera))
+    [Symbol::Network, Symbol::Sound, Symbol::Battery].iter().any(|s| there(st, *s))
+}
+/// The island the quick settings grow out of when none was clicked.
+pub fn quick_home(st: &State) -> Island {
+    let first = [Symbol::Network, Symbol::Sound, Symbol::Battery].into_iter().map(|s| (s, st.cfg.bar.home(s))).filter(|(s, _)| there(st, *s));
+    let mut all: Vec<_> = first.map(|x| x.1).collect();
+    // The status, as long as it has one of them.
+    all.sort_by_key(|i| *i != Island::Status);
+    all.first().copied().unwrap_or(Island::Status)
 }
 /// What they say, in words.
 pub fn status(st: &State) -> Vec<String> {
-    let words = |s: &Symbol| match s {
+    symbols(st).into_iter().filter_map(|s| symbol_words(st, s)).collect()
+}
+fn symbol_words(st: &State, s: Symbol) -> Option<String> {
+    match s {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
         Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
@@ -480,8 +507,7 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
         Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
-    };
-    symbols(st).iter().filter_map(words).collect()
+    }
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
@@ -619,6 +645,85 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
 }
 
+/// Draw a piece of the status and remember where it is.
+fn piece(f: &mut Flow, i: Island, draw: impl FnOnce(&mut Flow)) {
+    let from = f.x;
+    draw(f);
+    let r = f.since(from, 0.0);
+    if let Some(ui) = &mut f.ui {
+        ui.out.parts.push((i, r));
+    }
+}
+fn weather(f: &mut Flow, st: &State) {
+    let (c, Some(w)) = (f.c, &st.weather) else { return };
+    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+    f.step(5.0);
+    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+}
+fn symbol(f: &mut Flow, st: &State, s: Symbol) {
+    let c = f.c;
+    match (s, &st.battery) {
+        (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
+        (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
+        // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+        (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+        (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+        (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+        (Symbol::Battery, Some(b)) => {
+            f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+            let low = b.percent <= Status::LOW && !b.plugged;
+            let number = match st.cfg.status.battery_percent {
+                Percentage::Always => true,
+                Percentage::Low => low,
+                Percentage::Never => false,
+            };
+            if number {
+                f.step(3.0);
+                f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+            }
+        }
+        _ => {}
+    }
+}
+/// The date as the bar shows it. All of one in numbers is too long for an upright bar.
+fn short_date(st: &State, down: bool) -> String {
+    st.bar_date(if down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date })
+}
+/// Is the time or the date to be seen?
+fn says_time(st: &State, down: bool) -> bool {
+    st.cfg.status.shows(Symbol::Clock) || !short_date(st, down).is_empty()
+}
+/// What the clock is called, what it says in words and in its bubble, and what it opens.
+fn clock_words(st: &State) -> (&'static str, String, String, What) {
+    let day = Date::of(st.now);
+    let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
+    let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
+    (name, format!("{long}{}{}", comma(), st.clock(minutes(st.now))), smooth_core::i18n::capital(&long), opens)
+}
+fn clock(f: &mut Flow, st: &State) {
+    let (c, date) = (f.c, short_date(st, f.down));
+    let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty();
+    let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
+    if f.down {
+        return lines(f, if clock { &time } else { "" }, &date);
+    }
+    if !clock {
+        return f.text(&date, 13.0, 400, c.dim);
+    }
+    if st.cfg.status.two_lines && !date.is_empty() {
+        let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
+        return f.add(w, |ui, r| {
+            ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
+            ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
+        });
+    }
+    if !date.is_empty() {
+        f.text(&date, 13.0, 400, c.dim);
+        f.gap(7.0);
+    }
+    f.sized(&time, &like, 13.5, 600, c.text);
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -646,12 +751,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.tip = tip;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
-                chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.step(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
+            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather) && st.cfg.bar.home(Symbol::Weather) == i) {
+                chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| piece(f, Island::Weather, |f| weather(f, st)));
             }
             if let Some(l) = st.keyboard.layout() {
                 chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
@@ -682,64 +783,41 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         if n > 0 {
                             f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
                         }
-                        match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
-                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
-                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
-                            (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
-                                let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
-                                if number {
-                                    f.step(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
-                                }
-                            }
-                            _ => {}
+                        match Island::PIECES.into_iter().find(|p| p.piece() == Some(*s)) {
+                            Some(p) => piece(f, p, |f| symbol(f, st, *s)),
+                            None => symbol(f, st, *s),
                         }
                     }
                 });
             }
-            // All of a date in numbers is too long for an upright bar.
-            let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
+            let start = f.x == 6.0;
             // With everything hidden there would be no island left to click on.
-            let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty() && f.x == 6.0;
-            if !clock && date.is_empty() {
-                f.gap(6.0);
-                return;
+            let there = st.cfg.bar.home(Symbol::Clock) == i && (says_time(st, f.down) || start);
+            if there {
+                let (name, detail, tip, opens) = clock_words(st);
+                chunk(f, tr(name), detail, Some(tip), Act::Toggle(opens), &mut |f| piece(f, Island::Clock, |f| clock(f, st)));
             }
-            let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
-            let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
-            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
-                let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
-                if f.down {
-                    return lines(f, if clock { &time } else { "" }, &date);
-                }
-                if !clock {
-                    return f.text(&date, 13.0, 400, c.dim);
-                }
-                if st.cfg.status.two_lines && !date.is_empty() {
-                    let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
-                    return f.add(w, |ui, r| {
-                        ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
-                        ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
-                    });
-                }
-                if !date.is_empty() {
-                    f.text(&date, 13.0, 400, c.dim);
-                    f.gap(7.0);
-                }
-                f.sized(&time, &like, 13.5, 600, c.text);
-            });
-            f.gap(6.0);
+            // What was taken out of it leaves nothing behind.
+            f.x = if start && !there { 0.0 } else { f.x + 6.0 };
             return;
+        }
+        Island::Weather if st.weather.is_none() || !st.cfg.status.shows(Symbol::Weather) => return,
+        Island::Clock if !says_time(st, f.down) => return,
+        Island::Weather | Island::Clock => {
+            let side = if f.down { 11.0 } else { 14.0 };
+            f.gap(side);
+            if i == Island::Weather {
+                weather(f, st);
+            } else {
+                clock(f, st);
+            }
+            return f.gap(side);
+        }
+        Island::Connection | Island::Sound | Island::Battery => {
+            let Some(s) = i.piece().filter(|s| there(st, *s)) else { return };
+            f.gap(11.5);
+            symbol(f, st, s);
+            return f.gap(11.5);
         }
         _ => {}
     }
@@ -1851,7 +1929,7 @@ mod tests {
             for i in Island::ALL.iter().copied() {
                 let (w, h) = size(&st, &sh, ctx, i);
                 assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
-                assert!(h > 0.0 || i == Island::Tray, "{i:?}");
+                assert!(h > 0.0 || matches!(i, Island::Tray | Island::Weather), "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
             // Pointed at it says all, and is as wide as on a bar that lies.
@@ -1908,6 +1986,27 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn a_piece_of_the_status_says_what_it_said_there() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        (st.sound.volume, st.net.name) = (0.4, "Lighthouse".into());
+        assert_eq!((status(&st).join(" · ").as_str(), quick_home(&st)), ("Lighthouse · Volume 40%", Island::Status));
+        st.cfg.bar.pull(Island::Sound);
+        assert_eq!((status(&st).join(" · ").as_str(), detail(&st, Island::Sound, 0).as_str(), quick_home(&st)), ("Lighthouse", "Volume 40%", Island::Status));
+        st.cfg.bar.pull(Island::Connection);
+        assert_eq!((status(&st).len(), opens_quick(&st), quick_home(&st)), (0, true, Island::Connection));
+        // Hidden there it is hidden here.
+        st.cfg.status.show(Symbol::Network, false);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        assert_eq!((size(&st, &sh, ctx, Island::Connection).0, quick_home(&st)), (0.0, Island::Sound));
+        // The time has gone with the clock, and the status is not there without anything to tell.
+        assert!(size(&st, &sh, ctx, Island::Status).0 > 40.0);
+        st.cfg.bar.pull(Island::Clock);
+        assert_eq!(size(&st, &sh, ctx, Island::Status).0, 0.0);
+        assert!(size(&st, &sh, ctx, Island::Clock).0 > 40.0);
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

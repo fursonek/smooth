@@ -16,11 +16,12 @@ use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Which of several answers to the same question counts. A slow one may arrive after a newer one, or after what it is
@@ -97,6 +98,8 @@ pub enum Msg {
     AppsChanged,
     /// Something was written in our own folder, by us or by somebody else.
     DataChanged,
+    /// The next picture on the screen is about to be put together.
+    Frame,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
@@ -170,6 +173,25 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+/// Send `Msg::Frame` for the next pictures on the screen. It stops by itself unless it is asked for again and again. A timer
+/// would do as well, if those of Windows were not too coarse for it.
+pub fn beat(link: &Link) {
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    if LEFT.swap(8, SeqCst) > 0 {
+        return;
+    }
+    let link = link.clone();
+    thread("beat", move || loop {
+        if unsafe { DwmFlush() }.is_err() {
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        link.send(Msg::Frame);
+        if LEFT.fetch_sub(1, SeqCst) == 1 {
+            return;
+        }
+    });
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.

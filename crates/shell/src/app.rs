@@ -104,6 +104,8 @@ pub enum Tick {
     Reveal,
     /// A finger has rested long enough to mean the right button.
     Hold,
+    /// The island on the pointer has rested on another one long enough to go into it.
+    Sink,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Icons of what is being started hop again.
@@ -322,6 +324,10 @@ pub struct App {
     /// The window the wheel went to last, and when.
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
+    /// When a button was pressed last.
+    pub pressed: Instant,
+    /// How long it was held still before it moved.
+    pub still: Option<Duration>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -516,6 +522,8 @@ impl App {
             steps: Default::default(),
             flipped: None,
             grab: crate::input::Grab::None,
+            pressed: Instant::now(),
+            still: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -700,6 +708,9 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        if self.screens.iter().any(|s| s.flowing()) {
+            jobs::beat(&self.link);
+        }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
         self.timers.iter().map(|t| t.1).chain(next).min()
@@ -801,7 +812,7 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
-        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
+        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == self.st.cfg.bar.home(Symbol::Clock))) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -1039,6 +1050,7 @@ impl App {
                 }
             }
             Tick::Hold => self.finger_held(),
+            Tick::Sink => self.sink(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
@@ -1786,6 +1798,8 @@ impl App {
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
+            // Whatever moves is looked at in any case.
+            Msg::Frame => {}
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
@@ -2688,7 +2702,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Weather | What::Calendar | What::Quick(_) => crate::overlay::panel_owner(&self.st, &what).unwrap_or(Island::Status),
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,

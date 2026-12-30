@@ -793,6 +793,8 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// The island the quick settings were last opened from.
+    pub quick_from: Option<Island>,
 }
 
 /// A screen, as the settings list it.
@@ -972,6 +974,7 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            quick_from: None,
         }
     }
     /// Whether things move, or are where they belong at once.

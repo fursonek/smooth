@@ -175,6 +175,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.backing = Backing::Always;
             return Some(vec![]);
         }
+        // Some islands on one piece of glass, and the status in its pieces.
+        "bar-joined" | "bar-pieces" => {
+            let b = &mut st.cfg.bar;
+            b.join(Island::Cpu, Island::Memory, false);
+            b.join(Island::Ai, Island::Disk, false);
+            if name == "bar-pieces" {
+                b.take_apart(true);
+                b.join(Island::Weather, Island::Github, true);
+                b.join(Island::Sound, Island::Battery, false);
+            } else {
+                b.join(Island::Status, Island::Memory, true);
+            }
+            return Some(vec![]);
+        }
         "bar-airplane" | "bar-charging" | "bar-saver" | "bar-low" => {
             let b = st.battery.as_mut()?;
             match name {
@@ -858,7 +872,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
-    let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
+    let owner = overlay::panel_owner(st, w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
     let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
     if owner != Island::Apps {
         return r;
@@ -907,9 +921,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
+                let one = layout::pieces(st, ctx, &all);
+                for (who, r) in one.iter().filter(|_| !whole) {
+                    glass(p, st, r.offset(cut.0, cut.1), views::radius(st, &What::Island(who[0]), (r.w, r.h)));
+                }
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
+                    if !one.iter().any(|p| p.0.contains(i)) && (!whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H) {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);
@@ -940,7 +958,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];

@@ -328,6 +328,11 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Weather => tr("Weather"),
+        Island::Connection => tr("Connection"),
+        Island::Sound => tr("Sound"),
+        Island::Battery => tr("Battery"),
+        Island::Clock => tr("Clock"),
     }
 }
 
@@ -383,6 +388,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.joined",
             "bar.meters",
             "bar.disk",
             "bar.drive",
@@ -733,6 +739,10 @@ fn islands(l: &mut List) {
     l.section(tr("On the bar"));
     if !cfg.bar.locked {
         l.note(tr("Drag islands along the bar to arrange them."));
+        l.note(tr("Push one into another to join them. Drag a part out of its tile to take it off, or hold it for a moment first to move the whole tile."));
+    }
+    if !cfg.bar.joined.is_empty() {
+        l.button(tr("Joined islands"), tr("Each gets a piece of glass of its own again"), tr("Separate"), Act::Set(Rc::new(|c| c.bar.joined.clear())));
     }
     let ends = match cfg.bar.edge.upright() {
         true => [tr("Top"), tr("Bottom")],
@@ -742,7 +752,11 @@ fn islands(l: &mut List) {
     };
     for i in Island::ALL.iter().copied() {
         let now = cfg.bar.zone(i);
-        let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
+        // A piece of the status goes back into that, and is here only while it is an island.
+        if i.piece().is_some() && now.is_none() {
+            continue;
+        }
+        let places = [(if i.piece().is_some() { tr("In the status") } else { tr("Off") }, None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
         let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
         let places: Vec<_> = places
@@ -825,6 +839,10 @@ fn islands(l: &mut List) {
         c.bar.place_tray();
     });
     l.section(island_name(Island::Status));
+    l.toggle(tr("Taken apart"), tr("Weather, connection, sound, battery and clock are islands of their own"), cfg.bar.in_pieces(), |c| {
+        let on = !c.bar.in_pieces();
+        c.bar.take_apart(on);
+    });
     let symbol = |l: &mut List, name: &str, s: Symbol| {
         let on = cfg.status.shows(s);
         l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));
@@ -901,7 +919,7 @@ fn pill(l: &mut List) {
         l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
     }
     if cfg.pill.music {
-        l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
+        l.toggle(tr("Keys for the music"), "", cfg.pill.keys, |c| c.pill.keys ^= true);
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
