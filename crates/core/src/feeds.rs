@@ -1,4 +1,5 @@
 //! Parsers for the few things that come from the network, and for Steam's own files.
+use crate::config::WeatherModel;
 use crate::date::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,8 +135,42 @@ fn moment(v: &Value) -> Option<(Date, i64)> {
     ((0..24).contains(&h) && (0..60).contains(&m)).then_some((Date::parse(day)?, h * 60 + m))
 }
 
+impl WeatherModel {
+    pub fn id(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::Cma => Some("cma_grapes_global"),
+            Self::Ecmwf => Some("ecmwf_ifs025"),
+            Self::Gfs => Some("gfs_seamless"),
+        }
+    }
+}
+
 pub fn weather(json: &str) -> Option<Weather> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    forecast(json, WeatherModel::Auto)
+}
+
+pub fn forecast(json: &str, model: WeatherModel) -> Option<Weather> {
+    let mut v: Value = serde_json::from_str(json).ok()?;
+    // Open-Meteo gives current conditions for the first model. The forecasts share one time axis.
+    // Fill only missing readings from best_match: a zero chance of rain is a real reading.
+    if let Some(id) = model.id() {
+        for period in ["hourly", "daily"] {
+            let data = v.get_mut(period)?.as_object_mut()?;
+            let keys: Vec<_> = data.keys().filter_map(|k| k.strip_suffix("_best_match").map(str::to_owned)).collect();
+            for key in keys {
+                let mut series = data.remove(&format!("{key}_best_match"))?;
+                if let Some(selected) = data.get(&format!("{key}_{id}")).and_then(Value::as_array) {
+                    for (value, preferred) in series.as_array_mut()?.iter_mut().zip(selected) {
+                        if !preferred.is_null() {
+                            *value = preferred.clone();
+                        }
+                    }
+                }
+                data.insert(key, series);
+            }
+        }
+    }
     let c = v.get("current")?;
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
     let (h, d) = (&v["hourly"], &v["daily"]);
@@ -341,6 +376,28 @@ mod tests {
         .unwrap();
         assert_eq!((w.sky, w.hours(0)[0].hour, w.days[0].sky, w.sun()), (Sky::Rain, 11, Sky::Storm, None));
         assert!(weather("{}").is_none());
+    }
+    #[test]
+    fn a_model_can_lack_a_whole_series_or_just_one_hour() {
+        let data = serde_json::json!({
+            "current": {"time":"2026-12-24T10:00","temperature_2m":3,"apparent_temperature":2,"wind_speed_10m":9,"relative_humidity_2m":80,"weather_code":61},
+            "hourly": {
+                "time":["2026-12-24T10:00","2026-12-24T11:00"],
+                "temperature_2m_cma_grapes_global":[0,null],"temperature_2m_best_match":[4,5],
+                "weather_code_cma_grapes_global":[0,61],"weather_code_best_match":[3,3],
+                "precipitation_probability_cma_grapes_global":[null,null],"precipitation_probability_best_match":[15,40]
+            },
+            "daily": {
+                "time":["2026-12-24"],"weather_code_best_match":[61],
+                "precipitation_probability_max_cma_grapes_global":[0],"precipitation_probability_max_best_match":[40],
+                "uv_index_max_cma_grapes_global":[null],"uv_index_max_best_match":[1.5]
+            }
+        });
+        let w = forecast(&data.to_string(), WeatherModel::Cma).unwrap();
+        assert_eq!(w.temp, 3.0);
+        assert_eq!((w.hours[0].temp, w.hours[0].sky, w.hours[0].rain), (0.0, Sky::Clear, 15.0));
+        assert_eq!((w.hours[1].temp, w.hours[1].rain), (5.0, 40.0));
+        assert_eq!((w.days[0].sky, w.days[0].rain, w.days[0].uv), (Sky::Rain, 0.0, Some(1.5)));
     }
     #[test]
     fn an_hour_without_a_temperature_is_left_out() {

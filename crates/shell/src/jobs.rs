@@ -2,7 +2,7 @@
 use crate::ask::{self, Audience, Outcome, Who};
 use smooth_core::agents::{Agent, Maker};
 use smooth_core::color::Color;
-use smooth_core::config::{Ai, Config, Tool};
+use smooth_core::config::{Ai, Config, Tool, WeatherModel};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
@@ -452,15 +452,18 @@ pub fn files(link: &Link, query: String, everything: bool) {
     });
 }
 
-pub fn weather(link: &Link, t: &Town, air: bool) {
-    let url = format!(
+pub fn weather(link: &Link, t: &Town, air: bool, model: WeatherModel) {
+    let mut url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=7",
         t.lat, t.lon
     );
+    if let Some(id) = model.id() {
+        url.push_str(&format!("&models={id},best_match"));
+    }
     let air = air.then(|| format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={:.3}&longitude={:.3}&current=european_aqi,us_aqi", t.lat, t.lon));
     let (link, turn) = (link.clone(), WEATHER.next());
     thread("weather", move || {
-        let mut w = os::web::get(&url).ok().and_then(|j| feeds::weather(&j));
+        let mut w = os::web::get(&url).ok().and_then(|j| feeds::forecast(&j, model));
         if let (Some(w), Some(air)) = (&mut w, air) {
             w.air = os::web::get(&air).ok().and_then(|j| feeds::air(&j));
         }

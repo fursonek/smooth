@@ -1085,7 +1085,7 @@ impl App {
             }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
-                    jobs::weather(&self.link, t, self.st.cfg.weather.air);
+                    jobs::weather(&self.link, t, self.st.cfg.weather.air, self.st.cfg.weather.model);
                     self.after(Tick::Weather, 30 * 60_000);
                 }
             }
@@ -3552,7 +3552,8 @@ impl App {
             jobs::TOWNS.next();
             self.later(Tick::Weather, 0);
         }
-        if was.weather.air != now.weather.air {
+        if was.weather.air != now.weather.air || was.weather.model != now.weather.model {
+            jobs::WEATHER.next();
             self.later(Tick::Weather, 0);
         }
         if was.feeds.calendars != now.feeds.calendars {
