@@ -18,7 +18,7 @@ const MOST: f32 = 68.0;
 /// What it says, and where a click on it leads.
 pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
-        To::Sender | To::Flash | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
+        To::Sender | To::Flash | To::Timer(_) | To::Event(_) | To::Life(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
@@ -35,6 +35,8 @@ pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)>
     let (label, name, act) = match &t.to {
         To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
         To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
+        To::Life(Some(id)) if id == "water" => (tr("+1 glass").into(), tr("Log 1 glass of water"), Act::LifeStep { id: id.clone(), delta: 1 }),
+        To::Life(Some(id)) => (tr("Mark done").into(), tr("Mark done"), Act::LifeStep { id: id.clone(), delta: 1 }),
         _ => return None,
     };
     let w = sh.measure(&label, 13.0, 600, None).0.ceil() + 24.0;
@@ -45,6 +47,11 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
     let n = &t.note;
     if let To::File(p) = &t.to {
         return ui.picture(&IconRef::File(p.clone()), r.center(32.0, 32.0));
+    }
+    if let To::Life(_) = &t.to {
+        ui.p.circle(r.cx(), r.cy(), 16.0, ui.c.accent.alpha(0.18));
+        ui.p.icon(g::HEART, r, 16.0, ui.c.accent);
+        return;
     }
     match Color::parse(&n.body) {
         _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),

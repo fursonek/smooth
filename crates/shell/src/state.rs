@@ -12,6 +12,7 @@ use smooth_core::habits::Habits;
 use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
+use smooth_core::life::LifeData;
 use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
@@ -162,6 +163,21 @@ pub enum Tab {
     Lyrics,
 }
 
+/// How long a newly closed project stays visible in its completed state before fading out.
+pub const LIFE_PROJECT_HOLD: Duration = Duration::from_millis(1600);
+/// Duration of the fade-and-collapse drop-off after `LIFE_PROJECT_HOLD`.
+pub const LIFE_PROJECT_FADE: Duration = Duration::from_millis(450);
+/// Total transition time before a closed project drops out of the active list.
+pub const LIFE_PROJECT_DROP: Duration = Duration::from_millis(2050);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LifeTab {
+    #[default]
+    Today,
+    Tasks,
+    FollowUps,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
@@ -183,6 +199,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Quick-add task or project inside the Life Status widget.
+    LifeTask,
+    /// Quick-add follow-up inside the Life Status widget.
+    LifeFollowUp,
     /// The search in the settings.
     Find,
 }
@@ -323,6 +343,39 @@ pub enum Act {
     NoteOpen(u32),
     /// Show a thread of T3 Code.
     Agent(String),
+    /// Switch tab inside the Life Status panel.
+    LifeTab(LifeTab),
+    /// Select a day offset (`-6..=0`) in the Life Status 7-day history strip.
+    LifeDay(i64),
+    /// Step a counter habit (e.g. water +1/-1, meals +1/-1) or complete a nudged habit.
+    LifeStep {
+        id: String,
+        delta: i16,
+    },
+    /// Toggle a daily check-off habit (meds, vitamins, workout, outside, walk).
+    LifeToggleHabit(String),
+    /// Toggle a Life Status task done/open.
+    LifeToggleTask(String),
+    /// Delete a Life Status task.
+    LifeDeleteTask(String),
+    /// Remove all completed tasks in Life Status.
+    LifeClearDoneTasks,
+    /// Close or reopen a project in Life Status.
+    LifeToggleProject(String),
+    /// Delete a project in Life Status.
+    LifeDeleteProject(String),
+    /// Toggle showing closed projects in Life Status.
+    LifeShowClosedProjects,
+    /// Toggle a follow-up done/open.
+    LifeToggleFollowUp(String),
+    /// Push a follow-up due date forward by 1 day.
+    LifeSnoozeFollowUp(String),
+    /// Delete a follow-up.
+    LifeDeleteFollowUp(String),
+    /// Remove all completed follow-ups.
+    LifeClearDoneFollowUps,
+    /// Show the Life Status panel on the desktop (enables desktop mode if hidden).
+    ShowLifeDesktop,
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
@@ -487,6 +540,8 @@ pub enum To {
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+    /// A gentle Life Status reminder; optional habit id enables 1-click logging in the pill.
+    Life(Option<String>),
 }
 
 /// What is known about new versions.
@@ -733,6 +788,12 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub life: LifeData,
+    pub life_tab: LifeTab,
+    pub life_day: i64,
+    pub life_show_closed: bool,
+    /// Projects recently closed while `life_show_closed` is off; they transition briefly then drop off.
+    pub life_closing_projects: HashMap<String, Instant>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -789,6 +850,8 @@ pub struct State {
     pub told_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Widget panels currently living on the desktop behind normal windows.
+    pub desktop: HashSet<Island>,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -934,6 +997,11 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            life: LifeData::default(),
+            life_tab: LifeTab::Today,
+            life_day: 0,
+            life_show_closed: false,
+            life_closing_projects: HashMap::new(),
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
@@ -970,6 +1038,7 @@ impl State {
             told_on: None,
             claude_ready: false,
             autostart: false,
+            desktop: HashSet::new(),
             installed: false,
             settings_at: (0.0, 0.0),
         }
@@ -1397,6 +1466,29 @@ impl State {
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
         self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
+    }
+    /// Transition progress `(opacity, height_scale)` in `0.0..=1.0` for a project that just closed while
+    /// "Show closed" is off, or `None` once it has dropped off.
+    pub fn life_project_transition(&self, id: &str) -> Option<(f32, f32)> {
+        if self.life_show_closed {
+            return None;
+        }
+        let elapsed = self.life_closing_projects.get(id)?.elapsed();
+        if elapsed >= LIFE_PROJECT_DROP {
+            return None;
+        }
+        if elapsed <= LIFE_PROJECT_HOLD {
+            return Some((1.0, 1.0));
+        }
+        let t = ((elapsed - LIFE_PROJECT_HOLD).as_secs_f32() / LIFE_PROJECT_FADE.as_secs_f32()).clamp(0.0, 1.0);
+        let ease = |x: f32| {
+            let v = x.clamp(0.0, 1.0);
+            v * v * (3.0 - 2.0 * v)
+        };
+        // Fade contents out first (0..0.6), then collapse row height smoothly (0.25..1.0) so text never clips.
+        let opacity = (1.0 - ease(t / 0.6)).clamp(0.0, 1.0);
+        let height = (1.0 - ease((t - 0.25) / 0.75)).clamp(0.0, 1.0);
+        Some((opacity, height))
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

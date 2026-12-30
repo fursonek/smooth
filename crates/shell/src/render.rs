@@ -397,6 +397,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
+        "life-bar" => {
+            st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Life, Island::Apps];
+            st.code = None;
+            return Some(vec![]);
+        }
+        "life" => {
+            st.life_tab = LifeTab::Today;
+            What::Widget(Island::Life)
+        }
+        "life-tasks" => {
+            st.life_tab = LifeTab::Tasks;
+            What::Widget(Island::Life)
+        }
+        "life-followups" => {
+            st.life_tab = LifeTab::FollowUps;
+            What::Widget(Island::Life)
+        }
         "wifi-password" => {
             st.drafts.insert(Field::WifiPassword, TextBox::new("correct horse battery"));
             (st.field, st.wifi_show) = (Some(Field::WifiPassword), true);
@@ -1190,6 +1207,33 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
+    for offset in 1..=5 {
+        let d = day.add(-offset);
+        let ts = d.at(13 * 60);
+        st.life.set_habit(d, "water", if offset == 2 { 6 } else { 8 }, ts);
+        st.life.set_habit(d, "meals", 3, ts);
+        st.life.toggle_habit(d, "meds", ts);
+        st.life.toggle_habit(d, "vitamins", ts);
+        if offset % 2 == 1 {
+            st.life.toggle_habit(d, "workout", ts);
+        }
+        st.life.toggle_habit(d, "outside", ts);
+        if offset <= 3 {
+            st.life.toggle_habit(d, "walk", ts);
+        }
+    }
+    st.life.set_habit(day, "water", 5, st.now - 1800);
+    st.life.set_habit(day, "meals", 2, st.now - 3600);
+    st.life.toggle_habit(day, "meds", st.now - 14_400);
+    st.life.toggle_habit(day, "vitamins", st.now - 14_400);
+    st.life.toggle_habit(day, "workout", st.now - 7200);
+    st.life.add_project("Website Redesign", "Ship responsive header & dark theme", Some("t3-demo-1".into()), Some("https://github.com/example/site/pull/18".into()), st.now - 900);
+    st.life.add_project("Home Office Setup", "Mount monitor arm & organize cables", None, Some("vscode://file/C:/Projects/notes".into()), st.now - 3600);
+    st.life.add_task("!Review contrast in dark & light themes #p1 @today", day, st.now - 600, "agent");
+    st.life.add_task("Refill daily vitamins", day, st.now - 1800, "");
+    st.life.add_task("Update release changelog #p1 @tomorrow", day, st.now - 3200, "t3");
+    st.life.add_followup("Alex Rivera - Confirm dentist appointment (alex@example.com) @today", day, st.now - 5000, "");
+    st.life.add_followup("Sam Chen - Share design mockups (sam@example.com) @tomorrow", day, st.now - 2400, "agent");
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);

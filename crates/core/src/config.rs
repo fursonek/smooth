@@ -222,6 +222,7 @@ pub enum Island {
     Network,
     Ai,
     Github,
+    Life,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -241,6 +242,7 @@ impl Island {
         Island::Network,
         Island::Ai,
         Island::Github,
+        Island::Life,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -332,6 +334,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub life: LifeCfg,
     pub tools: Tools,
 }
 
@@ -1077,6 +1080,35 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Showing>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LifeCfg {
+    /// Keep the Life Status panel on the desktop behind normal windows (no bar pill required).
+    pub desktop: bool,
+    /// Display key (`Display::key`) where the desktop panel sits; empty means the main screen.
+    pub desktop_screen: String,
+    /// Saved top-left position on that screen in interface units; `None` docks to the top-right desktop margin.
+    pub desktop_x: Option<f32>,
+    pub desktop_y: Option<f32>,
+    /// Gentle pill reminders for hydration, meds/vitamins, movement, and due follow-ups.
+    pub reminders: bool,
+    /// Minutes between gentle hydration nudges while behind on water (0 = off).
+    pub water_interval_minutes: u32,
+    /// Hour of day (0..=23) to check in if meds or vitamins are still unchecked.
+    pub meds_hour: u8,
+    /// Hour of day (0..=23) for an afternoon movement / go-outside nudge.
+    pub move_hour: u8,
+    /// Start of active reminder window (local hour, 0..=23).
+    pub wake_hour: u8,
+    /// End of active reminder window (local hour, 1..=24).
+    pub sleep_hour: u8,
+}
+
+impl Default for LifeCfg {
+    fn default() -> Self {
+        Self { desktop: true, desktop_screen: String::new(), desktop_x: None, desktop_y: None, reminders: true, water_interval_minutes: 90, meds_hour: 10, move_hour: 15, wake_hour: 8, sleep_hour: 22 }
+    }
+}
 impl General {
     pub const SIZE_MIN: f32 = 70.0;
     pub const SIZE_MAX: f32 = 150.0;
@@ -1382,6 +1414,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            life: section(&t, "life"),
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
@@ -1402,6 +1435,10 @@ impl Config {
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
+    }
+    /// Whether Life Status is shown either on the desktop or on the bar.
+    pub fn life_active(&self) -> bool {
+        self.life.desktop || self.bar.zone(Island::Life).is_some()
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -1432,6 +1469,11 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        self.life.water_interval_minutes = self.life.water_interval_minutes.min(480);
+        self.life.meds_hour = self.life.meds_hour.min(23);
+        self.life.move_hour = self.life.move_hour.min(23);
+        self.life.wake_hour = self.life.wake_hour.min(22);
+        self.life.sleep_hour = self.life.sleep_hour.clamp(self.life.wake_hour + 1, 24);
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.

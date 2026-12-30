@@ -124,6 +124,8 @@ pub enum Tick {
     Agents,
     /// Has somebody else changed the settings file?
     Reread,
+    /// Step or finish the transition of newly closed Life Status projects.
+    LifeDrop,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -169,6 +171,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const LIFE: &str = "life.json";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -191,6 +194,7 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub life: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -401,6 +405,10 @@ pub struct App {
     apps_again: Vec<u64>,
     /// When the settings file was written that we know.
     config_at: Option<SystemTime>,
+    /// When `life.json` was last written (for live sync with T3 Code / agents).
+    life_at: Option<SystemTime>,
+    /// Cooldown state for gentle Life Status pill reminders.
+    life_nudges: smooth_core::life::NudgeState,
     devices: Devices,
     /// About updates, from one run to the next.
     memory: Memory,
@@ -434,6 +442,7 @@ impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let config_at = written(&file(CONFIG));
+        let life_at = written(&file(LIFE));
         let cfg = Config::load(&file(CONFIG));
         let look = util::system_look();
         win::register()?;
@@ -449,6 +458,7 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        st.life = smooth_core::life::LifeData::load(&file(LIFE));
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -562,6 +572,8 @@ impl App {
             apps_at: None,
             apps_again: vec![],
             config_at,
+            life_at,
+            life_nudges: Default::default(),
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
@@ -576,6 +588,7 @@ impl App {
         a.look();
         a.windows();
         a.build()?;
+        a.sync_desktop();
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
@@ -899,9 +912,11 @@ impl App {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
                 let was_day = was.div_euclid(86_400);
                 self.remind(was);
+                self.remind_life();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
-                    self.dirty |= topic::GITHUB;
+                    self.st.life_day = 0;
+                    self.dirty |= topic::GITHUB | topic::LIFE;
                     if !self.st.cfg.feeds.github.is_empty() {
                         self.later(Tick::Github, 0);
                     }
@@ -1131,6 +1146,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
+            Tick::LifeDrop => self.step_life_drop(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
@@ -1183,6 +1199,13 @@ impl App {
     fn event(&mut self, e: Ev) {
         match e {
             Ev::Active(h, on) => {
+                if let Some(i) = self.screens.iter().position(|s| s.is_desktop_input(h)) {
+                    if !on {
+                        self.set_field(None);
+                        self.screens[i].sink_desktop();
+                    }
+                    return;
+                }
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
                 }
@@ -1354,7 +1377,11 @@ impl App {
         if ACTIVATED.contains(&code) {
             self.activated();
             // Nothing of ours goes above what has just taken the whole screen: a game may lose it again over that.
-            let full = wins::fullscreen(wins::foreground());
+            let front = wins::foreground();
+            let full = wins::fullscreen(front);
+            for s in &self.screens {
+                s.sync_desktop_zorder(front);
+            }
             for s in self.screens.iter().filter(|s| full != Some(s.m.id)) {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
@@ -2122,6 +2149,7 @@ impl App {
         self.st.tray_drag = None;
         self.gfx.recover();
         if self.build().is_ok() {
+            self.sync_desktop();
             if self.failed >= GIVE_BACK {
                 self.take_over();
             } else {
@@ -2831,6 +2859,9 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
+            What::Widget(Island::Life) => {
+                self.st.life_day = 0;
+            }
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
@@ -2971,6 +3002,62 @@ impl App {
                 }
             }
         }
+    }
+    /// Reconcile persistent desktop-layer widgets (such as Life Status) with settings and available monitors.
+    pub fn sync_desktop(&mut self) {
+        self.shown.desktop.clear();
+        self.st.desktop.clear();
+        if self.st.cfg.life.desktop {
+            let target_mon = if !self.st.cfg.life.desktop_screen.is_empty() {
+                self.st.displays.iter().find(|d| d.key == self.st.cfg.life.desktop_screen).map(|d| d.monitor).filter(|m| self.screens.iter().any(|s| s.m.id == *m))
+            } else {
+                None
+            }
+            .or_else(|| self.screens.iter().find(|s| s.m.id == self.st.main).map(|s| s.m.id))
+            .or_else(|| self.screens.first().map(|s| s.m.id));
+            if let Some(monitor) = target_mon {
+                if let Some(s) = self.screen(monitor) {
+                    let sz = crate::views::size(&self.st, &self.gfx.shared, s.ctx, &What::Widget(Island::Life));
+                    let raw = (self.st.cfg.life.desktop_x.unwrap_or((s.ctx.w - sz.0 - 28.0).max(16.0)), self.st.cfg.life.desktop_y.unwrap_or(28.0));
+                    let pos = crate::layout::clamp_panel(s.ctx, raw, sz);
+                    self.shown.desktop.push(crate::overlay::DesktopPanel { island: Island::Life, monitor, pos });
+                    self.st.desktop.insert(Island::Life);
+                }
+            }
+        }
+        self.dirty |= topic::LIFE | topic::VIEW;
+    }
+    pub fn drag_desktop(&mut self, fallback_screen: usize, island: Island, grip: (f32, f32), sx: i32, sy: i32) {
+        let mon = util::monitor_at(sx, sy);
+        let idx = self.screens.iter().position(|s| s.m.id == mon).unwrap_or(fallback_screen);
+        let Some(s) = self.screens.get(idx) else { return };
+        let (lx, ly) = s.desktop_point(sx, sy);
+        let sz = crate::views::size(&self.st, &self.gfx.shared, s.ctx, &What::Widget(island));
+        let pos = crate::layout::clamp_panel(s.ctx, (lx - grip.0, ly - grip.1), sz);
+        let target_mon = s.m.id;
+        if let Some(p) = self.shown.desktop.iter_mut().find(|p| p.island == island) {
+            p.monitor = target_mon;
+            p.pos = pos;
+        }
+        self.dirty |= topic::VIEW;
+    }
+    pub fn finish_drag_desktop(&mut self, island: Island) {
+        self.shown.dragged_desktop = None;
+        if island == Island::Life {
+            if let Some(p) = self.shown.desktop.iter().find(|p| p.island == island).cloned() {
+                let key = self.st.displays.iter().find(|d| d.monitor == p.monitor).map(|d| d.key.clone()).unwrap_or_default();
+                self.set(|c| {
+                    c.life.desktop_screen = key;
+                    c.life.desktop_x = Some(p.pos.0.round());
+                    c.life.desktop_y = Some(p.pos.1.round());
+                });
+            }
+        }
+        let front = wins::foreground();
+        for s in &self.screens {
+            s.sync_desktop_zorder(front);
+        }
+        self.dirty |= topic::VIEW;
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
@@ -3448,6 +3535,37 @@ impl App {
         let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
         self.say_long(&title, when.trim_end(), To::Event(link));
     }
+    /// Gentle, non-intrusive Life Status pill reminders (hydration, meds, movement, due follow-ups).
+    fn remind_life(&mut self) {
+        if !self.st.cfg.life_active() || self.st.cfg.alerts.do_not_disturb || self.shared() {
+            return;
+        }
+        if self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
+            return;
+        }
+        let Some(rem) = self.st.life.next_reminder(&self.st.cfg.life, self.st.now, &mut self.life_nudges) else {
+            return;
+        };
+        use smooth_core::life::LifeReminder;
+        let (title, body, habit) = match rem {
+            LifeReminder::Water { count, target } => {
+                (tr("Time for water").to_string(), tr("{} of {} glasses today").replacen("{}", &count.to_string(), 1).replacen("{}", &target.to_string(), 1), Some("water".to_string()))
+            }
+            LifeReminder::Meds { first_id, missing } => (tr("Daily check-in").to_string(), tr("Still open: {}").replace("{}", &missing.join(", ")), Some(first_id)),
+            LifeReminder::Move { first_id } => (tr("Step outside").to_string(), tr("No walk, outside time or workout logged yet").to_string(), Some(first_id)),
+            LifeReminder::FollowUps { count, who, subject } => {
+                let body = if count > 1 {
+                    format!("{who} (+{} more)", count - 1)
+                } else if subject.is_empty() {
+                    who
+                } else {
+                    format!("{who} · {subject}")
+                };
+                (tr("Follow-up due").to_string(), body, None)
+            }
+        };
+        self.say_long(&title, &body, To::Life(habit));
+    }
     /// Say something that somebody who has just left the desk should still find.
     fn say_long(&mut self, title: &str, body: &str, to: To) {
         self.say(title, body);
@@ -3606,6 +3724,9 @@ impl App {
             self.st.traffic.clear();
             self.later(Tick::Stats, 0);
         }
+        if was.life.desktop != now.life.desktop || was.life.desktop_screen != now.life.desktop_screen || was.life.desktop_x != now.life.desktop_x || was.life.desktop_y != now.life.desktop_y {
+            self.sync_desktop();
+        }
         let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu, c.bar.card.clone()));
         if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
             self.looks = 0;
@@ -3632,6 +3753,7 @@ impl App {
     /// Take over what somebody else wrote into the settings file, and leave the file as it is. What was changed in the program
     /// and is not written yet comes first.
     fn reread(&mut self) {
+        self.reread_life();
         let path = file(CONFIG);
         if self.unsaved.config || written(&path) == self.config_at {
             return;
@@ -3648,6 +3770,68 @@ impl App {
             self.set(|now| *now = c);
             self.unsaved.config = false;
         }
+    }
+    /// Live-reload `life.json` whenever an external tool (such as `smooth-life` or a T3 Code agent) updates it.
+    fn reread_life(&mut self) {
+        let path = file(LIFE);
+        if self.unsaved.life || written(&path) == self.life_at {
+            return;
+        }
+        self.writer.finish();
+        let at = written(&path);
+        if at.is_none() || at == self.life_at {
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { return self.after(Tick::Reread, 1000) };
+        if let Ok(mut parsed) = serde_json::from_str::<smooth_core::life::LifeData>(&text) {
+            parsed.ensure_defaults();
+            self.life_at = at;
+            if parsed != self.st.life {
+                if !self.st.life_show_closed {
+                    let now_at = Instant::now();
+                    for p in &parsed.projects {
+                        if p.status == smooth_core::life::ProjectStatus::Done && self.st.life.projects.iter().any(|old| old.id == p.id && old.status != smooth_core::life::ProjectStatus::Done) {
+                            self.st.life_closing_projects.insert(p.id.clone(), now_at);
+                        }
+                    }
+                }
+                self.st.life_closing_projects.retain(|id, _| parsed.projects.iter().any(|p| p.id == *id && p.status == smooth_core::life::ProjectStatus::Done));
+                self.st.life = parsed;
+                self.schedule_life_drop();
+                self.dirty |= topic::LIFE;
+            }
+        }
+    }
+
+    pub(crate) fn schedule_life_drop(&mut self) {
+        if self.st.life_closing_projects.is_empty() || self.st.life_show_closed {
+            self.cancel(Tick::LifeDrop);
+            return;
+        }
+        let mut next_ms = u64::MAX;
+        for started in self.st.life_closing_projects.values() {
+            let elapsed = started.elapsed();
+            let wait = if elapsed >= LIFE_PROJECT_DROP {
+                0
+            } else if self.motion.reduced {
+                (LIFE_PROJECT_DROP - elapsed).as_millis() as u64
+            } else if elapsed >= LIFE_PROJECT_HOLD {
+                25
+            } else {
+                (LIFE_PROJECT_HOLD - elapsed).as_millis().max(16) as u64
+            };
+            next_ms = next_ms.min(wait);
+        }
+        if next_ms != u64::MAX {
+            self.after(Tick::LifeDrop, next_ms);
+        }
+    }
+
+    fn step_life_drop(&mut self) {
+        let live = &self.st.life.projects;
+        self.st.life_closing_projects.retain(|id, started| started.elapsed() < LIFE_PROJECT_DROP && live.iter().any(|p| p.id == *id && p.status == smooth_core::life::ProjectStatus::Done));
+        self.dirty |= topic::LIFE | topic::VIEW;
+        self.schedule_life_drop();
     }
 
     pub fn save(&mut self) {
@@ -3672,6 +3856,9 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.life {
+            ok &= to.save(file(LIFE), &st.life).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3688,6 +3875,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(LIFE) => u.life = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

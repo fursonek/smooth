@@ -423,13 +423,113 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::LifeTab(tab) => {
+                self.st.life_tab = tab;
+                self.set_field(None);
+                self.dirty |= topic::LIFE | topic::VIEW;
+            }
+            Act::LifeDay(offset) => {
+                self.st.life_day = offset.clamp(-6, 0);
+                self.dirty |= topic::LIFE | topic::VIEW;
+            }
+            Act::LifeStep { id, delta } => {
+                let day = self.st.today().add(self.st.life_day);
+                let now = self.st.now;
+                if self.st.life.step_habit(day, &id, delta, now).is_some() {
+                    if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Life(_))) {
+                        self.st.toast = None;
+                        self.dirty |= topic::NOTES;
+                    }
+                    self.life_changed();
+                }
+            }
+            Act::LifeToggleHabit(id) => {
+                let day = self.st.today().add(self.st.life_day);
+                let now = self.st.now;
+                if self.st.life.toggle_habit(day, &id, now).is_some() {
+                    self.life_changed();
+                }
+            }
+            Act::LifeToggleTask(id) => {
+                let now = self.st.now;
+                if self.st.life.toggle_task(&id, now).is_some() {
+                    self.life_changed();
+                }
+            }
+            Act::LifeDeleteTask(id) => {
+                if self.st.life.delete_task(&id) {
+                    self.life_changed();
+                }
+            }
+            Act::LifeClearDoneTasks => {
+                if self.st.life.clear_done_tasks() > 0 {
+                    self.life_changed();
+                }
+            }
+            Act::LifeToggleProject(id) => {
+                let now = self.st.now;
+                if let Some(status) = self.st.life.toggle_project(&id, now) {
+                    if status == smooth_core::life::ProjectStatus::Done && !self.st.life_show_closed {
+                        self.st.life_closing_projects.insert(id, Instant::now());
+                        self.schedule_life_drop();
+                    } else {
+                        self.st.life_closing_projects.remove(&id);
+                    }
+                    self.life_changed();
+                }
+            }
+            Act::LifeDeleteProject(id) => {
+                self.st.life_closing_projects.remove(&id);
+                if self.st.life.delete_project(&id) {
+                    self.life_changed();
+                }
+            }
+            Act::LifeShowClosedProjects => {
+                self.st.life_show_closed ^= true;
+                if self.st.life_show_closed {
+                    self.st.life_closing_projects.clear();
+                }
+                self.dirty |= topic::LIFE | topic::VIEW;
+            }
+            Act::LifeToggleFollowUp(id) => {
+                let now = self.st.now;
+                if self.st.life.toggle_followup(&id, now).is_some() {
+                    self.life_changed();
+                }
+            }
+            Act::LifeSnoozeFollowUp(id) => {
+                let today = self.st.today();
+                if self.st.life.snooze_followup(&id, 1, today).is_some() {
+                    self.life_changed();
+                }
+            }
+            Act::LifeDeleteFollowUp(id) => {
+                if self.st.life.delete_followup(&id) {
+                    self.life_changed();
+                }
+            }
+            Act::LifeClearDoneFollowUps => {
+                if self.st.life.clear_done_followups() > 0 {
+                    self.life_changed();
+                }
+            }
+            Act::ShowLifeDesktop => {
+                self.close(false);
+                if !self.st.cfg.life.desktop {
+                    self.set(|c| c.life.desktop = true);
+                } else {
+                    self.sync_desktop();
+                }
+            }
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
                 // After a while of focus: to the break that has begun, and to what came in the meantime.
                 let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && t.to == To::Timer(true));
+                let life = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && matches!(t.to, To::Life(_)));
                 self.dismiss(id);
                 match note {
                     _ if home => self.open(What::Home, Some(at.monitor), None),
+                    _ if life => self.open(What::Widget(Island::Life), Some(at.monitor), None),
                     Some(notify::Note { click: Some(Click::Open(l)), .. }) => self.act(Act::Url(l), at),
                     Some(notify::Note { click: Some(c @ Click::Tell(_)), aumid, app, .. }) if !aumid.is_empty() => self.hand_over(aumid, &app, c),
                     Some(n) if n.tray.as_ref().is_some_and(tray::balloon_clicked) => {
@@ -975,6 +1075,11 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::AGENDA;
     }
+    fn life_changed(&mut self) {
+        self.unsaved.life = true;
+        self.after(Tick::Save, 400);
+        self.dirty |= topic::LIFE;
+    }
 
     /// Change what is pinned in Start. From the first change on it has pins of its own.
     pub fn arrange(&mut self, f: impl FnOnce(&mut StartPins)) {
@@ -1082,6 +1187,25 @@ impl App {
                 }
             }
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::LifeTask => {
+                let today = self.st.today();
+                let now = self.st.now;
+                if let Some(added) = self.st.life.quick_add(&text, today, now, "") {
+                    if matches!(added, smooth_core::life::Added::FollowUp(_)) {
+                        self.st.life_tab = LifeTab::FollowUps;
+                    }
+                    clear(self);
+                    self.life_changed();
+                }
+            }
+            Field::LifeFollowUp => {
+                let today = self.st.today();
+                let now = self.st.now;
+                if self.st.life.add_followup(&text, today, now, "").is_some() {
+                    clear(self);
+                    self.life_changed();
+                }
+            }
         }
     }
     /// Fields that hold a setting take effect when they are left.

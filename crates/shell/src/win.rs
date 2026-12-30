@@ -536,6 +536,67 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+
+/// Non-topmost window pair for panels that live directly on the desktop behind normal app windows.
+pub fn desktop_pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        if !smooth_platform::util::see_behind(id(show)) {
+            let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        }
+        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        for h in [show, input] {
+            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+            let _ = SetPropW(h, w!("SmoothDesktop"), Some(HANDLE(1 as _)));
+            let on = BOOL(1);
+            use windows::Win32::Graphics::Dwm::*;
+            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        }
+        sink_desktop(id(show), id(input));
+        Ok((id(show), id(input)))
+    }
+}
+
+/// Keep a desktop widget strictly behind normal application windows, right above the desktop wallpaper.
+pub fn sink_desktop(show: isize, input: isize) {
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let _ = SetWindowPos(hwnd(input), Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(hwnd(show), Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+    }
+}
+
+/// While the Windows desktop (`Progman` / `WorkerW`) is in front (e.g. after Win+D), keep desktop widgets visible above it
+/// without promoting them to topmost.
+pub fn show_over_desktop(show: isize, input: isize) {
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let _ = SetWindowPos(hwnd(show), Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(hwnd(input), Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+    }
+}
+
+/// Whether `h` is the Windows desktop host (`Progman` or `WorkerW`), e.g. when Win+D brings the desktop forward.
+pub fn is_desktop_window(h: isize) -> bool {
+    if h == 0 {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd(h), &mut buf) } as usize;
+    if n == 0 {
+        return false;
+    }
+    let name = String::from_utf16_lossy(&buf[..n]);
+    matches!(name.as_str(), "Progman" | "WorkerW")
+}
+
+fn is_desktop_prop(h: HWND) -> bool {
+    unsafe { !GetPropW(h, w!("SmoothDesktop")).is_invalid() }
+}
 fn takes_front(h: HWND) -> bool {
     unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 == 0 }
 }
@@ -543,6 +604,9 @@ fn takes_front(h: HWND) -> bool {
 /// click activates, or nothing on the bar could bring another program forward. Windows looks at this before it tells us of
 /// the click.
 fn let_click_take_front(h: HWND) {
+    if is_desktop_prop(h) {
+        return;
+    }
     let wanted = smooth_platform::wins::front_is_locked();
     if wanted != takes_front(h) {
         unsafe { SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) ^ WS_EX_NOACTIVATE.0 as i32) };

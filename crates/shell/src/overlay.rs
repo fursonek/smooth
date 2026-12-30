@@ -178,9 +178,19 @@ impl Side {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct DesktopPanel {
+    pub island: Island,
+    pub monitor: isize,
+    pub pos: (f32, f32),
+}
+
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
+    /// Panels that live directly on the desktop (non-topmost, behind normal app windows).
+    pub desktop: Vec<DesktopPanel>,
+    pub dragged_desktop: Option<Island>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -197,6 +207,7 @@ pub enum Slot {
     Note,
     Sheet,
     Pop,
+    Desktop(Island),
     Bar(Island),
 }
 
@@ -207,6 +218,64 @@ const STRIP_TRIES: u8 = 5;
 fn ask_again(tries: &mut u8, lost: bool) -> bool {
     *tries = if lost { tries.saturating_add(1) } else { 0 };
     lost && *tries <= STRIP_TRIES
+}
+
+/// Non-topmost desktop-level layer for panels that sit on the wallpaper behind normal application windows.
+struct DeskLayer {
+    show: isize,
+    input: isize,
+    input_bounds: (i32, i32, i32, i32),
+    region: Vec<(i32, i32, i32, i32, i32)>,
+    _target: DesktopWindowTarget,
+    root: ContainerVisual,
+    items: Vec<(Island, Surface)>,
+    leaving: Vec<Surface>,
+}
+
+impl DeskLayer {
+    fn new(gfx: &Gfx, m: &Monitor) -> Result<Self> {
+        let (show, input) = win::desktop_pair(m.x, m.y, m.w, m.h)?;
+        let init = || -> Result<(DesktopWindowTarget, ContainerVisual)> {
+            let c = &gfx.compositor;
+            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+            let root = c.CreateContainerVisual()?;
+            root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+            target.SetRoot(&root)?;
+            Ok((target, root))
+        };
+        let (target, root) = init().inspect_err(|_| {
+            win::destroy(input);
+            win::destroy(show);
+        })?;
+        win::visible(show, true);
+        win::visible(input, true);
+        win::sink_desktop(show, input);
+        Ok(Self { show, input, input_bounds: (0, 0, 1, 1), region: vec![], _target: target, root, items: vec![], leaving: vec![] })
+    }
+
+    fn mask(&mut self, st: &State, scale: f32, m: &Monitor) {
+        let mut v: Vec<(i32, i32, i32, i32, i32)> = vec![];
+        for (_, s) in &self.items {
+            let r = px(s.rect, scale);
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * scale) as i32));
+        }
+        if v != self.region {
+            let bounds = smooth_core::layout::input_bounds(&v, m.w, m.h);
+            if bounds != self.input_bounds {
+                win::place(self.input, m.x + bounds.0, m.y + bounds.1, bounds.2, bounds.3);
+                self.input_bounds = bounds;
+            }
+            win::region(self.input, (bounds.0, bounds.1), &v);
+            self.region = v;
+        }
+    }
+}
+
+impl Drop for DeskLayer {
+    fn drop(&mut self) {
+        win::destroy(self.input);
+        win::destroy(self.show);
+    }
 }
 
 pub struct Overlay {
@@ -246,6 +315,7 @@ pub struct Overlay {
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
+    desk: Option<DeskLayer>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
@@ -338,6 +408,7 @@ impl Overlay {
             strip_tries: 0,
             bar: vec![],
             carriers: vec![],
+            desk: None,
             pop: None,
             sheet: None,
             menu: None,
@@ -435,7 +506,13 @@ impl Overlay {
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain(self.desk.iter_mut().flat_map(|d| d.items.iter_mut().map(|p| &mut p.1)))
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -746,6 +823,56 @@ impl Overlay {
             }
         }
         let popover = floating(&panel, false);
+        // Desktop-layer widgets sit behind normal app windows and stay visible even when no bar pill is shown.
+        let want_desk: Vec<&DesktopPanel> = shown.desktop.iter().filter(|p| p.monitor == self.m.id).collect();
+        if !want_desk.is_empty() && self.desk.is_none() {
+            match DeskLayer::new(&self.gfx, &self.m) {
+                Ok(d) => self.desk = Some(d),
+                Err(e) => note(Err(e)),
+            }
+        }
+        if let Some(d) = self.desk.as_mut() {
+            let mut old_desk = std::mem::take(&mut d.items);
+            for p in want_desk {
+                let what = What::Widget(p.island);
+                let sz = views::size(st, &sh, cx.ctx, &what);
+                let pos = layout::clamp_panel(cx.ctx, p.pos, sz);
+                let r = rect(pos.0, pos.1, sz.0, sz.1);
+                let dragging = shown.dragged_desktop == Some(p.island);
+                if let Some(k) = old_desk.iter().position(|x| x.0 == p.island) {
+                    let (_, mut s) = old_desk.remove(k);
+                    note(s.update(&cx, &what, r, dirty, if dragging { None } else { motion.follow() }));
+                    d.items.push((p.island, s));
+                } else {
+                    let make = || -> Result<Surface> {
+                        let s = Surface::new(&cx, &self.style, size, &what, r, (0.5, 0.5))?;
+                        d.root.Children()?.InsertAtTop(&s.glass.root)?;
+                        if dragging {
+                            s.glass.show()?;
+                        } else {
+                            s.glass.pop_in((r.cx() * self.scale, r.cy() * self.scale), motion.popover())?;
+                        }
+                        Ok(s)
+                    };
+                    match make() {
+                        Ok(s) => d.items.push((p.island, s)),
+                        Err(e) => note(Err(e)),
+                    }
+                }
+            }
+            for (_, s) in old_desk {
+                if shown.desktop.iter().any(|p| What::Widget(p.island) == s.what) {
+                    let _ = d.root.Children().and_then(|c| c.Remove(&s.glass.root));
+                } else {
+                    note(s.glass.pop_out(motion.popover().mul_f32(0.8)));
+                    d.leaving.push(s);
+                }
+            }
+            d.mask(st, self.scale, &self.m);
+            if d.items.is_empty() && d.leaving.is_empty() {
+                self.desk = None;
+            }
+        }
         let grows = if popover.as_ref().is_some_and(|p| centred(st, &p.what)) { (0.5, 0.5) } else { grow };
         let slots = [
             (&mut self.pop, popover, grows),
@@ -956,7 +1083,13 @@ impl Overlay {
     }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter()
+            .map(|b| &b.1)
+            .chain(self.desk.iter().flat_map(|d| d.items.iter().map(|p| &p.1)))
+            .chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten())
+        {
             let _ = s.glass.settle();
         }
     }
@@ -1072,6 +1205,13 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
+        if let Some(d) = &mut self.desk {
+            for (i, s) in &mut d.items {
+                if std::mem::take(&mut s.swapped) {
+                    out.push(Slot::Desktop(*i));
+                }
+            }
+        }
         for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
@@ -1084,12 +1224,58 @@ impl Overlay {
         }
         out
     }
+    pub fn has_window(&self, h: isize) -> bool {
+        self.input == h || self.is_desktop_input(h)
+    }
+    pub fn is_desktop_input(&self, h: isize) -> bool {
+        self.desk.as_ref().is_some_and(|d| d.input == h)
+    }
+    #[cfg(test)]
+    pub fn desktop_input(&self) -> Option<isize> {
+        self.desk.as_ref().map(|d| d.input)
+    }
+    pub fn input_for(&self, slot: Slot) -> (isize, (i32, i32, i32, i32)) {
+        match (slot, &self.desk) {
+            (Slot::Desktop(_), Some(d)) => (d.input, d.input_bounds),
+            _ => (self.input, self.input_bounds),
+        }
+    }
+    pub fn sync_desktop_zorder(&self, front: isize) {
+        let Some(d) = &self.desk else { return };
+        if front == d.input {
+            return;
+        }
+        if win::is_desktop_window(front) {
+            win::show_over_desktop(d.show, d.input);
+        } else {
+            win::sink_desktop(d.show, d.input);
+        }
+    }
+    pub fn sink_desktop(&self) {
+        if let Some(d) = &self.desk {
+            win::sink_desktop(d.show, d.input);
+        }
+    }
+    pub fn desktop_islands(&self) -> impl Iterator<Item = Island> + '_ {
+        self.desk.iter().flat_map(|d| d.items.iter().rev().map(|p| p.0))
+    }
+    pub fn hit_for(&self, st: &State, h: isize, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
+        if self.is_desktop_input(h) {
+            let d = self.desk.as_ref()?;
+            return d.items.iter().rev().find_map(|(i, f)| {
+                let (lx, ly) = f.local(x, y)?;
+                Some((Slot::Desktop(*i), f.page.hit(lx, ly)))
+            });
+        }
+        self.hit(st, x, y)
+    }
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),
             Slot::Note => self.note.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Desktop(i) => self.desk.as_ref().and_then(|d| d.items.iter().find(|p| p.0 == i).map(|p| &p.1)),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -1101,6 +1287,7 @@ impl Overlay {
             Slot::Note => self.note.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Desktop(i) => self.desk.as_mut().and_then(|d| d.items.iter_mut().find(|p| p.0 == i).map(|p| &mut p.1)),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
@@ -1444,7 +1631,13 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self
+            .bar
+            .iter_mut()
+            .map(|b| &mut b.1)
+            .chain(self.desk.iter_mut().flat_map(|d| d.items.iter_mut().map(|p| &mut p.1)))
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten())
+        {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
@@ -1466,6 +1659,21 @@ impl Overlay {
         });
         if gone {
             self.freshen();
+        }
+        if let Some(d) = self.desk.as_mut() {
+            d.leaving.retain(|s| {
+                let left = s.glass.left(now);
+                let keep = !left.is_zero();
+                if keep {
+                    soon(Some(now + left));
+                } else {
+                    let _ = d.root.Children().and_then(|c| c.Remove(&s.glass.root));
+                }
+                keep
+            });
+            if d.items.is_empty() && d.leaving.is_empty() {
+                self.desk = None;
+            }
         }
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
@@ -1579,6 +1787,39 @@ mod tests {
         assert_eq!([1.0, 1.25, 1.5, 2.0].map(|k| buttons(Edge::Top, k, 3840)), [138, 173, 207, 276]);
         assert_eq!(buttons(Edge::Top, 2.0, 200), 200);
         assert_eq!(buttons(Edge::Right, 1.5, 2160), 72, "an upright bar only leaves their height");
+    }
+    #[test]
+    fn a_desktop_panel_uses_its_own_non_topmost_layer() {
+        use windows::Win32::System::WinRT::*;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_EXSTYLE, WS_EX_TOPMOST};
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let _ = win::register();
+        let gfx = Rc::new(Gfx::new().unwrap());
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let m = Monitor { id: 8, name: String::new(), x: -30_000, y: -30_000, w: 1280, h: 720, scale: 1.0, primary: false };
+        let motion = Motion { reduced: true, ..Default::default() };
+        let mut o = Overlay::new(&gfx, &st, &m, true, true).unwrap();
+        o.kept_off = false;
+        let all = views::topic::ALL;
+        let shown = Shown { desktop: vec![DesktopPanel { island: Island::Life, monitor: 8, pos: (820.0, 28.0) }], ..Default::default() };
+        st.desktop.insert(Island::Life);
+
+        o.refresh(&st, motion, &shown, all).unwrap();
+        o.tick(Instant::now() + Duration::from_secs(5));
+        let desk_in = o.desktop_input().expect("desktop layer created");
+        assert!(o.has_window(desk_in) && o.is_desktop_input(desk_in));
+        let ex = unsafe { GetWindowLongW(smooth_platform::util::hwnd(desk_in), GWL_EXSTYLE) } as u32;
+        assert_eq!(ex & WS_EX_TOPMOST.0, 0, "desktop layer must not be topmost");
+        assert!(o.reach < 200, "topmost bar window stays compact: {}", o.reach);
+        assert!(matches!(o.hit_for(&st, desk_in, 860.0, 60.0), Some((Slot::Desktop(Island::Life), _))));
+        assert!(o.hit_for(&st, o.input, 860.0, 60.0).is_none(), "topmost overlay does not intercept desktop panel hits");
+
+        st.desktop.clear();
+        o.refresh(&st, motion, &Shown::default(), all).unwrap();
+        o.tick(Instant::now() + Duration::from_secs(5));
+        assert!(o.desktop_input().is_none(), "desktop layer cleaned up when hidden");
     }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {

@@ -6,6 +6,7 @@ use smooth_core::config::{Count, Island, Showing, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
+use smooth_core::life::{DueState, FollowUp, HabitDef, LifeTask, LinkKind, Priority, Project, ProjectStatus};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -44,6 +45,12 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
+            Island::Life => {
+                let foot = if st.life_tab == LifeTab::Today { 0.0 } else { 44.0 };
+                let chrome = PAD * 2.0 + 30.0 + 46.0 + foot;
+                let body = life_body_height(st).max(160.0);
+                (416.0, (chrome + body).min(max).min(660.0))
+            }
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
@@ -89,6 +96,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Widget(i) => *i,
         _ => return,
     };
+    if st.desktop.contains(&i) {
+        // Quiet drag affordance centered in the top padding while resting on the desktop.
+        ui.p.fill(rect(ui.p.area().cx() - 16.0, 6.0, 32.0, 3.0), 1.5, c.text.alpha(0.18));
+    }
     match i {
         Island::Memory => {
             let s = &st.stats;
@@ -160,6 +171,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Life => life_panel(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -622,6 +634,761 @@ fn streak(st: &State, today: Date) -> u64 {
     (start..400i64).take_while(|i| n(today.add(-i)) > 0).count() as u64
 }
 
+const LIFE_COUNTER_ROW: f32 = 58.0;
+const LIFE_TOGGLE_ROW: f32 = 44.0;
+const LIFE_TOGGLE_GAP: f32 = 8.0;
+const LIFE_HISTORY_H: f32 = 108.0;
+const LIFE_SEC: f32 = 24.0;
+const LIFE_CARD_PAD: f32 = 12.0;
+const LIFE_PROJECT_ROW: f32 = 54.0;
+const LIFE_TASK_ROW: f32 = 38.0;
+const LIFE_TASK_ROW_META: f32 = 52.0;
+const LIFE_FOLLOWUP_ROW: f32 = 58.0;
+const LIFE_PREVIEW_ROW: f32 = 34.0;
+
+fn life_task_has_meta(t: &LifeTask) -> bool {
+    t.project.is_some() || t.due.is_some() || (!t.source.is_empty() && !t.done)
+}
+
+fn life_task_height(t: &LifeTask) -> f32 {
+    if life_task_has_meta(t) {
+        LIFE_TASK_ROW_META
+    } else {
+        LIFE_TASK_ROW
+    }
+}
+
+fn life_short_due(due: &str, today: Date) -> String {
+    let Some(d) = Date::parse(due) else {
+        return due.to_string();
+    };
+    let diff = d.days() - today.days();
+    match diff {
+        0 => tr("Today").to_string(),
+        1 => tr("Tomorrow").to_string(),
+        -1 => tr("Yesterday").to_string(),
+        _ => format!("{} {}", weekday_short(d.weekday()).trim_end_matches('.'), d.d),
+    }
+}
+
+fn life_habit_glyph(icon: &str) -> char {
+    match icon {
+        "water" => g::DROP,
+        "meal" => g::CAFE,
+        "meds" => g::HEART,
+        "vitamins" => g::STAR,
+        "workout" => g::BOLT,
+        "outside" => g::SUN,
+        "walk" => g::WALK,
+        _ => g::LEAF,
+    }
+}
+
+fn life_habit_label(h: &HabitDef) -> &str {
+    match h.id.as_str() {
+        "water" if h.name == "Water" => tr("Water"),
+        "meals" if h.name == "Meals" => tr("Meals"),
+        "meds" if h.name == "Meds" => tr("Meds"),
+        "vitamins" if h.name == "Vitamins" => tr("Vitamins"),
+        "workout" if h.name == "Workout" => tr("Workout"),
+        "outside" if h.name == "Go outside" => tr("Go outside"),
+        "walk" if h.name == "Go for a walk" => tr("Go for a walk"),
+        _ => &h.name,
+    }
+}
+
+fn life_up_next_count(st: &State) -> usize {
+    let today = st.today();
+    let due = st.life.sorted_followups(today).into_iter().filter(|f| matches!(f.due_state(today), DueState::Overdue | DueState::Today)).count();
+    let open_tasks = st.life.sorted_tasks().into_iter().filter(|t| !t.done).count();
+    let active_proj = st.life.projects.iter().filter(|p| p.status != ProjectStatus::Done).count();
+    let mut n = 0;
+    if due > 0 {
+        n += 1;
+    }
+    n += open_tasks.min(2);
+    if n < 3 && active_proj > 0 {
+        n += active_proj.min(3 - n);
+    }
+    n.min(3)
+}
+
+fn life_visible_projects(st: &State) -> Vec<&Project> {
+    st.life.projects.iter().filter(|p| st.life_show_closed || p.status != ProjectStatus::Done || st.life_project_transition(&p.id).is_some()).collect()
+}
+
+fn life_project_row_height(st: &State, p: &Project) -> f32 {
+    match st.life_project_transition(&p.id) {
+        Some((_, scale)) => LIFE_PROJECT_ROW * scale,
+        None => LIFE_PROJECT_ROW,
+    }
+}
+
+fn life_body_height(st: &State) -> f32 {
+    match st.life_tab {
+        LifeTab::Today => {
+            let counters = st.life.enabled_habits().filter(|h| h.is_counter()).count();
+            let toggles = st.life.enabled_habits().filter(|h| !h.is_counter()).count();
+            let mut h = 0.0;
+            if counters > 0 {
+                h += 20.0 + counters as f32 * LIFE_COUNTER_ROW - 10.0 + 10.0;
+            }
+            if toggles > 0 {
+                let rows = toggles.div_ceil(2);
+                h += rows as f32 * LIFE_TOGGLE_ROW + rows.saturating_sub(1) as f32 * LIFE_TOGGLE_GAP + 10.0;
+            }
+            h += LIFE_HISTORY_H;
+            let preview = life_up_next_count(st);
+            if preview > 0 {
+                h += 10.0 + LIFE_SEC + LIFE_CARD_PAD + preview as f32 * LIFE_PREVIEW_ROW;
+            }
+            h
+        }
+        LifeTab::Tasks => {
+            let projects = life_visible_projects(st);
+            let tasks = st.life.sorted_tasks();
+            let mut h = 0.0;
+            if projects.is_empty() && st.life.projects.is_empty() {
+                h += LIFE_SEC + 48.0 + 10.0;
+            } else if projects.is_empty() {
+                h += LIFE_SEC + LIFE_CARD_PAD + LIFE_PROJECT_ROW + 10.0;
+            } else {
+                let proj_h: f32 = projects.iter().map(|p| life_project_row_height(st, p)).sum();
+                h += LIFE_SEC + LIFE_CARD_PAD + proj_h + 10.0;
+            }
+            if tasks.is_empty() {
+                h += LIFE_SEC + 96.0;
+            } else {
+                let rows_h: f32 = tasks.iter().map(|t| life_task_height(t)).sum();
+                h += LIFE_SEC + LIFE_CARD_PAD + rows_h;
+            }
+            h
+        }
+        LifeTab::FollowUps => {
+            let list = st.life.sorted_followups(st.today());
+            if list.is_empty() {
+                170.0
+            } else {
+                LIFE_SEC + LIFE_CARD_PAD + list.len() as f32 * LIFE_FOLLOWUP_ROW
+            }
+        }
+    }
+}
+
+fn life_panel(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let day = today.add(st.life_day);
+    let score = st.life.day_score(day);
+    let streak = st.life.streak(today);
+    let all_done = score.total > 0 && score.done >= score.total;
+
+    let sub_text = if st.life_day < 0 {
+        let label = if st.life_day == -1 { tr("Yesterday").to_string() } else { capital(weekday(day.weekday())) };
+        format!("{label} · {}", percent(score.ratio))
+    } else if all_done {
+        if streak > 0 {
+            format!("{} · {}", tr("All done for today"), tr("{}d streak").replace("{}", &streak.to_string()))
+        } else {
+            tr("All done for today").to_string()
+        }
+    } else if streak > 0 {
+        format!("{} · {}", percent(score.ratio), tr("{}d streak").replace("{}", &streak.to_string()))
+    } else {
+        format!("{}/{} · {}", score.done, score.total, percent(score.ratio))
+    };
+    let sub_col = if all_done {
+        c.good
+    } else if st.life_day < 0 || streak > 0 {
+        c.accent
+    } else {
+        c.dim
+    };
+
+    let on_desktop = st.desktop.contains(&Island::Life);
+    let bell_btn = rect(a.right() - 90.0, a.y - 3.0, 30.0, 30.0);
+    let gear_btn = rect(a.right() - 58.0, a.y - 3.0, 30.0, 30.0);
+    let desk_btn = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let mut h = a.cut_top(24.0);
+    a.cut_top(6.0);
+    h.cut_right(96.0);
+    let tw = ui.p.measure(tr("Life Status"), 15.0, 600) + 9.0;
+    ui.text(tr("Life Status"), h.cut_left(tw), 15.0, 600, c.text);
+    ui.text(&sub_text, rect(h.x, h.y + 1.0, h.w, h.h), 12.5, 400, sub_col);
+
+    let rem_on = st.cfg.life.reminders;
+    let rem_label = if rem_on { tr("Mute reminders") } else { tr("Unmute reminders") };
+    if rem_on {
+        ui.p.fill(bell_btn, bell_btn.h / 2.0, c.accent.alpha(0.18));
+        ui.p.icon(g::BELL, bell_btn, 14.0, c.accent);
+    } else {
+        ui.p.icon(g::BELL_OFF, bell_btn, 14.0, c.dim);
+    }
+    let bs = ui.spot(bell_btn, rem_label, bell_btn.h / 2.0, Act::Set(std::rc::Rc::new(|cfg| cfg.life.reminders ^= true)));
+    bs.role = Role::Toggle(rem_on);
+    bs.tip = Some(rem_label.into());
+    ui.icon_button(gear_btn, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Islands)));
+    if on_desktop {
+        let s = ui.icon_button(desk_btn, g::CLOSE, tr("Hide from desktop"), Act::Set(std::rc::Rc::new(|cfg| cfg.life.desktop = false)));
+        s.tip = Some(tr("Hide from desktop").into());
+    } else {
+        let s = ui.icon_button(desk_btn, g::PIN, tr("Show on desktop"), Act::ShowLifeDesktop);
+        s.tip = Some(tr("Show on desktop").into());
+    }
+
+    let open_tasks = st.life.open_tasks();
+    let open_followups = st.life.open_followups();
+    let tab_items = [
+        (if all_done { tr("Today").to_string() } else { format!("{}  {}/{}", tr("Today"), score.done, score.total) }, st.life_tab == LifeTab::Today, Act::LifeTab(LifeTab::Today)),
+        (if open_tasks > 0 { format!("{}  {open_tasks}", tr("Tasks")) } else { tr("Tasks").to_string() }, st.life_tab == LifeTab::Tasks, Act::LifeTab(LifeTab::Tasks)),
+        (if open_followups > 0 { format!("{}  {open_followups}", tr("Follow-ups")) } else { tr("Follow-ups").to_string() }, st.life_tab == LifeTab::FollowUps, Act::LifeTab(LifeTab::FollowUps)),
+    ];
+    ui.segments(a.cut_top(36.0), &tab_items);
+    a.cut_top(10.0);
+
+    match st.life_tab {
+        LifeTab::Today => {}
+        LifeTab::Tasks => {
+            let foot = a.cut_bottom(36.0);
+            a.cut_bottom(8.0);
+            ui.field(foot, Field::LifeTask, tr("Add task, p: project, or !urgent"), Some(g::ADD), 13.0);
+        }
+        LifeTab::FollowUps => {
+            let foot = a.cut_bottom(36.0);
+            a.cut_bottom(8.0);
+            ui.field(foot, Field::LifeFollowUp, tr("Add follow-up: Who - topic (email)"), Some(g::ADD), 13.0);
+        }
+    }
+
+    ui.out.body = Some((a, life_body_height(st)));
+}
+
+fn life_body(ui: &mut Ui, mut a: Rect) {
+    match ui.st.life_tab {
+        LifeTab::Today => life_today_body(ui, &mut a),
+        LifeTab::Tasks => life_tasks_body(ui, &mut a),
+        LifeTab::FollowUps => life_followups_body(ui, &mut a),
+    }
+}
+
+fn life_today_body(ui: &mut Ui, a: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let day = today.add(st.life_day);
+    let counters: Vec<&HabitDef> = st.life.enabled_habits().filter(|h| h.is_counter()).collect();
+    let toggles: Vec<&HabitDef> = st.life.enabled_habits().filter(|h| !h.is_counter()).collect();
+
+    if !counters.is_empty() {
+        let card_h = 20.0 + counters.len() as f32 * LIFE_COUNTER_ROW - 10.0;
+        let card = a.cut_top(card_h);
+        a.cut_top(10.0);
+        ui.card(card);
+        let mut inner = card.inset(14.0, 10.0);
+        for (idx, h) in counters.iter().enumerate() {
+            if idx > 0 {
+                inner.cut_top(10.0);
+            }
+            let mut block = inner.cut_top(LIFE_COUNTER_ROW - 10.0);
+            let count = st.life.count(day, &h.id);
+            let target = h.target.max(1);
+            let done = count >= target;
+            let fill_col = if done { c.good } else { c.accent };
+
+            let mut top = block.cut_top(26.0);
+            let plus = top.cut_right(44.0);
+            top.cut_right(6.0);
+            let minus = top.cut_right(26.0);
+            top.cut_right(8.0);
+
+            let add_label = if h.id == "water" {
+                tr("Add glass")
+            } else if h.id == "meals" {
+                tr("Add meal")
+            } else {
+                life_habit_label(h)
+            };
+            let sub_label = if h.id == "water" {
+                tr("Remove glass")
+            } else if h.id == "meals" {
+                tr("Remove meal")
+            } else {
+                life_habit_label(h)
+            };
+            let plus_btn = ui.button(plus, None, "+1", if done { Kind::Normal } else { Kind::Primary }, Act::LifeStep { id: h.id.clone(), delta: 1 });
+            plus_btn.label = add_label.into();
+            if count > 0 {
+                ui.icon_button(minus.center(24.0, 24.0), g::MINUS, sub_label, Act::LifeStep { id: h.id.clone(), delta: -1 });
+            } else {
+                ui.p.icon(g::MINUS, minus.center(24.0, 24.0), 12.0, c.faint.alpha(0.45));
+            }
+
+            let icon_box = top.cut_left(22.0);
+            ui.p.icon(life_habit_glyph(&h.icon), icon_box, 14.5, fill_col);
+            top.cut_left(7.0);
+            let title = life_habit_label(h);
+            let tw = ui.p.measure(title, 13.5, 600) + 8.0;
+            ui.text(title, top.cut_left(tw), 13.5, 600, c.text);
+            let stat = if h.id == "water" {
+                format!("{count}/{target} {}", plural(target as u64, "glass", "glasses").split_once(' ').map_or(h.unit.as_str(), |x| x.1))
+            } else if h.id == "meals" {
+                format!("{count}/{target} {}", plural(target as u64, "meal", "meals").split_once(' ').map_or(h.unit.as_str(), |x| x.1))
+            } else if !h.unit.is_empty() {
+                format!("{count}/{target} {}", h.unit)
+            } else {
+                format!("{count}/{target}")
+            };
+            ui.text(&stat, top, 12.0, 400, if done { c.good } else { c.dim });
+
+            block.cut_top(8.0);
+            let bar = block.cut_top(12.0);
+            let segs = (target as usize).clamp(1, 12);
+            let gap = if segs > 6 { 4.0 } else { 6.0 };
+            for (i, seg) in bar.columns(segs, gap).into_iter().enumerate() {
+                let filled = if target as usize <= segs {
+                    (i as u16) < count
+                } else {
+                    let frac = (i as f32 + 1.0) / segs as f32;
+                    (count as f32 / target as f32) >= frac
+                };
+                let pill = rect(seg.x, seg.y + 1.0, seg.w, 10.0);
+                ui.p.fill(pill, 5.0, if filled { fill_col } else { c.track });
+            }
+            let s = ui.spot(bar, add_label, 6.0, Act::LifeStep { id: h.id.clone(), delta: 1 });
+            s.glow = None;
+        }
+    }
+
+    if !toggles.is_empty() {
+        for (row_idx, chunk) in toggles.chunks(2).enumerate() {
+            if row_idx > 0 {
+                a.cut_top(LIFE_TOGGLE_GAP);
+            }
+            let row = a.cut_top(LIFE_TOGGLE_ROW);
+            let cols = row.columns(2, 8.0);
+            for (col_idx, h) in chunk.iter().enumerate() {
+                let r = if chunk.len() == 1 { row } else { cols[col_idx] };
+                let done = st.life.count(day, &h.id) >= h.target.max(1);
+                let h_streak = st.life.habit_streak(today, &h.id);
+                if done {
+                    ui.p.fill(r, 14.0, c.good.alpha(0.16));
+                    ui.p.stroke(r, 14.0, 1.0, c.good.alpha(0.45));
+                } else {
+                    ui.card(r);
+                }
+                let label = life_habit_label(h);
+                let s = ui.spot(r, label, 14.0, Act::LifeToggleHabit(h.id.clone()));
+                s.role = Role::Toggle(done);
+                let mut q = r.inset(11.0, 0.0);
+                let badge = q.cut_left(26.0).center(26.0, 26.0);
+                ui.p.fill(badge, 9.0, if done { c.good } else { c.track });
+                ui.p.icon(if done { g::CHECK } else { life_habit_glyph(&h.icon) }, badge, if done { 12.0 } else { 13.0 }, if done { c.on_accent } else { c.dim });
+                q.cut_left(9.0);
+                if h_streak >= 2 {
+                    let stxt = format!("{h_streak}d");
+                    let sw = ui.p.measure(&stxt, 11.0, 600) + 6.0;
+                    ui.right(&stxt, q.cut_right(sw), 11.0, 600, if done { c.good } else { c.faint });
+                }
+                ui.text(label, q, 13.0, if done { 600 } else { 400 }, if done { c.text } else { c.dim });
+            }
+        }
+        a.cut_top(10.0);
+    }
+
+    // 7-Day History & Streak Card.
+    let hist_card = a.cut_top(LIFE_HISTORY_H);
+    ui.card(hist_card);
+    let mut hq = hist_card.inset(14.0, 10.0);
+    let mut head = hq.cut_top(20.0);
+    let streak = st.life.streak(today);
+    let right_txt = if streak > 0 { tr("{}d streak").replace("{}", &streak.to_string()) } else { percent(st.life.day_score(day).ratio) };
+    let rw = ui.p.measure(&right_txt, 12.0, 600) + 4.0;
+    ui.right(&right_txt, head.cut_right(rw), 12.0, 600, if streak > 0 { c.accent } else { c.dim });
+    ui.text(tr("7-day streak"), head, 12.0, 600, c.dim);
+    hq.cut_top(6.0);
+
+    let history = st.life.history(today, 7);
+    for ((d, sc), col) in history.into_iter().zip(hq.columns(7, 8.0)) {
+        let selected = d == day;
+        let offset = d.days() - today.days();
+        let bar = rect(col.x + 6.0, col.y, col.w - 12.0, (col.h - 20.0).max(20.0));
+        ui.plate(bar, 6.0, c.track);
+        if sc.ratio > 0.0 {
+            let fh = (bar.h * sc.ratio).max(6.0);
+            let fill = rect(bar.x, bar.bottom() - fh, bar.w, fh);
+            let base = if sc.ratio >= 0.999 {
+                c.good
+            } else if sc.ratio >= smooth_core::life::STREAK_THRESHOLD {
+                c.accent
+            } else {
+                c.accent.alpha(0.55)
+            };
+            ui.p.fill(fill, 6.0, if selected { base } else { base.alpha(0.75) });
+        }
+        if selected {
+            ui.p.stroke(bar.inset(-1.5, -1.5), 7.5, 1.5, c.accent);
+        }
+        ui.center(
+            weekday_short(d.weekday()).trim_end_matches('.'),
+            rect(col.x - 4.0, col.bottom() - 16.0, col.w + 8.0, 15.0),
+            11.0,
+            if selected { 600 } else { 400 },
+            if selected { c.text } else { c.faint },
+        );
+        let tip = format!("{} · {} ({}/{})", capital(weekday(d.weekday())), percent(sc.ratio), sc.done, sc.total);
+        let s = ui.spot(col, &tip, 8.0, Act::LifeDay(offset));
+        s.role = Role::Radio(selected);
+        s.tip = Some(tip);
+    }
+
+    // Compact "Up next" strip if there are due follow-ups, open tasks, or active projects.
+    let preview_count = life_up_next_count(st);
+    if preview_count > 0 {
+        a.cut_top(10.0);
+        ui.text(tr("Up next"), a.cut_top(LIFE_SEC).inset(4.0, 0.0), 12.0, 600, c.dim);
+        let card = a.cut_top(LIFE_CARD_PAD + preview_count as f32 * LIFE_PREVIEW_ROW);
+        ui.card(card);
+        let mut inner = card.inset(8.0, LIFE_CARD_PAD / 2.0);
+        let mut shown = 0usize;
+
+        if let Some(f) = st.life.sorted_followups(today).into_iter().find(|f| matches!(f.due_state(today), DueState::Overdue | DueState::Today)) {
+            let mut r = inner.cut_top(LIFE_PREVIEW_ROW);
+            ui.spot(r, &f.who, 9.0, Act::LifeTab(LifeTab::FollowUps));
+            r = r.inset(6.0, 0.0);
+            let col = if f.due_state(today) == DueState::Overdue { c.bad } else { c.warn };
+            ui.p.icon(g::MAIL, r.cut_left(18.0), 13.0, col);
+            r.cut_left(8.0);
+            let tag = if f.due_state(today) == DueState::Overdue { tr("Overdue") } else { tr("Due today") };
+            let tw = ui.p.measure(tag, 11.0, 600) + 8.0;
+            ui.right(tag, r.cut_right(tw), 11.0, 600, col);
+            let text = if f.subject.is_empty() { f.who.clone() } else { format!("{} · {}", f.who, f.subject) };
+            ui.text(&text, r, 12.5, 500, c.text);
+            shown += 1;
+        }
+        for t in st.life.sorted_tasks().into_iter().filter(|t| !t.done).take(2) {
+            if shown >= 3 {
+                break;
+            }
+            let mut r = inner.cut_top(LIFE_PREVIEW_ROW);
+            ui.spot(r, &t.text, 9.0, Act::LifeToggleTask(t.id.clone()));
+            r = r.inset(6.0, 0.0);
+            let box_r = r.cut_left(18.0).center(15.0, 15.0);
+            ui.p.stroke(box_r, 5.0, 1.5, if t.priority == Priority::High { c.warn } else { c.faint });
+            r.cut_left(8.0);
+            if let Some(p) = &t.project {
+                let tag = format!("#{p}");
+                let pw = ui.p.measure(&tag, 11.0, 400) + 8.0;
+                ui.right(&tag, r.cut_right(pw), 11.0, 400, c.faint);
+            }
+            ui.text(&t.text, r, 12.5, 400, c.text);
+            shown += 1;
+        }
+        for p in st.life.projects.iter().filter(|p| p.status != ProjectStatus::Done) {
+            if shown >= 3 {
+                break;
+            }
+            let mut r = inner.cut_top(LIFE_PREVIEW_ROW);
+            ui.spot(r, &p.name, 9.0, Act::LifeTab(LifeTab::Tasks));
+            r = r.inset(6.0, 0.0);
+            ui.p.icon(g::FOLDER, r.cut_left(18.0), 13.0, c.accent);
+            r.cut_left(8.0);
+            let (done_n, total_n) = st.life.project_tasks(&p.id);
+            if total_n > 0 {
+                let stat = format!("{done_n}/{total_n}");
+                let sw = ui.p.measure(&stat, 11.5, 600) + 6.0;
+                ui.right(&stat, r.cut_right(sw), 11.5, 600, c.dim);
+            }
+            ui.text(&p.name, r, 12.5, 500, c.text);
+            shown += 1;
+        }
+    }
+}
+
+fn life_tasks_body(ui: &mut Ui, a: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let projects = life_visible_projects(st);
+    let has_closed = st.life.projects.iter().any(|p| p.status == ProjectStatus::Done);
+
+    // Projects header.
+    let mut ph = a.cut_top(LIFE_SEC);
+    if has_closed {
+        let lbl = if st.life_show_closed { tr("Hide closed") } else { tr("Show closed") };
+        let w = ui.p.measure(lbl, 11.5, 600) + 12.0;
+        let btn = ph.cut_right(w);
+        ui.right(lbl, btn, 11.5, 600, c.accent);
+        ui.spot(btn, lbl, 6.0, Act::LifeShowClosedProjects);
+    }
+    ui.text(tr("Active projects"), ph.inset(4.0, 0.0), 12.0, 600, c.dim);
+
+    if projects.is_empty() && st.life.projects.is_empty() {
+        let r = a.cut_top(48.0);
+        a.cut_top(10.0);
+        ui.card(r);
+        ui.center(tr("Type p: Project name below or sync via CLI"), r.inset(12.0, 0.0), 12.0, 400, c.faint);
+    } else if projects.is_empty() {
+        let r = a.cut_top(LIFE_CARD_PAD + LIFE_PROJECT_ROW);
+        a.cut_top(10.0);
+        ui.card(r);
+        ui.center(tr("No active projects"), r, 12.5, 400, c.faint);
+    } else {
+        let rows_h: f32 = projects.iter().map(|p| life_project_row_height(st, p)).sum();
+        let card = a.cut_top(LIFE_CARD_PAD + rows_h);
+        a.cut_top(10.0);
+        ui.card(card);
+        let mut inner = card.inset(8.0, LIFE_CARD_PAD / 2.0);
+        for p in projects {
+            let trans = st.life_project_transition(&p.id);
+            let (opacity, scale) = trans.unwrap_or((1.0, 1.0));
+            let rh = LIFE_PROJECT_ROW * scale;
+            let mut row = inner.cut_top(rh);
+            if opacity <= 0.02 || rh < 14.0 {
+                continue;
+            }
+            let fade = |col: smooth_core::color::Color| col.alpha(col.a * opacity);
+            let done = p.status == ProjectStatus::Done;
+            if trans.is_some() {
+                ui.p.fill(row.inset(2.0, 2.0), 10.0, c.good.alpha(0.11 * opacity));
+            }
+            let del = row.cut_right(28.0).center(24.0, 24.0);
+            if opacity > 0.5 {
+                ui.icon_button(del, g::CLOSE, tr("Delete"), Act::LifeDeleteProject(p.id.clone()));
+            }
+            if let Some((uri, kind)) = p.link_target() {
+                let open = row.cut_right(28.0).center(24.0, 24.0);
+                if opacity > 0.5 {
+                    let (glyph, label) = match kind {
+                        LinkKind::Web => (g::GLOBE, tr("Open link")),
+                        LinkKind::Editor => (g::CODE, tr("Open link")),
+                        LinkKind::Folder => (g::FOLDER, tr("Open folder")),
+                        LinkKind::App => (g::LINK, tr("Open link")),
+                    };
+                    let s = ui.icon_button(open, glyph, label, Act::Url(uri.to_string()));
+                    s.tip = Some(uri.to_string());
+                }
+            }
+            if let Some(tid) = &p.t3_thread_id {
+                let open = row.cut_right(28.0).center(24.0, 24.0);
+                if opacity > 0.5 {
+                    ui.icon_button(open, g::WINDOW, tr("Open T3 thread"), Act::Agent(tid.clone()));
+                }
+            }
+
+            if opacity > 0.5 {
+                let action_lbl = if done { tr("Reopen project") } else { tr("Close project") };
+                let s = ui.spot(row, &format!("{action_lbl}: {}", p.name), 10.0, Act::LifeToggleProject(p.id.clone()));
+                s.role = Role::Toggle(done);
+            }
+
+            let mut q = row.inset(6.0, 6.0);
+            let chk = q.cut_left(22.0).center(18.0, 18.0);
+            if done {
+                ui.p.fill(chk, 9.0, fade(c.good));
+                ui.p.icon(g::CHECK, chk, 11.0, fade(c.on_accent));
+            } else {
+                ui.p.stroke(chk, 9.0, 1.6, fade(c.accent));
+            }
+            q.cut_left(9.0);
+
+            let mut top = q.cut_top(20.0);
+            if trans.is_some() {
+                let lbl = tr("Completed");
+                let bw = ui.p.measure(lbl, 10.5, 600) + 12.0;
+                let pill = top.cut_right(bw).center(bw - 2.0, 17.0);
+                ui.p.fill(pill, 8.5, c.good.alpha(0.16 * opacity));
+                ui.center(lbl, pill, 10.5, 600, fade(c.good));
+                top.cut_right(4.0);
+            } else {
+                let (done_n, total_n) = st.life.project_tasks(&p.id);
+                if total_n > 0 {
+                    let stat = format!("{done_n}/{total_n}");
+                    let sw = ui.p.measure(&stat, 11.5, 600) + 8.0;
+                    ui.right(&stat, top.cut_right(sw), 11.5, 600, fade(if done_n == total_n { c.good } else { c.dim }));
+                }
+            }
+            ui.text(&p.name, top, 13.0, if done { 400 } else { 600 }, fade(if done { c.faint } else { c.text }));
+            let sub = if !p.next_step.is_empty() {
+                p.next_step.clone()
+            } else if done {
+                tr("Completed").to_string()
+            } else {
+                format!("#{}", p.id)
+            };
+            ui.text(&sub, q, 11.5, 400, fade(if done { c.faint } else { c.dim }));
+        }
+    }
+
+    // Tasks header.
+    let tasks = st.life.sorted_tasks();
+    let has_done = tasks.iter().any(|t| t.done);
+    let mut th = a.cut_top(LIFE_SEC);
+    if has_done {
+        let lbl = tr("Clear done");
+        let w = ui.p.measure(lbl, 11.5, 600) + 12.0;
+        let btn = th.cut_right(w);
+        ui.right(lbl, btn, 11.5, 600, c.dim);
+        ui.spot(btn, lbl, 6.0, Act::LifeClearDoneTasks);
+    }
+    ui.text(tr("Open tasks"), th.inset(4.0, 0.0), 12.0, 600, c.dim);
+
+    if tasks.is_empty() {
+        let r = a.cut_top(96.0);
+        ui.card(r);
+        ui.empty(r, g::TODO, tr("No open tasks"), tr("Add one below or sync tasks via CLI or an agent"));
+        return;
+    }
+
+    let rows_h: f32 = tasks.iter().map(|t| life_task_height(t)).sum();
+    let card = a.cut_top(LIFE_CARD_PAD + rows_h);
+    ui.card(card);
+    let mut inner = card.inset(8.0, LIFE_CARD_PAD / 2.0);
+    for t in tasks {
+        let rh = life_task_height(t);
+        life_task_row(ui, inner.cut_top(rh), t);
+    }
+}
+
+fn life_task_row(ui: &mut Ui, mut row: Rect, t: &LifeTask) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let has_meta = life_task_has_meta(t);
+    let del = row.cut_right(28.0).center(24.0, 24.0);
+    ui.icon_button(del, g::CLOSE, tr("Delete"), Act::LifeDeleteTask(t.id.clone()));
+
+    let s = ui.spot(row, &t.text, 10.0, Act::LifeToggleTask(t.id.clone()));
+    s.role = Role::Toggle(t.done);
+    let mut q = row.inset(6.0, if has_meta { 6.0 } else { 0.0 });
+    let chk_col = q.cut_left(20.0);
+    let chk = if has_meta { rect(chk_col.x + 1.5, chk_col.y + 2.0, 17.0, 17.0) } else { chk_col.center(17.0, 17.0) };
+    if t.done {
+        ui.p.fill(chk, 5.5, c.accent);
+        ui.p.icon(g::CHECK, chk, 10.5, c.on_accent);
+    } else {
+        ui.p.stroke(chk, 5.5, 1.6, if t.priority == Priority::High { c.warn } else { c.faint });
+    }
+    q.cut_left(9.0);
+
+    if !has_meta {
+        ui.text(&t.text, q, 13.0, if t.priority == Priority::High && !t.done { 600 } else { 400 }, if t.done { c.faint } else { c.text });
+        return;
+    }
+
+    ui.text(&t.text, q.cut_top(20.0), 13.0, if t.priority == Priority::High && !t.done { 600 } else { 400 }, if t.done { c.faint } else { c.text });
+    q.cut_top(2.0);
+    let mut meta = q;
+    if let Some(proj) = &t.project {
+        let label = st.life.projects.iter().find(|p| p.id.eq_ignore_ascii_case(proj)).map_or_else(|| format!("#{proj}"), |p| p.name.clone());
+        let pw = ui.p.measure(&label, 10.5, 600).min(140.0) + 12.0;
+        let pill = meta.cut_left(pw).center(pw, 16.0);
+        ui.p.fill(pill, 8.0, c.accent.alpha(0.14));
+        ui.center(&label, pill, 10.5, 600, c.accent);
+        meta.cut_left(6.0);
+    }
+    if let Some(due) = &t.due {
+        let dtxt = life_short_due(due, today);
+        let dw = ui.p.measure(&dtxt, 11.0, 600) + 4.0;
+        let dcol = match Date::parse(due) {
+            Some(d) if !t.done && d < today => c.bad,
+            Some(d) if !t.done && d == today => c.warn,
+            _ => c.faint,
+        };
+        ui.text(&dtxt, meta.cut_left(dw), 11.0, 600, dcol);
+        meta.cut_left(6.0);
+    }
+    if !t.source.is_empty() && !t.done {
+        let bw = ui.p.measure(&t.source, 10.0, 600) + 10.0;
+        let pill = meta.cut_left(bw).center(bw, 16.0);
+        ui.p.fill(pill, 8.0, c.track);
+        ui.center(&t.source, pill, 10.0, 600, c.dim);
+    }
+}
+
+fn life_followups_body(ui: &mut Ui, a: &mut Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let list = st.life.sorted_followups(today);
+    if list.is_empty() {
+        ui.empty(a.cut_top(170.0), g::MAIL, tr("No follow-ups waiting"), tr("Add an email or person to follow up with"));
+        return;
+    }
+
+    let has_done = list.iter().any(|f| f.done);
+    let mut head = a.cut_top(LIFE_SEC);
+    if has_done {
+        let lbl = tr("Clear done");
+        let w = ui.p.measure(lbl, 11.5, 600) + 12.0;
+        let btn = head.cut_right(w);
+        ui.right(lbl, btn, 11.5, 600, c.dim);
+        ui.spot(btn, lbl, 6.0, Act::LifeClearDoneFollowUps);
+    }
+    ui.text(tr("Follow-ups"), head.inset(4.0, 0.0), 12.0, 600, c.dim);
+
+    let card = a.cut_top(LIFE_CARD_PAD + list.len() as f32 * LIFE_FOLLOWUP_ROW);
+    ui.card(card);
+    let mut inner = card.inset(8.0, LIFE_CARD_PAD / 2.0);
+    for f in list {
+        life_followup_row(ui, inner.cut_top(LIFE_FOLLOWUP_ROW), f, today);
+    }
+}
+
+fn life_followup_row(ui: &mut Ui, mut row: Rect, f: &FollowUp, today: Date) {
+    let c = ui.c;
+    let del = row.cut_right(26.0).center(24.0, 24.0);
+    ui.icon_button(del, g::CLOSE, tr("Delete"), Act::LifeDeleteFollowUp(f.id.clone()));
+    if !f.done {
+        let snooze = row.cut_right(26.0).center(24.0, 24.0);
+        let s = ui.icon_button(snooze, g::CLOCK, tr("Snooze 1 day"), Act::LifeSnoozeFollowUp(f.id.clone()));
+        s.tip = Some(tr("Snooze 1 day").into());
+    }
+    if let Some(uri) = f.contact_uri() {
+        let open = row.cut_right(26.0).center(24.0, 24.0);
+        let glyph = if uri.starts_with("mailto:") { g::MAIL } else { g::LINK };
+        let s = ui.icon_button(open, glyph, tr("Open email or link"), Act::Url(uri));
+        s.tip = Some(f.contact.clone());
+    }
+
+    let s = ui.spot(row, &f.who, 10.0, Act::LifeToggleFollowUp(f.id.clone()));
+    s.role = Role::Toggle(f.done);
+
+    let mut q = row.inset(6.0, 7.0);
+    let chk = q.cut_left(20.0).center(17.0, 17.0);
+    let state = f.due_state(today);
+    if f.done {
+        ui.p.fill(chk, 8.5, c.good);
+        ui.p.icon(g::CHECK, chk, 10.5, c.on_accent);
+    } else {
+        let rim = match state {
+            DueState::Overdue => c.bad,
+            DueState::Today => c.warn,
+            _ => c.faint,
+        };
+        ui.p.stroke(chk, 8.5, 1.6, rim);
+    }
+    q.cut_left(9.0);
+
+    let mut top = q.cut_top(20.0);
+    let badge = match state {
+        DueState::Overdue => Some((tr("Overdue").to_string(), c.bad)),
+        DueState::Today => Some((tr("Due today").to_string(), c.warn)),
+        DueState::Upcoming => f.due.as_deref().map(|d| (life_short_due(d, today), c.dim)),
+        DueState::None => None,
+    };
+    if let Some((btxt, bcol)) = badge {
+        let bw = ui.p.measure(&btxt, 10.5, 600) + 12.0;
+        let pill = top.cut_right(bw).center(bw - 2.0, 17.0);
+        ui.p.fill(pill, 8.5, bcol.alpha(0.16));
+        ui.center(&btxt, pill, 10.5, 600, bcol);
+        top.cut_right(4.0);
+    }
+    ui.text(&f.who, top, 13.0, if f.done { 400 } else { 600 }, if f.done { c.faint } else { c.text });
+    let sub = if !f.subject.is_empty() {
+        f.subject.as_str()
+    } else if !f.contact.is_empty() {
+        f.contact.as_str()
+    } else {
+        ""
+    };
+    ui.text(sub, q, 11.5, 400, if f.done { c.faint } else { c.dim });
+}
+
 fn screen(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let today = st.today();
@@ -766,6 +1533,10 @@ pub fn body(ui: &mut Ui, w: &What) {
             }
             plan(ui, a.cut_top(plan_height(p, now)), p);
         }
+        return;
+    }
+    if *w == What::Widget(Island::Life) {
+        life_body(ui, a);
         return;
     }
     if *w == What::Widget(Island::Apps) {
@@ -929,6 +1700,51 @@ mod tests {
         st.cfg.home.media = true;
         ctx.h = 300.0;
         assert_eq!(size(&st, ctx, &what).1, 210.0);
+    }
+
+    #[test]
+    fn life_panel_fits_and_switches_tabs_cleanly() {
+        let easel = Easel::new();
+        let mut st = example();
+        let today = st.today();
+        let now = st.now;
+        st.life.set_habit(today, "water", 5, now);
+        st.life.set_habit(today, "meals", 2, now);
+        st.life.toggle_habit(today, "meds", now);
+        st.life.add_project("Website Redesign", "Ship responsive header", None, Some("vscode://file/C:/Projects/site".into()), now);
+        st.life.add_task("!Finish CLI wrapper #p1", today, now, "agent");
+        st.life.add_followup("Alex - invoice check (alex@example.com)", today, now, "");
+        let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 6 };
+        let what = What::Widget(Island::Life);
+        for tab in [LifeTab::Today, LifeTab::Tasks, LifeTab::FollowUps] {
+            st.life_tab = tab;
+            let (w, h) = size(&st, ctx, &what);
+            assert_eq!(w, 416.0);
+            assert!((200.0..=660.0).contains(&h), "{tab:?}: {h}");
+            let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, &what));
+            let (body_r, total) = out.body.unwrap();
+            assert!((total - life_body_height(&st)).abs() < 0.5);
+            let body_out = easel.draw(&st, ctx, (body_r.w, total.max(body_r.h)), |ui| body(ui, &what));
+            assert!(!body_out.spots.is_empty(), "{tab:?} has interactive spots");
+            if tab == LifeTab::Tasks {
+                assert!(body_out.spots.iter().any(|s| matches!(&s.act, Act::Url(u) if u == "vscode://file/C:/Projects/site")));
+            }
+        }
+
+        // A freshly closed project transitions in-place during the hold window, fades/shrinks, then drops off.
+        st.life_tab = LifeTab::Tasks;
+        st.life.toggle_project("p1", now);
+        st.life_closing_projects.insert("p1".into(), std::time::Instant::now());
+        assert_eq!(life_visible_projects(&st).len(), 1);
+        assert_eq!(st.life_project_transition("p1"), Some((1.0, 1.0)));
+
+        st.life_closing_projects.insert("p1".into(), std::time::Instant::now() - (LIFE_PROJECT_HOLD + LIFE_PROJECT_FADE / 2));
+        let (op, scale) = st.life_project_transition("p1").unwrap();
+        assert!(op < 0.5 && scale < 1.0 && scale > 0.0, "mid-fade transition: op={op} scale={scale}");
+
+        st.life_closing_projects.insert("p1".into(), std::time::Instant::now() - (LIFE_PROJECT_DROP + std::time::Duration::from_millis(50)));
+        assert_eq!(st.life_project_transition("p1"), None);
+        assert!(life_visible_projects(&st).is_empty());
     }
 
     #[test]

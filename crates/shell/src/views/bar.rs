@@ -145,6 +145,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
         s.tip = match i {
+            Island::Life => Some(s.detail.clone()),
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
@@ -225,6 +226,27 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Life => {
+            let today = Date::of(st.now);
+            let score = st.life.day_score(today);
+            let mut parts = vec![format!("{} · {}/{}", percent(score.ratio), score.done, score.total)];
+            if score.water.1 > 0 {
+                parts.push(format!("{} {}/{}", tr("Water"), score.water.0, score.water.1));
+            }
+            let tasks = st.life.open_tasks();
+            if tasks > 0 {
+                parts.push(plural(tasks as u64, "task", "tasks"));
+            }
+            let due = st.life.due_followups(today);
+            if due > 0 {
+                parts.push(plural(due as u64, "follow-up", "follow-ups"));
+            }
+            let streak = st.life.streak(today);
+            if streak > 0 {
+                parts.push(tr("{}d streak").replace("{}", &streak.to_string()));
+            }
+            parts.join(" · ")
+        }
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -257,6 +279,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Life => w("Life Status"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -928,6 +951,61 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             for part in span(st.screen.total(day)).split(' ') {
                 f.text(part, 12.5, 600, c.text);
+            }
+        }
+        Island::Life => {
+            let score = st.life.day_score(day);
+            let all_done = score.total > 0 && score.done >= score.total;
+            let ring_col = if all_done { c.good } else { c.accent };
+            let due = st.life.due_followups(day);
+            f.add(24.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 10.0, 2.6, score.ratio, ring_col, c.track);
+                let glyph = if all_done { g::CHECK } else { g::HEART };
+                let ic = if all_done {
+                    c.good
+                } else if score.ratio > 0.0 {
+                    c.accent
+                } else {
+                    c.dim
+                };
+                ui.p.icon(glyph, r, 9.5, ic);
+            });
+            f.step(6.0);
+            let count = format!("{}/{}", score.done, score.total);
+            f.sized(&count, "8/8", if f.down { 11.5 } else { 13.0 }, 600, if all_done { c.good } else { c.text });
+            if !f.down && score.water.1 > 0 {
+                let water_done = score.water.0 >= score.water.1;
+                f.gap(8.0);
+                f.icon(
+                    g::DROP,
+                    12.0,
+                    if water_done {
+                        c.good
+                    } else if score.water.0 > 0 {
+                        c.accent
+                    } else {
+                        c.faint
+                    },
+                );
+                f.gap(2.0);
+                let wtxt = format!("{}/{}", score.water.0, score.water.1);
+                f.sized(
+                    &wtxt,
+                    "8/8",
+                    12.0,
+                    if score.water.0 > 0 { 600 } else { 400 },
+                    if water_done {
+                        c.good
+                    } else if score.water.0 > 0 {
+                        c.dim
+                    } else {
+                        c.faint
+                    },
+                );
+            }
+            if due > 0 {
+                f.gap(if f.down { 3.0 } else { 7.0 });
+                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.2, c.warn));
             }
         }
         Island::ScreenTime => {

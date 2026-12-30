@@ -152,6 +152,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-life"
+version = "0.7.1"
+dependencies = [
+ "serde_json",
+ "smooth-core",
+ "smooth-platform",
+]
+
+[[package]]
 name = "smooth-motion"
 version = "0.7.1"
 
