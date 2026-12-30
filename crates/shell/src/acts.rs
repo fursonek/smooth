@@ -419,8 +419,8 @@ impl App {
                         Some(h) => self.act(Act::Window(h), at),
                         None => self.say(tr("Its window was not found"), &title),
                     }
-                } else if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
-                    self.act(Act::Url(link), at);
+                } else if id.starts_with("t3code://threads/") {
+                    self.act(Act::Url(id), at);
                 }
             }
             Act::NoteOpen(id) => {
@@ -709,6 +709,19 @@ impl App {
                     self.say(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
+                self.dirty |= topic::VIEW;
+            }
+            Act::ChangeReader(file) => {
+                if self.st.cfg.alerts.agents == smooth_core::config::Agents::Off || !matches!(&self.st.reader, ReaderSetup::Ready(f) | ReaderSetup::Failed(f) if *f == file) {
+                    return;
+                }
+                self.st.reader = if !self.t3.as_ref().is_some_and(|tx| tx.try_send(jobs::T3Request::Change(file.clone())).is_ok()) {
+                    ReaderSetup::Failed(file)
+                } else if file.stamp.is_some() {
+                    ReaderSetup::Removing
+                } else {
+                    ReaderSetup::Installing
+                };
                 self.dirty |= topic::VIEW;
             }
             Act::Install => {

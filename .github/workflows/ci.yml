@@ -32,7 +32,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked --keep-going
       - run: cargo test --workspace --locked
 
+  reader:
+    uses: ./.github/workflows/reader.yml
+
   release:
+    needs: reader
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +47,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: reader-${{ matrix.arch }}
+          path: reader
       - run: cargo build --release --locked -p smooth-shell
+        env:
+          SMOOTH_T3_WSL: ${{ github.workspace }}/reader/smooth-t3-wsl
       - run: target\release\smooth.exe --version
       - name: It starts on a fresh Windows, without the Visual C++ runtime
         shell: bash

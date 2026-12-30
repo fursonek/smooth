@@ -70,7 +70,7 @@ with the week. With many accounts the panel can put those of one service togethe
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
-under *Notifications*.
+under *Notifications*. For T3 Code inside WSL, [install the reader](#t3-code-agents-in-wsl) in that distribution.
 
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
@@ -191,7 +191,7 @@ machine learning and not from a known virus, but only Microsoft can take the det
 From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
 `gh attestation verify smooth.exe -R fursonek/smooth`.
 
-`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
+`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it from Windows. The optional [WSL reader](#t3-code-agents-in-wsl) stays in Linux. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
@@ -254,6 +254,25 @@ A program in the place of the taskbar sees more than most. None of this leaves y
 - **Files of others.** The list of notifications of Windows, the recent files, the names of new downloads if you want to be told, the lists of games of Steam, and
   what T3 Code, the Claude app, Codex, Copilot, OpenCode and Orca keep about limits and sessions. Changed are only the status line of Claude Code when you connect it, with a copy of the old
   file beside it, and the shortcut to a recent file that you take off the list.
+
+## T3 Code agents in WSL
+
+Start T3 Code in WSL. In Smooth, go to *Settings → Notifications → T3 Code*, turn on *Agents* and click *Install* under it.
+It can take a minute for the row to appear. If the reader is already there, the button says *Installed*.
+
+Windows cannot safely read the live database across the WSL file share, so Smooth includes a small program that reads it inside Linux.
+The button copies it to `~/.local/bin/smooth-t3-wsl` without a download. Smooth uses the distribution selected in T3 Code, or the WSL default
+if none is selected. The reader needs `libsqlite3.so.0` with JSON support.
+The reader stops when T3 Code exits, you turn off those notifications or Smooth closes. To uninstall it, point at *Installed* or tab to it,
+click *Remove* and confirm the distribution.
+Neither plan limits nor agents on Windows need it.
+
+If you build Smooth yourself without the bundled reader, run these commands from the checkout inside WSL instead:
+
+```sh
+cargo build --release --locked -p smooth-t3-wsl
+install -Dm755 target/release/smooth-t3-wsl ~/.local/bin/smooth-t3-wsl
+```
 
 ## Several accounts of Claude Code
 

@@ -10,12 +10,18 @@ env:
 
 jobs:
   # Everything that runs code of others, such as the build scripts of libraries, happens here and may only read.
+  reader:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reader.yml
+
   build:
+    needs: reader
     strategy:
       matrix:
         include:
-          - { os: windows-latest, file: smooth.exe }
-          - { os: windows-11-arm, file: smooth-arm64.exe }
+          - { os: windows-latest, arch: x64, file: smooth.exe }
+          - { os: windows-11-arm, arch: arm64, file: smooth-arm64.exe }
     runs-on: ${{ matrix.os }}
     # Nobody waits for a version because the one for ARM64 did not work out.
     continue-on-error: ${{ matrix.file != 'smooth.exe' }}
@@ -36,7 +42,13 @@ jobs:
           grep -q '[^[:space:]]' notes.md
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: reader-${{ matrix.arch }}
+          path: reader
       - run: cargo build --release --locked -p smooth-shell
+        env:
+          SMOOTH_T3_WSL: ${{ github.workspace }}/reader/smooth-t3-wsl
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
       - name: It starts on a fresh Windows, without the Visual C++ runtime

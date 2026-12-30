@@ -1116,6 +1116,33 @@ fn alerts(l: &mut List) {
         if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
         picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
     );
+    if cfg.alerts.agents != Agents::Off {
+        match &st.reader {
+            ReaderSetup::Hidden => {}
+            ReaderSetup::Installing => drop(l.row(tr("WSL reader"), tr("Installing…"), 0.0)),
+            ReaderSetup::Removing => drop(l.row(tr("WSL reader"), tr("Removing…"), 0.0)),
+            ReaderSetup::Ready(file) | ReaderSetup::Failed(file) => {
+                let title = tr("WSL reader");
+                let sub = tr("Smooth needs this reader to follow agents in WSL");
+                l.warn = matches!(st.reader, ReaderSetup::Failed(_));
+                if file.stamp.is_some() {
+                    let sub = if l.warn { tr("Could not remove the WSL reader") } else { sub };
+                    let (status, action) = (tr("Installed"), tr("Remove"));
+                    let w = l.ui.p.measure(status, 13.0, 600).max(l.ui.p.measure(action, 13.0, 600)) + 32.0;
+                    if let Some(q) = l.row(title, sub, w) {
+                        let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
+                        let act = Act::Open(What::Menu(Menu::RemoveReader(file.clone())));
+                        let spot = l.ui.button(r, None, if st.reader_hot { action } else { status }, Kind::Normal, act);
+                        spot.label = action.into();
+                        spot.detail = format!("{title}, {status}, {sub}");
+                    }
+                } else {
+                    let (sub, label) = if l.warn { (tr("Could not install the WSL reader"), tr("Try again")) } else { (sub, tr("Install")) };
+                    l.button(title, sub, label, Act::ChangeReader(file.clone()));
+                }
+            }
+        }
+    }
     if st.found.copilot || cfg.alerts.copilot != Agents::Off {
         l.section("GitHub Copilot");
         l.pick(
