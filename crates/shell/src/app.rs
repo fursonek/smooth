@@ -2942,7 +2942,9 @@ impl App {
             }
         }
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
-            self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
+            let icon = self.tray_index(id);
+            self.st.has_tray_menu = icon.is_some_and(|i| tray::reachable(&self.st.tray[i]));
+            self.st.in_tray = icon.is_some() && self.windows_behind(id).is_empty();
         }
         if what == What::Menu(Menu::Fonts) {
             self.st.fonts = self.gfx.shared.families();
@@ -3093,8 +3095,10 @@ impl App {
     }
     /// The icon an app has in the notification area, unless it has several.
     pub fn icon_behind(&self, id: &str) -> Option<tray::Icon> {
-        let mut all = self.st.tray.iter().filter(|i| i.available() && self.app_behind(i) == id);
-        all.next().filter(|_| all.next().is_none()).cloned()
+        self.tray_index(id).map(|i| self.st.tray[i].clone())
+    }
+    pub fn tray_index(&self, id: &str) -> Option<usize> {
+        unique_icon(self.st.tray.iter().map(|i| i.available() && self.app_behind(i) == id))
     }
     /// The screen that tells about what has just come; none if all of them do.
     fn teller(&self) -> Option<isize> {
@@ -3864,4 +3868,16 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
     }
+}
+
+fn unique_icon(matches: impl Iterator<Item = bool>) -> Option<usize> {
+    let mut indices = matches.enumerate().filter_map(|(i, yes)| yes.then_some(i));
+    indices.next().filter(|_| indices.next().is_none())
+}
+
+#[test]
+fn an_app_menu_needs_exactly_one_matching_icon() {
+    assert_eq!(unique_icon([false, false].into_iter()), None);
+    assert_eq!(unique_icon([false, true].into_iter()), Some(1));
+    assert_eq!(unique_icon([true, true].into_iter()), None);
 }

@@ -71,6 +71,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             } else if !open {
                 v.push(i(g::WINDOW, tr("Open"), Act::Launch(id.clone())));
             }
+            if st.has_tray_menu {
+                v.push(i(g::APPS, tr("Menu"), Act::AppMenu(id.clone())));
+            }
             if st.in_tray {
                 let (k, on) = (id.clone(), st.cfg.bar.by_tray.contains(id));
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if on { c.bar.by_tray.retain(|x| *x != k) } else { c.bar.by_tray.push(k.clone()) }));
@@ -492,6 +495,14 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn running_apps_can_offer_their_menu_without_changing_how_they_open() {
+        let mut st = crate::ui::tests::state();
+        let count = |st: &State| items(st, crate::ui::tests::screen(1080.0), &Menu::App("Notes".into())).iter().flatten().filter(|i| matches!(&i.act, Act::AppMenu(id) if id == "Notes")).count();
+        assert_eq!(count(&st), 0);
+        st.has_tray_menu = true;
+        assert_eq!(count(&st), 1);
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

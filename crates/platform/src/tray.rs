@@ -892,7 +892,7 @@ fn tell(i: &Icon, msg: u32, x: i32, y: i32) {
     let (w, l) = wording(i, msg, x, y);
     let _ = unsafe { SendNotifyMessageW(hwnd(i.hwnd), i.callback, w, l) };
 }
-fn reachable(i: &Icon) -> bool {
+pub fn reachable(i: &Icon) -> bool {
     i.callback != 0 && crate::wins::exists(i.hwnd)
 }
 /// Tell the icon's owner that its message was clicked. False if there is nobody to tell.
