@@ -87,7 +87,8 @@ Three things move on layers of their own, so that they never have to know about 
   pointer is. A carrier that is called back halfway turns around where it is. Before it leaves, the bar lifts a little, most where the pointer was. That is
   only the speed it sets out with, so it is gone as soon as without.
 - An app icon is two visuals. The outer one glides along the bar and grows under the pointer, by an expression; the inner one is squashed by a click
-  and hops.
+  and hops. The mark below it gets longer with it and goes down a little (`views::bar::sink`), so the two never touch. When another app comes to the
+  front, its mark gets longer while the other one gets shorter, and both lean the way the focus went.
 - The highlight of a button is squeezed, and a round light clipped to the button spreads from the click. It is thrown away afterwards.
 
 To put a moving value somewhere *at once*, start an animation of a millisecond (`glass::put`). Stopping the old one and setting the value looks right

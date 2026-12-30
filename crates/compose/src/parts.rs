@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, single, span, ui_color};
+use crate::glass::{fade, go, go_at, put, single, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -81,6 +81,19 @@ impl Frame {
         } else {
             self.shape.SetFillBrush(&b)
         }
+    }
+    /// The same for a filled one, but the old colour turns into the new one.
+    pub fn tint(&self, col: Color, time: Duration) -> Result<()> {
+        let b = self.shape.FillBrush()?;
+        let a = b.Compositor()?.CreateColorKeyFrameAnimation()?;
+        a.InsertKeyFrame(1.0, ui_color(col))?;
+        a.SetDuration(span(time.max(Duration::from_millis(1))))?;
+        b.StartAnimation(h!("Color"), &a)
+    }
+    /// Lean over by so much, up or down with `down`, and swing back. Where it stands does not change.
+    pub fn lean(&self, far: f32, down: bool, on: Option<Spring>) -> Result<()> {
+        let Some(s) = on else { return Ok(()) };
+        go_at(&self.shape, if down { h!("Offset.Y") } else { h!("Offset.X") }, None, 0.0, on, Duration::ZERO, Some(s.kick(far)))
     }
     pub fn at(&self) -> Option<Rect> {
         self.at.get().filter(|a| a.1.is_none()).map(|a| a.0)
@@ -375,6 +388,21 @@ impl Lens {
         e.SetScalarParameter(h!("r"), reach)?;
         e.SetScalarParameter(h!("m"), max - 1.0)?;
         v.StartAnimation(h!("Scale"), &e)
+    }
+    /// Let a visual get longer just as much as another one grows, and move by `by` until that one is `max` times as large.
+    /// `down`: along a bar that stands. It must have no offset of its own.
+    pub fn along(v: &Visual, with: &Visual, by: (f32, f32), max: f32, down: bool) -> Result<()> {
+        let c = v.Compositor()?;
+        let long = if down { h!("Vector3(1, o.Scale.Y, 1)") } else { h!("Vector3(o.Scale.X, 1, 1)") };
+        let e = c.CreateExpressionAnimationWithExpression(long)?;
+        e.SetReferenceParameter(h!("o"), with)?;
+        v.StartAnimation(h!("Scale"), &e)?;
+        let e = c.CreateExpressionAnimationWithExpression(h!("Vector3(x, y, 0) * ((o.Scale.X - 1) / m)"))?;
+        e.SetReferenceParameter(h!("o"), with)?;
+        e.SetScalarParameter(h!("x"), by.0)?;
+        e.SetScalarParameter(h!("y"), by.1)?;
+        e.SetScalarParameter(h!("m"), (max - 1.0).max(0.01))?;
+        v.StartAnimation(h!("Offset"), &e)
     }
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)
