@@ -1361,7 +1361,8 @@ impl State {
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+        let news = self.cfg.home.new_songs && self.heard(next);
+        !open && now.playing && !next.playing && now.app == next.app && (news || self.next_event().is_some() || !self.busy_agents().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -1369,7 +1370,8 @@ impl State {
         if (&was.title, &was.artist, &was.app) != (&is.title, &is.artist, &is.app) {
             is.playing.then_some(Duration::from_millis(2500))
         } else {
-            (was.playing != is.playing).then_some(Duration::from_millis(1500))
+            let jumped = (is.now() - was.now()).abs() >= 1.5;
+            (was.playing != is.playing && !jumped).then_some(Duration::from_millis(1500))
         }
     }
     /// When silent music leaves the pill to what the user has chosen to see there. The greeting has always waited for its end.
@@ -1747,7 +1749,9 @@ pub mod tests {
         st.track = Some(a.clone());
         assert!(st.song_news(Some(&b)).is_none(), "nobody asked for it");
         st.cfg.home.new_songs = true;
+        assert!(st.between_songs(Some(&song("One", false)), false), "a brief pause while seeking waits");
         assert!(st.song_news(Some(&b)).is_some() && st.song_news(Some(&song("One", false))).is_some());
+        assert!(st.song_news(Some(&os::media::Track { position: 30.0, ..song("One", false) })).is_none(), "seeking is not a pause");
         assert!(st.song_news(Some(&a)).is_none() && st.song_news(None).is_none());
         st.cfg.pill.quiet = vec!["a".into()];
         assert!(st.song_news(Some(&b)).is_none(), "the pill leaves this player out");
