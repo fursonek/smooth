@@ -158,7 +158,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 - What the taskbar was like is written down **before** it is hidden.
 - A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
   puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
-- No system file is touched, nothing is injected into other programs, no administrator rights are needed.
+- Smooth runs without administrator rights. No system file is touched and nothing is injected into other programs.
 - If all else fails: `smooth --restore`.
 
 ## Getting it
@@ -298,8 +298,11 @@ that one, because Google does not want other programs to.
   administrator is in front.
 - Night light has no public interface. Its tile switches it as long as Windows writes it down the way it does today, and
   otherwise opens the page Windows has for it. Casting has none either, so that tile always opens the page.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. The Start
-  menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
+- When an administrator window such as Task Manager is in front, Windows may briefly show Start or take over Alt+Tab.
+  To keep using Smooth there, turn on **Win and Alt+Tab over administrator windows** in **Settings → Shortcuts**.
+  Windows asks for approval when you enable it and each time Smooth starts. Only a separate shortcut helper runs as
+  administrator. It follows your Win and Alt+Tab settings and exits when you turn it off or quit Smooth.
+  Declining the prompt leaves the usual shortcuts in place.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
 - Touch screens have been tried on one computer only. Not tried at all: input method editors, games in exclusive full screen.

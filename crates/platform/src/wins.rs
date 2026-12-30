@@ -550,16 +550,19 @@ pub fn end(pid: u32) -> bool {
     }
 }
 pub fn elevated(pid: u32) -> bool {
+    token_elevated(pid).unwrap_or(true)
+}
+pub(crate) fn token_elevated(pid: u32) -> Option<bool> {
     use windows::Win32::Security::*;
     unsafe {
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return true };
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut t = HANDLE::default();
         let mut e = TOKEN_ELEVATION::default();
         let mut n = 0;
         let ok = OpenProcessToken(p, TOKEN_QUERY, &mut t).is_ok() && GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), size_of::<TOKEN_ELEVATION>() as u32, &mut n).is_ok();
         let _ = CloseHandle(t);
         let _ = CloseHandle(p);
-        !ok || e.TokenIsElevated != 0
+        ok.then_some(e.TokenIsElevated != 0)
     }
 }
 

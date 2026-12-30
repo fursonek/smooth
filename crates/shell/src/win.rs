@@ -49,6 +49,7 @@ pub enum Ime {
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    ElevatedShortcut(smooth_platform::keys::Key),
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -215,6 +216,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            smooth_platform::keys::elevated::MESSAGE => {
+                if let Some(key) = smooth_platform::keys::elevated::receive(me, l.0, w.0) {
+                    push(Ev::ElevatedShortcut(key));
+                }
+            }
             WM_MOUSEMOVE => {
                 let_click_take_front(h);
                 if WATCHED.replace(me) != me {
