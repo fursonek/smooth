@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows_numerics::{Matrix3x2, Vector2};
 
 const ICONS: &str = "Segoe Fluent Icons";
@@ -64,6 +65,30 @@ pub struct Shared {
     widths: RefCell<Widths>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
+    svgs: RefCell<Svgs>,
+}
+
+#[derive(Default)]
+struct Svgs {
+    generation: u64,
+    icons: HashMap<*const [u8], Option<Svg>>,
+}
+
+struct Svg {
+    doc: ID2D1SvgDocument,
+    fill: ID2D1SvgPaint,
+}
+
+impl Svg {
+    fn load(dc: &ID2D1DeviceContext5, xml: &[u8]) -> Option<Self> {
+        unsafe {
+            let stream = SHCreateMemStream(Some(xml))?;
+            let doc = dc.CreateSvgDocument(&stream, D2D_SIZE_F { width: 24.0, height: 24.0 }).ok()?;
+            let path = doc.GetRoot().ok()?.GetFirstChild().ok()?;
+            let fill = path.GetAttributeValue(w!("fill")).ok()?;
+            Some(Self { doc, fill })
+        }
+    }
 }
 
 /// The size of a line of text, by its text, size, weight and digits.
@@ -82,6 +107,7 @@ impl Shared {
                 tabular,
                 widths: Default::default(),
                 cut: Default::default(),
+                svgs: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
@@ -589,6 +615,40 @@ impl<'a> Painter<'a> {
     /// How high the text gets when it is broken into lines of this width.
     pub fn height(&self, s: &str, size: f32, weight: u16, w: f32) -> f32 {
         self.gfx.shared.measured(s, size, weight, Some(w), self.zero()).1
+    }
+    /// A 24×24 SVG with a single filled path.
+    pub fn svg(&self, xml: &'static [u8], a: Rect, size: f32, align: Align, col: Color) {
+        let s = size.min(a.w).min(a.h);
+        if s <= 0.0 {
+            return;
+        }
+        let x = match align {
+            Align::Left => a.x,
+            Align::Center => a.x + (a.w - s) / 2.0,
+            Align::Right => a.right() - s,
+        };
+        let icon = rect(x, a.y + (a.h - s) / 2.0, s, s);
+        if !self.sees(icon) {
+            return;
+        }
+        let Ok(dc5) = self.dc.cast::<ID2D1DeviceContext5>() else { return };
+        let mut cache = self.gfx.shared.svgs.borrow_mut();
+        if cache.generation != self.gfx.generation() {
+            cache.generation = self.gfx.generation();
+            cache.icons.clear();
+        }
+        let Some(svg) = cache.icons.entry(xml).or_insert_with(|| Svg::load(&dc5, xml)) else { return };
+        let a = self.at(icon);
+        let k = s / 24.0;
+        let transform = Matrix3x2::scale(k, k) * Matrix3x2::translation(a.x, a.y) * self.base;
+        unsafe {
+            if svg.fill.SetColor(&c(col)).is_err() {
+                return;
+            }
+            dc5.SetTransform(&transform);
+            dc5.DrawSvgDocument(&svg.doc);
+            dc5.SetTransform(&self.base);
+        }
     }
     /// A glyph from the system icon font, centred in `a`.
     pub fn icon(&self, glyph: char, a: Rect, size: f32, col: Color) {
