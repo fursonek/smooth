@@ -467,14 +467,16 @@ pub fn weather(link: &Link, t: &Town, air: bool) {
         link.send(Msg::Weather(turn, w))
     });
 }
-pub fn songs(link: &Link, key: String, url: String) {
+pub fn songs(link: &Link, key: String, title: String, artist: String, duration: f64) {
     let link = link.clone();
+    let language = smooth_core::i18n::language_code();
     thread("lyrics", move || {
-        let found = match os::web::get(&url) {
+        let fetch = |url: &str| match os::web::get(url) {
             Ok(j) => Some(lyrics::songs(&j)),
             Err(e) if os::web::missing(&e) => Some(vec![]),
             Err(_) => None,
         };
+        let found = lyrics::search(&title, &artist, duration, language, fetch, os::util::chinese);
         link.send(Msg::Songs(key, found))
     });
 }

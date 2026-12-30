@@ -210,8 +210,9 @@ Windows refuses while a file is open, and the pill passes that on.
 Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)
 until the pointer leaves, also when the next song has another title. Otherwise the keys and the neighbours would run away from the pointer.
 
-The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then lrclib.net is asked once for each song, a little after it has begun,
-and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
+The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then lrclib.net is asked a little after the song has begun.
+In Chinese, if nothing matches, Smooth also tries the title and artist in simplified and traditional Chinese, skipping identical queries.
+Windows converts the words locally and the result stays in memory for that script. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.
 
 ## Handing on the keyboard
