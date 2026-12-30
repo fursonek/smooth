@@ -707,7 +707,7 @@ impl App {
 
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.
     fn tell(&mut self) {
-        let news = self.st.cfg.bar.edge.upright().then(|| self.st.pill_news()).flatten();
+        let news = self.screens.iter().any(|s| s.edge.upright()).then(|| self.st.pill_news()).flatten();
         if news != self.told {
             self.st.told_until = news.is_some().then(|| Instant::now() + TOLD);
             self.told = news;
@@ -2088,7 +2088,7 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m && self.st.edge_on(a.id) == b.edge)
         };
         if same {
             if self.gfx.recover() {
@@ -2292,8 +2292,8 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        let follow = |h: Hide, edge: Edge| h == Hide::Covered || h == Hide::Always && matches!(edge, Edge::Top | Edge::Right);
+        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id), s.edge)), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -2689,13 +2689,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
-            What::Start if floats(&self.st, &what) => Island::Apps,
+            What::Start if floats(&self.st, monitor, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !floats(&self.st, &what) {
+            if !floats(&self.st, monitor, &what) {
                 return Some(s.island(island).unwrap_or_else(|| s.anchor(&self.st)));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -3507,7 +3507,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
+        if was.general.size != now.general.size || self.screens.iter().any(|s| s.edge != self.st.edge_on(s.m.id)) || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.

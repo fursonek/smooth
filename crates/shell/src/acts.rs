@@ -112,14 +112,14 @@ impl App {
                 let mut point = (at.x, at.y);
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if let Slot::Bar(i) = at.slot {
-                    if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i)) {
+                    if self.panel().is_some_and(|p| grows_from(&self.st, at.monitor, p) != Some(i)) {
                         let was = self.screen(at.monitor).and_then(|s| s.island(i));
                         // The keyboard goes back to the same window, only later.
                         let before = self.before;
                         self.close(false);
                         self.before = before;
                         if let Some((was, is)) = was.zip(self.screen(at.monitor).and_then(|s| s.resting_island(&self.st, i))) {
-                            point = crate::layout::follow_island(self.st.cfg.bar.edge, point, was, is);
+                            point = crate::layout::follow_island(self.st.edge_on(at.monitor), point, was, is);
                         }
                     }
                 }
@@ -139,7 +139,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (floats(&self.st, at.monitor, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }

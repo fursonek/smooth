@@ -566,6 +566,9 @@ pub struct Bar {
 pub struct OnScreen {
     /// There is no bar on it.
     pub off: bool,
+    /// None follows the global edge, even if that setting changes later.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
     /// Islands that are left out there.
@@ -611,6 +614,9 @@ impl Bar {
         if s != OnScreen::default() {
             self.screens.insert(screen.to_owned(), s);
         }
+    }
+    pub fn edge_on(&self, screen: &str) -> Edge {
+        self.screens.get(screen).and_then(|s| s.edge).unwrap_or(self.edge)
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
@@ -831,8 +837,8 @@ impl Bar {
 
     /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
     /// are so high that hardly an island would keep its place.
-    pub fn floats(&self) -> bool {
-        self.floating_panels || self.edge.upright()
+    pub fn floats_on(&self, screen: &str) -> bool {
+        self.floating_panels || self.edge_on(screen).upright()
     }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
@@ -1762,6 +1768,23 @@ mod tests {
         b.reset_layout();
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
     }
+    #[test]
+    fn screen_edges_survive_saving_and_reset_independently() {
+        let mut c = Config::parse("[bar]\nedge = 'top'\n[bar.screens.desk]\nhide = 'covered'");
+        assert_eq!(c.bar.edge_on("desk"), Edge::Top);
+        c.bar.on_screen("desk", |s| s.edge = Some(Edge::Left));
+        c.bar.on_screen("tv", |s| s.edge = Some(Edge::Top));
+        let mut c = Config::parse(&c.text().unwrap());
+        c.bar.edge = Edge::Right;
+        assert_eq!([c.bar.edge_on("desk"), c.bar.edge_on("tv"), c.bar.edge_on("new")], [Edge::Left, Edge::Top, Edge::Right]);
+        for key in ["desk", "tv"] {
+            c.bar.on_screen(key, |s| s.edge = None);
+            assert_eq!(c.bar.edge_on(key), Edge::Right);
+        }
+        assert_eq!(c.bar.hide_on("desk"), Hide::Covered);
+        assert!(!c.bar.screens.contains_key("tv"));
+    }
+
     #[test]
     fn a_bar_on_some_screens() {
         let all = ["main", "left", "strip"];

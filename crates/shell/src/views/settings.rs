@@ -654,11 +654,25 @@ fn hiding_note(l: &mut List, now: Hide) {
     }
 }
 
+fn screen_position(l: &mut List, key: &str) {
+    let bar = &l.ui.st.cfg.bar;
+    let current = bar.screens.get(key).and_then(|s| s.edge);
+    let choices = [(tr("Automatic"), None), (tr("Bottom"), Some(Edge::Bottom)), (tr("Top"), Some(Edge::Top)), (tr("Left"), Some(Edge::Left)), (tr("Right"), Some(Edge::Right))];
+    let default = choices.iter().find(|(_, edge)| *edge == Some(bar.edge)).unwrap().0;
+    let items = choices.map(|(name, edge)| {
+        let key = key.to_owned();
+        let change: Change = Rc::new(move |c| c.bar.on_screen(&key, |s| s.edge = edge));
+        (name, current == edge, change)
+    });
+    l.pick(tr("Place on the screen"), &format!("{} · {default}", tr("All screens")), &items);
+}
+
 fn bar(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     if let Some(key) = only(l) {
         if has_bar(l, &key) {
+            screen_position(l, &key);
             let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
             // What is like on the other screens goes on following them.
             hiding(l, now, |h| {
@@ -702,7 +716,7 @@ fn bar(l: &mut List) {
     );
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
-    if !cfg.bar.edge.upright() {
+    if st.has_horizontal_bar() {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
     }
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
@@ -812,7 +826,7 @@ fn islands(l: &mut List) {
         }
     }
     // On an upright bar there is only room for the compact form.
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
+    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && st.has_horizontal_bar() {
         l.pick(
             tr("Meters"),
             tr("Memory, processor and the like"),
@@ -918,7 +932,7 @@ fn apps(l: &mut List) {
     l.section(tr("On the bar"));
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
     l.pick(tr("Several windows of an app"), "", picks!(cfg.bar.several, bar.several; tr("Next one") => Several::Next, tr("Show all") => Several::Show, tr("An icon each") => Several::Apart));
-    if cfg.bar.several == Several::Apart && !cfg.bar.edge.upright() {
+    if cfg.bar.several == Several::Apart && st.has_horizontal_bar() {
         l.toggle(tr("Titles next to the icons"), tr("While there is room for them"), cfg.bar.titles, |c| c.bar.titles ^= true);
     }
     l.pick(tr("Scrolling over an app"), "", picks!(cfg.bar.wheel, bar.wheel; tr("Off") => Wheel::Nothing, tr("Its windows") => Wheel::Windows, tr("Volume") => Wheel::Volume));
@@ -1066,7 +1080,7 @@ fn search(l: &mut List) {
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
     // Floating panels are at their buttons, and so is Start then.
     let places = [(tr("At the pill"), StartAt::Pill), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
-    let places = &places[cfg.bar.floats() as usize..];
+    let places = &places[(cfg.bar.floating_panels || !l.ui.st.has_horizontal_bar()) as usize..];
     let now = places.iter().map(|p| p.1).find(|p| *p == cfg.search.start_at).unwrap_or(StartAt::Button);
     let put = |to: StartAt| -> Change { Rc::new(move |c: &mut Config| c.search.start_at = to) };
     l.pick(tr("Where Start opens"), "", &places.iter().map(|(name, to)| (*name, now == *to, put(*to))).collect::<Vec<_>>());
@@ -1431,6 +1445,27 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn place_picker_targets_the_selected_screen_and_can_follow_the_default() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let easel = Easel::new();
+        st.displays = [("desk", 0), ("tv", 1)].map(|(key, monitor)| Display { key: key.into(), monitor, name: key.into() }).to_vec();
+        st.only = Some("tv".into());
+        st.cfg.bar.edge = Edge::Bottom;
+        for (current, next) in [(tr("Automatic"), tr("Right")), (tr("Right"), tr("Automatic"))] {
+            let out = easel.draw(&st, screen(1080.), (640., 650.), |ui| body(ui, Page::Bar));
+            let options: Vec<_> = out.spots.iter().filter(|s| s.detail == tr("Place on the screen")).collect();
+            assert_eq!(options.len(), 5);
+            assert_eq!(options.iter().find(|s| matches!(s.role, Role::Radio(true))).unwrap().label, current);
+            let Act::Set(change) = &options.iter().find(|s| s.label == next).unwrap().act else { panic!() };
+            change(&mut st.cfg);
+            assert_eq!(st.edge_on(0), Edge::Bottom);
+            assert_eq!(st.edge_on(1), if next == tr("Right") { Edge::Right } else { Edge::Bottom });
+        }
+        assert!(st.cfg.bar.screens.is_empty());
+    }
+
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.

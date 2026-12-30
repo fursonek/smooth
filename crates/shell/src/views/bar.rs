@@ -44,7 +44,7 @@ struct Flow<'u, 'a, 'p> {
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
-        let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
+        let down = st.edge_on(ctx.monitor).upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
         let h = match i {
             Island::Pill if down => PILL_H,
             Island::Pill => pill_height(st, ctx.monitor),
@@ -132,7 +132,7 @@ pub fn pill_height(st: &State, monitor: isize) -> f32 {
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx) = (ui.st, ui.ctx);
-    let (sh, upright) = (ui.p.shared(), st.cfg.bar.edge.upright());
+    let (sh, upright) = (ui.p.shared(), st.edge_on(ctx.monitor).upright());
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), (a.w, a.h)), whole.1);
@@ -169,7 +169,7 @@ pub fn meters(st: &State) -> [(u32, String); 5] {
 pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
-        _ if st.cfg.bar.edge.upright() => 0,
+        _ if !st.has_horizontal_bar() => 0,
         Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
         Meters::Full => CPU,
         _ => 0,
@@ -486,7 +486,7 @@ pub fn status(st: &State) -> Vec<String> {
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
 fn pinned_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
-    let (pins, slots) = (st.tray_pins(), ((st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
+    let (pins, slots) = (st.tray_pins(), ((st.edge_on(ctx.monitor).turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
     let visible = if pins.len() > slots && !st.cfg.bar.tray_arrow { slots - 1 } else { pins.len().min(slots) };
     (pins, visible)
 }
@@ -500,8 +500,8 @@ pub fn other_tray(st: &State, ctx: Ctx) -> Vec<usize> {
 
 /// The edge of the screen the bar is at, for what is painted: in a language that is read from right to left the painter turns
 /// both sides around, but an upright bar stays where it is.
-fn edge(st: &State) -> Edge {
-    match st.cfg.bar.edge {
+fn edge(st: &State, monitor: isize) -> Edge {
+    match st.edge_on(monitor) {
         Edge::Left if st.rtl => Edge::Right,
         Edge::Right if st.rtl => Edge::Left,
         e => e,
@@ -519,7 +519,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if pins.is_empty() && !others {
         return;
     }
-    let edge = edge(st);
+    let edge = edge(st, ctx.monitor);
     f.gap(5.0);
     if others {
         f.add(28.0, |ui, r| {
@@ -555,8 +555,8 @@ pub fn desk_name(st: &State, n: usize) -> String {
         name => format!("{} · {name}", n + 1),
     }
 }
-fn desks(f: &mut Flow, st: &State) {
-    let (c, edge) = (f.c, st.cfg.bar.edge);
+fn desks(f: &mut Flow, st: &State, ctx: Ctx) {
+    let (c, edge) = (f.c, st.edge_on(ctx.monitor));
     f.gap(8.0);
     for (n, d) in st.desks.all.iter().enumerate() {
         let on = n == st.desks.shown;
@@ -627,7 +627,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st, ctx),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
-        Island::Desktops => return desks(f, st),
+        Island::Desktops => return desks(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -1007,7 +1007,7 @@ pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
 /// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
 /// screen, and go when that is too little to read.
 pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
-    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge.upright() {
+    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.edge_on(ctx.monitor).upright() {
         return (0.0, 0.0);
     }
     let all = st.tasks_on(ctx.monitor);
@@ -1021,7 +1021,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (c, edge) = (f.c, edge(st));
+    let (c, edge) = (f.c, edge(st, ctx.monitor));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);
