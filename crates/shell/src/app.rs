@@ -22,6 +22,7 @@ use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::release::{Memory, News, Version};
+use smooth_core::route;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -225,6 +226,7 @@ struct Devices {
 
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
+    pub route: Sender<route::Ask>,
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
@@ -457,6 +459,7 @@ impl App {
         media::quiet(&st.cfg.pill.quiet);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
+            route: smooth_platform::route::start(link.post(Msg::Route)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
@@ -1599,6 +1602,25 @@ impl App {
                 let flat = v == [0.0; os::audio::BANDS];
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60));
+                }
+            }
+            Msg::Route((exe, answer)) => {
+                // Not if the list was closed in the meantime, or is that of another program.
+                if st.outputs.as_ref().is_some_and(|o| o.0 == exe) {
+                    let failed = answer.is_none();
+                    st.outputs = match answer {
+                        Some(route::Answer::Output(id)) => Some((exe, Some(id))),
+                        Some(route::Answer::Gone) | None => None,
+                    };
+                    self.dirty |= topic::SOUND;
+                    if failed {
+                        // Windows still can, on a page of its own.
+                        self.expect();
+                        self.close(false);
+                        util::thread("open", || {
+                            util::open("ms-settings:apps-volume");
+                        });
+                    }
                 }
             }
             Msg::Sound(mut s) => {
@@ -2771,6 +2793,7 @@ impl App {
     fn prepare(&mut self, w: &What) {
         self.watch(Some(w));
         self.st.mixer = false;
+        self.st.outputs = None;
         if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
             jobs::reads(&self.link);
         }

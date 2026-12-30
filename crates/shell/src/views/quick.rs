@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
 use smooth_core::i18n::{pair, tr};
 use smooth_core::{rect, Rect};
+use smooth_platform::audio::Session as Sounding;
 use smooth_platform::drives::Drive;
 use smooth_platform::net::{Bluetooth, Wifi};
 use smooth_platform::power::Mode;
@@ -199,9 +200,14 @@ fn tiles_height(n: usize, (cols, h): (usize, f32)) -> f32 {
 }
 fn small_height(st: &State) -> f32 {
     let h = tiles_height(tiles(st, false).len(), SMALL);
+    if !st.mixer {
+        return h;
+    }
     // The mixer takes their place, and has to fit into it.
-    if st.mixer {
-        h.max(tiles_height(8, SMALL))
+    let h = h.max(tiles_height(8, SMALL));
+    if open_list(st) {
+        // What is above moves up to make room for the outputs.
+        h.max((MIXER_HEAD + session_height(st) + MIXER_FOOT).min(MIXER_MOST))
     } else {
         h
     }
@@ -491,8 +497,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let all = small_height(st);
     let mut area = a.cut_top(all.min((a.h - drives_height(st) - foot_height(st)).max(SMALL.1)));
     if st.mixer {
-        ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        area.cut_bottom(12.0);
+        ui.text(label, area.cut_top(MIXER_HEAD).inset(4.0, 0.0), 12.5, 600, c.dim);
+        area.cut_bottom(MIXER_FOOT);
         ui.out.body = Some((area, session_height(st)));
     } else if area.h < all - 1.0 {
         // A low screen has no room for all of them at once.
@@ -876,8 +882,28 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
     }
 }
 
+/// How high one line in the list of outputs is.
+const OUTPUT: f32 = 38.0;
+/// What is above and below the programs, and how high all of it gets at most.
+const MIXER_HEAD: f32 = 28.0;
+const MIXER_FOOT: f32 = 12.0;
+const MIXER_MOST: f32 = 400.0;
+/// The output that was chosen for a program, if its list is open. Before that is known it is `Some(None)`.
+fn outputs<'a>(st: &'a State, s: &Sounding) -> Option<Option<&'a str>> {
+    st.outputs.as_ref().filter(|o| o.0 == s.exe && movable(st, s)).map(|o| o.1.as_deref())
+}
+/// Whether there is another output for it. System sounds always go where Windows does.
+fn movable(st: &State, s: &Sounding) -> bool {
+    st.sound.devices.len() > 1 && !s.exe.is_empty()
+}
+/// Whether the outputs for one of the programs are shown.
+fn open_list(st: &State) -> bool {
+    st.sound.sessions.iter().any(|s| outputs(st, s).is_some())
+}
+
 fn session_height(st: &State) -> f32 {
-    st.sound.sessions.len().max(1) as f32 * 56.0
+    let list = if open_list(st) { st.sound.devices.len() as f32 + 1.0 } else { 0.0 };
+    st.sound.sessions.len().max(1) as f32 * 56.0 + list * OUTPUT
 }
 
 fn sessions(ui: &mut Ui, mut a: Rect) {
@@ -896,6 +922,15 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         }
         ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
         r.cut_left(12.0);
+        let list = outputs(st, s);
+        if movable(st, s) {
+            let b = r.cut_right(28.0).center(28.0, 28.0);
+            let label = pair(&name, tr("Play through"));
+            let toggle = ui.icon_button(b, if list.is_some() { g::UP } else { g::DOWN }, &label, Act::Outputs(s.exe.clone()));
+            toggle.role = Role::Toggle(list.is_some());
+            toggle.tip = Some(tr("Play through").into());
+            r.cut_right(8.0);
+        }
         let mut top = r.cut_top(24.0);
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
         ui.text(&name, top, 12.5, 600, c.text);
@@ -905,10 +940,21 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
         ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
-        let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
-        s.role = Role::Slider;
-        s.glow = None;
-        s.value = v;
+        let slider = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
+        slider.role = Role::Slider;
+        slider.glow = None;
+        slider.value = v;
+        if let Some(chosen) = list {
+            let from = a.y;
+            let all = std::iter::once(("", tr("Automatic"))).chain(st.sound.devices.iter().map(|d| (d.id.as_str(), d.name.as_str())));
+            for (id, label) in all {
+                let mut r = a.cut_top(OUTPUT).inset(0.0, 2.0);
+                r.cut_left(48.0);
+                choice(ui, r, label, chosen == Some(id), Act::PlayThrough(s.exe.clone(), id.into()));
+            }
+            // The list may open below the edge.
+            ui.out.centre = Some(rect(a.x, from - 56.0, a.w, a.y - from + 56.0));
+        }
     }
 }
 
@@ -942,6 +988,60 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+    #[test]
+    fn a_program_can_be_sent_to_another_output() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        let session = |exe: &str| Sounding { exe: exe.into(), volume: 0.5, muted: false, playing: true };
+        let device = |id: &str| smooth_platform::audio::Device { id: id.into(), name: id.into(), headphones: false };
+        st.sound.sessions = vec![session("a"), session("b"), session("")];
+        let draw = |st: &State| easel.draw(st, screen(1080.0), (320.0, session_height(st)), |ui| sessions(ui, rect(0.0, 0.0, 320.0, session_height(st))));
+        let buttons = |st: &State| draw(st).spots.iter().filter(|s| matches!(s.act, Act::Outputs(_))).count();
+        st.sound.devices = vec![device("speakers")];
+        assert_eq!(buttons(&st), 0, "nowhere else to go");
+        st.sound.devices.push(device("headphones"));
+        assert_eq!(buttons(&st), 2, "all but system sounds");
+
+        let closed = session_height(&st);
+        let chosen = |st: &State| -> Vec<(String, bool)> {
+            let out = draw(st);
+            assert!(out.spots.iter().all(|s| s.r.bottom() <= session_height(st)));
+            let radio = |s: &crate::ui::Spot| match (&s.act, &s.role) {
+                (Act::PlayThrough(exe, id), Role::Radio(on)) if exe == "a" => Some((id.clone(), *on)),
+                _ => None,
+            };
+            out.spots.iter().filter_map(radio).collect()
+        };
+        let list = |on: &str| ["", "speakers", "headphones"].map(|id| (id.to_string(), id == on)).to_vec();
+        st.outputs = Some(("a".into(), None));
+        assert!(session_height(&st) > closed);
+        // The panel makes room for the list, but not for any number of programs, and not beyond the screen.
+        let ctx = |h: f32| Ctx { apps: 10, monitor: 1, w: 1920.0, h };
+        let height = |st: &State, screen: f32| size(st, ctx(screen), Quick::Main).1;
+        st.mixer = true;
+        assert_eq!(small_height(&st), MIXER_HEAD + session_height(&st) + MIXER_FOOT);
+        let grown = height(&st, 1080.0);
+        let three = std::mem::take(&mut st.sound.sessions);
+        st.sound.sessions = (0..20).map(|n| session(if n == 0 { "a" } else { "b" })).collect();
+        assert_eq!(small_height(&st), MIXER_MOST);
+        assert_eq!(height(&st, 500.0), 476.0);
+        st.sound.sessions = three;
+        st.outputs = None;
+        assert!(height(&st, 1080.0) < grown);
+        st.outputs = Some(("a".into(), None));
+        assert_eq!(chosen(&st), list("not known yet"));
+        st.outputs = Some(("a".into(), Some(String::new())));
+        assert_eq!(chosen(&st), list(""));
+        st.outputs = Some(("a".into(), Some("headphones".into())));
+        assert_eq!(chosen(&st), list("headphones"));
+        // The program has ended, or the other output is gone.
+        st.outputs = Some(("gone".into(), None));
+        assert_eq!((session_height(&st), chosen(&st).len()), (closed, 0));
+        st.outputs = Some(("a".into(), None));
+        st.sound.devices.pop();
+        assert_eq!((session_height(&st), chosen(&st).len()), (closed, 0));
     }
     #[test]
     fn project_opens_the_windows_chooser_and_offers_display_settings() {

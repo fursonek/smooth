@@ -52,6 +52,8 @@ pub enum Msg {
     Songs(String, Option<Vec<Song>>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
+    /// Which output was chosen for a program; `None` if Windows does not let us know.
+    Route((String, Option<smooth_core::route::Answer>)),
     /// A key has changed the brightness, or could do no more.
     Brightness(u8),
     Net(os::net::Net),

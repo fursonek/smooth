@@ -12,6 +12,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::layout::Seat;
 use smooth_core::removal::Remove;
+use smooth_core::route::Ask;
 use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
@@ -601,6 +602,7 @@ impl App {
             }
             Act::Mixer => {
                 self.st.mixer ^= true;
+                self.st.outputs = None;
                 self.dirty |= topic::SOUND;
             }
             Act::Mute => {
@@ -617,6 +619,19 @@ impl App {
                     s.muted = on;
                 }
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
+                self.dirty |= topic::SOUND;
+            }
+            Act::Outputs(exe) => {
+                let open = self.st.outputs.as_ref().is_none_or(|o| o.0 != exe);
+                self.st.outputs = open.then(|| (exe.clone(), None));
+                if open {
+                    let _ = self.to.route.send(Ask { exe, to: None });
+                }
+                self.dirty |= topic::SOUND;
+            }
+            Act::PlayThrough(exe, id) => {
+                self.st.outputs = Some((exe.clone(), Some(id.clone())));
+                let _ = self.to.route.send(Ask { exe, to: Some(id) });
                 self.dirty |= topic::SOUND;
             }
             Act::Mode(m) => {

@@ -187,13 +187,40 @@ fn controls_of(m: &IAudioSessionManager2) -> Result<Vec<Control>> {
         Ok(out)
     }
 }
-fn sessions(d: &IMMDevice) -> Vec<Session> {
+/// Those of the output in use, then those of programs that play through another one.
+fn controls_everywhere(e: &IMMDeviceEnumerator, d: &IMMDevice) -> Vec<Control> {
+    let mut out = controls(d).unwrap_or_default();
+    let others = || unsafe {
+        let used = take(d.GetId()?);
+        let c = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        Ok((0..c.GetCount()?).filter_map(|i| c.Item(i).ok()).filter(|o| o.GetId().is_ok_and(|id| take(id) != used)).collect::<Vec<_>>())
+    };
+    let others: Result<_> = others();
+    for o in others.unwrap_or_default() {
+        // Every output has system sounds. Those that can be heard are the ones of the output in use.
+        out.extend(controls(&o).unwrap_or_default().into_iter().filter(|c| !c.2.is_empty()));
+    }
+    out
+}
+/// The processes of a program that have something to do with sound.
+pub(crate) fn processes(exe: &str) -> Result<Vec<u32>> {
+    let e = enumerator()?;
+    let d = unsafe { e.GetDefaultAudioEndpoint(eRender, eMultimedia)? };
+    let mut out: Vec<u32> = controls_everywhere(&e, &d).iter().filter(|c| c.2 == exe).filter_map(|c| unsafe { c.0.GetProcessId() }.ok()).collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+/// One for each program.
+fn sessions(all: Vec<Control>) -> Vec<Session> {
     let mut out: Vec<Session> = vec![];
-    for (c, v, exe) in controls(d).unwrap_or_default() {
+    for (c, v, exe) in all {
         unsafe {
             let s = Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) };
             match out.iter_mut().find(|o| o.exe == s.exe) {
-                Some(o) => o.playing |= s.playing,
+                // It may still have a silent one at an output it has left.
+                Some(o) if s.playing && !o.playing => *o = s,
+                Some(_) => {}
                 None => out.push(s),
             }
         }
@@ -337,13 +364,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
                     Cmd::Session(exe, x) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls_everywhere(&e, d).iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
                     Cmd::SessionStep(exe, n) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls_everywhere(&e, d).iter().filter(|c| c.2 == *exe) {
                             let x = ((s.GetMasterVolume().unwrap_or(1.0) * 100.0).round() + *n as f32) / 100.0;
                             let x = x.clamp(0.0, 1.0);
                             let _ = s.SetMasterVolume(x, std::ptr::null());
@@ -352,7 +379,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls_everywhere(&e, d).iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
                     }
@@ -397,7 +424,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
-                    now.sessions = sessions(d);
+                    now.sessions = sessions(controls_everywhere(&e, d));
                 }
             }
             if now != last {
@@ -468,9 +495,9 @@ fn output_of(e: &IMMDeviceEnumerator, app: &str) -> Result<IMMDevice> {
         if all.GetCount()? < 2 {
             return Ok(usual);
         }
-        let mut best = (rank(app, &sessions(&usual), peak(&usual), true), usual);
+        let mut best = (rank(app, &sessions(controls(&usual).unwrap_or_default()), peak(&usual), true), usual);
         for d in (0..all.GetCount()?).filter_map(|i| all.Item(i).ok()) {
-            let r = rank(app, &sessions(&d), peak(&d), false);
+            let r = rank(app, &sessions(controls(&d).unwrap_or_default()), peak(&d), false);
             if r > best.0 {
                 best = (r, d);
             }

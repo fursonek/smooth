@@ -363,6 +363,10 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    /// Show the outputs for a program, or no longer.
+    Outputs(String),
+    /// Let a program play through that output, or without one through the same as the others.
+    PlayThrough(String, String),
     /// Mute all microphones, or none.
     Quiet(bool),
     /// Type with this layout.
@@ -662,6 +666,8 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
+    /// The program whose outputs are shown, and the one that was chosen for it: empty if none was, `None` before it is known.
+    pub outputs: Option<(String, Option<String>)>,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
@@ -884,6 +890,7 @@ impl State {
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
+            outputs: None,
             net: Default::default(),
             battery: None,
             saver: 0,

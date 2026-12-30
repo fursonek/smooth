@@ -416,8 +416,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.asked = [(1, false, false), (2, true, false), (3, true, true)].map(|(n, connect, failed)| os::net::Asked { device: n, connect, failed }).into();
             What::Quick(Quick::Bluetooth)
         }
-        "mixer" | "mixer-empty" => {
+        "mixer" | "mixer-empty" | "mixer-outputs" => {
             st.mixer = true;
+            st.outputs = (name == "mixer-outputs").then(|| (r"C:\Windows\explorer.exe".into(), Some("b".into())));
             if name == "mixer-empty" {
                 st.sound.sessions.clear();
             }
