@@ -41,7 +41,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 84.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -141,16 +141,25 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::Disk => {
-            meter_title(ui, &mut a, tr("Disks"), "");
+            let read: f64 = st.stats.disks.iter().map(|d| d.read).sum();
+            let write: f64 = st.stats.disks.iter().map(|d| d.write).sum();
+            meter_title(ui, &mut a, tr("Disks"), &format!("↓ {}   ↑ {}", speed(&st.cfg.bar, read), speed(&st.cfg.bar, write)));
             a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
+                let r = a.cut_top(84.0).inset(0.0, 4.0);
                 ui.card(r);
                 let mut q = r.inset(14.0, 11.0);
                 let name = d.name();
                 let mut t = q.cut_top(20.0);
                 ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
                 ui.text(&name, t, 13.0, 600, c.text);
+                let mut row = q.cut_top(18.0);
+                if d.remote {
+                    let tag = tr("Network");
+                    let tw = ui.p.measure(tag, 11.0, 600) + 4.0;
+                    ui.text(tag, row.cut_left(tw), 11.0, 600, c.accent);
+                }
+                ui.right(&format!("↓ {}   ↑ {}", speed(&st.cfg.bar, d.read), speed(&st.cfg.bar, d.write)), row.cut_right(row.w), 11.5, 400, c.dim);
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 level(ui, b, 1.0 - part(d.free, d.total));
                 ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));

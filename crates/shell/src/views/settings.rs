@@ -761,7 +761,7 @@ fn islands(l: &mut List) {
             }
         }
         if i == Island::Disk && now.is_some() {
-            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity, tr("Speeds") => DiskShows::Speed));
             // Known since the island measures them.
             if st.stats.disks.len() > 1 {
                 let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();

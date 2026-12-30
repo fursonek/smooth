@@ -206,12 +206,18 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             (Some(g), GpuShows::Memory) => percent(part(g.used, g.total)) + comma() + &bytes(g.used),
             (Some(g), GpuShows::Temperature) => g.celsius.map(|t| temperature(st, t)).unwrap_or_default(),
         },
+        Island::Disk if st.cfg.bar.disk == DiskShows::Speed => {
+            let read: f64 = s.disks.iter().map(|d| d.read).sum();
+            let write: f64 = s.disks.iter().map(|d| d.write).sum();
+            format!("↓ {}  ↑ {}", speed(&st.cfg.bar, read), speed(&st.cfg.bar, write))
+        }
         Island::Disk => disk(st).map_or(String::new(), |d| {
             let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
             which
                 + &match st.cfg.bar.disk {
                     DiskShows::Free => tr("{} free").replace("{}", &bytes(d.free)),
                     DiskShows::Activity => tr("{} active").replace("{}", &percent(d.busy)),
+                    DiskShows::Speed => unreachable!(),
                 }
         }),
         Island::Network => format!("{} {}{}{} {}", tr("Download"), speed(&st.cfg.bar, s.down), comma(), tr("Upload"), speed(&st.cfg.bar, s.up)),
@@ -329,6 +335,26 @@ pub fn speed(bar: &Bar, v: f64) -> String {
 /// One that is as wide as they usually get, so that the island does not change its size all the time.
 fn wide_speed(bar: &Bar) -> String {
     speed(bar, if bar.bits { 11.1e6 } else { 93.1e6 })
+}
+
+const PAIR_SIZE: f32 = 10.0;
+const PAIR_LINE: f32 = 16.0;
+
+/// Two small lines of transfer speed, write above read, for the disk island.
+fn speed_pair(f: &mut Flow, write: f64, read: f64, bar: &Bar) {
+    let c = f.c;
+    let glyph_w = ['↑', '↓'].into_iter().map(|g| f.sh.measure(&g.to_string(), PAIR_SIZE, 600, None).0).fold(0.0, f32::max).ceil() + 3.0;
+    let like = wide_speed(bar);
+    let value_w = f.sh.measure(&like, PAIR_SIZE, 400, None).0.ceil() + 1.0;
+    let (up, down) = (speed(bar, write), speed(bar, read));
+    f.add(glyph_w + value_w, move |ui, r| {
+        let top = r.cy() - PAIR_LINE;
+        for (i, (glyph, v)) in [('↑', &up), ('↓', &down)].into_iter().enumerate() {
+            let line = rect(r.x, top + i as f32 * PAIR_LINE, r.w, PAIR_LINE);
+            ui.p.text(&glyph.to_string(), rect(line.x, line.y, glyph_w, PAIR_LINE), Ui::style(PAIR_SIZE, 600, c.accent, Align::Left));
+            ui.p.text(v, rect(line.x + glyph_w, line.y, value_w, PAIR_LINE), Ui::style(PAIR_SIZE, 400, c.text, Align::Left));
+        }
+    });
 }
 
 /// Stands for the graphics card, for which the font has no sign.
@@ -777,6 +803,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             match st.cfg.bar.disk {
                 DiskShows::Free if form != Meters::Full => short(f, form, g::DISK, v, &bytes(d.free), ""),
                 DiskShows::Activity if form != Meters::Full => short(f, form, g::DISK, d.busy, &percent(d.busy), &percent(1.0)),
+                DiskShows::Speed if form != Meters::Full || f.down => {
+                    let read: f64 = st.stats.disks.iter().map(|d| d.read).sum();
+                    let write: f64 = st.stats.disks.iter().map(|d| d.write).sum();
+                    if f.down {
+                        let says = format!("↓ {}", speed(&st.cfg.bar, read));
+                        let like = format!("↓ {}", wide_speed(&st.cfg.bar));
+                        short(f, Meters::Compact, g::DISK, 0.0, &says, &like);
+                    } else {
+                        f.add(24.0, |ui, r| ui.p.icon(g::DISK, r, 15.0, c.dim));
+                        f.gap(7.0);
+                        speed_pair(f, write, read, &st.cfg.bar);
+                    }
+                }
                 DiskShows::Free => {
                     gauge(f, v, g::DISK);
                     f.gap(8.0);
@@ -788,6 +827,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     gauge(f, d.busy, g::DISK);
                     f.gap(8.0);
                     f.sized(&percent(d.busy), &percent(1.0), 13.0, 600, c.text);
+                }
+                DiskShows::Speed => {
+                    let read: f64 = st.stats.disks.iter().map(|d| d.read).sum();
+                    let write: f64 = st.stats.disks.iter().map(|d| d.write).sum();
+                    gauge(f, d.busy, g::DISK);
+                    f.gap(8.0);
+                    speed_pair(f, write, read, &st.cfg.bar);
                 }
             }
         }
@@ -1776,15 +1822,15 @@ mod tests {
     fn the_disk_island_is_about_the_drive_that_was_chosen() {
         use super::*;
         let mut st = State::new(Default::default(), plain());
-        let one = |letter, free: u64, busy| Disk { letter, free: free << 30, total: 500 << 30, busy, ..Default::default() };
+        let one = |letter, free: u64, busy| Disk { letter, free: free << 30, total: 500 << 30, busy, read: 1e6, write: 2e6, ..Default::default() };
         st.stats.disks = vec![one('A', 4, 0.5), one('D', 60, 0.25)];
         let mut says = |drive: &str| {
             st.cfg.bar.drive = drive.into();
             DiskShows::ALL.iter().map(|shows| (st.cfg.bar.disk = *shows, detail(&st, Island::Disk, 0)).1).collect::<Vec<_>>()
         };
-        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active"]);
-        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active"]);
-        assert_eq!(says("all"), ["64 GB free", "50% active"]);
+        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active", "↓ 1.9 MB/s  ↑ 3.8 MB/s"]);
+        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active", "↓ 1.9 MB/s  ↑ 3.8 MB/s"]);
+        assert_eq!(says("all"), ["64 GB free", "50% active", "↓ 1.9 MB/s  ↑ 3.8 MB/s"]);
     }
 
     #[test]
