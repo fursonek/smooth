@@ -442,6 +442,7 @@ Tint = Відтінок
 How strongly the glass is coloured = Інтенсивність забарвлення скла
 Shadows = Тіні
 Round corners = Заокруглені кути
+Continuous corners = Плавні кути
 Border = Рамка
 Clearer = Помітніша
 Save power = Економія енергії

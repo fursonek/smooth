@@ -455,6 +455,8 @@ pub struct Look {
     pub shadows: f32,
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
+    /// Corners that begin softly, instead of a piece of a circle.
+    pub continuous: bool,
     pub border: Border,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -1114,6 +1116,7 @@ impl Default for Look {
             tint: 0.62,
             shadows: 100.0,
             corners: 100.0,
+            continuous: false,
             border: Border::Normal,
             accent: String::new(),
             font: String::new(),

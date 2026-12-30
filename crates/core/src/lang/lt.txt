@@ -443,6 +443,7 @@ Tint = Atspalvis
 How strongly the glass is coloured = Kaip stipriai nuspalvintas stiklas
 Shadows = Šešėliai
 Round corners = Užapvalinti kampai
+Continuous corners = Tolydūs kampai
 Border = Kraštelis
 Clearer = Ryškesnis
 Save power = Energijos taupymas

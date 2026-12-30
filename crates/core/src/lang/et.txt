@@ -441,6 +441,7 @@ Tint = Toon
 How strongly the glass is coloured = Kui tugevalt klaasi värvitakse
 Shadows = Varjud
 Round corners = Ümarad nurgad
+Continuous corners = Sujuvad nurgad
 Border = Ääris
 Clearer = Selgem
 Save power = Energiasääst

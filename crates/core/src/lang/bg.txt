@@ -444,6 +444,7 @@ Tint = Оттенък
 How strongly the glass is coloured = Колко силно е оцветено стъклото
 Shadows = Сенки
 Round corners = Заоблени ъгли
+Continuous corners = Плавни ъгли
 Border = Рамка
 Clearer = По-ясна
 Save power = Пестене на енергия

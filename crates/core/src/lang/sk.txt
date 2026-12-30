@@ -443,6 +443,7 @@ Tint = Zafarbenie
 How strongly the glass is coloured = Ako výrazne je sklo zafarbené
 Shadows = Tiene
 Round corners = Zaoblené rohy
+Continuous corners = Plynulé rohy
 Border = Okraj
 Clearer = Výraznejší
 Save power = Šetriť energiu

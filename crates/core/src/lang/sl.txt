@@ -443,6 +443,7 @@ Tint = Odtenek
 How strongly the glass is coloured = Kako močno je steklo obarvano
 Shadows = Sence
 Round corners = Zaobljeni vogali
+Continuous corners = Zvezni vogali
 Border = Obroba
 Clearer = Jasnejša
 Save power = Varčevanje z energijo

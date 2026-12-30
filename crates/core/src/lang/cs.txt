@@ -437,6 +437,7 @@ Tint = Zabarvení
 How strongly the glass is coloured = Intenzita průhlednosti
 Shadows = Stíny
 Round corners = Zaoblení rohů
+Continuous corners = Plynulé rohy
 Border = Okraj
 Clearer = Výraznější
 Save power = Šetřit energii
