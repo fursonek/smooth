@@ -240,6 +240,21 @@ pub fn icon(h: isize) -> Option<Pixels> {
     own.or_else(|| [GCLP_HICON, GCLP_HICONSM].into_iter().find_map(|i| read(of_class(i)))).map(image::trim)
 }
 
+/// The picture a window shows, in short, for telling whether two windows belong to the same program.
+#[derive(Clone, PartialEq)]
+pub struct IconMark {
+    pub sig: Vec<u8>,
+    /// The window shows an icon of its own rather than the one of its program, which only hosting programs can.
+    pub custom: bool,
+}
+
+/// The icon of a window as a mark. Slow, so not for the thread of the interface.
+pub fn icon_mark(h: isize, exe: &str) -> Option<IconMark> {
+    let sig = image::mark(&icon(h)?);
+    let custom = smooth_core::tasks::host(exe) && crate::apps::icon(exe, 64, false).map_or(true, |own| !smooth_core::tasks::alike(&sig, &image::mark(&own)));
+    Some(IconMark { sig, custom })
+}
+
 pub fn monitor_of(h: isize) -> isize {
     id_of(unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST) })
 }

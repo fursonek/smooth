@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -223,6 +223,20 @@ struct Devices {
     next: Instant,
 }
 
+/// What is known of the icon a window shows; used to tell windows of one program apart when an interpreter hosts it.
+enum MarkState {
+    Waiting,
+    Done(Option<os::wins::IconMark>),
+}
+impl MarkState {
+    fn ready(&self) -> Option<&os::wins::IconMark> {
+        match self {
+            MarkState::Done(m) => m.as_ref(),
+            MarkState::Waiting => None,
+        }
+    }
+}
+
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
@@ -282,6 +296,8 @@ pub struct App {
     pub unsaved: Unsaved,
     writer: store::Writer,
     lister: wins::Lister,
+    /// The marks of the icons that windows show, by window and process.
+    marks: HashMap<(isize, u32), MarkState>,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -493,6 +509,7 @@ impl App {
             unsaved: Unsaved::default(),
             writer,
             lister: wins::Lister::default(),
+            marks: HashMap::new(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
             sources: vec![],
@@ -1748,6 +1765,14 @@ impl App {
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
+            Msg::Mark(hwnd, pid, m) => {
+                if let Some(state) = self.marks.get_mut(&(hwnd, pid)) {
+                    *state = MarkState::Done(m);
+                    if self.mark_may_merge(hwnd, pid) {
+                        self.windows();
+                    }
+                }
+            }
             Msg::StartPins(v) => {
                 let v = v.unwrap_or_default();
                 if v.is_empty() {
@@ -2360,6 +2385,19 @@ impl App {
         });
     }
 
+    /// Whether the mark of a window's icon can let a window of a hosting program join the app of another window.
+    fn mark_may_merge(&self, hwnd: isize, pid: u32) -> bool {
+        let st = &self.st;
+        let ready = |w: &wins::Win| self.marks.get(&(w.hwnd, w.pid)).and_then(MarkState::ready);
+        let changed = |w: &wins::Win| w.hwnd == hwnd && w.pid == pid;
+        st.wins.iter().filter(|h| smooth_core::tasks::host(&h.exe)).any(|host| {
+            let Some(hm) = ready(host).filter(|m| m.custom) else { return false };
+            st.wins.iter().any(|cand| {
+                cand.hwnd != host.hwnd && !smooth_core::tasks::host(&cand.exe) && (changed(host) || changed(cand)) && ready(cand).is_some_and(|cm| smooth_core::tasks::alike(&hm.sig, &cm.sig))
+            })
+        })
+    }
+
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
@@ -2369,6 +2407,7 @@ impl App {
         let shared = shared(&st.apps);
         let pins = st.pins().to_vec();
         let mut owner = HashMap::new();
+        let mut fallback = HashSet::new();
         for (w, _) in &all {
             let was = st.owner.get(&w.hwnd).map_or("", |o| o);
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
@@ -2379,17 +2418,46 @@ impl App {
                 }
                 st.profiles.contains_key(&w.aumid)
             };
-            let id = own.unwrap_or_else(|| {
-                let app = match smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, &apps, &shared) {
+            let id = if let Some(id) = own {
+                id
+            } else {
+                let matched = smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, &apps, &shared);
+                let app = match matched {
                     Some(i) if profile(apps[i].0) => &w.aumid,
                     Some(i) => apps[i].0,
                     // A pinned program that is not in the app list goes by its path.
                     None if !w.exe.is_empty() => &w.exe,
                     None => &w.aumid,
                 };
+                if matched.is_none() {
+                    fallback.insert(w.hwnd);
+                }
                 smooth_core::tasks::pinned_as(app, &pins, &st.shortcuts).to_string()
-            });
+            };
             owner.insert(w.hwnd, id);
+        }
+        // A window of a hosting program such as an interpreter can show the icon of the program it runs, which may be an
+        // app that has a window of its own here. It belongs to that app, as it does on the taskbar of Windows.
+        let hosted = |w: &wins::Win| fallback.contains(&w.hwnd) && smooth_core::tasks::host(&w.exe);
+        if all.iter().any(|(w, _)| hosted(w)) {
+            self.marks.retain(|(h, p), _| all.iter().any(|(w, _)| w.hwnd == *h && w.pid == *p));
+            for (w, _) in &all {
+                if !self.marks.contains_key(&(w.hwnd, w.pid)) {
+                    self.marks.insert((w.hwnd, w.pid), MarkState::Waiting);
+                    self.to.loader.mark(w.hwnd, w.pid, w.exe.clone());
+                }
+            }
+            let views: Vec<(isize, &str, &str, Option<(&[u8], bool)>, bool)> = all
+                .iter()
+                .map(|(w, _)| {
+                    let mark = self.marks.get(&(w.hwnd, w.pid)).and_then(MarkState::ready).map(|m| (m.sig.as_slice(), m.custom));
+                    (w.hwnd, w.exe.as_str(), owner[&w.hwnd].as_str(), mark, fallback.contains(&w.hwnd))
+                })
+                .collect();
+            let join = smooth_core::tasks::icons_join(&views);
+            owner.extend(join);
+        } else if !self.marks.is_empty() {
+            self.marks.clear();
         }
         let left_out = smooth_core::tasks::left_out(all.iter().map(|(w, aside)| (owner[&w.hwnd].as_str(), *aside)));
         for id in owner.values() {

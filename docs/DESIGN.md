@@ -306,6 +306,14 @@ dot, and next to it the name, the picture and the command of the profile (`Relau
 window). `wins::profile` reads those, and such a window goes to a button of its own. One that is pinned or hidden is kept in `bar.profiles`,
 as nobody can be asked while it has no window. Screen time counts for the browser.
 
+## Windows of a hosted program
+
+An interpreter or launcher such as `python.exe` runs another program in its own process, and the window shows the icon of what it
+runs rather than the icon of the interpreter. Windows itself groups such a window with the app by an id that another program cannot
+read. When such a window shows an icon of its own, `wins::icon_mark` keeps a small picture of it, and `tasks::icons_join` gives
+the window to the one other app whose window shows the same picture. Without a matching app it stays a button of its own, with
+its window's icon.
+
 ## Windows that are left out
 
 A program can take its window off the taskbar with `ITaskbarList::DeleteTab`, which also puts the property `ITaskList_Deleted` on it. Explorer
