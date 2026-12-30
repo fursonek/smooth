@@ -1397,7 +1397,7 @@ impl App {
     }
     /// See what is plugged in, if anybody wants to know.
     fn look_for_drives(&self) {
-        if self.st.cfg.quick.drives {
+        if self.st.cfg.quick.drives || self.st.cfg.bar.zone(Island::Eject).is_some() {
             jobs::drives(&self.link);
         }
     }
@@ -3613,6 +3613,9 @@ impl App {
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
+        }
+        if now.bar.zone(Island::Eject).is_some() && was.bar.zone(Island::Eject).is_none() {
+            self.after(Tick::Drives, 0);
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();

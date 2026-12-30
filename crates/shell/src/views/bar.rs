@@ -260,7 +260,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
+        // Every drive on it has its own buttons.
+        Island::Status | Island::Apps | Island::Tray | Island::Desktops | Island::Eject => None,
     }
 }
 
@@ -555,6 +556,53 @@ pub fn desk_name(st: &State, n: usize) -> String {
         name => format!("{} · {name}", n + 1),
     }
 }
+/// A button for each drive to open it, and next to it one to let go of it. Nothing while none is plugged in.
+fn ejector(f: &mut Flow, st: &State) {
+    if st.drives.is_empty() {
+        return;
+    }
+    let (c, edge) = (f.c, st.cfg.bar.edge);
+    f.gap(8.0);
+    // With more of them there would be no room for the rest of the bar.
+    for (n, d) in st.drives.iter().take(4).enumerate() {
+        if n > 0 {
+            f.gap(10.0);
+        }
+        let going = st.ejecting.contains(&d.number);
+        let letters = d.disks.iter().map(|d| format!("{}:", d.letter)).collect::<Vec<_>>().join(" ");
+        // Upright there is only room for the first letter, under the icon.
+        let (open, short) = if f.down { (34.0, format!("{}:", d.disks.first().map_or('?', |d| d.letter))) } else { (24.0 + f.wide(&letters, 13.0, 600), letters) };
+        f.add(open, |ui, r| {
+            let color = if going { c.dim } else { c.text };
+            if edge.upright() {
+                ui.p.icon(g::USB, rect(r.x, r.y, r.w, 18.0), 15.0, color);
+                ui.center(&short, rect(r.x, r.y + 18.0, r.w, 15.0), 11.0, 600, color);
+            } else {
+                let mut q = r;
+                ui.p.icon(g::USB, q.cut_left(18.0), 16.0, color);
+                q.cut_left(6.0);
+                ui.text(&short, q, 13.0, 600, color);
+            }
+            if let Some(first) = d.disks.first().filter(|_| !going) {
+                let name = d.name();
+                let s = ui.spot(r, &name, 10.0, Act::Url(format!("{}:\\", first.letter)));
+                s.tip = Some(name);
+            }
+        });
+        f.gap(4.0);
+        f.add(28.0, |ui, r| {
+            let b = cell(r, edge, 28.0, 28.0);
+            ui.plate(b, 10.0, c.track);
+            ui.center("\u{23CF}", b, 14.0, 600, if going { c.dim } else { c.text });
+            let label = format!("{} {}", if going { tr("Ejecting…") } else { tr("Eject") }, d.name());
+            let act = if going { Act::None } else { Act::Eject(d.number) };
+            let s = ui.spot(b, &label, 10.0, act);
+            s.tip = Some(label);
+        });
+    }
+    f.gap(8.0);
+}
+
 fn desks(f: &mut Flow, st: &State) {
     let (c, edge) = (f.c, st.cfg.bar.edge);
     f.gap(8.0);
@@ -627,6 +675,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st, ctx),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Eject => return ejector(f, st),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
@@ -1851,7 +1900,7 @@ mod tests {
             for i in Island::ALL.iter().copied() {
                 let (w, h) = size(&st, &sh, ctx, i);
                 assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
-                assert!(h > 0.0 || i == Island::Tray, "{i:?}");
+                assert!(h > 0.0 || matches!(i, Island::Tray | Island::Eject), "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
             // Pointed at it says all, and is as wide as on a bar that lies.

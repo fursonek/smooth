@@ -1,0 +1,36 @@
+name: Windows x64
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: win-x64-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked -p smooth-shell
+      - name: The program starts
+        run: target/release/smooth.exe --version
+      - name: It does not need the Visual C++ runtime
+        run: "! grep -aqi vcruntime140 target/release/smooth.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-windows-x64
+          path: target/release/smooth.exe
+          if-no-files-found: error
+      - name: Tests (the exe above is kept even if one fails)
+        run: cargo test --workspace --locked

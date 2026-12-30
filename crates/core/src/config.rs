@@ -227,6 +227,8 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// The drives that can be pulled out, each with its button. Off until it is put on the bar.
+    Eject,
 }
 
 impl Island {
@@ -246,6 +248,7 @@ impl Island {
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
+        Island::Eject,
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
