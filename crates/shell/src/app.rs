@@ -3231,6 +3231,14 @@ impl App {
                 let blank = |i: &tray::Icon| i.image.as_ref().is_some_and(|p| p.bgra.iter().all(|b| *b == 0));
                 let seen = |i: &tray::Icon| self.st.tray.iter().any(|o| (o.hwnd, o.uid) == (i.hwnd, i.uid) && !blank(o));
                 let gone: Vec<_> = v.iter().filter(|i| i.available() && blank(i) && seen(i)).cloned().collect();
+                // An unrelated icon can also move the Teams image to another slot.
+                let presence = |icons: &[tray::Icon]| {
+                    let mut all = icons.iter().enumerate().filter(|(_, i)| i.teams && i.available());
+                    all.next().filter(|_| all.next().is_none()).map(|(index, icon)| (index, icon.image.clone()))
+                };
+                if presence(&self.st.tray) != presence(&v) {
+                    self.dirty |= topic::APPS;
+                }
                 self.st.tray = v;
                 gone.into_iter().for_each(|i| self.blank(i));
                 self.tray_pictures();

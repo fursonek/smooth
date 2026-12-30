@@ -143,6 +143,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        // A synthetic tray image avoids depending on a local Teams installation or account.
+        "bar-presence" => {
+            st.tasks[2].id = "MSTeams_8wekyb3d8bbwe!MSTeams".into();
+            let mut bgra = Vec::new();
+            for y in 0..32i32 {
+                for x in 0..32i32 {
+                    let dot = (x - 25).pow(2) + (y - 25).pow(2);
+                    bgra.extend_from_slice(if dot <= 36 {
+                        &[85, 195, 50, 255]
+                    } else if dot > 55 && (x - 14).pow(2) + (y - 14).pow(2) <= 196 {
+                        &[205, 90, 85, 255]
+                    } else {
+                        &[0; 4]
+                    });
+                }
+            }
+            st.icons.borrow_mut().insert("tray:0".into(), Some(Bitmap::new(32, 32, bgra.clone())));
+            let mut icon = os::tray::Icon::default();
+            icon.teams = true;
+            icon.image = Some(os::image::Pixels { w: 32, h: 32, bgra }.into());
+            st.tray.push(icon);
+            return Some(vec![]);
+        }
         "bar" => return Some(vec![]),
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
