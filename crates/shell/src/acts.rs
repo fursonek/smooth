@@ -884,7 +884,7 @@ impl App {
         util::thread("launch", move || {
             if let Some(p) = profile {
                 let (program, args) = p.start();
-                util::run(&program, &args, admin);
+                util::run_app(&program, &args, admin);
             } else {
                 apps::launch(&id, admin);
             }

@@ -430,6 +430,80 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// Launch an app as the desktop shell would. Explorer picks up changes to the user's environment
+/// while Smooth is running. This also preserves the shell's shortcut and AppsFolder handling.
+/// Explicit elevation, a different account and a missing desktop retain the existing launch path.
+pub fn run_app(target: &str, args: &str, admin: bool) -> bool {
+    use windows::Win32::System::Variant::VARIANT;
+    let Some(shell) = (!admin).then(desktop_dispatch).flatten() else {
+        return run(target, args, admin);
+    };
+    let dir = Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    // Let Explorer activate the app if Smooth currently has the right to set the foreground window.
+    unsafe {
+        let _ = CoAllowSetForegroundWindow(&shell, None);
+        // Once Explorer has been asked, do not retry a failed call: it may already have opened the app.
+        shell.ShellExecute(&BSTR::from(target), &VARIANT::from(args), &VARIANT::from(dir.as_str()), &VARIANT::from("open"), &VARIANT::from(SW_SHOWNORMAL.0)).is_ok()
+    }
+}
+
+/// Obtain the automation object in the existing desktop, not a new Shell.Application instance in this process.
+fn desktop_dispatch() -> Option<IShellDispatch2> {
+    use windows::Win32::System::Variant::VARIANT;
+    unsafe {
+        let identity = launch_identity(GetCurrentProcess())?;
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).ok()?;
+        let mut h = 0i32;
+        let loc = VARIANT::from(CSIDL_DESKTOP as i32);
+        let desktop = windows.FindWindowSW(&loc, &VARIANT::default(), SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH).ok()?;
+        // Do not delegate a launch when Smooth was started as a different user from the desktop.
+        let pid = crate::wins::pid(hwnd(h as isize));
+        if pid == 0 || pid != crate::wins::pid(GetShellWindow()) {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let shell_identity = launch_identity(process);
+        let _ = CloseHandle(process);
+        if shell_identity.as_ref() != Some(&identity) {
+            return None;
+        }
+        let services: IServiceProvider = desktop.cast().ok()?;
+        let browser: IShellBrowser = services.QueryService(&SID_STopLevelBrowser).ok()?;
+        let view: IShellFolderViewDual = browser.QueryActiveShellView().ok()?.GetItemObject(SVGIO_BACKGROUND).ok()?;
+        view.Application().ok()?.cast().ok()
+    }
+}
+/// Only delegate between ordinary desktop processes in the same logon session and account.
+fn launch_identity(process: HANDLE) -> Option<(LUID, String)> {
+    use windows::Win32::Security::*;
+    use windows::Win32::System::SystemServices::SECURITY_MANDATORY_MEDIUM_RID;
+    unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(process, TOKEN_QUERY, &mut t).ok()?;
+        let read = || {
+            let mut e = TOKEN_ELEVATION::default();
+            let mut app_container = 0u32;
+            let mut stats = TOKEN_STATISTICS::default();
+            let mut label = [0u64; 16];
+            GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as _), size_of_val(&e) as u32, &mut 0).ok()?;
+            GetTokenInformation(t, TokenIsAppContainer, Some(&mut app_container as *mut _ as _), size_of_val(&app_container) as u32, &mut 0).ok()?;
+            if e.TokenIsElevated != 0 || app_container != 0 || IsTokenRestricted(t).is_ok() {
+                return None;
+            }
+            GetTokenInformation(t, TokenIntegrityLevel, Some(label.as_mut_ptr() as _), size_of_val(&label) as u32, &mut 0).ok()?;
+            let sid = (*(label.as_ptr() as *const TOKEN_MANDATORY_LABEL)).Label.Sid;
+            let count = *GetSidSubAuthorityCount(sid);
+            if count == 0 || *GetSidSubAuthority(sid, u32::from(count - 1)) != SECURITY_MANDATORY_MEDIUM_RID as u32 {
+                return None;
+            }
+            GetTokenInformation(t, TokenStatistics, Some(&mut stats as *mut _ as _), size_of_val(&stats) as u32, &mut 0).ok()?;
+            Some((stats.AuthenticationId, token_sid(t)?))
+        };
+        let result = read();
+        let _ = CloseHandle(t);
+        result
+    }
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
@@ -627,11 +701,17 @@ fn own_sid() -> Option<String> {
     unsafe {
         let mut t = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).ok()?;
+        let sid = token_sid(t);
+        let _ = CloseHandle(t);
+        sid
+    }
+}
+fn token_sid(t: HANDLE) -> Option<String> {
+    use windows::Win32::Security::*;
+    unsafe {
         // As long as the longest one there can be.
         let mut b = [0u64; 16];
-        let r = GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut 0);
-        let _ = CloseHandle(t);
-        r.ok()?;
+        GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut 0).ok()?;
         let sid = (*(b.as_ptr() as *const TOKEN_USER)).User.Sid;
         let who = (*GetSidIdentifierAuthority(sid)).Value.iter().fold(0, |n, b| n << 8 | *b as u64);
         let parts = (0..*GetSidSubAuthorityCount(sid) as u32).map(|i| *GetSidSubAuthority(sid, i));
