@@ -383,6 +383,7 @@ Show on the bar = Тақтада көрсету
 No tray icons = Трей белгішелері жоқ
 Pill = Капсула
 The pill at rest = Тыныш тұрған капсула
+The same height as the rest of the bar = Тақтаның қалған бөлігімен бірдей биіктік
 What it shows while nothing is going on = Ештеңе болмай тұрғанда не көрсетеді
 It comes back for music, timers and notifications = Музыка, таймер және хабарландыру үшін қайта шығады
 Greeting = Сәлемдесу

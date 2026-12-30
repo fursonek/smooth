@@ -378,6 +378,7 @@ Show on the bar = बार पर दिखाएँ
 No tray icons = ट्रे में कोई आइकन नहीं
 Pill = कैप्सूल
 The pill at rest = खाली समय में कैप्सूल
+The same height as the rest of the bar = बार के बाकी हिस्से जितनी ऊँचाई
 What it shows while nothing is going on = जब कुछ न हो रहा हो, तब क्या दिखे
 It comes back for music, timers and notifications = संगीत, टाइमर और सूचनाओं के लिए यह लौट आता है
 Greeting = अभिवादन

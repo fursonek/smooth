@@ -380,6 +380,7 @@ Show on the bar = 바에 표시
 No tray icons = 트레이 아이콘 없음
 Pill = 캡슐
 The pill at rest = 대기 중인 캡슐
+The same height as the rest of the bar = 바의 나머지 부분과 같은 높이
 What it shows while nothing is going on = 아무 일도 없을 때 보여 주는 것
 It comes back for music, timers and notifications = 음악, 타이머, 알림이 있으면 돌아옵니다
 Greeting = 인사말

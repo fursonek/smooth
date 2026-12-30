@@ -381,6 +381,7 @@ Show on the bar = Tampilkan di bilah
 No tray icons = Tidak ada ikon baki
 Pill = Pil
 The pill at rest = Pil saat diam
+The same height as the rest of the bar = Setinggi bagian bilah lainnya
 What it shows while nothing is going on = Yang ditampilkan saat tidak ada apa-apa
 It comes back for music, timers and notifications = Pil muncul lagi untuk musik, timer, dan pemberitahuan
 Greeting = Sapaan

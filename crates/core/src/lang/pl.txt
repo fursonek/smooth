@@ -377,6 +377,7 @@ Show on the bar = Pokaż na pasku
 No tray icons = Brak aktywnych ikon zasobnika
 Pill = Pigułka
 The pill at rest = Pigułka w spoczynku
+The same height as the rest of the bar = Ta sama wysokość co reszta paska
 What it shows while nothing is going on = Co pokazuje, gdy nic się nie dzieje
 It comes back for music, timers and notifications = Wraca przy muzyce, minutnikach i powiadomieniach
 Greeting = Powitanie

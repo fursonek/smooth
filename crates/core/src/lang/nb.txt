@@ -383,6 +383,7 @@ Show on the bar = Vis på linjen
 No tray icons = Ingen ikoner i systemstatusfeltet
 Pill = Pille
 The pill at rest = Pillen i ro
+The same height as the rest of the bar = Samme høyde som resten av linjen
 What it shows while nothing is going on = Det den viser når ingenting skjer
 It comes back for music, timers and notifications = Den kommer tilbake for musikk, timere og varsler
 Greeting = Hilsen

@@ -383,6 +383,7 @@ Show on the bar = Hiển thị trên thanh
 No tray icons = Không có biểu tượng khay
 Pill = Nút trung tâm
 The pill at rest = Nút trung tâm khi nghỉ
+The same height as the rest of the bar = Cùng chiều cao với phần còn lại của thanh
 What it shows while nothing is going on = Nội dung hiện khi không có gì diễn ra
 It comes back for music, timers and notifications = Trở lại khi có nhạc, hẹn giờ và thông báo
 Greeting = Lời chào

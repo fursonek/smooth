@@ -382,6 +382,7 @@ Show on the bar = Εμφάνιση στη γραμμή
 No tray icons = Κανένα εικονίδιο ειδοποιήσεων
 Pill = Κάψουλα
 The pill at rest = Η κάψουλα σε ηρεμία
+The same height as the rest of the bar = Ίδιο ύψος με την υπόλοιπη γραμμή
 What it shows while nothing is going on = Τι δείχνει όταν δεν συμβαίνει τίποτα
 It comes back for music, timers and notifications = Επιστρέφει για μουσική, χρονοδιακόπτες και ειδοποιήσεις
 Greeting = Χαιρετισμός

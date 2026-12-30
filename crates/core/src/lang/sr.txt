@@ -385,6 +385,7 @@ Show on the bar = Prikaži na traci
 No tray icons = Nema ikona u sistemskoj paleti
 Pill = Kapsula
 The pill at rest = Kapsula u mirovanju
+The same height as the rest of the bar = Iste visine kao ostatak trake
 What it shows while nothing is going on = Šta prikazuje kad se ništa ne dešava
 It comes back for music, timers and notifications = Vraća se zbog muzike, tajmera i obaveštenja
 Greeting = Pozdrav

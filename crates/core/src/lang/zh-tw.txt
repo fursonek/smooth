@@ -381,6 +381,7 @@ Show on the bar = 顯示在工具列上
 No tray icons = 沒有系統匣圖示
 Pill = 膠囊列
 The pill at rest = 膠囊列閒置時
+The same height as the rest of the bar = 與工具列其他部分等高
 What it shows while nothing is going on = 沒有事情時顯示的內容
 It comes back for music, timers and notifications = 有音樂、計時器和通知時會回來
 Greeting = 問候語

@@ -3543,6 +3543,10 @@ impl App {
         if was.pill != now.pill {
             self.lyrics();
         }
+        if was.pill.level != now.pill.level {
+            // The windows get what the bar no longer needs, or give it back.
+            self.after(Tick::Settled, 0);
+        }
         self.st.stash.most = Some(now.feeds.remember);
         if was.weather.town != now.weather.town {
             self.st.weather = None;

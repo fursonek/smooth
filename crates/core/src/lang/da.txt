@@ -382,6 +382,7 @@ Show on the bar = Vis på linjen
 No tray icons = Ingen bakkeikoner
 Pill = Pille
 The pill at rest = Pillen i hvile
+The same height as the rest of the bar = Samme højde som resten af linjen
 What it shows while nothing is going on = Hvad den viser, når der ikke sker noget
 It comes back for music, timers and notifications = Den kommer tilbage ved musik, timere og meddelelser
 Greeting = Hilsen

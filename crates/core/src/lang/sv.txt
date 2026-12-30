@@ -382,6 +382,7 @@ Show on the bar = Visa på fältet
 No tray icons = Inga ikoner i systemfältet
 Pill = Kapsel
 The pill at rest = Kapseln i vila
+The same height as the rest of the bar = Samma höjd som resten av fältet
 What it shows while nothing is going on = Vad det visar när inget händer
 It comes back for music, timers and notifications = Det kommer tillbaka för musik, timers och aviseringar
 Greeting = Hälsning

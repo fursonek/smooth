@@ -383,6 +383,7 @@ Show on the bar = Op de balk tonen
 No tray icons = Geen systeemvakpictogrammen
 Pill = Pil
 The pill at rest = De pil in rust
+The same height as the rest of the bar = Even hoog als de rest van de balk
 What it shows while nothing is going on = Wat hij toont als er niets gebeurt
 It comes back for music, timers and notifications = Voor muziek, timers en meldingen komt hij terug
 Greeting = Begroeting

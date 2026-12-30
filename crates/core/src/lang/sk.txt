@@ -384,6 +384,7 @@ Show on the bar = Zobraziť na lište
 No tray icons = Žiadne ikony v oblasti oznámení
 Pill = Pilulka
 The pill at rest = Pilulka v pokoji
+The same height as the rest of the bar = Rovnaká výška ako zvyšok lišty
 What it shows while nothing is going on = Čo ukazuje, keď sa nič nedeje
 It comes back for music, timers and notifications = Pri hudbe, časovačoch a oznámeniach sa vráti
 Greeting = Pozdrav

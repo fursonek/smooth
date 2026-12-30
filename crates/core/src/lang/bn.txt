@@ -381,6 +381,7 @@ Show on the bar = বারে দেখাও
 No tray icons = কোনো ট্রে আইকন নেই
 Pill = পিল
 The pill at rest = বিশ্রামে থাকা পিল
+The same height as the rest of the bar = বারের বাকি অংশের সমান উচ্চতা
 What it shows while nothing is going on = যখন কিছু চলছে না তখন যা দেখায়
 It comes back for music, timers and notifications = মিউজিক, টাইমার আর নোটিফিকেশনের জন্য ফিরে আসে
 Greeting = শুভেচ্ছা

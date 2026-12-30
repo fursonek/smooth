@@ -40,14 +40,14 @@ pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)>
     let w = sh.measure(&label, 13.0, 600, None).0.ceil() + 24.0;
     Some((label, name, act, w))
 }
-/// Who it is from, or the file or the colour it is about.
-pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
+/// Who it is from, `large` at most, or the file or the colour it is about.
+pub fn face(ui: &mut Ui, t: &Toast, r: Rect, large: f32) {
     let n = &t.note;
     if let To::File(p) = &t.to {
         return ui.picture(&IconRef::File(p.clone()), r.center(32.0, 32.0));
     }
     match Color::parse(&n.body) {
-        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(large, large)),
         Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
         None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
         None => ui.p.icon(g::BELL, r, 20.0, ui.c.dim),
@@ -67,7 +67,7 @@ pub fn draw(ui: &mut Ui) {
     let s = ui.spot(a, &label, super::radius(st, &What::Note, (a.w, a.h)), act);
     s.take = super::bar::offered(st);
     s.alt = about(st, n, t.to == To::Flash).unwrap_or(Act::None);
-    face(ui, t, rect(16.0, 16.0, 36.0, 36.0));
+    face(ui, t, rect(16.0, 16.0, 36.0, 36.0), 34.0);
     ui.text(&n.app, rect(X, 13.0, WORDS - 58.0, 17.0), 11.5, 400, c.faint);
     ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);
     ui.p.text(&n.body, rect(X, TOP, WORDS, a.h - TOP - 14.0), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
