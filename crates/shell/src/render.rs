@@ -76,6 +76,14 @@ pub fn run(args: &[String]) -> Result<()> {
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
         }
+        if let Some(path) = val("folder") {
+            st.cfg.look.wallpaper_folder = path.into();
+        }
+        if name == "widget-wallpaper" || val("open") == Some("widget-wallpaper") {
+            let files = os::wallpaper::choices(&st.cfg.look.wallpaper_folder);
+            st.wall_unavailable = files.is_err();
+            st.wallpapers = files.unwrap_or_default();
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -1196,7 +1204,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
-    st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
 }

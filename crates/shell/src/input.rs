@@ -1111,6 +1111,16 @@ impl App {
         if !self.modal_allows(slot) {
             return;
         }
+        let what = self.screens[n].surface(slot).map(|s| &s.what);
+        if matches!(what, Some(What::Widget(Island::Wallpaper))) {
+            self.carousel_delta += turn.delta;
+            let steps = self.carousel_delta / 120;
+            self.carousel_delta %= 120;
+            if steps != 0 {
+                self.browse_wallpaper(-steps as isize);
+            }
+            return;
+        }
         // Not those in a list, which has to scroll on when one of them comes along.
         let over = place.filter(|p| matches!(p, Place::Chrome(_))).and_then(|p| Some(self.screens[n].spot(slot, p)?.0.act.clone()));
         if let Some(Act::Slide(s)) = over {
@@ -1443,6 +1453,20 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        if !menu && !self.st.wall_importing && !self.st.wallpapers.is_empty() && self.panel() == Some(&What::Widget(Island::Wallpaper)) {
+            match self.ahead(k) {
+                VK_LEFT | VK_UP => return self.browse_wallpaper(-1),
+                VK_RIGHT | VK_DOWN => return self.browse_wallpaper(1),
+                VK_RETURN | VK_SPACE if self.focus.is_none() => {
+                    let i = self.st.wall_wheel.index(self.st.wallpapers.len());
+                    if let Some(path) = self.st.wallpapers.get(i) {
+                        self.act(Act::Wallpaper(path.clone()), self.keyboard());
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {

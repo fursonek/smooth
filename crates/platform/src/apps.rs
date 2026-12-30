@@ -442,9 +442,18 @@ fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
 }
 /// A small preview of a file: the picture itself, a page, a video frame, or else its icon.
 pub fn preview(path: &str, px: i32) -> Option<Pixels> {
+    shell_image(path, px, SIIGBF_RESIZETOFIT)
+}
+
+/// Ask the shell for a cached thumbnail, without substituting a generic file icon.
+pub fn thumbnail(path: &str, px: i32) -> Option<Pixels> {
+    shell_image(path, px, SIIGBF_THUMBNAILONLY)
+}
+
+fn shell_image(path: &str, px: i32, flags: SIIGBF) -> Option<Pixels> {
     unsafe {
         let f: IShellItemImageFactory = item(path).ok()?.cast().ok()?;
-        let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT).ok()?;
+        let b = f.GetImage(SIZE { cx: px, cy: px }, flags).ok()?;
         let p = image::from_hbitmap(b);
         let _ = DeleteObject(b.into());
         p

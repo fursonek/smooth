@@ -23,6 +23,10 @@ the bottom, at the top or upright at one of the sides. It can hide by itself, al
 touch the edge of the screen and it comes out from under the pointer, spreading to both sides. If you like, it also comes out
 when a program wants you.
 
+Open **Wallpaper** from the bar menu or its island. Choose a folder to browse, or import a picture to copy it into that
+folder. The default is the Wallpapers folder in Pictures. Scroll or use the arrow keys to browse, then press Enter or
+choose the centre picture to set it on that screen. Windows keeps the picture after Smooth quits.
+
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.

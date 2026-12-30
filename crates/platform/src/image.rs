@@ -110,6 +110,23 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
         Ok(Pixels { w, h, bgra })
     }
 }
+/// Crop before resampling so the reveal only needs one display-sized pixel buffer.
+pub(crate) fn desktop(path: &str, width: u32, height: u32) -> Result<Pixels> {
+    unsafe {
+        let f = wic()?;
+        let decoder = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let frame = decoder.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        frame.GetSize(&mut w, &mut h)?;
+        let (x, y, cw, ch) = smooth_core::wallpaper::crop(w, h, width, height).ok_or(Error::from(E_FAIL))?;
+        let clip = f.CreateBitmapClipper()?;
+        clip.Initialize(&frame, &WICRect { X: x, Y: y, Width: cw, Height: ch })?;
+        let scaler = f.CreateBitmapScaler()?;
+        scaler.Initialize(&clip, width, height, WICBitmapInterpolationModeFant)?;
+        copy_out(&f, &scaler.cast()?, 0)
+    }
+}
+
 /// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
     unsafe {

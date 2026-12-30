@@ -447,6 +447,8 @@ pub struct Switcher {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    /// Empty uses the Wallpapers subfolder of Pictures.
+    pub wallpaper_folder: String,
     pub theme: Theme,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
@@ -1109,6 +1111,7 @@ impl Default for General {
 impl Default for Look {
     fn default() -> Self {
         Self {
+            wallpaper_folder: String::new(),
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,

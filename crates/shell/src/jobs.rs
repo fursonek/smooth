@@ -124,7 +124,11 @@ pub enum Msg {
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
     DesktopChanged,
-    Wallpapers(Vec<String>),
+    Wallpapers(u64, String, std::io::Result<Vec<String>>),
+    WallpaperFolder(Result<Option<String>, String>),
+    ImportPicked(Result<Option<String>, String>, isize),
+    WallpaperImported(std::io::Result<String>, isize),
+    WallpaperSet(bool),
     ChosenIcon(String, String),
     /// The drives that can be pulled out.
     Drives(Vec<os::drives::Drive>),
@@ -418,9 +422,16 @@ pub fn forget_recent(link: &Link, path: String) {
         link.send(Msg::Recent(os::apps::recent(6)))
     });
 }
-pub fn wallpapers(link: &Link) {
+pub fn wallpapers(link: &Link, request: u64, folder: String, point: (i32, i32)) {
     let link = link.clone();
-    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+    thread("wallpapers", move || {
+        let current = match os::wallpaper::current(point.0, point.1) {
+            os::wallpaper::Picture::File(path) => path,
+            _ => String::new(),
+        };
+        let files = os::wallpaper::choices(&folder);
+        link.send(Msg::Wallpapers(request, current, files));
+    });
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
