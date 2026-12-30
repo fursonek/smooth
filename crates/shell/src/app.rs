@@ -422,7 +422,7 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 }
 /// What a song is remembered by.
 fn song_key(t: &media::Track) -> String {
-    format!("{}\n{}", t.title, t.artist)
+    format!("{}\n{}", t.title, lyrics::lookup_artist(&t.app, &t.artist))
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
@@ -2165,7 +2165,7 @@ impl App {
     fn ask_lyrics(&mut self) {
         let key = std::mem::take(&mut self.wish);
         let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
-        let url = lyrics::address(&t.title, &t.artist, t.duration);
+        let url = lyrics::address(&t.title, lyrics::lookup_artist(&t.app, &t.artist), t.duration);
         if self.songs.len() > 200 {
             self.songs.clear();
         }
