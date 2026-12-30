@@ -1204,16 +1204,17 @@ pub fn singing(st: &State) -> bool {
 }
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
-    let song = [t.title.as_str(), t.artist.as_str()];
     let (line, below) = match line {
-        Some(l) => (l, song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
-        None => (song[0], song[1].to_string()),
+        Some(l) => (l, String::new()),
+        None => (t.title.as_str(), t.artist.clone()),
     };
     // A long line is written smaller before it is cut short.
     let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
     let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    if !below.is_empty() {
+        ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    }
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);

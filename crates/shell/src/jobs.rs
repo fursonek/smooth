@@ -467,14 +467,27 @@ pub fn weather(link: &Link, t: &Town, air: bool) {
         link.send(Msg::Weather(turn, w))
     });
 }
-pub fn songs(link: &Link, key: String, url: String) {
+pub fn songs(link: &Link, key: String, urls: Vec<String>, duration: f64, prefer_latin: bool) {
     let link = link.clone();
     thread("lyrics", move || {
-        let found = match os::web::get(&url) {
-            Ok(j) => Some(lyrics::songs(&j)),
-            Err(e) if os::web::missing(&e) => Some(vec![]),
-            Err(_) => None,
-        };
+        let mut all = Vec::new();
+        let mut failed = false;
+        for url in urls {
+            match os::web::get(&url) {
+                Ok(j) => {
+                    all.extend(lyrics::songs(&j));
+                    if lyrics::pick(&all, duration, prefer_latin).is_some() {
+                        break;
+                    }
+                }
+                Err(e) if os::web::missing(&e) => {}
+                Err(_) => {
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        let found = (!failed).then_some(all);
         link.send(Msg::Songs(key, found))
     });
 }
