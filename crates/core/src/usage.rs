@@ -575,6 +575,11 @@ mod tests {
         assert_eq!(p[0].main(Number::Fullest, 0), None);
     }
     #[test]
+    fn balance_unit_is_understood_as_currency() {
+        let p = own(r#"{"name":"DDP","balance":3.3189,"unit":"USD"}"#, "f", 0);
+        assert_eq!(p[0].balance, Money::new(3.3189, "USD"));
+    }
+    #[test]
     fn reads_what_services_say_about_a_balance() {
         let purses =
             own(r#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"11.20","granted_balance":"2.00"},{"currency":"USD","total_balance":"0.5"},{"currency":"USD"}]}"#, "f", 5);
