@@ -5,9 +5,6 @@ use smooth_core::usage::dsh_token;
 
 /// Harness talks to the official Platform through this fixed endpoint. The grant must be issued by the same origin.
 const BALANCE_URL: &str = "https://platform.deepseek.com/api/v0/users/get_user_summary";
-/// The Desktop account service identifies its requests with its own version. This is the version whose
-/// credential format and balance endpoint were verified for this source.
-const CLIENT_VERSION: &str = "0.3.0-rc.5";
 
 fn credential_file() -> Option<PathBuf> {
     let home = std::env::var_os("DSH_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".dsh")))?;
@@ -24,7 +21,6 @@ pub fn balance() -> Option<String> {
         ("x-dsh-auth-token", token.as_str()),
         ("x-client-bundle-id", ""),
         ("x-client-platform", "desktop-win"),
-        ("x-client-version", CLIENT_VERSION),
         ("x-client-locale", "en_US"),
         ("x-client-timezone-offset", "0"),
     ];
