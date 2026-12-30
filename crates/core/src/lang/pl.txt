@@ -436,6 +436,7 @@ Tint = Zabarwienie
 How strongly the glass is coloured = Jak mocno szkło jest zabarwione
 Shadows = Cienie
 Round corners = Zaokrąglenie rogów
+Continuous corners = Płynne narożniki
 Border = Obramowanie
 Clearer = Wyraźniejsze
 Save power = Oszczędzanie energii

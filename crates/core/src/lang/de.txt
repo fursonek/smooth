@@ -437,6 +437,7 @@ Tint = Tönung
 How strongly the glass is coloured = Stärke der Glastönung
 Shadows = Schatten
 Round corners = Runde Ecken
+Continuous corners = Fließende Ecken
 Border = Rand
 Clearer = Deutlicher
 Save power = Energie sparen
