@@ -66,7 +66,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_pill(i));
+        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::TaskView | Island::ShowDesktop), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
@@ -511,9 +511,10 @@ mod tests {
         let sh = shared();
         let (mut ctx, mut st) = screen(1000.0, 900.0);
         spread(&mut st);
+        st.cfg.bar.put(Island::TaskView, Some(Zone::Left));
         let v = islands(&st, &sh, &mut ctx, None);
         let on = |i| v.iter().any(|x| x.0 == i);
-        assert!(on(Island::ShowDesktop) && !on(Island::Cpu), "{v:?}");
+        assert!(on(Island::ShowDesktop) && on(Island::TaskView) && !on(Island::Cpu), "{v:?}");
     }
     #[test]
     fn an_open_panel_stays_where_it_is_when_its_row_grows() {

@@ -138,6 +138,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), (a.w, a.h)), whole.1);
         let toast = st.toast.as_ref().filter(|_| i == Island::Pill && st.pill(ctx.monitor) == Pill::Toast);
         s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Bar)));
+        if i == Island::TaskView {
+            s.alt = Act::Open(What::Menu(Menu::Desktops));
+        }
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
@@ -147,7 +150,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::TaskView | Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -259,6 +262,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::TaskView => Some((super::settings::island_name(i).into(), Act::TaskView)),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -581,6 +585,31 @@ fn desks(f: &mut Flow, st: &State) {
     f.gap(8.0);
 }
 
+/// The two rounded windows of Task View: one behind, low on the left, and one in front, high on the right.
+fn task_view_boxes(r: Rect) -> (Rect, Rect) {
+    let (w, h, shift) = (12.0, 10.0, 4.0);
+    let (x, y) = (r.cx() - (w + shift) / 2.0, r.cy() - (h + shift) / 2.0);
+    (rect(x, y + shift, w, h), rect(x + shift, y, w, h))
+}
+/// The mark of Task View in the colours of the bar. In a contrast theme the windows are outlined, so they stay two.
+fn task_view(ui: &Ui, r: Rect) {
+    let c = ui.c;
+    let (back, front) = task_view_boxes(r);
+    let round = 2.6;
+    match c.edge {
+        Some(edge) => {
+            ui.p.fill(back, round, c.solid);
+            ui.p.stroke(back, round, 1.0, edge);
+            ui.p.fill(front, round, c.text);
+            ui.p.stroke(front, round, 1.0, c.solid);
+        }
+        None => {
+            ui.p.fill(back, round, c.dim);
+            ui.p.fill(front, round, c.text);
+        }
+    }
+}
+
 /// One number with a ring around the sign, or all by itself. Then its colour has to say when it is too much.
 fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str) {
     let c = f.c;
@@ -628,6 +657,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::TaskView => return f.add(H, |ui, r| task_view(ui, r)),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -1704,6 +1734,19 @@ mod tests {
         use super::*;
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
+    }
+    #[test]
+    fn task_view_is_a_button_with_two_overlapping_windows() {
+        use super::*;
+        let st = State::new(Default::default(), plain());
+        assert!(matches!(whole(&st, Island::TaskView, 0), Some((_, Act::TaskView))));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        assert_eq!(size(&st, &sh, ctx, Island::TaskView), (H, H));
+        let (back, front) = task_view_boxes(rect(0.0, 0.0, H, H));
+        assert_eq!((back.w, back.h, front.w, front.h), (12.0, 10.0, 12.0, 10.0));
+        assert!(back.x >= 0.0 && back.y > front.y && front.right() <= H && back.bottom() <= H, "{back:?} {front:?}");
+        assert!(front.x < back.right() && back.y < front.bottom(), "the windows overlap: {back:?} {front:?}");
     }
 
     #[test]

@@ -316,6 +316,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
+        Island::TaskView => tr("Task View"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),

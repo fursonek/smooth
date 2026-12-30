@@ -412,7 +412,8 @@ The live picture is moved, not registered again, or it would blink with every st
 The public interface of Windows (`IVirtualDesktopManager`) only tells on which desktop a window is. Those that can do more are private and
 change from version to version. So the island reads what Explorer writes into the registry (`platform/desks.rs`; the thread that waits for
 changes there exists only while the island or the wheel needs it), and presses Win+Ctrl+→ and the like to change something. A notch of the
-wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`).
+wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`). The Task View button needs none of that: a click only
+presses Win+Tab.
 
 ## Notification-area icons
 

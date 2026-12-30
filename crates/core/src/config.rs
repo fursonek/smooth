@@ -226,6 +226,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     Desktops,
+    TaskView,
     ShowDesktop,
 }
 
@@ -245,6 +246,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::Desktops,
+        Island::TaskView,
         Island::ShowDesktop,
     ];
     /// Those that measure the computer.
@@ -680,15 +682,16 @@ impl Bar {
         }
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | TaskView | ShowDesktop));
+        let task = || [TaskView].into_iter().filter(is);
         let status = [Tray, Status].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
-                // As at the beginning: the limits come after the apps, all the others before the clock.
-                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
+                // As at the beginning: the limits come after the apps, and Task View beside them, all the others before the clock.
+                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(task()).chain(widgets().filter(|i| *i == Ai));
                 (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
+            Layout::Windows => (vec![Apps].into_iter().chain(task()).collect(), vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
@@ -1131,7 +1134,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, TaskView, Ai],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1750,17 +1753,30 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps, TaskView][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, TaskView, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, TaskView, Ai][..], &[][..]));
+    }
+    #[test]
+    fn task_view_sits_beside_the_apps_and_can_be_turned_off() {
+        use Island::*;
+        let mut b = Bar::default();
+        assert_eq!((b.zone(TaskView), b.order.windows(2).any(|p| p == [Apps, TaskView])), (Some(Zone::Middle), true));
+        b.put(TaskView, None);
+        let c = Config { bar: b, ..Default::default() };
+        let round = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(round, c);
+        assert!(!round.bar.islands().any(|i| i == TaskView));
+        // An older file with its own order stays as it is until Task View is switched on.
+        assert!(!Config::parse("[bar]\norder = ['status', 'pill', 'apps']").bar.islands().any(|i| i == TaskView));
     }
     #[test]
     fn a_bar_on_some_screens() {

@@ -131,6 +131,9 @@ and *Islands* chooses one of them: whether it has a bar, when that hides, and wh
 Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
+A Task View button sits beside the apps by default: click it to open Windows Task View, or right click it for the virtual desktops menu.
+It can be moved or switched off under *Settings → Islands → Task View*, and the layout *As in Windows* moves it to the left end.
+
 *Settings → Islands → Virtual desktops* shows them as dots or numbers. Click one to go there, or the one you are on for Task View. The wheel
 goes to the next, and a right click opens a menu to add or close one.
 
