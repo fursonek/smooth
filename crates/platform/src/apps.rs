@@ -276,7 +276,7 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
 }
 
 const STEAM: &str = "steam://rungameid/";
-fn steam_libs() -> Vec<PathBuf> {
+pub(crate) fn steam_libs() -> Vec<PathBuf> {
     use smooth_core::feeds::vdf;
     let Some(root) = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath") else { return vec![] };
     let mut libs = vec![PathBuf::from(&root)];

@@ -1264,6 +1264,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Widget(Island::Wallpaper) if self.st.engine.library.is_some() && self.st.engine.tab != smooth_core::engine::Tab::Windows => Some(Field::Wallpaper),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1418,6 +1419,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Wallpaper => self.dirty |= topic::WALL,
             _ => {}
         }
     }
@@ -1458,7 +1460,7 @@ impl App {
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Wallpaper) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

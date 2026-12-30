@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod engine;
 pub mod home;
 pub mod marks;
 pub mod menu;
@@ -106,7 +107,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
-        What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Wallpaper) => WALL | ICONS,
+        What::Widget(I::Wallpaper) => WALL | ICONS | EDIT | VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,
@@ -184,6 +186,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
             } + if st.pill_lies(monitor) { " lies" } else { "" },
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Widget(I::Wallpaper) if st.engine.library.is_some() => ("engine".into(), format!("{:?}:{}", st.engine.tab, st.draft(Field::Wallpaper))),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),

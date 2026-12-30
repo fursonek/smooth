@@ -45,6 +45,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
+            Island::Wallpaper if st.engine.library.is_some() => (520.0f32.min(ctx.w - 24.0), 592.0f32.min(max)),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
@@ -161,6 +162,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
+        Island::Wallpaper if st.engine.library.is_some() => super::engine::draw(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
             a.cut_top(4.0);
@@ -773,6 +775,9 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;
+    }
+    if st.engine.library.is_some() && st.engine.tab != smooth_core::engine::Tab::Windows {
+        return super::engine::body(ui);
     }
     for row in st.wallpapers.chunks(3) {
         for (p, r) in row.iter().zip(a.cut_top(88.0).columns(3, 8.0)) {

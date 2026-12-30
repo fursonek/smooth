@@ -125,6 +125,8 @@ pub enum Msg {
     /// The wallpaper may have changed.
     DesktopChanged,
     Wallpapers(Vec<String>),
+    Engine(crate::engine::Reply),
+    EngineChanged,
     ChosenIcon(String, String),
     /// The drives that can be pulled out.
     Drives(Vec<os::drives::Drive>),

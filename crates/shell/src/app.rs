@@ -120,6 +120,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Engine,
     Limits,
     Agents,
     /// Has somebody else changed the settings file?
@@ -597,7 +598,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Engine, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -1096,6 +1097,7 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
+            Tick::Engine => self.scan_engine(false),
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -1927,6 +1929,8 @@ impl App {
                     self.dirty |= topic::WALL;
                 }
             }
+            Msg::EngineChanged => self.later(Tick::Engine, 350),
+            Msg::Engine(reply) => self.engine_reply(reply),
             Msg::DesktopChanged => self.wallpaper(),
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
@@ -2139,6 +2143,7 @@ impl App {
             }
         }
         self.wallpaper();
+        self.scan_engine(false);
         self.look_around();
     }
 
@@ -2825,7 +2830,11 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
-            What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Wallpaper) => {
+                self.st.drafts.remove(&Field::Wallpaper);
+                self.scan_engine(true);
+                jobs::wallpapers(&self.link);
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -3616,6 +3625,10 @@ impl App {
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
+            self.scan_engine(true);
+        } else if now.bar.zone(Island::Wallpaper).is_none() {
+            self.st.engine = Default::default();
+            self.cancel(Tick::Engine);
         }
         self.dirty = topic::ALL;
     }

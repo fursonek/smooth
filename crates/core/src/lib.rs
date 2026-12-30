@@ -14,6 +14,7 @@ pub mod counters;
 pub mod date;
 pub mod downloads;
 pub mod edit;
+pub mod engine;
 pub mod feeds;
 pub mod finger;
 pub mod flow;

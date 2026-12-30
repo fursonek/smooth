@@ -183,6 +183,7 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    Wallpaper,
     /// The search in the settings.
     Find,
 }
@@ -371,6 +372,9 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    Engine(smooth_core::engine::Control),
+    EngineTab(smooth_core::engine::Tab),
+    EngineRefresh,
     Wallpaper(String),
     ScreenDay(i64),
     RunDialog,
@@ -738,6 +742,7 @@ pub struct State {
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     /// The virtual desktops, known while the bar has something to do with them.
     pub desks: os::desks::Desks,
+    pub engine: crate::engine::Integration,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
@@ -937,6 +942,7 @@ impl State {
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
+            engine: Default::default(),
             wallpapers: vec![],
             recent: vec![],
             timer: None,

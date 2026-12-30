@@ -27,6 +27,11 @@ Hover over a player on the bar to play, pause or skip tracks from its window pre
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
 
+With Wallpaper Engine installed through Steam, the **Wallpaper** island can search subscribed and local projects by
+title or Workshop ID. Open it on the screen you want to change. Smooth reads that screen's saved assignment and
+recent projects, and disables switching if the assignment is unclear. Play, pause and sound apply to the whole
+player. The Windows tab still changes the background underneath. Without Wallpaper Engine the usual picker opens.
+
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.

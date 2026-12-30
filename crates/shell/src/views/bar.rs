@@ -198,6 +198,7 @@ pub fn offered(st: &State) -> Option<u64> {
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
+        Island::Wallpaper => st.engine.library.as_ref().filter(|l| l.running()).and_then(|l| l.current(monitor)).map(|p| p.title.clone()).unwrap_or_default(),
         Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
         Island::Cpu => percent(s.cpu),
         Island::Gpu => match gpu(st) {
@@ -943,7 +944,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let down = f.down;
             f.add(if down { 30.0 } else { 74.0 }, |ui, r| {
                 let r = if down { r.inset(5.0, 0.0) } else { r.inset(0.0, 5.0) };
-                match st.desktops.get(&ctx.monitor) {
+                let preview = st.engine.library.as_ref().filter(|l| l.running()).and_then(|l| l.current(ctx.monitor)).and_then(|p| p.image()).and_then(|k| st.icon(&k));
+                match preview.as_ref().or(st.desktops.get(&ctx.monitor)) {
                     Some(b) => ui.p.image(b, r, r.h / 2.0, 1.0),
                     None => ui.p.fill(r, r.h / 2.0, c.track),
                 }

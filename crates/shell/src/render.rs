@@ -139,11 +139,63 @@ fn over(st: &State) -> Toast {
     Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Timer(false) }
 }
 
+/// A fictional library, including the previews. Rendering must work without Steam.
+fn engine(st: &mut State, tab: smooth_core::engine::Tab) {
+    use smooth_core::engine::{Display, Library, Paper, Selection, Stamp};
+    let mut papers = Vec::new();
+    for (i, title) in ["Dusk", "Lake", "Peach", "Ridgeline", "Harbour", "Alpine", "Mist", "Sunlit", "Midnight", "Bloom", "Nord", "Canyon", "Alba", "Deep sea", "Cove"].into_iter().enumerate() {
+        let key = format!("sample-{i}");
+        let paper = Paper { title: title.into(), key: key.clone(), preview: Some(key), path: Default::default(), workshop: i < 9, updated: None };
+        let [r, g, b] = [[98, 76, 158], [36, 108, 159], [224, 120, 94], [45, 137, 115], [117, 107, 189], [41, 80, 130], [178, 109, 123], [200, 133, 47], [55, 49, 117]][i % 9];
+        let mut bgra = Vec::with_capacity(240 * 120 * 4);
+        for y in 0i32..120 {
+            for x in 0i32..240 {
+                let phase = i as f32 * 2.5;
+                let ridge = |j: f32| 70.0 + j * 16.0 + 13.0 * (x as f32 / (34.0 - j * 6.0) + phase + j * 2.0).sin();
+                let sun = (x - 48 - (i as i32 * 47) % 145).pow(2) + (y - 44).pow(2) < 225;
+                let light = if y as f32 > ridge(2.0) {
+                    0.4
+                } else if y as f32 > ridge(1.0) {
+                    0.65
+                } else if y as f32 > ridge(0.0) {
+                    0.85
+                } else if sun {
+                    2.0
+                } else {
+                    1.0 + y as f32 / 125.0
+                };
+                bgra.extend([b, g, r].map(|v| if light < 1.0 { v as f32 * light } else { v as f32 + (255 - v) as f32 * (light - 1.0) } as u8));
+                bgra.push(255);
+            }
+        }
+        st.icons.borrow_mut().insert(paper.image().unwrap(), Some(Bitmap::new(240, 120, bgra)));
+        papers.push(paper);
+    }
+    let recent = [1, 3, 11, 2, 6, 8].map(|i| papers[i].key.clone()).to_vec();
+    let selection = Selection { location: "Monitor0".into(), current: recent.first().cloned(), recent, playlist: true };
+    let screen = Display { id: 1, name: String::new(), device: None, w: 1920, h: 1080 };
+    let stamp = Stamp { root: Default::default(), running: Some(Default::default()), modified: None, displays: vec![screen] };
+    st.engine.library = Some(Library { stamp, papers, routes: [(1, selection)].into() });
+    st.engine.tab = tab;
+}
+
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "engine-workshop" | "engine-recent" | "engine-local" => {
+            use smooth_core::engine::Tab;
+            engine(
+                st,
+                match name {
+                    "engine-recent" => Tab::Recent,
+                    "engine-local" => Tab::Local,
+                    _ => Tab::Workshop,
+                },
+            );
+            What::Widget(Island::Wallpaper)
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);

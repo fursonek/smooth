@@ -640,6 +640,21 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
+            Act::Engine(c) => self.engine_control(c, at.monitor),
+            Act::EngineTab(t) => self.engine_tab(t),
+            Act::EngineRefresh => {
+                self.st.engine.problem = None;
+                self.st.engine.sent = None;
+                if let Some(lib) = &self.st.engine.library {
+                    let mut icons = self.st.icons.borrow_mut();
+                    for key in lib.papers.iter().filter_map(|p| p.image()) {
+                        icons.remove(&key);
+                    }
+                }
+                self.scan_engine(true);
+                crate::jobs::wallpapers(&self.link);
+                self.dirty |= topic::WALL;
+            }
             Act::Wallpaper(p) => {
                 let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
                 util::thread("set wallpaper", move || {
@@ -1002,7 +1017,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Wallpaper => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
