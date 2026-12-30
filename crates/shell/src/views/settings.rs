@@ -1171,6 +1171,7 @@ fn keys(l: &mut List) {
         ("Win", tr("Start and search")),
         ("Win + 1…9", tr("Open or switch to an app on the bar")),
         ("Win + Shift + 1…9", tr("New window of that app")),
+        ("Win + Ctrl + Shift + 1…9", tr("Run as administrator")),
         ("Win + A", tr("Quick settings")),
         ("Win + X", tr("System tools")),
         ("Win + N", tr("Notifications")),
@@ -1181,8 +1182,8 @@ fn keys(l: &mut List) {
         ("Ctrl + ↵", tr("Open a result as administrator")),
         ("Esc", tr("Close")),
     ] {
-        if let Some(q) = l.row(t, "", 190.0) {
-            let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
+        let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
+        if let Some(q) = l.row(t, "", w.max(190.0)) {
             let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
             l.ui.plate(r, 8.0, l.ui.c.track);
             l.ui.center(k, r, 12.5, 600, l.ui.c.dim);

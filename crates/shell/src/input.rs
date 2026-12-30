@@ -36,8 +36,8 @@ pub enum Grab {
         /// The window it is about. Two can have the same title.
         window: Option<isize>,
         button: Button,
-        /// Whether Shift was held.
-        shift: bool,
+        /// Modifiers held when pressed (Shift or Ctrl+Shift).
+        click: Click,
         x: f32,
         y: f32,
         drag: Option<String>,
@@ -757,7 +757,12 @@ impl App {
                     Act::StartTile(tile) => Some(tile.clone()),
                     _ => None,
                 };
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                let click = match (win::held(VK_CONTROL), win::held(VK_SHIFT), win::held(VK_MENU)) {
+                    (true, true, false) => Click::Admin,
+                    (false, true, false) => Click::NewWindow,
+                    _ => Click::Plain,
+                };
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, click, x, y, drag, pin, take: spot.take }
             }
         };
     }
@@ -796,7 +801,7 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, window, button: b, click, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
@@ -812,7 +817,14 @@ impl App {
                 match button {
                     Button::Left => {
                         let opens = matches!(spot.act, Act::Toggle(_));
-                        self.act(spot.act.app().filter(|_| shift).cloned().map_or(spot.act, Act::NewWindow), at);
+                        let act = match spot.act {
+                            Act::Result(i) if click == Click::Admin => self.st.results.get(i).cloned().map_or(Act::None, |h| {
+                                self.chose(&h);
+                                h.more.iter().find(|m| matches!(m.2, Act::Admin(_))).map_or(h.act, |m| m.2.clone())
+                            }),
+                            other => other.with_click(click),
+                        };
+                        self.act(act, at);
                         self.opened = opens.then(|| (self.pointer(), Instant::now()));
                     }
                     Button::Right => {
@@ -1830,11 +1842,16 @@ impl App {
                 // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }
-            Key::App(n, new) => {
+            Key::App(n, _) | Key::AppAdmin(n) => {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                    let act = match k {
+                        Key::AppAdmin(_) => Act::Admin(id),
+                        Key::App(_, true) => Act::NewWindow(id),
+                        _ => Act::App(id),
+                    };
+                    self.act(act, at);
                 }
             }
             Key::VolumeUp => self.volume(2),
