@@ -606,7 +606,7 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
     }
     if m == OVERLAY {
         // The icon belongs to the program and may be gone once it has its answer.
-        let image = if l.0 != 0 && badges_wanted() { image::from_hicon(HICON(l.0 as _)) } else { None };
+        let image = if l.0 != 0 { image::from_hicon(HICON(l.0 as _)) } else { None };
         badges(|all| put_badge(all, w.0 as isize, image));
     }
     real_tasks().map_or(LRESULT(0), |real| pass(real, m, w, l))
@@ -621,12 +621,6 @@ fn badges(change: impl FnOnce(&mut Badges) -> bool) {
         post(Event::Badges(all));
     }
 }
-/// "Show badges on taskbar apps" in the settings of Windows.
-pub(crate) fn badges_wanted() -> bool {
-    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-    crate::util::reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarBadges") != Some(0)
-}
-
 const RAISE: usize = 1;
 const CALL: usize = 2;
 /// Not every program hears the first call, above all while Windows is still starting. Seconds between the ones after it.
