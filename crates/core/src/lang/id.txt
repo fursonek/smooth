@@ -134,6 +134,7 @@ Allow access in Windows settings = Izinkan akses di pengaturan Windows
 Open settings = Buka pengaturan
 No notifications = Tidak ada pemberitahuan
 Enjoy the quiet = Nikmati ketenangannya
+Pin player = Sematkan pemutar
 Another player = Pemutar lain
 Unknown artist = Artis tidak dikenal
 Position = Posisi

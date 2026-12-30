@@ -131,6 +131,7 @@ Allow access in Windows settings = Povolte přístup v nastavení Windows
 Open settings = Otevřít nastavení
 No notifications = Žádná oznámení
 Enjoy the quiet = Užijte si klid
+Pin player = Připnout přehrávač
 Another player = Jiný přehrávač
 Unknown artist = Neznámý interpret
 Position = Pozice

@@ -226,6 +226,7 @@ struct Devices {
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    pub player_volume: Sender<os::player_volume::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
@@ -455,9 +456,11 @@ impl App {
         st.autostart = crate::install::autostart();
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
+        media::pin(&st.cfg.home.pinned_player);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            player_volume: os::player_volume::start(link.post(Msg::PlayerVolume)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
@@ -807,11 +810,18 @@ impl App {
             self.after(Tick::Clock, 0);
         }
         self.look_at_devices();
+        let music = self.visible && (self.panel() == Some(&What::Player) || self.panel() == Some(&What::Home) && self.st.cfg.home.media);
+        let source = self.st.track.as_ref().filter(|_| music).and_then(os::player_volume::Source::for_player);
+        if self.st.volume_source != source {
+            self.st.volume_source = source.clone();
+            self.st.player_volume = None;
+            self.st.unmute_level = 0.25;
+            let _ = self.to.player_volume.send(os::player_volume::Cmd::Watch(source));
+        }
         let mixing = match self.panel() {
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
-            Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
-            Some(What::Player) => true,
+            Some(What::Home | What::Player) => music && self.st.track.is_some() && self.st.volume_source.is_none(),
             _ => false,
         };
         if mixing != std::mem::replace(&mut self.mixing, mixing) {
@@ -1566,6 +1576,12 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::PlayerVolume((source, value)) => {
+                if st.volume_source.as_ref() == Some(&source) && st.player_volume != value && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Player(_), ..)) {
+                    st.player_volume = value;
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -2858,6 +2874,9 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if matches!(p.what, What::Home | What::Player) && !self.st.cfg.home.pinned_player.is_empty() {
+            let _ = self.to.media.send(media::Cmd::Follow);
+        }
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
@@ -3529,6 +3548,11 @@ impl App {
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if was.home.pinned_player != now.home.pinned_player {
+            media::pin(&now.home.pinned_player);
+            let _ = self.to.media.send(media::Cmd::Follow);
+            self.dirty |= topic::MEDIA;
         }
         if was.pill.quiet != now.pill.quiet {
             media::quiet(&now.pill.quiet);

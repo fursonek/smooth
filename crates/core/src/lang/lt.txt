@@ -137,6 +137,7 @@ Allow access in Windows settings = Leisk prieigą „Windows“ nustatymuose
 Open settings = Atidaryti nustatymus
 No notifications = Pranešimų nėra
 Enjoy the quiet = Mėgaukis tyla
+Pin player = Prisegti leistuvą
 Another player = Kitas grotuvas
 Unknown artist = Nežinomas atlikėjas
 Position = Vieta

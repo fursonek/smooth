@@ -134,6 +134,7 @@ Allow access in Windows settings = Windows の設定でアクセスを許可し�
 Open settings = 設定を開く
 No notifications = 通知はありません
 Enjoy the quiet = 静かなひとときを
+Pin player = プレーヤーを固定
 Another player = 別のプレーヤー
 Unknown artist = 不明なアーティスト
 Position = 位置

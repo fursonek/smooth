@@ -138,6 +138,7 @@ Allow access in Windows settings = Разреши достъп в настрой
 Open settings = Отваряне на настройките
 No notifications = Няма известия
 Enjoy the quiet = Наслади се на тишината
+Pin player = Закачи плейъра
 Another player = Друг плейър
 Unknown artist = Неизвестен изпълнител
 Position = Позиция

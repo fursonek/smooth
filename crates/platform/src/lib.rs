@@ -30,6 +30,7 @@ pub mod notify;
 pub mod ocr;
 pub mod opencode;
 pub mod place;
+pub mod player_volume;
 pub mod power;
 pub mod privacy;
 pub mod sqlite;

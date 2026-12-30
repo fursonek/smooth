@@ -135,6 +135,7 @@ Allow access in Windows settings = Επίτρεψε την πρόσβαση στ
 Open settings = Άνοιγμα ρυθμίσεων
 No notifications = Καμία ειδοποίηση
 Enjoy the quiet = Απόλαυσε την ησυχία
+Pin player = Καρφίτσωμα προγράμματος αναπαραγωγής
 Another player = Άλλο πρόγραμμα αναπαραγωγής
 Unknown artist = Άγνωστος καλλιτέχνης
 Position = Θέση

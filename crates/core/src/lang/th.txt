@@ -136,6 +136,7 @@ Allow access in Windows settings = อนุญาตการเข้าถึ
 Open settings = เปิดการตั้งค่า
 No notifications = ไม่มีการแจ้งเตือน
 Enjoy the quiet = เพลิดเพลินกับความเงียบสงบ
+Pin player = ปักหมุดเครื่องเล่น
 Another player = เครื่องเล่นอื่น
 Unknown artist = ไม่ทราบชื่อศิลปิน
 Position = ตำแหน่ง

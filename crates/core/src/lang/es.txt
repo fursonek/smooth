@@ -138,6 +138,7 @@ Allow access in Windows settings = Permitir el acceso en la configuración de Wi
 Open settings = Abrir Configuración
 No notifications = Sin notificaciones
 Enjoy the quiet = Disfruta del silencio
+Pin player = Fijar reproductor
 Another player = Otro reproductor
 Unknown artist = Artista desconocido
 Position = Posición

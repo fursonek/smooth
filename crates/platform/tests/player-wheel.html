@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Smooth test player 21C7 wheel</title>
+<style>
+  section {display:flex;align-items:center}
+  .ytp-volume-panel {width:0;overflow:hidden;height:32px;background:#578;transition:width 120ms}
+  section.open .ytp-volume-panel {width:80px}
+</style>
+<section>
+  <button class="ytp-volume-icon ytp-button">Audio</button>
+  <span class="ytp-inline ytp-volume-panel" role="slider" aria-label="Volume" tabindex="0"
+        aria-valuenow="49" aria-valuemin="0" aria-valuemax="100">49</span>
+</section>
+<script>
+  const slider = document.querySelector('[role=slider]')
+  // An ordinary background hover is ignored. Require drag tracking, but fail
+  // the test if any real press or release is sent to the player.
+  let pending = false
+  for (const event of ['mousedown', 'mouseup', 'click']) {
+    document.addEventListener(event, () => { document.title = 'Unexpected player click' })
+  }
+  document.querySelector('button').addEventListener('mousemove', event => {
+    if (pending || event.buttons !== 1) return
+    pending = true
+    setTimeout(() => slider.parentElement.className = 'open', 320)
+  })
+  slider.addEventListener('wheel', event => {
+    event.preventDefault()
+    const level = Number(slider.ariaValueNow) - Math.round(event.deltaY / 10)
+    slider.ariaValueNow = level
+    slider.textContent = level
+  })
+</script>

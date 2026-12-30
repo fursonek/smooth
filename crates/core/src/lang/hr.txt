@@ -138,6 +138,7 @@ Allow access in Windows settings = Dopusti pristup u postavkama sustava Windows
 Open settings = Otvori postavke
 No notifications = Nema obavijesti
 Enjoy the quiet = Uživaj u miru
+Pin player = Prikvači reproduktor
 Another player = Drugi reproduktor
 Unknown artist = Nepoznat izvođač
 Position = Položaj

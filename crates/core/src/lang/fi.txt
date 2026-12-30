@@ -136,6 +136,7 @@ Allow access in Windows settings = Salli käyttö Windowsin asetuksissa
 Open settings = Avaa asetukset
 No notifications = Ei ilmoituksia
 Enjoy the quiet = Nauti hiljaisuudesta
+Pin player = Kiinnitä soitin
 Another player = Toinen soitin
 Unknown artist = Tuntematon esittäjä
 Position = Sijainti

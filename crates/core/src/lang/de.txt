@@ -131,6 +131,7 @@ Allow access in Windows settings = Zugriff in den Windows-Einstellungen erlauben
 Open settings = Einstellungen öffnen
 No notifications = Keine Benachrichtigungen
 Enjoy the quiet = Genieße die Ruhe
+Pin player = Player anheften
 Another player = Anderer Player
 Unknown artist = Unbekannter Künstler
 Position = Position

@@ -134,6 +134,7 @@ Allow access in Windows settings = Windows সেটিংসে অনুমত
 Open settings = সেটিংস খোলো
 No notifications = কোনো নোটিফিকেশন নেই
 Enjoy the quiet = নীরবতা উপভোগ করো
+Pin player = প্লেয়ার পিন করুন
 Another player = অন্য প্লেয়ার
 Unknown artist = অজানা শিল্পী
 Position = অবস্থান

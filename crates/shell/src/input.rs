@@ -927,6 +927,13 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Volume(v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Player(source) => {
+                if self.st.volume_source.as_ref() == Some(source) && self.st.player_volume.is_some() {
+                    self.st.player_volume = Some(v);
+                    let _ = self.to.player_volume.send(smooth_platform::player_volume::Cmd::Set(source.clone(), v));
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
                     (x.volume, x.muted) = (v, false);
@@ -1219,6 +1226,7 @@ impl App {
     fn stands(&self, s: &Slide) -> Option<f32> {
         match s {
             Slide::Volume => Some(self.st.sound.volume),
+            Slide::Player(source) if self.st.volume_source.as_ref() == Some(source) => self.st.player_volume,
             Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
             Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe == *exe).map(|x| x.volume),
             _ => None,

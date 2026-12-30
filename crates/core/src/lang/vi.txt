@@ -136,6 +136,7 @@ Allow access in Windows settings = Cho phép truy cập trong cài đặt Window
 Open settings = Mở cài đặt
 No notifications = Không có thông báo
 Enjoy the quiet = Tận hưởng sự yên tĩnh
+Pin player = Ghim trình phát
 Another player = Trình phát khác
 Unknown artist = Chưa rõ nghệ sĩ
 Position = Vị trí

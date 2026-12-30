@@ -133,6 +133,7 @@ Allow access in Windows settings = Permite accesul în setările Windows
 Open settings = Deschide setările
 No notifications = Nicio notificare
 Enjoy the quiet = Bucură-te de liniște
+Pin player = Fixează playerul
 Another player = Alt player
 Unknown artist = Artist necunoscut
 Position = Poziție

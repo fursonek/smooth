@@ -132,6 +132,7 @@ Allow access in Windows settings = Engedélyezd a hozzáférést a Windows beál
 Open settings = Beállítások megnyitása
 No notifications = Nincsenek értesítések
 Enjoy the quiet = Élvezd a csendet
+Pin player = Lejátszó rögzítése
 Another player = Másik lejátszó
 Unknown artist = Ismeretlen előadó
 Position = Pozíció

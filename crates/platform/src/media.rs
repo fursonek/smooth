@@ -1,4 +1,5 @@
 //! What is playing, from whichever app plays it.
+pub(crate) mod youtube;
 use crate::image::{self, Pixels};
 use crate::Post;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -15,6 +16,8 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 
 #[derive(Clone, Debug)]
 pub struct Track {
+    /// A live transport, never stored in settings.
+    pub key: u64,
     pub app: String,
     pub title: String,
     pub artist: String,
@@ -48,6 +51,7 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
+            && self.key == o.key
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
             && (self.source, self.sources) == (o.source, o.sources)
@@ -63,7 +67,8 @@ pub enum Cmd {
     Changed,
     /// Title or cover changed.
     Song,
-    Toggle,
+    Playback(u64, bool),
+    Follow,
     Next,
     Prev,
     Seek(f64),
@@ -224,6 +229,19 @@ fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     }
 }
 
+static PINNED: Mutex<String> = Mutex::new(String::new());
+pub fn pin(app: &str) {
+    *PINNED.lock().unwrap() = app.to_owned();
+}
+
+// The preference is for an app, not for an arbitrary tab of that app.
+// If several of its sessions play, leave the choice to Windows.
+fn preferred(players: &[Player], app: &str) -> Option<u64> {
+    let mut matching = players.iter().filter(|p| p.playing && !app.is_empty() && p.app == app);
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first.key)
+}
+
 static QUIET: Mutex<Vec<String>> = Mutex::new(vec![]);
 /// These players only come up when no other one plays. `Cmd::Sessions` makes it count at once.
 pub fn quiet(players: &[String]) {
@@ -281,7 +299,7 @@ fn place<T: PartialEq>(all: &[T], one: &T, app: &str, name: impl Fn(&T) -> Strin
     })
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session]) -> Result<Track> {
+fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session], transports: &[Transport]) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
@@ -290,8 +308,19 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     // The position is as old as its timestamp says.
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
+    let rate = i.PlaybackRate().and_then(|v| v.Value()).ok().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0);
+    let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) * rate } else { 0.0 };
+    let key = transports
+        .iter()
+        .find(|p| p.session == *s)
+        .or_else(|| {
+            let app = name(s);
+            let mut same = transports.iter().filter(|p| p.app == app);
+            same.next().filter(|_| same.next().is_none())
+        })
+        .map_or(0, |p| p.key);
     Ok(Track {
+        key,
         app: name(s),
         title: song.0.clone(),
         artist: song.1.clone(),
@@ -323,6 +352,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             let _ = send.send(Cmd::Sessions);
             Ok(())
         }));
+        let mut identity: Option<youtube::Identity> = None;
         let mut watch: Option<Watch> = None;
         let mut picked: Option<(Session, String)> = None;
         let mut song = (String::new(), String::new(), None);
@@ -363,17 +393,26 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     post_players(players.clone());
                 }
             }
+            let pinned = PINNED.lock().unwrap().clone();
+            let follow_again = wish == Some(Cmd::Follow);
+            if follow_again {
+                picked = None;
+            }
             let other = match wish {
                 Some(Cmd::Source(i)) => all.get(i).map(|s| (s.clone(), name(s))),
                 _ => None,
             };
-            let turn = other.is_some();
+            let turn = other.is_some() || follow_again;
             picked = other.or(picked);
             let quiet = QUIET.lock().unwrap().clone();
-            if news.sessions || turn || watch.is_none() || news.players && !quiet.is_empty() {
+            if news.sessions || turn || watch.is_none() || news.players && (!quiet.is_empty() || !pinned.is_empty()) {
                 let of = |app: &str| all.iter().find(|s| name(s) == app).cloned();
                 let before = watch.as_ref().map(|w| name(&w.session)).unwrap_or_default();
-                let chosen = picked.as_ref().and_then(|(s, app)| Some(all[place(&all, s, app, name)?].clone())).or_else(|| {
+                picked = picked.and_then(|(s, app)| Some((all[place(&all, &s, &app, name)?].clone(), app)));
+                let chosen = picked.as_ref().map(|(s, _)| s.clone()).or_else(|| {
+                    if let Some(key) = preferred(&players, &pinned) {
+                        return transports.iter().find(|p| p.key == key).map(|p| p.session.clone());
+                    }
                     let current = m.GetCurrentSession().ok()?;
                     let id = name(&current);
                     let app = follow(&id, &before, &players, &quiet);
@@ -386,6 +425,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 // Without news of sessions they are the ones they were, whatever object Windows hands out for them.
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c || !news.sessions && !turn && name(c) == before);
                 if !same {
+                    identity = None;
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     news.song = true;
                 }
@@ -393,7 +433,25 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             if let Some(w) = &watch {
                 let s = &w.session;
                 let _ = match wish {
-                    Some(Cmd::Toggle) => s.TryTogglePlayPauseAsync().map(|_| ()),
+                    Some(Cmd::Playback(key, desired)) => {
+                        if let Ok(t) = read(s, &song, &all, &transports) {
+                            if key == t.key && t.playing != desired {
+                                // Keep the card on a player we just paused until it closes.
+                                if !pinned.is_empty() {
+                                    picked = Some((s.clone(), t.app.clone()));
+                                }
+                                let handled = youtube::resolve(&t, identity.as_ref()).and_then(|v| v.set_playing(desired));
+                                if handled.is_none() {
+                                    if let Some(p) = transports.iter().find(|p| p.key == key) {
+                                        let _ = p.press(if desired { Button::Play } else { Button::Pause });
+                                    } else if key == 0 {
+                                        let _ = s.TryTogglePlayPauseAsync();
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
                     Some(Cmd::Next) => s.TrySkipNextAsync().map(|_| ()),
                     Some(Cmd::Prev) => s.TrySkipPreviousAsync().map(|_| ()),
                     Some(Cmd::Seek(t)) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
@@ -418,7 +476,21 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|t| !t.title.is_empty());
+            let mut now = watch.as_ref().and_then(|w| read(&w.session, &song, &all, &transports).ok());
+            if let Some(t) = &mut now {
+                identity = identity.filter(|v| v.matches(t));
+                if news.song || news.sessions || last.as_ref().is_none_or(|old| old.playing != t.playing || old.key != t.key || old.duration != t.duration) {
+                    if let Some(video) = youtube::resolve(t, identity.as_ref()) {
+                        identity = Some(youtube::Identity::confirmed(t, identity.as_ref(), video.id, video.title, video.artist));
+                    }
+                }
+                if let Some(v) = &identity {
+                    v.apply(t);
+                }
+            } else {
+                identity = None;
+            }
+            let now = now.filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);
@@ -435,6 +507,20 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pin_follows_a_playing_app_without_guessing_between_browser_tabs() {
+        let player = |key, app: &str, playing| Player { key, app: app.into(), playing, can_play_pause: true, can_prev: false, can_next: false };
+        let mut both = vec![player(1, "Chrome", true), player(2, "Spotify", true)];
+        assert_eq!(preferred(&both, ""), None);
+        assert_eq!(preferred(&both, "Spotify"), Some(2));
+        both[1].playing = false;
+        assert_eq!(preferred(&both, "Spotify"), None);
+        both.push(player(3, "Chrome", true));
+        assert_eq!(preferred(&both, "Chrome"), None);
+        both[0].playing = false;
+        assert_eq!(preferred(&both, "Chrome"), Some(3));
+    }
+
     #[test]
     fn a_quiet_player_leaves_the_place_to_another() {
         let player = |app: &str, playing| Player { key: 0, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true };
@@ -462,8 +548,8 @@ mod tests {
         let (tx, rx) = channel();
         [Cmd::Players, Cmd::Changed, Cmd::Song, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
         assert_eq!(gather(Cmd::Changed, &rx), (News { players: true, song: true, sessions: false }, None));
-        [Cmd::Toggle, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
-        assert_eq!(gather(Cmd::Sessions, &rx), (News { sessions: true, ..Default::default() }, Some(Cmd::Toggle)));
+        [Cmd::Playback(1, true), Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
+        assert_eq!(gather(Cmd::Sessions, &rx), (News { sessions: true, ..Default::default() }, Some(Cmd::Playback(1, true))));
         assert_eq!(rx.try_recv(), Ok(Cmd::Changed), "what came later is still there");
     }
 }

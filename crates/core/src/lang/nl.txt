@@ -136,6 +136,7 @@ Allow access in Windows settings = Sta toegang toe in de Windows-instellingen
 Open settings = Instellingen openen
 No notifications = Geen meldingen
 Enjoy the quiet = Geniet van de rust
+Pin player = Speler vastmaken
 Another player = Andere speler
 Unknown artist = Onbekende artiest
 Position = Positie

@@ -137,6 +137,7 @@ Allow access in Windows settings = Dovoli dostop v nastavitvah sistema Windows
 Open settings = Odpri nastavitve
 No notifications = Ni obvestil
 Enjoy the quiet = Uživaj v miru
+Pin player = Pripni predvajalnik
 Another player = Drug predvajalnik
 Unknown artist = Neznan izvajalec
 Position = Položaj

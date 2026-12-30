@@ -134,6 +134,7 @@ Allow access in Windows settings = 請在 Windows 設定中允許存取
 Open settings = 開啟設定
 No notifications = 沒有通知
 Enjoy the quiet = 享受片刻寧靜
+Pin player = 釘選播放器
 Another player = 其他播放器
 Unknown artist = 未知的演出者
 Position = 位置

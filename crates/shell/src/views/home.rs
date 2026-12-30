@@ -293,6 +293,18 @@ fn media(ui: &mut Ui, r: Rect) {
         }
         top.cut_right(6.0);
     }
+    if !t.app.is_empty() {
+        let pinned = st.cfg.home.pinned_player == t.app;
+        let app = t.app.clone();
+        let change = Act::Set(std::rc::Rc::new(move |cfg| cfg.home.pinned_player = if pinned { String::new() } else { app.clone() }));
+        let b = top.cut_right(32.0);
+        let r = rect(b.x, b.y - 3.0, 28.0, 28.0);
+        if pinned {
+            ui.p.fill(r, 14.0, tint.alpha(0.3));
+        }
+        let label = pair(if pinned { tr("Unpin") } else { tr("Pin player") }, player_name(st, &t.app));
+        ui.icon_button(r, if pinned { g::UNPIN } else { g::PIN }, &label, change).role = Role::Toggle(pinned);
+    }
     if has_lyrics(st) {
         let on = tab(st) == Some(Tab::Lyrics);
         let b = top.cut_right(34.0);
@@ -338,34 +350,39 @@ fn media(ui: &mut Ui, r: Rect) {
         }
     }
     use smooth_platform::media::Cmd;
-    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Playback(t.key, !t.playing)), t.can_next.then_some(Cmd::Next));
     keys.cut_left(18.0);
     loudness(ui, keys, &t.app);
 }
 
-/// The volume of the program that plays, not of the computer.
+/// Use an accessible range for supported players and the app mixer for other programs.
 fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     let (st, c) = (ui.st, ui.c);
-    let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
-    let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
-    let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
-    let mixer = &st.sound.sessions;
-    let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
-    let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
-    let (name, v) = (player_name(st, source), if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) });
-    let icon = ui.icon_button(
-        r.cut_left(28.0).center(28.0, 28.0),
-        if s.muted { g::MUTE } else { super::bar::loud(v) },
-        &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }),
-        Act::MuteApp(s.exe.clone(), !s.muted),
-    );
-    icon.role = Role::Toggle(s.muted);
+    let name = player_name(st, source);
+    let (v, muted, mute, slide) = if let Some(direct) = st.track.as_ref().and_then(smooth_platform::player_volume::Source::for_player) {
+        let Some(v) = st.player_volume.filter(|_| st.volume_source.as_ref() == Some(&direct)) else {
+            ui.p.icon(g::VOLUME[1], r.cut_left(28.0), 14.0, c.faint);
+            ui.p.fill(r.center(r.w - 10.0, 4.0), 2.0, c.track);
+            return;
+        };
+        (v, v == 0.0, Act::MutePlayer(direct.clone(), v > 0.0), Slide::Player(direct))
+    } else {
+        let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
+        let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
+        let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
+        let mixer = &st.sound.sessions;
+        let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
+        let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
+        (if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) }, s.muted, Act::MuteApp(s.exe.clone(), !s.muted), Slide::App(s.exe.clone()))
+    };
+    let icon = ui.icon_button(r.cut_left(28.0).center(28.0, 28.0), if muted { g::MUTE } else { super::bar::loud(v) }, &format!("{} {name}", if muted { tr("Unmute") } else { tr("Mute") }), mute);
+    icon.role = Role::Toggle(muted);
     let line = rect(r.x + 4.0, r.y, r.w - 10.0, r.h);
     let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
     ui.p.fill(bar, 2.0, c.track);
     ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, c.dim);
     ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, c.text);
-    let spot = ui.spot(line, &pair(tr("Volume"), &name), 0.0, Act::Slide(Slide::App(s.exe.clone())));
+    let spot = ui.spot(line, &pair(tr("Volume"), &name), 0.0, Act::Slide(slide));
     (spot.role, spot.glow, spot.value) = (Role::Slider, None, v);
     spot.tip = Some(format!("{name}{}{}", smooth_core::i18n::comma(), super::bar::percent(v)));
 }
@@ -754,6 +771,40 @@ mod tests {
         assert_eq!(shown(&st), [1, 3, 4, 5, 2]);
     }
     #[test]
+    fn music_card_pins_the_app_and_does_not_retarget_a_stale_slider() {
+        let easel = Easel::new();
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let t = crate::state::tests::track("Chrome", true);
+        st.volume_source = smooth_platform::player_volume::Source::for_player(&t);
+        st.player_volume = Some(0.65);
+        st.track = Some(t);
+        let card = |s: &State| easel.draw(s, ctx, player_size(s), draw_player).spots;
+        let spots = card(&st);
+        assert!(spots.iter().any(|s| matches!(&s.act, Act::Slide(Slide::Player(_))) && s.value == 0.65));
+        let pin = spots
+            .iter()
+            .find_map(|s| match &s.act {
+                Act::Set(f) if s.role == Role::Toggle(false) => Some(f),
+                _ => None,
+            })
+            .unwrap();
+        pin(&mut st.cfg);
+        assert_eq!(st.cfg.home.pinned_player, "Chrome");
+        st.track.as_mut().unwrap().key += 1;
+        let next = card(&st);
+        assert!(!next.iter().any(|s| matches!(s.act, Act::Slide(Slide::App(_) | Slide::Player(_)))));
+        let unpin = next
+            .iter()
+            .find_map(|s| match &s.act {
+                Act::Set(f) if s.role == Role::Toggle(true) => Some(f),
+                _ => None,
+            })
+            .unwrap();
+        unpin(&mut st.cfg);
+        assert!(st.cfg.home.pinned_player.is_empty());
+    }
+    #[test]
     fn a_typed_time_has_one_button_to_start_it() {
         let easel = Easel::new();
         let (ctx, mut st) = (screen(1080.0), state());
@@ -827,6 +878,7 @@ mod tests {
             can_prev: false,
             can_seek: false,
             source: Some(0),
+            key: 1,
             sources: 1,
         });
         // 1080 lines at 100, 125, 150, 175 and 200 %, and a small laptop.

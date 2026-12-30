@@ -137,6 +137,7 @@ Allow access in Windows settings = Autorisez l'accès dans les paramètres Windo
 Open settings = Ouvrir les paramètres
 No notifications = Aucune notification
 Enjoy the quiet = Profitez du calme
+Pin player = Épingler le lecteur
 Another player = Autre lecteur
 Unknown artist = Artiste inconnu
 Position = Position

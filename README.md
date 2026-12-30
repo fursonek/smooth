@@ -27,6 +27,14 @@ Hover over a player on the bar to play, pause or skip tracks from its window pre
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
 
+Pin a player on the music card to prefer its app when several play at once. Select another source with the dots to control it
+temporarily. Closing the card restores the preference. The pin survives a restart and applies to the app, not an individual tab.
+
+For Spotify and supported browsers the card adjusts the player's own volume. Keep the video tab selected in its window.
+If Smooth cannot identify a single accessible volume control, the slider stays inactive. Other apps keep their Windows mixer slider.
+On YouTube the volume bar may briefly expand. Smooth sends drag and wheel messages to the browser window without moving the system
+pointer. In Chrome it checks the main video before using its play button so a recommendation preview cannot take over playback.
+
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.

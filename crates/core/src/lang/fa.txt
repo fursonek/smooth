@@ -140,6 +140,7 @@ Allow access in Windows settings = دسترسی را در تنظیمات وین�
 Open settings = باز کردن تنظیمات
 No notifications = اعلانی نیست
 Enjoy the quiet = از آرامش لذت ببرید
+Pin player = سنجاق کردن پخش‌کننده
 Another player = پخش‌کننده دیگر
 Unknown artist = هنرمند ناشناس
 Position = موقعیت

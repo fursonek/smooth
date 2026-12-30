@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Smooth test player 21C7</title>
+<label>Position <input type="range" min="0" max="100" value="59"></label>
+<label>Volume <input type="range" min="0" max="100" value="37" id="level"></label>
+<script>
+  document.getElementById("level").addEventListener("input", event => {
+    document.title = "Smooth test player 21C7 changed " + event.target.value
+  })
+</script>

@@ -136,6 +136,7 @@ Allow access in Windows settings = Windows параметрлерінде рұқ
 Open settings = Параметрлерді ашу
 No notifications = Хабарландыру жоқ
 Enjoy the quiet = Тыныштықтан ләззат алыңыз
+Pin player = Ойнатқышты бекіту
 Another player = Басқа ойнатқыш
 Unknown artist = Белгісіз орындаушы
 Position = Орны

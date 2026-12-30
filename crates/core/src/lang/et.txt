@@ -135,6 +135,7 @@ Allow access in Windows settings = Luba juurdepääs Windowsi sätetes
 Open settings = Ava sätted
 No notifications = Teavitusi pole
 Enjoy the quiet = Naudi vaikust
+Pin player = Kinnita mängija
 Another player = Teine pleier
 Unknown artist = Tundmatu esitaja
 Position = Asukoht

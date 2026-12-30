@@ -135,6 +135,7 @@ Allow access in Windows settings = Windows ayarlarından erişime izin verin
 Open settings = Ayarları aç
 No notifications = Bildirim yok
 Enjoy the quiet = Sessizliğin tadını çıkarın
+Pin player = Oynatıcıyı sabitle
 Another player = Diğer oynatıcı
 Unknown artist = Bilinmeyen sanatçı
 Position = Konum

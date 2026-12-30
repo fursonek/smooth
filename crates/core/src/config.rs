@@ -942,6 +942,8 @@ impl QuickCfg {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    /// App ID only. Session keys change when the player restarts.
+    pub pinned_player: String,
     /// The pill shows a new song for a moment, whatever else it has to say.
     pub new_songs: bool,
     pub timer: bool,
@@ -1223,6 +1225,7 @@ impl Default for Home {
     fn default() -> Self {
         Self {
             media: true,
+            pinned_player: String::new(),
             new_songs: false,
             timer: true,
             stash: true,

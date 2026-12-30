@@ -435,6 +435,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Home => &[
             "home.media",
+            "home.pinned_player",
             "home.timer",
             "home.stash",
             "home.todo",

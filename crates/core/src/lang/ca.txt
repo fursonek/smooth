@@ -139,6 +139,7 @@ Allow access in Windows settings = Permet-hi l'accés a la configuració de Wind
 Open settings = Obre la configuració
 No notifications = Cap notificació
 Enjoy the quiet = Gaudeix del silenci
+Pin player = Fixa el reproductor
 Another player = Un altre reproductor
 Unknown artist = Artista desconegut
 Position = Posició

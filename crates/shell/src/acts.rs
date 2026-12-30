@@ -315,17 +315,16 @@ impl App {
             Act::CloseWindow(h) => self.close_window(h),
 
             Act::Media(c) => {
-                if c == media::Cmd::Toggle {
-                    // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
-                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
-                        if let Some(k) = &mut self.st.keys {
-                            k.hold = true;
-                        }
-                        self.dirty |= topic::MEDIA;
+                if matches!(c, media::Cmd::Playback(..)) {
+                    // Keep the keys in place, but only update the icon once playback changes.
+                    if let Some(k) = &mut self.st.keys {
+                        k.hold = true;
                     }
                 }
                 let _ = self.to.media.send(c);
+                if matches!(c, media::Cmd::Playback(..)) && !self.music_card() && !self.st.cfg.home.pinned_player.is_empty() {
+                    let _ = self.to.media.send(media::Cmd::Follow);
+                }
             }
             Act::Timer(s) => self.timer(Timer::new(s, false)),
             Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
@@ -611,6 +610,14 @@ impl App {
             // Shown only once it is true: somebody relies on not being heard.
             Act::Quiet(on) => {
                 let _ = self.to.audio.send(audio::Cmd::MuteMicrophones(on));
+            }
+            Act::MutePlayer(source, on) => {
+                if self.st.volume_source.as_ref() == Some(&source) {
+                    if let Some(level) = self.st.player_volume.filter(|v| on && *v > 0.0) {
+                        self.st.unmute_level = level;
+                    }
+                    self.slide_to(&Slide::Player(source), if on { 0.0 } else { self.st.unmute_level });
+                }
             }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {

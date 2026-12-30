@@ -131,6 +131,7 @@ Allow access in Windows settings = Windows सेटिंग में एक�
 Open settings = सेटिंग खोलें
 No notifications = कोई सूचना नहीं
 Enjoy the quiet = शांति का आनंद लें
+Pin player = प्लेयर पिन करें
 Another player = दूसरा प्लेयर
 Unknown artist = अज्ञात कलाकार
 Position = स्थिति

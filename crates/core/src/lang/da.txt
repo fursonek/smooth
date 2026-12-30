@@ -135,6 +135,7 @@ Allow access in Windows settings = Tillad adgang i Windows-indstillingerne
 Open settings = Åbn indstillinger
 No notifications = Ingen meddelelser
 Enjoy the quiet = Nyd roen
+Pin player = Fastgør afspiller
 Another player = En anden afspiller
 Unknown artist = Ukendt kunstner
 Position = Position

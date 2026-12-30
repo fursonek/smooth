@@ -192,6 +192,7 @@ pub enum Slide {
     Volume,
     Brightness(isize),
     App(String),
+    Player(os::player_volume::Source),
     Seek,
     Tint,
     Shadows,
@@ -363,6 +364,7 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    MutePlayer(os::player_volume::Source, bool),
     /// Mute all microphones, or none.
     Quiet(bool),
     /// Type with this layout.
@@ -655,6 +657,9 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    pub volume_source: Option<os::player_volume::Source>,
+    pub player_volume: Option<f32>,
+    pub unmute_level: f32,
     /// Since when it has been silent.
     pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
@@ -878,6 +883,9 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            volume_source: None,
+            player_volume: None,
+            unmute_level: 0.25,
             silent: None,
             players: vec![],
             cover: None,
@@ -1693,6 +1701,7 @@ pub mod tests {
             can_prev: true,
             can_seek: true,
             source: Some(0),
+            key: 1,
             sources: 1,
         }
     }

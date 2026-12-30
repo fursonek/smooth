@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Smooth test player 21C7 playback</title>
+<button class="ytp-play-button ytp-button" onclick="document.title='Wrong player'">Recommendation</button>
+<section id="movie_player" aria-label="Video player" class="playing-mode">
+  <span class="ytp-progress-bar" role="slider" aria-label="Position" tabindex="0"
+        aria-valuenow="100" aria-valuemin="0" aria-valuemax="930">100</span>
+  <button class="ytp-play-button ytp-button">Pause</button>
+</section>
+<script>
+  const player = document.querySelector('#movie_player')
+  player.querySelector('button').onclick = event => {
+    const playing = player.className === 'playing-mode'
+    player.className = playing ? 'paused-mode' : 'playing-mode'
+    event.target.textContent = playing ? 'Play' : 'Pause'
+  }
+</script>

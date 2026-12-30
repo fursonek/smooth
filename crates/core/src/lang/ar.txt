@@ -140,6 +140,7 @@ Allow access in Windows settings = اسمح بالوصول في إعدادات W
 Open settings = فتح الإعدادات
 No notifications = لا إشعارات
 Enjoy the quiet = استمتع بالهدوء
+Pin player = تثبيت المشغّل
 Another player = مشغّل آخر
 Unknown artist = فنان غير معروف
 Position = الموضع

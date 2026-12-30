@@ -133,6 +133,7 @@ Allow access in Windows settings = Windows 설정에서 액세스를 허용하�
 Open settings = 설정 열기
 No notifications = 알림 없음
 Enjoy the quiet = 조용한 시간을 즐기세요
+Pin player = 플레이어 고정
 Another player = 다른 플레이어
 Unknown artist = 알 수 없는 아티스트
 Position = 재생 위치

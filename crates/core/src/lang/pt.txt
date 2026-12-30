@@ -135,6 +135,7 @@ Allow access in Windows settings = Permita o acesso nas configurações do Windo
 Open settings = Abrir configurações
 No notifications = Nenhuma notificação
 Enjoy the quiet = Aproveite o sossego
+Pin player = Fixar reprodutor
 Another player = Outro player
 Unknown artist = Artista desconhecido
 Position = Posição
