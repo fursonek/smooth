@@ -331,7 +331,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let chance = |rain: f32| if rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() };
     for (r, h) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours(st.forecast)) {
         ui.center(&st.clock(h.hour as i64 * 60), rect(r.x, r.y, r.w, 16.0), size, 400, c.faint);
-        ui.p.svg(sky_glyph(h.sky, h.light), rect(r.x, r.y + 18.0, r.w, 24.0), 17.0, smooth_compose::Align::Center, c.text);
+        ui.p.svg(sky_glyph(h.sky, h.light), rect(r.x, r.y + 18.0, r.w, 24.0), 22.0, smooth_compose::Align::Center, c.text);
         ui.center(&degrees(st, h.temp), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
         ui.center(&chance(h.rain), rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }
@@ -347,7 +347,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         }
         ui.spot(row, &name, 9.0, Act::Forecast(n)).role = Role::Radio(n == st.forecast);
         ui.text(&name, r.cut_left(106.0), 13.0, 400, c.text);
-        ui.p.svg(sky_glyph(d.sky, true), r.cut_left(28.0), 15.0, smooth_compose::Align::Center, c.text);
+        ui.p.svg(sky_glyph(d.sky, true), r.cut_left(28.0), 22.0, smooth_compose::Align::Center, c.text);
         ui.right(&chance(d.rain), r.cut_left(36.0), 11.5, 400, c.accent);
         ui.right(&degrees(st, d.low), r.cut_left(36.0), 12.5, 400, c.dim);
         ui.right(&degrees(st, d.high), r.cut_right(36.0), 12.5, 600, c.text);
