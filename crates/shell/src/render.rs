@@ -229,6 +229,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-recent" => {
+            st.cfg.search.recent_apps = true;
+            What::Start
+        }
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
             What::Start
@@ -1195,6 +1199,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
             st.screen.add(day.add(-d), a, 900 * (5 - i as i64) + d * 700);
         }
     }
+    st.lately = st.apps.iter().rev().map(|a| a.id.clone()).collect();
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];

@@ -2787,6 +2787,9 @@ impl App {
                 self.st.user_picture = util::account_picture();
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
+                // The app that was in front until now, too.
+                self.screen_time();
+                self.st.lately = self.st.screen.in_order();
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }

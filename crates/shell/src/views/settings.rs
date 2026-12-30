@@ -455,6 +455,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.start_at",
             "search.start_size",
             "search.pinned",
+            "search.recent_apps",
             "search.recent",
             "search.places",
             "search.all_apps",
@@ -1075,6 +1076,7 @@ fn search(l: &mut List) {
     if cfg.search.pinned {
         l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
     }
+    l.toggle(tr("Recently used apps"), "", cfg.search.recent_apps, |c| c.search.recent_apps ^= true);
     l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);

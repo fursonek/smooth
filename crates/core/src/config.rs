@@ -983,6 +983,8 @@ pub struct SearchCfg {
     pub start_at: StartAt,
     pub start_size: StartSize,
     pub pinned: bool,
+    /// The apps that were used last and are not open, below the pins.
+    pub recent_apps: bool,
     pub recent: bool,
     /// Buttons for the user's own folders at the bottom of Start.
     pub places: bool,
@@ -1253,6 +1255,7 @@ impl Default for SearchCfg {
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,
             pinned: true,
+            recent_apps: false,
             recent: true,
             places: false,
             all_apps: true,

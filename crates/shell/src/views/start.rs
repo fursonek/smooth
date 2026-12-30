@@ -20,7 +20,7 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
-/// What stands above the recent files and all apps.
+/// What stands above the recent apps and files, and above all apps.
 const HEADING: f32 = 34.0;
 const FILE: f32 = 48.0;
 /// All apps as a list: a letter, and an app or a folder.
@@ -49,7 +49,17 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
-/// The same as a list.
+/// The apps that were used last, in one row. Those with a window are on the bar and the pins are right above, so neither comes again.
+fn lately(st: &State) -> Vec<&smooth_platform::apps::App> {
+    let s = &st.cfg.search;
+    if !s.recent_apps {
+        return vec![];
+    }
+    let pinned = |id: &String| s.pinned && st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().contains(id), |p| p.contains(id));
+    let fits = |id: &&String| !s.hidden.contains(id) && !pinned(id) && !st.owner.values().any(|o| o == *id);
+    st.lately.iter().filter(fits).filter_map(|id| st.app(id)).take(cols(st, false)).collect()
+}
+/// The apps of `listed` as a list.
 fn rows(st: &State) -> Vec<Row> {
     let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (a.name.as_str(), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
     applist::rows(&apps, &st.open_folders)
@@ -63,7 +73,7 @@ fn row_height(r: &Row) -> f32 {
 }
 /// The letters all apps begin with, and how far down each of them is.
 pub fn letters(st: &State) -> Vec<(char, f32)> {
-    let mut y = pins_height(st, usize::MAX) + files_height(st) + HEADING;
+    let mut y = pins_height(st, usize::MAX) + recent_height(st) + HEADING;
     match st.cfg.search.apps_as {
         AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
         AppsAs::List => {
@@ -90,10 +100,12 @@ fn pins_height(st: &State, most: usize) -> f32 {
     let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
     HEADER + count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE
 }
-fn files_height(st: &State) -> f32 {
-    match recent(st) {
-        0 => 0.0,
-        n => HEADING + n.div_ceil(2) as f32 * FILE,
+/// The recent apps and files, under one heading.
+fn recent_height(st: &State) -> f32 {
+    let apps = if lately(st).is_empty() { 0.0 } else { TILE };
+    match apps + recent(st).div_ceil(2) as f32 * FILE {
+        0.0 => 0.0,
+        h => HEADING + h,
     }
 }
 fn list_height(st: &State) -> f32 {
@@ -102,12 +114,12 @@ fn list_height(st: &State) -> f32 {
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
     };
-    pins_height(st, usize::MAX) + files_height(st) + apps
+    pins_height(st, usize::MAX) + recent_height(st) + apps
 }
-/// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
+/// The first rows of pins, the recent apps and files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
+    pins_height(st, pins) + recent_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -355,8 +367,12 @@ pub fn body(ui: &mut Ui) {
         ui.text(tr("Pinned"), a.cut_top(HEADER).inset(6.0, 0.0), 13.0, 600, c.dim);
         grid(ui, &mut a, None);
     }
-    if recent(st) > 0 {
+    let lately = lately(st);
+    if !lately.is_empty() || recent(st) > 0 {
         ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+        if !lately.is_empty() {
+            tiles(ui, a.cut_top(TILE), &lately);
+        }
         for row in st.recent[..recent(st)].chunks(2) {
             for ((name, path), mut r) in row.iter().zip(a.cut_top(FILE).columns(2, 6.0)) {
                 r = r.inset(2.0, 2.0);
@@ -381,14 +397,17 @@ pub fn body(ui: &mut Ui) {
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
-    let cols = cols(st, false);
-    for row in listed(st).chunks(cols) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
-            let q = r.inset(4.0, 3.0);
-            ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-            app_icon(ui, tile_icon(q), &app.id);
-            tile_name(ui, r, &app.name);
-        }
+    for row in listed(st).chunks(cols(st, false)) {
+        tiles(ui, a.cut_top(TILE), row);
+    }
+}
+/// A row of apps to start.
+fn tiles(ui: &mut Ui, row: Rect, apps: &[&smooth_platform::apps::App]) {
+    for (app, r) in apps.iter().zip(row.columns(cols(ui.st, false), 0.0)) {
+        let q = r.inset(4.0, 3.0);
+        ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+        app_icon(ui, tile_icon(q), &app.id);
+        tile_name(ui, r, &app.name);
     }
 }
 
@@ -538,6 +557,31 @@ mod tests {
         assert_eq!(letters(&st)[0], ('B', top));
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
         assert_eq!(list_height(&st), 0.0);
+    }
+
+    #[test]
+    fn apps_used_last_come_without_the_open_and_the_pinned_ones() {
+        let mut cfg = Config::default();
+        assert!(!cfg.search.recent_apps, "only if wanted");
+        cfg.search.recent_apps = true;
+        let mut st = state(cfg);
+        st.apps = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
+        st.taskbar_pins = vec!["b".into()];
+        st.owner.insert(7, "c".into());
+        st.cfg.search.hidden = vec!["d".into()];
+        let names = |st: &State| lately(st).iter().map(|a| a.name.clone()).collect::<String>();
+        assert_eq!((names(&st).as_str(), recent_height(&st)), ("", 0.0));
+        st.lately = ["gone", "j", "c", "b", "a", "d", "e"].map(String::from).into();
+        assert_eq!((names(&st).as_str(), recent_height(&st)), ("jae", HEADING + TILE));
+        st.recent = vec![Default::default(); 3];
+        assert_eq!(recent_height(&st), HEADING + TILE + 2.0 * FILE);
+        assert_eq!(letters(&st)[0].1, pins_height(&st, usize::MAX) + recent_height(&st) + HEADING);
+        // Without the pins above, a pinned app is one like any other.
+        st.cfg.search.pinned = false;
+        st.lately.extend(["f", "g", "h", "i"].map(String::from));
+        assert_eq!(names(&st), "jbaefg", "one row of them");
+        st.cfg.search.recent_apps = false;
+        assert_eq!((names(&st).as_str(), recent_height(&st)), ("", HEADING + 2.0 * FILE));
     }
 
     #[test]
