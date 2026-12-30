@@ -422,7 +422,9 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 }
 /// What a song is remembered by.
 fn song_key(t: &media::Track) -> String {
-    format!("{}\n{}", t.title, t.artist)
+    let language = smooth_core::i18n::language_code();
+    let script = if matches!(language, "zh-cn" | "zh-tw") { language } else { "" };
+    format!("{script}\n{}\n{}", t.title, t.artist)
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
@@ -1985,7 +1987,11 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let sys = self.st.look;
-        smooth_core::i18n::set_language(smooth_core::i18n::resolve(&self.st.cfg.general.language, sys.language));
+        let language = smooth_core::i18n::resolve(&self.st.cfg.general.language, sys.language);
+        if language != smooth_core::i18n::language_code() {
+            smooth_core::i18n::set_language(language);
+            self.lyrics();
+        }
         smooth_core::i18n::set_typed(&util::typed_languages());
         self.region();
         self.st.rtl = smooth_core::i18n::rtl();
@@ -2161,18 +2167,15 @@ impl App {
             self.dirty |= topic::MEDIA;
         }
     }
-    /// Once for each song.
+    /// Cache the result for this song and script.
     fn ask_lyrics(&mut self) {
         let key = std::mem::take(&mut self.wish);
         let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
-        let url = lyrics::address(&t.title, &t.artist, t.duration);
         if self.songs.len() > 200 {
             self.songs.clear();
         }
-        self.songs.insert(key.clone(), if url.is_some() { None } else { Some(vec![]) });
-        if let Some(url) = url {
-            jobs::songs(&self.link, key, url);
-        }
+        self.songs.insert(key.clone(), None);
+        jobs::songs(&self.link, key, t.title.clone(), t.artist.clone(), t.duration);
         self.lyrics();
     }
     /// Whether a panel with the music card is open.

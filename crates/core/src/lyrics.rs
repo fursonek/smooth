@@ -81,6 +81,40 @@ pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
     let (artist, title) = title.split_once(" - ").filter(|(a, _)| name(a) == name(artist)).unwrap_or((artist, title));
     Some(format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&plain(title)), encode(artist.trim())))
 }
+/// Kanji can look like Chinese. Keep the whole recording intact when any line has kana or Hangul.
+fn other_script(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, 'ぁ'..='ヿ' | 'ㇰ'..='ㇿ' | 'ｦ'..='ﾟ' | '가'..='힣' | 'ㄱ'..='ㆎ'))
+}
+
+pub fn search(title: &str, artist: &str, duration: f64, language: &str, mut fetch: impl FnMut(&str) -> Option<Vec<Song>>, convert: impl Fn(&str, &str) -> String) -> Option<Vec<Song>> {
+    let Some(url) = address(title, artist, duration) else { return Some(vec![]) };
+    let mut found = fetch(&url)?;
+    if !matches!(language, "zh-cn" | "zh-tw") || other_script(title) || other_script(artist) {
+        return Some(found);
+    }
+    // The catalogue can have either spelling, regardless of the language of the interface.
+    let mut previous = None;
+    for script in ["zh-cn", "zh-tw"] {
+        if pick(&found, duration).is_some() {
+            break;
+        }
+        let alternate = address(&convert(title, script), &convert(artist, script), duration);
+        if let Some(next) = alternate.filter(|u| u != &url && Some(u) != previous.as_ref()) {
+            found.extend(fetch(&next)?);
+            previous = Some(next);
+        }
+    }
+    for song in &mut found {
+        if song.lines.iter().any(|line| other_script(&line.text)) {
+            continue;
+        }
+        for line in Arc::make_mut(&mut song.lines) {
+            line.text = convert(&line.text, language);
+        }
+    }
+    Some(found)
+}
+
 /// The recordings in an answer that say when each line is sung.
 pub fn songs(json: &str) -> Vec<Song> {
     let v: Value = serde_json::from_str(json).unwrap_or_default();
@@ -103,6 +137,39 @@ pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tries_another_spelling_only_when_the_length_does_not_match() {
+        let convert = |s: &str, lang: &str| if lang == "zh-cn" { s.replace('風', "风") } else { s.replace('风', "風") };
+        let lines: Arc<[Line]> = parse("[00:01.50]風 ABC\n[00:03.00]風").into();
+        for (title, target) in [("风", "zh-cn"), ("風", "zh-tw")] {
+            let other = if title == "风" { "風" } else { "风" };
+            let mut urls = vec![];
+            let fetch = |url: &str| {
+                urls.push(url.to_owned());
+                Some(vec![Song { duration: if urls.len() == 1 { 100.0 } else { 200.0 }, lines: lines.clone() }])
+            };
+            let found = search(title, "Band", 200.0, target, fetch, convert).unwrap();
+            assert_eq!(urls, [title, other].map(|t| address(t, "Band", 200.0).unwrap()));
+            let line = &pick(&found, 200.0).unwrap().lines[0];
+            assert_eq!(line.text, format!("{title} ABC"));
+            assert_eq!(line.at, 1.5);
+        }
+    }
+    #[test]
+    fn keeps_japanese_and_avoids_extra_requests() {
+        let lines = parse("[00:01.00]風\n[00:03.00]かな");
+        let song = Song { duration: 200.0, lines: lines.into() };
+        for (title, language, duration) in [("風", "zh-cn", 200.0), ("風", "en", 100.0), ("風の歌", "zh-cn", 100.0)] {
+            let mut calls = 0;
+            let fetch = |_: &str| {
+                calls += 1;
+                Some(vec![song.clone()])
+            };
+            let found = search(title, "Band", duration, language, fetch, |_, _| panic!("unexpected conversion"));
+            assert_eq!(found.unwrap().as_slice(), std::slice::from_ref(&song));
+            assert_eq!(calls, 1);
+        }
+    }
     #[test]
     fn reads_lines_in_order() {
         let l = parse("[ar:Somebody]\n[00:12.50] First\n[01:02.00][00:30:25] Again \n[00:20.00]\nno time\n[99] [00:61.0] odd\n[00:01.5");

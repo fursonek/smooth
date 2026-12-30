@@ -215,6 +215,31 @@ fn region(what: u32) -> String {
     unsafe { GetLocaleInfoEx(PCWSTR::null(), what, Some(&mut b)) };
     text(&b)
 }
+/// Map the script locally. Keep the source if Windows cannot map it.
+pub fn chinese(s: &str, language: &str) -> String {
+    let flags = match language {
+        "zh-cn" => LCMAP_SIMPLIFIED_CHINESE,
+        "zh-tw" => LCMAP_TRADITIONAL_CHINESE,
+        _ => return s.to_owned(),
+    };
+    if !s.chars().any(|c| matches!(c, '㐀'..='䶿' | '一'..='鿿')) {
+        return s.to_owned();
+    }
+    let src: Vec<_> = s.encode_utf16().collect();
+    let mut dst = vec![0; src.len()];
+    let n = unsafe { LCMapStringEx(w!("zh-CN"), flags, &src, Some(&mut dst), None, None, LPARAM(0)) };
+    if n == 0 {
+        return s.to_owned();
+    }
+    let mapped = String::from_utf16_lossy(&dst[..n as usize]);
+    // Windows maps 墙 to 墻, while Taiwanese releases commonly use 牆.
+    if language == "zh-tw" {
+        mapped.replace('墻', "牆")
+    } else {
+        mapped
+    }
+}
+
 /// The first of the ten digits Windows writes the numbers of a language with, if that is the one of the region. Arabic has
 /// others in Egypt than in Morocco.
 pub fn zero_digit(language: &str) -> Option<char> {
@@ -735,6 +760,14 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn maps_both_chinese_scripts() {
+        let simplified = "墙外的风景 — 苏打绿 🎵";
+        let traditional = "牆外的風景 — 蘇打綠 🎵";
+        assert_eq!(super::chinese(simplified, "zh-tw"), traditional);
+        assert_eq!(super::chinese(traditional, "zh-cn"), simplified);
+        assert_eq!(super::chinese(traditional, "en"), traditional);
+    }
     #[test]
     fn no_whole_drive_goes_to_the_recycle_bin() {
         assert!([r"C:\a.txt", r"D:\Old things\", r"\\server\share\a.txt"].iter().all(|f| super::can_go(f)));
