@@ -6,6 +6,8 @@ use smooth_core::rect;
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
+/// Narrower than this, a tile has no room for a button of its own.
+const CLOSES: f32 = 96.0;
 
 /// Columns and tile size for `n` windows on this screen.
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
@@ -58,7 +60,7 @@ pub fn draw(ui: &mut Ui) {
     }
     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
     let left = a.cx() - cols as f32 * w / 2.0;
-    let mut close = None;
+    let mut close = vec![];
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
@@ -75,9 +77,11 @@ pub fn draw(ui: &mut Ui) {
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
-        if st.pointed == Some(*hwnd) {
-            close = Some((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
-        } else if i < 9 {
+        let (pointed, all) = (st.pointed == Some(*hwnd), st.cfg.switcher.close_all && r.w >= CLOSES);
+        if pointed || all {
+            close.push((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+        }
+        if i < 9 && (all || !pointed) {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
@@ -90,7 +94,7 @@ pub fn draw(ui: &mut Ui) {
         ui.out.thumbs.push((*hwnd, shot));
     }
     // Behind all the others, which keep their numbers while the pointer goes from one to the next.
-    if let Some((r, label, hwnd)) = close {
+    for (r, label, hwnd) in close {
         ui.icon_button(r, g::CLOSE, &label, Act::CloseWindow(hwnd));
     }
 }
@@ -141,6 +145,13 @@ mod tests {
         st.pointed = Some(1);
         let is = out(&mut st, &[(1, "", false), (2, "", false)]).spots.into_iter().map(|s| s.act).collect::<Vec<_>>();
         assert!(matches!(is[..], [Act::Window(1), Act::Window(2), Act::CloseWindow(1)]), "the windows keep their places");
+    }
+    #[test]
+    fn every_window_can_have_its_button() {
+        let mut st = state();
+        st.cfg.switcher.close_all = true;
+        let is = out(&mut st, &[(1, "", false), (2, "", false)]).spots.into_iter().map(|s| s.act).collect::<Vec<_>>();
+        assert!(matches!(is[..], [Act::Window(1), Act::Window(2), Act::CloseWindow(1), Act::CloseWindow(2)]), "the windows keep their places");
     }
     #[test]
     fn a_chosen_icon_is_shown_here_too() {
