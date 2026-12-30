@@ -764,7 +764,7 @@ impl App {
     /// What was pressed gives way and lights up at that point; `None` when it is let go.
     fn feel(&mut self, n: usize, slot: Slot, place: Place, at: Option<(f32, f32)>) {
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-            s.page.press(cx, place, at.map(|(x, y)| (x - s.rect.x, y - s.rect.y)))?;
+            s.page.press(cx, place, at.map(|(x, y)| s.point(x, y)))?;
             match s.page.spot(place).and_then(|p| p.pic.as_ref()) {
                 Some(key) => s.page.poke(cx, key, if at.is_some() { Poke::Down } else { Poke::Up }),
                 None => Ok(()),
@@ -960,6 +960,7 @@ impl App {
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::PreviewSize => self.set(|c| c.bar.preview_size = (Bar::PREVIEW_MIN + (Bar::PREVIEW_MAX - Bar::PREVIEW_MIN) * v).round()),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -985,9 +986,10 @@ impl App {
         }
         let Some(s) = screen.surface(*slot) else { return };
         if let Some(icon) = icon {
-            icon.move_to(x - s.rect.x, y - s.rect.y, screen.scale);
+            let (px, py) = s.point(x, y);
+            icon.move_to(px, py, screen.scale * s.zoom());
         }
-        let cell = s.page.pin_cell(x - s.rect.x, y - s.rect.y);
+        let cell = s.page.pin_cell(s.point(x, y).0, s.point(x, y).1);
         let outside = self.st.start_folder.is_some() && !s.rect.contains(x, y) && screen.hit(&self.st, x, y).is_some_and(|(slot, _)| screen.surface(slot).is_some_and(|s| s.what == What::Start));
         let Some(d) = &mut self.st.pin_drag else { return };
         let old = (d.gap, d.target);
@@ -1094,7 +1096,7 @@ impl App {
     fn scroll_to(&mut self, n: usize, slot: Slot, y: f32) {
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.drag(cx, &what, y - s.rect.y)
+            s.page.drag(cx, &what, (y - s.rect.y) / s.zoom())
         });
         self.rests();
     }
@@ -1302,7 +1304,8 @@ impl App {
         if self.composing() {
             self.cancel_ime();
         }
-        let Some((r, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, 0.0), q))) else { return };
+        let Some((r, size, ox, z)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r, q, s.rect.x, s.zoom()))) else { return };
+        let x = (x - ox) / z;
         let sh = self.gfx.shared.clone();
         let masked = self.st.masked(f);
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
@@ -1758,7 +1761,7 @@ impl App {
         if self.st.field.is_some() {
             if let Some((n, slot)) = self.front() {
                 let s = &self.screens[n];
-                if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
+                if let Some(r) = s.surface(slot).and_then(|f| f.caret_rect()) {
                     let r = crate::surface::px(r, s.scale);
                     win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
                 }

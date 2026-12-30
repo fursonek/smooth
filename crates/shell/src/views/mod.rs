@@ -215,7 +215,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
-        What::Carried(_) => widgets::PREVIEW,
+        What::Carried(_) => widgets::preview_size(st),
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
@@ -231,6 +231,14 @@ pub fn flows(a: &What, b: &What) -> bool {
 /// A tip that names a colour shows it too.
 fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
+}
+
+/// How much larger than the rest of the interface a surface is drawn. Settings and menus stay at 100 %, whatever size the bar has.
+pub fn zoom(st: &State, what: &What) -> f32 {
+    match what {
+        What::Settings(_) | What::Menu(_) => 100.0 / st.cfg.general.size.max(1.0),
+        _ => 1.0,
+    }
 }
 
 /// Corner radius of glass of that size.

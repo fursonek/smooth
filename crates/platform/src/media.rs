@@ -79,6 +79,8 @@ pub enum Button {
     Play,
     Pause,
     Next,
+    FastForward,
+    Rewind,
 }
 
 /// Window previews need only the transport state, even for players that are not current.
@@ -90,6 +92,8 @@ pub struct Player {
     pub can_play_pause: bool,
     pub can_prev: bool,
     pub can_next: bool,
+    pub can_fast_forward: bool,
+    pub can_rewind: bool,
 }
 
 struct Transport {
@@ -120,6 +124,8 @@ impl Transport {
             can_play_pause: c.IsPlayPauseToggleEnabled()? || if playing { c.IsPauseEnabled()? } else { c.IsPlayEnabled()? },
             can_prev: c.IsPreviousEnabled()?,
             can_next: c.IsNextEnabled()?,
+            can_fast_forward: c.IsFastForwardEnabled()?,
+            can_rewind: c.IsRewindEnabled()?,
         })
     }
 
@@ -134,6 +140,12 @@ impl Transport {
             }
             Button::Next if c.IsNextEnabled()? => {
                 s.TrySkipNextAsync()?;
+            }
+            Button::FastForward if c.IsFastForwardEnabled()? => {
+                s.TryFastForwardAsync()?;
+            }
+            Button::Rewind if c.IsRewindEnabled()? => {
+                s.TryRewindAsync()?;
             }
             Button::Pause if playing && c.IsPauseEnabled()? => {
                 s.TryPauseAsync()?;
@@ -437,7 +449,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_quiet_player_leaves_the_place_to_another() {
-        let player = |app: &str, playing| Player { key: 0, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true };
+        let player = |app: &str, playing| Player { key: 0, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true, can_fast_forward: false, can_rewind: false };
         let quiet = ["video".to_string()];
         let both = [player("video", true), player("songs", true)];
         assert_eq!(follow("video", "", &both, &[]), "video");
