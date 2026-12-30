@@ -149,6 +149,16 @@ impl Shared {
             self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
         }
     }
+    fn emoji_layout(&self, text: &str, size: f32, w: f32, h: f32) -> Result<IDWriteTextLayout> {
+        unsafe {
+            let f =
+                self.dwrite.CreateTextFormat(&HSTRING::from("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
+            f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, w, h)
+        }
+    }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool, rtl: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon, rtl);
         if let Some(f) = self.formats.borrow().get(&key) {
@@ -589,6 +599,18 @@ impl<'a> Painter<'a> {
     /// How high the text gets when it is broken into lines of this width.
     pub fn height(&self, s: &str, size: f32, weight: u16, w: f32) -> f32 {
         self.gfx.shared.measured(s, size, weight, Some(w), self.zero()).1
+    }
+    /// A color emoji, centred in `a`.
+    pub fn emoji(&self, text: &str, a: Rect, size: f32, col: Color) {
+        if !self.sees(a) {
+            return;
+        }
+        let Some(b) = self.brush(col) else { return };
+        unsafe {
+            let sh = &self.gfx.shared;
+            let Ok(l) = sh.emoji_layout(text, size, a.w, a.h) else { return };
+            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
     }
     /// A glyph from the system icon font, centred in `a`.
     pub fn icon(&self, glyph: char, a: Rect, size: f32, col: Color) {

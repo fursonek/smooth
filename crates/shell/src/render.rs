@@ -317,6 +317,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "emoji" | "emoji-search" | "emoji-recent" => {
+            st.sort = Sort::Emoji;
+            st.emoji_group = crate::views::clips::ALL_GROUP;
+            st.emoji_at = 0;
+            st.emoji_recent = vec!["😀".into(), "❤️".into(), "👍".into(), "🔥".into(), "🎉".into(), "😂".into(), "😅".into(), "🙏".into()];
+            if name == "emoji-search" {
+                st.drafts.insert(Field::Emoji, TextBox::new("heart"));
+            }
+            if name == "emoji-recent" {
+                st.emoji_group = crate::views::clips::RECENT_GROUP;
+            }
+            st.field = Some(Field::Emoji);
+            What::Clips
+        }
         "find" => {
             st.drafts.insert(Field::Find, TextBox::new("wi"));
             st.field = Some(Field::Find);

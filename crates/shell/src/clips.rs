@@ -25,7 +25,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// On its way to where the user was writing.
 pub struct Pasting {
-    what: Option<StashKind>,
+    clip: Option<StashKind>,
+    text: Option<String>,
     to: isize,
     since: Instant,
     /// Since when that window has the keyboard.
@@ -211,7 +212,17 @@ impl App {
     }
     pub fn sort_clips(&mut self, s: Sort) {
         self.st.sort = s;
-        self.first_clip();
+        self.st.peek = false;
+        if s == Sort::Emoji {
+            self.st.clips.clear();
+            self.st.selected = 0;
+            self.st.emoji_at = 0;
+            self.set_field(Some(Field::Emoji));
+            self.dirty |= topic::LISTS | topic::ICONS | topic::VIEW;
+        } else {
+            self.set_field(Some(Field::Clips));
+            self.first_clip();
+        }
     }
     pub fn peek(&mut self) {
         self.st.peek = !self.st.peek && !self.st.clips.is_empty();
@@ -244,6 +255,42 @@ impl App {
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
         if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
+        }
+        if self.st.sort == Sort::Emoji {
+            let list = clips::emoji_list(&self.st);
+            let n = list.len();
+            let at = self.st.emoji_at.min(n.saturating_sub(1));
+            let row = clips::EMOJI_COLS;
+            let last = n.saturating_sub(1);
+            let to = match self.ahead(k) {
+                VK_UP if at >= row => at - row,
+                VK_DOWN if at / row < last / row => (at + row).min(last),
+                VK_UP | VK_DOWN => at,
+                VK_LEFT => at.saturating_sub(1),
+                VK_RIGHT => (at + 1).min(last),
+                VK_PRIOR => at.saturating_sub(row * clips::EMOJI_PAGE),
+                VK_NEXT => (at + row * clips::EMOJI_PAGE).min(last),
+                VK_HOME if ctrl => 0,
+                VK_END if ctrl => last,
+                VK_TAB if ctrl => {
+                    let i = Sort::ALL.iter().position(|s| *s == self.st.sort).unwrap_or(0);
+                    self.sort_clips(Sort::ALL[(i + 1) % Sort::ALL.len()]);
+                    return true;
+                }
+                _ => {
+                    let Some(e) = list.get(at) else { return false };
+                    let act = match k {
+                        VK_RETURN => Act::Emoji(e.glyph.clone()),
+                        _ => return false,
+                    };
+                    self.act(act, self.keyboard());
+                    return true;
+                }
+            };
+            self.st.emoji_at = to;
+            self.reveal = true;
+            self.dirty |= topic::VIEW;
+            return true;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
         let grid = self.st.sort == Sort::Pictures;
@@ -350,30 +397,64 @@ impl App {
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.pasting = Some(Pasting { clip: Some(k), text: None, to, since: Instant::now(), there: None });
+        self.later(Tick::Paste, 0);
+    }
+    /// Put an emoji where the user was writing, without touching the clipboard.
+    pub fn insert_emoji(&mut self, glyph: &str) {
+        let glyph = glyph.to_string();
+        if glyph.is_empty() {
+            return;
+        }
+        // Remember it for the recent row.
+        self.st.emoji_recent.retain(|g| g != &glyph);
+        self.st.emoji_recent.insert(0, glyph.clone());
+        self.st.emoji_recent.truncate(40);
+        let to = self.before();
+        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
+        if blocked || self.run.hands_off {
+            // No place to type into: copy it so the user can paste it by hand.
+            let _ = clipboard::write(self.link_host(), &clipboard::Clip::Text(glyph));
+            self.say(tr("Copied"), "");
+            return;
+        }
+        self.close(false);
+        self.pasting = Some(Pasting { clip: None, text: Some(glyph), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
-        if let Some(k) = p.what.take() {
+        if let Some(k) = p.clip.take() {
             if !self.put(&k) {
                 return;
             }
             wins::activate(p.to);
+        } else if p.text.is_some() {
+            wins::activate(p.to);
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
+            if p.text.is_some() {
+                return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
+            }
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
         if wins::foreground() != p.to {
             p.there = None;
-        } else if keys::pasting_by_hand() {
+        } else if p.text.is_none() && keys::pasting_by_hand() {
             // The user was quicker. It is on the clipboard already, so pressing it again would paste it twice.
             return;
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
+                if let Some(text) = p.text.take() {
+                    if !keys::type_text(&text) {
+                        let _ = clipboard::write(self.link_host(), &clipboard::Clip::Text(text));
+                        self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
+                    }
+                    return;
+                }
                 return keys::paste();
             }
         }

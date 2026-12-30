@@ -468,6 +468,25 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+
+/// Type text where the user is writing, as Unicode input.
+pub fn type_text(text: &str) -> bool {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.is_empty() {
+        return false;
+    }
+    let mut input = Vec::with_capacity(units.len() * 2);
+    for u in units {
+        for up in [false, true] {
+            let mut flags = KEYEVENTF_UNICODE;
+            if up {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            input.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: u, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } });
+        }
+    }
+    unsafe { SendInput(&input, size_of::<INPUT>() as i32) as usize == input.len() }
+}
 /// The right to come to the front a moment later, when a program that runs as administrator may be there: Windows takes no
 /// input from us then. It lets whoever's hotkey is pressed come forward, so one is pressed that is on no keyboard.
 pub struct Right;

@@ -377,6 +377,14 @@ impl App {
             }
             Act::Peek => self.peek(),
             Act::Sort(s) => self.sort_clips(s),
+            Act::EmojiGroup(g) => {
+                self.st.emoji_group = g;
+                self.st.emoji_at = 0;
+                self.dirty |= topic::LISTS | topic::ICONS | topic::VIEW;
+            }
+            Act::Emoji(glyph) => {
+                self.insert_emoji(&glyph);
+            }
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
@@ -1002,7 +1010,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Emoji => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

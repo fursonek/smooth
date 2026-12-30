@@ -185,6 +185,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// The search among emoji.
+    Emoji,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -316,6 +318,10 @@ pub enum Act {
     /// Look at what is selected in the list with all the room there is, or go back to the list.
     Peek,
     Sort(Sort),
+    /// Pick an emoji group in the clipboard panel.
+    EmojiGroup(usize),
+    /// Put this emoji where the user was writing.
+    Emoji(String),
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
@@ -760,6 +766,12 @@ pub struct State {
     pub selected: usize,
     /// What is selected in that list has all the room.
     pub peek: bool,
+    /// Which emoji is selected in the emoji tab.
+    pub emoji_at: usize,
+    /// Which emoji group is selected, or `usize::MAX` for all of them.
+    pub emoji_group: usize,
+    /// Emoji used last, newest first.
+    pub emoji_recent: Vec<String>,
     /// Whether Windows can read words in pictures; asked when it first matters.
     pub reads: Option<bool>,
     pub screen_day: i64,
@@ -953,6 +965,9 @@ impl State {
             sort: Sort::All,
             selected: 0,
             peek: false,
+            emoji_at: 0,
+            emoji_group: usize::MAX,
+            emoji_recent: vec![],
             reads: None,
             screen_day: 0,
             wifi_ask: None,
