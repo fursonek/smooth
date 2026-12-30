@@ -1,10 +1,12 @@
 //! Volume, outputs, per-app volume, and the live levels behind the music animation.
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
+use crate::twin::Twin;
 use crate::util::{process_path, take};
 use crate::Post;
 use smooth_core::hush::{out, Hush};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
@@ -18,6 +20,11 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub headphones: bool,
+    /// Meant for calls.
+    pub headset: bool,
+    pub bluetooth: bool,
+    /// Shared by all outputs of one device; zero if unknown.
+    pub container: u128,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
@@ -26,6 +33,13 @@ pub struct Session {
     pub volume: f32,
     pub muted: bool,
     pub playing: bool,
+}
+impl Session {
+    /// Is this the sound of that player? Windows names it by its program or by the id of its app.
+    pub fn is_of(&self, app: &str) -> bool {
+        let stem = std::path::Path::new(&self.exe).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        stem.len() > 2 && app.to_lowercase().contains(&stem)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
@@ -37,6 +51,8 @@ pub struct Sound {
     pub device: String,
     pub devices: Vec<Device>,
     pub sessions: Vec<Session>,
+    /// The output that plays the same, and its volume.
+    pub also: Option<(String, f32)>,
     /// The program that `SessionStep` was just for, and how loud it is now.
     pub stepped: Option<(String, f32)>,
 }
@@ -50,6 +66,11 @@ pub enum Cmd {
     Chime,
     ToggleMute,
     Device(String),
+    /// Play the same on this output as well, or no longer.
+    Also(Option<String>),
+    AlsoVolume(f32),
+    /// How much later than need be, in milliseconds.
+    AlsoDelay(u32),
     Session(String, f32),
     /// Change the volume of one app by hundredths.
     SessionStep(String, i32),
@@ -138,10 +159,12 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
     }
 }
 
-fn enumerator() -> Result<IMMDeviceEnumerator> {
+pub(crate) fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
-fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
+/// What an output is connected to never changes, and is slow to find out.
+type Behind = std::collections::HashMap<String, (bool, u128)>;
+fn devices(e: &IMMDeviceEnumerator, known: &mut Behind) -> Result<Vec<Device>> {
     unsafe {
         let c = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         let mut out = vec![];
@@ -150,7 +173,12 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
             let p = d.OpenPropertyStore(STGM_READ)?;
             let key = PROPERTYKEY { fmtid: DEVPKEY_Device_FriendlyName.fmtid, pid: DEVPKEY_Device_FriendlyName.pid };
             let form = p.GetValue(&PKEY_AudioEndpoint_FormFactor).ok().and_then(|v| u32::try_from(&v).ok()).unwrap_or(1);
-            out.push(Device { id: take(d.GetId()?), name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5) });
+            let id = take(d.GetId()?);
+            let (bluetooth, container) = known.get(&id).copied().unwrap_or_else(|| match crate::headset::end(&d) {
+                Ok(e) => *known.entry(id.clone()).or_insert((e.bluetooth(), e.of)),
+                Err(_) => (false, 0),
+            });
+            out.push(Device { id, name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5), headset: form == 5, bluetooth, container });
         }
         Ok(out)
     }
@@ -165,7 +193,7 @@ fn microphones(e: &IMMDeviceEnumerator) -> Result<Vec<(String, IMMDevice)>> {
 }
 
 type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
-fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
+pub(crate) fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     controls_of(&unsafe { d.Activate(CLSCTX_ALL, None)? })
 }
 fn controls_of(m: &IAudioSessionManager2) -> Result<Vec<Control>> {
@@ -300,6 +328,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
+        let mut known = Behind::new();
+        let mut also: Option<String> = None;
+        let mut twin: Option<Twin> = None;
+        let delay = Arc::new(AtomicU32::new(0));
+        // How often in a row it ended right after it began.
+        let mut failed = 0;
         loop {
             let current = e.GetDefaultAudioEndpoint(eRender, eMultimedia).ok();
             let id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
@@ -369,6 +403,11 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::Also(id) => {
+                    also.clone_from(id);
+                    failed = 0;
+                }
+                Cmd::AlsoDelay(ms) => delay.store(*ms, Relaxed),
                 Cmd::WatchMicrophones(w) => listen = *w,
                 _ => {}
             }
@@ -392,13 +431,40 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
             }
             let quiet = if listen { out(&muted()) } else { last.quiet };
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), quiet, stepped, ..Default::default() };
+            // The second output has become the first.
+            if also.as_ref() == Some(&id) {
+                also = None;
+            }
+            let mut now = Sound { device: id, devices: devices(&e, &mut known).unwrap_or_default(), quiet, stepped, ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
                     now.sessions = sessions(d);
                 }
+            }
+            if twin.as_ref().is_some_and(|t| t.ended()) {
+                failed = if twin.take().is_some_and(|t| t.since.elapsed() < Duration::from_secs(5)) { failed + 1 } else { 0 };
+                if failed >= 4 {
+                    also = None;
+                }
+            }
+            // If it goes away it is waited for: buds go back into their case and come out again.
+            let want = also.as_ref().filter(|a| !now.device.is_empty() && now.devices.iter().any(|d| d.id == **a));
+            if twin.as_ref().map(|t| (&t.from, &t.to)) != want.map(|a| (&now.device, a)) {
+                twin = want.map(|a| {
+                    let own = own.clone();
+                    Twin::start(&now.device, a, delay.clone(), move || drop(own.send(Cmd::Refresh)))
+                });
+            }
+            if let Some(a) = want {
+                let v = e.GetDevice(&HSTRING::from(a)).and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None));
+                if let (Ok(v), Cmd::AlsoVolume(x)) = (&v, &next) {
+                    let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
+                    let _ = v.SetMute(*x <= 0.001, std::ptr::null());
+                }
+                let level = v.and_then(|v| Ok(if v.GetMute()?.as_bool() { 0.0 } else { v.GetMasterVolumeLevelScalar()? }));
+                now.also = Some((a.clone(), level.unwrap_or(0.0)));
             }
             if now != last {
                 last = now.clone();
@@ -416,7 +482,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             while let Ok(c) = rx.try_recv() {
                 match (&next, &c) {
                     (_, Cmd::Refresh) => {}
-                    (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) => next = c,
+                    (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) | (Cmd::AlsoVolume(_), Cmd::AlsoVolume(_)) | (Cmd::AlsoDelay(_), Cmd::AlsoDelay(_)) => next = c,
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if a == b => next = c,
                     (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),
                     (Cmd::SessionStep(a, m), Cmd::SessionStep(b, n)) if a == b => next = Cmd::SessionStep(b.clone(), m + n),

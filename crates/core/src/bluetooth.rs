@@ -22,6 +22,23 @@ pub struct Bluetooth {
     pub container: u128,
     /// Whether it can be asked to connect. Whatever makes no sound decides that for itself.
     pub audio: bool,
+    /// Where the radio reaches it, to let go of it. Zero for devices that only speak the low-energy kind.
+    pub address: u64,
+}
+impl Bluetooth {
+    /// Can the state it is in be changed from here?
+    pub fn can_link(&self) -> bool {
+        self.audio || self.connected && self.address != 0
+    }
+}
+/// `aa:bb:cc:dd:ee:ff` as a number.
+pub fn address(s: &str) -> u64 {
+    let hex: String = s.chars().filter(|c| *c != ':').collect();
+    if hex.len() == 12 {
+        u64::from_str_radix(&hex, 16).unwrap_or(0)
+    } else {
+        0
+    }
 }
 
 /// One way a device is paired. Many are there twice, once for each sort of Bluetooth.
@@ -33,6 +50,8 @@ pub struct Paired {
     /// The same number on everything that belongs to one device; 0 if Windows does not know.
     pub container: u128,
     pub kind: DeviceKind,
+    /// As in `Bluetooth`.
+    pub address: u64,
 }
 /// A battery, with the name and the number of what it was found on.
 #[derive(Clone, Debug, Default)]
@@ -106,6 +125,7 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
         let ends: Vec<_> = sound.iter().filter(|e| numbers().any(|n| n == e.0)).collect();
         d.container = ends.first().map(|e| e.0).or(numbers().next()).unwrap_or(0);
         d.audio = !ends.is_empty();
+        d.address = ways.iter().map(|p| p.address).find(|a| *a != 0).unwrap_or(0);
         if d.audio {
             // Only the sound tells whether headphones are connected: the other half of them may stay with us without it.
             d.connected = ends.iter().any(|e| e.1);
@@ -144,8 +164,22 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses() {
+        assert_eq!(address("00:1a:7d:da:71:13"), 0x001a_7dda_7113);
+        assert_eq!((address(""), address("00:1a"), address("zz:1a:7d:da:71:13")), (0, 0, 0));
+    }
+    #[test]
+    fn what_can_be_done() {
+        let d = |audio, connected, address| Bluetooth { audio, connected, address, ..Default::default() }.can_link();
+        assert!(d(true, false, 0) && d(true, true, 0) && d(false, true, 5));
+        assert!(!d(false, false, 5) && !d(false, true, 0));
+        let keyboard = Paired { name: "Keyboard".into(), connected: true, container: 3, address: 7, ..Default::default() };
+        assert!(devices(vec![keyboard], &[], &[])[0].can_link());
+    }
     fn paired(name: &str, container: u128, low_energy: bool, connected: bool) -> Paired {
-        Paired { name: name.into(), container, low_energy, connected, kind: DeviceKind::Other }
+        Paired { name: name.into(), container, low_energy, connected, kind: DeviceKind::Other, address: 0 }
     }
     fn level(name: &str, container: u128, percent: u8) -> Level {
         Level { name: name.into(), container, percent }

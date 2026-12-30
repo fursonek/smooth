@@ -46,6 +46,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Downloads => super::downloads::size(st, max),
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -86,6 +87,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             return;
         }
         What::Widget(Island::Tray) => return super::quick::tray_panel(ui),
+        What::Widget(Island::Downloads) => return super::downloads::draw(ui),
         What::Widget(i) => *i,
         _ => return,
     };
@@ -735,7 +737,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
                 let side = (shot.h - 16.0).min(104.0);
                 let tint = music_color(ui.st);
                 ui.wash(shot, 9.0, tint, 0.08);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+                let (w, h) = cover_size(Some(&cover.1), side);
+                let k = ((shot.w - 16.0) / w).min(1.0);
+                ui.playing(shot.center(w * k, h * k), 10.0);
                 return;
             }
         }
@@ -767,6 +771,9 @@ pub fn body(ui: &mut Ui, w: &What) {
             plan(ui, a.cut_top(plan_height(p, now)), p);
         }
         return;
+    }
+    if *w == What::Widget(Island::Downloads) {
+        return super::downloads::body(ui);
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
@@ -867,7 +874,7 @@ mod tests {
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
-            st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
+            st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false, ..Default::default() });
         }
         st
     }
@@ -974,8 +981,9 @@ mod tests {
             can_next: true,
             can_prev: true,
             can_seek: false,
-            sources: 1,
-            source: None,
+            rate: 1.0,
+            page: None,
+            icon: None,
         });
         assert!(shown(&st).is_empty());
     }

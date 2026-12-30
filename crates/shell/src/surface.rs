@@ -4,7 +4,7 @@ use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
+use smooth_compose::parts::{glide, push, soft_edges, Arc, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -403,6 +403,8 @@ struct Live {
     sprite: Sprite,
     pic: Option<(ContainerVisual, Layer)>,
     dot: Option<Frame>,
+    /// What is there of a ring.
+    arc: Option<Arc>,
     /// On the picture, and a part of it, so it grows and hops along. Painted apart, for it reaches over the edge.
     badge: Option<Layer>,
 }
@@ -661,6 +663,9 @@ impl Page {
                             self.part_out(cx, w.2.visual.cast()?, soft)?;
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
+                        if self.out.dance {
+                            w.dance()?;
+                        }
                         if soft {
                             fade(&w.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         }
@@ -755,7 +760,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, badge: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, arc: None, badge: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -779,7 +784,25 @@ impl Page {
                         live.pic = Some((holder, l));
                     }
                     let (holder, l) = live.pic.as_ref().unwrap();
-                    if fresh || changed || l.stale() {
+                    // Only the arc is new, and that glides. One that went round begins anew at the top.
+                    let same = matches!((&live.sprite.draw, &s.draw), (Drawn::Ring(x, a), Drawn::Ring(y, b)) if a == b && x.is_some() == y.is_some()) && live.sprite.r.w == s.r.w;
+                    if let Drawn::Ring(share, col) = &s.draw {
+                        if fresh || !same {
+                            if let Some(old) = live.arc.take() {
+                                let _ = holder.Children()?.Remove(&old.visual);
+                            }
+                            let arc = Arc::new(cx.gfx, Rect { x: 0.0, y: 0.0, ..r }, crate::ui::RING * k, *col)?;
+                            arc.empty()?;
+                            holder.Children()?.InsertAtTop(&arc.visual)?;
+                            live.arc = Some(arc);
+                        }
+                        if fresh || changed {
+                            // The next number comes in two seconds; until then it is on its way there.
+                            let time = Duration::from_millis(if fresh { 700 } else { 2000 });
+                            live.arc.as_ref().unwrap().fill(*share, (!cx.motion.reduced).then_some(time))?;
+                        }
+                    }
+                    if fresh || changed && !same || l.stale() {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
@@ -792,12 +815,16 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw.turns() { (0.5, 0.5) } else { edge.anchor() };
+                        let ground = if s.draw.turns() || s.draw.around() { (0.5, 0.5) } else { edge.anchor() };
                         l.visual.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
-                        let ground = edge.anchor();
-                        holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
+                        // What lies around an icon grows with it, from the edge the icon stands on.
+                        let icon = if s.draw.around() { (cx.st.cfg.bar.icon_size * k).min(r.h) } else { r.h };
+                        let (ground, rest) = (edge.anchor(), ((r.w - icon) / 2.0, (r.h - icon) / 2.0));
+                        let rest = if s.draw.around() { rest } else { (0.0, 0.0) };
+                        let own = if s.draw.around() { (icon, icon) } else { (r.w, r.h) };
+                        holder.SetCenterPoint(Vector3 { X: rest.0 + own.0 * ground.0, Y: rest.1 + own.1 * ground.1, Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
@@ -1229,7 +1256,7 @@ impl Surface {
         self.glass.fade_out(self.glass.left(Instant::now()))
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
-    pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
+    pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u64, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what, cx.ctx.monitor);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;

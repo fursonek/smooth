@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Smooth",
+  "version": "1.0",
+  "description": "Tells the Smooth shell on this computer what plays in which tab. Nothing goes online.",
+  "minimum_chrome_version": "111",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqDE6OIWKiD7uz3HQm15cwG+lsRDvj+QnhvCFN22kO3B8BrJyamSTVEcrA5156G2FlpkPv28W6XkAVMQrk8aFIXKhNBql3ZxacMTt9gJmXEG9nsDuA/TSQiz3YSk1zBX8U8H7yuvVVixFfzXnWcEiHp0hcTL+jZlMcKGS0WgkY4U5OC7RXIIEuO4xByk7cp90mr9UYoRJvAxvVmzJNaoPodbnnbLVz+DXwsh53RdQti8eQebeGGPX3q988pV3hzzgAzMktP/dZfhhMNIvnicmEk+NG9EFh/PpKxDsMF5bUT3KUDI02KVUggiL3wgs4nFR0LzVx5SSwKYRd3/ctommnwIDAQAB",
+  "icons": {
+    "128": "icon.png"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "favicon",
+    "scripting",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "page.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "link.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

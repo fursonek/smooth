@@ -56,7 +56,7 @@ impl Parts {
     fn height(&self, st: &State, weeks: usize) -> f32 {
         let mut y = PAD + 50.0 + 12.0;
         if self.media {
-            y += 116.0 + 10.0;
+            y += 116.0 + 10.0 + switcher_height(st);
         }
         if self.timer {
             y += 52.0 + 10.0;
@@ -109,11 +109,12 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn player_size(st: &State) -> (f32, f32) {
-    (W, PAD * 2.0 + 116.0 + if tab(st) == Some(Tab::Lyrics) { 10.0 + LIST } else { 0.0 })
+    (W, PAD * 2.0 + 116.0 + switcher_height(st) + if tab(st) == Some(Tab::Lyrics) { 10.0 + LIST } else { 0.0 })
 }
 pub fn draw_player(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     media(ui, a.cut_top(116.0));
+    switcher(ui, a.cut_top(switcher_height(ui.st)));
     a.cut_top(10.0);
     if tab(ui.st) == Some(Tab::Lyrics) {
         match rows(ui.st, Tab::Lyrics) {
@@ -157,6 +158,7 @@ pub fn draw(ui: &mut Ui) {
 
     if parts.media {
         media(ui, a.cut_top(116.0));
+        switcher(ui, a.cut_top(switcher_height(st)));
         a.cut_top(10.0);
     }
     if parts.timer {
@@ -244,55 +246,42 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
+/// The id of the app that plays, which is what icons go by. Some players say only what their file is called.
+pub fn player_app(st: &State, source: &str) -> String {
+    match player_target(st, source) {
+        Some(Act::App(id) | Act::Launch(id)) => id,
+        _ => source.into(),
+    }
+}
 /// The name of a program that plays. Some go by a file, others by a number.
 pub fn player_name(st: &State, source: &str) -> String {
-    match player_target(st, source) {
-        Some(Act::App(id) | Act::Launch(id)) => st.app_name(&id),
-        _ => st.app_name(source),
-    }
+    st.app_name(&player_app(st, source))
 }
 
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app).map(|act| match act {
-        Act::App(id) => Act::Playing(id),
-        other => other,
-    });
+    // A tab can be found again; of others only the program is known.
+    let open = if t.page.is_some() {
+        Some(Act::Media(smooth_platform::media::Cmd::Show))
+    } else {
+        player_target(st, &t.app).map(|act| match act {
+            Act::App(id) => Act::Playing(id),
+            other => other,
+        })
+    };
     ui.wash(r, 18.0, tint, 0.07);
     let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
-    match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
-        None => {
-            ui.plate(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
-        }
-    }
+    let (cw, ch) = cover_size(st.cover.as_ref().map(|k| &*k.1), 92.0);
+    let cover = a.cut_left(cw).center(cw, ch);
+    ui.playing(cover, 13.0);
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
-        s.detail = t.title.clone();
+        s.detail = st.source.site.map_or(t.title.clone(), |x| format!("{} · {}", t.title, x.name));
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
-    if t.sources > 1 {
-        use smooth_platform::media::Cmd;
-        // With a dot for each, one goes straight to the right one. A long row of them says nothing.
-        let dots = if t.sources <= 5 { t.sources } else { 0 };
-        let b = top.cut_right((dots as f32 * 13.0).max(30.0));
-        ui.icon_button(rect(b.cx() - 14.0, b.y - 3.0, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(Cmd::Source(t.source.map_or(0, |i| (i + 1) % t.sources))));
-        for i in 0..dots {
-            let r = rect(b.cx() + (i as f32 - dots as f32 / 2.0) * 13.0, b.y + 25.0, 13.0, 15.0);
-            let on = t.source == Some(i);
-            ui.p.circle(r.cx(), r.cy(), if on { 3.0 } else { 2.5 }, if on { c.text } else { c.faint });
-            let who = st.players.get(i).filter(|_| st.players.len() == t.sources).map(|p| player_name(st, &p.app));
-            let s = ui.spot(r, who.as_deref().unwrap_or(tr("Another player")), 6.5, Act::Media(Cmd::Source(i)));
-            s.role = Role::Toggle(on);
-            s.tip = who;
-        }
-        top.cut_right(6.0);
-    }
     if has_lyrics(st) {
         let on = tab(st) == Some(Tab::Lyrics);
         let b = top.cut_right(34.0);
@@ -368,6 +357,43 @@ fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     let spot = ui.spot(line, &pair(tr("Volume"), &name), 0.0, Act::Slide(Slide::App(s.exe.clone())));
     (spot.role, spot.glow, spot.value) = (Role::Slider, None, v);
     spot.tip = Some(format!("{name}{}{}", smooth_core::i18n::comma(), super::bar::percent(v)));
+}
+
+const PLAYER: f32 = 50.0;
+fn switcher_height(st: &State) -> f32 {
+    st.choices().len().div_ceil(2) as f32 * (PLAYER + 6.0)
+}
+/// Everything that plays or could go on. A click makes it the one that is controlled; the button stops or
+/// continues it without that.
+fn switcher(ui: &mut Ui, mut a: Rect) {
+    use smooth_platform::media::{Button, Cmd};
+    let (st, c) = (ui.st, ui.c);
+    for row in st.choices().chunks(2) {
+        a.cut_top(6.0);
+        for (p, r) in row.iter().zip(a.cut_top(PLAYER).columns(2, 6.0)) {
+            let site = st.sites.get(&p.key).and_then(|s| s.site);
+            let from = match (site, &p.page) {
+                (Some(s), _) => s.name.to_string(),
+                (None, Some(host)) if !host.is_empty() => host.strip_prefix("www.").unwrap_or(host).into(),
+                _ => st.app_name(&player_app(st, &p.app)),
+            };
+            ui.p.fill(r, 14.0, if p.current { c.accent.alpha(0.2) } else { c.card });
+            let s = ui.spot(r, &format!("{}, {from}", p.title), 14.0, Act::Media(Cmd::Pick(p.key)));
+            s.role = Role::Radio(p.current);
+            let mut a = r.inset(8.0, 0.0);
+            let cover = st.drawn(&p.cover);
+            let (cw, ch) = cover_size(cover, 34.0);
+            ui.art(a.cut_left(cw).center(cw, ch), if cw > ch { 7.0 } else { 9.0 }, cover, &p.app, site, st.drawn(&p.icon));
+            a.cut_left(11.0);
+            if p.can_play_pause {
+                let (gl, name, b) = if p.playing { (g::PAUSE, tr("Pause"), Button::Pause) } else { (g::PLAY, tr("Play"), Button::Play) };
+                ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), gl, &format!("{name} {}", p.title), Act::Media(Cmd::Preview(p.key, b)));
+                a.cut_right(4.0);
+            }
+            ui.text(&p.title, rect(a.x, a.cy() - 17.0, a.w, 18.0), 12.5, 600, c.text);
+            ui.text(&from, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, if p.playing { c.accent } else { c.dim });
+        }
+    }
 }
 
 pub(super) fn transport_keys(
@@ -826,8 +852,9 @@ mod tests {
             can_next: false,
             can_prev: false,
             can_seek: false,
-            source: Some(0),
-            sources: 1,
+            rate: 1.0,
+            page: None,
+            icon: None,
         });
         // 1080 lines at 100, 125, 150, 175 and 200 %, and a small laptop.
         for h in [1080.0, 864.0, 768.0, 720.0, 617.0, 540.0] {
@@ -845,5 +872,35 @@ mod tests {
                 assert!(field.h >= 36.0 && field.bottom() <= tall && field.bottom() - 8.0 <= room, "{field:?} in {tall} of {room} on {h}, month: {month}");
             }
         }
+    }
+
+    #[test]
+    fn a_switcher_only_where_there_is_a_choice() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let p = |key, title: &str| smooth_platform::media::Player { key, title: title.into(), ..Default::default() };
+        st.players = vec![p(1, "Rain"), p(2, ""), p(3, "Snow")];
+        assert_eq!(switcher_height(&st), 0.0);
+        st.track = Some(smooth_platform::media::Track {
+            app: "a".into(),
+            title: "Rain".into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 0.0,
+            at: std::time::Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            rate: 1.0,
+            page: None,
+            icon: None,
+        });
+        // One without a title is no choice.
+        assert_eq!(st.choices().iter().map(|p| p.key).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(switcher_height(&st), PLAYER + 6.0);
+        st.players.pop();
+        assert_eq!(switcher_height(&st), 0.0);
     }
 }

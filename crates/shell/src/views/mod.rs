@@ -1,9 +1,13 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod desk;
+pub mod downloads;
 pub mod home;
+mod letters;
 pub mod marks;
 pub mod menu;
+pub mod notch;
 pub mod note;
 pub mod quick;
 pub mod settings;
@@ -19,40 +23,43 @@ use smooth_compose::painter::Shared;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
-    pub const CLOCK: u32 = 1;
-    pub const MEDIA: u32 = 1 << 1;
-    pub const SOUND: u32 = 1 << 2;
-    pub const NET: u32 = 1 << 3;
-    pub const POWER: u32 = 1 << 4;
-    pub const CPU: u32 = 1 << 5;
-    pub const APPS: u32 = 1 << 6;
-    pub const ICONS: u32 = 1 << 7;
-    pub const NOTES: u32 = 1 << 8;
-    pub const TRAY: u32 = 1 << 9;
-    pub const WEATHER: u32 = 1 << 10;
-    pub const AGENDA: u32 = 1 << 11;
-    pub const LISTS: u32 = 1 << 12;
-    pub const TIMER: u32 = 1 << 13;
-    pub const SEARCH: u32 = 1 << 14;
-    pub const LIMITS: u32 = 1 << 15;
-    pub const GITHUB: u32 = 1 << 16;
-    pub const SCREEN: u32 = 1 << 17;
-    pub const WALL: u32 = 1 << 18;
-    pub const EDIT: u32 = 1 << 19;
-    pub const PRIVACY: u32 = 1 << 20;
-    pub const PILL: u32 = 1 << 21;
-    pub const VIEW: u32 = 1 << 22;
-    pub const UPDATE: u32 = 1 << 23;
-    pub const PLAYERS: u32 = 1 << 24;
-    pub const MEMORY: u32 = 1 << 25;
-    pub const DISKS: u32 = 1 << 26;
-    pub const TRAFFIC: u32 = 1 << 27;
-    pub const GPU: u32 = 1 << 30;
-    pub const STATS: u32 = CPU | MEMORY | DISKS | TRAFFIC | GPU;
-    pub const KEYBOARD: u32 = 1 << 28;
+    pub const CLOCK: u64 = 1;
+    pub const MEDIA: u64 = 1 << 1;
+    pub const SOUND: u64 = 1 << 2;
+    pub const NET: u64 = 1 << 3;
+    pub const POWER: u64 = 1 << 4;
+    pub const CPU: u64 = 1 << 5;
+    pub const APPS: u64 = 1 << 6;
+    pub const ICONS: u64 = 1 << 7;
+    pub const NOTES: u64 = 1 << 8;
+    pub const TRAY: u64 = 1 << 9;
+    pub const WEATHER: u64 = 1 << 10;
+    pub const AGENDA: u64 = 1 << 11;
+    pub const LISTS: u64 = 1 << 12;
+    pub const TIMER: u64 = 1 << 13;
+    pub const SEARCH: u64 = 1 << 14;
+    pub const LIMITS: u64 = 1 << 15;
+    pub const GITHUB: u64 = 1 << 16;
+    pub const SCREEN: u64 = 1 << 17;
+    pub const WALL: u64 = 1 << 18;
+    pub const EDIT: u64 = 1 << 19;
+    pub const PRIVACY: u64 = 1 << 20;
+    pub const PILL: u64 = 1 << 21;
+    pub const VIEW: u64 = 1 << 22;
+    pub const UPDATE: u64 = 1 << 23;
+    pub const PLAYERS: u64 = 1 << 24;
+    pub const MEMORY: u64 = 1 << 25;
+    pub const DISKS: u64 = 1 << 26;
+    pub const TRAFFIC: u64 = 1 << 27;
+    pub const GPU: u64 = 1 << 30;
+    pub const STATS: u64 = CPU | MEMORY | DISKS | TRAFFIC | GPU;
+    pub const KEYBOARD: u64 = 1 << 28;
     /// Another second on the clock of the bar.
-    pub const SECOND: u32 = 1 << 29;
-    pub const ALL: u32 = u32::MAX;
+    pub const SECOND: u64 = 1 << 29;
+    pub const DOWNLOADS: u64 = 1 << 31;
+    /// What the island at the top of the screen says.
+    pub const NOTCH: u64 = 1 << 32;
+    pub const ALL: u64 = u64::MAX;
 }
 
 /// What a surface is called, for those who cannot see it.
@@ -83,11 +90,12 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Note => tr("Notifications").into(),
+        What::Notch(f) => notch::title(st, f),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
 
-pub fn topics(w: &What) -> u32 {
+pub fn topics(w: &What) -> u64 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
@@ -96,7 +104,10 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Desktops) => APPS,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Apps) => APPS | ICONS | DOWNLOADS,
+        What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Downloads) => DOWNLOADS,
+        What::Widget(I::Downloads) => DOWNLOADS | ICONS | VIEW,
         What::Island(I::Memory) => MEMORY,
         What::Island(I::Cpu) => CPU,
         What::Island(I::Gpu) => GPU,
@@ -108,8 +119,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
-        What::Player => MEDIA | SOUND | ICONS | VIEW,
+        What::Home => MEDIA | PLAYERS | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Player => MEDIA | PLAYERS | SOUND | ICONS | VIEW,
         What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -125,6 +136,8 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(Menu::Desktops) => VIEW | APPS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        // It says by itself what is new, see `notch::facts`.
+        What::Notch(_) => NOTCH,
         What::Note => NOTES | ICONS,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
     }
@@ -167,6 +180,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+                Pill::Handoff => st.handoff.as_ref().map_or(String::new(), |h| format!("h{}{}", h.id, h.id == st.sound.device)),
                 Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),
                 Pill::Idle => format!("{:?}", st.cfg.pill.at_rest),
                 p => format!("{p:?}"),
@@ -194,6 +208,8 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tip(_) => ("tip".into(), String::new()),
+        What::Notch(f) => (notch::key(st, f), String::new()),
+        What::Widget(I::Downloads) => ("downloads".into(), st.download_shown().map_or(String::new(), |d| d.key.clone())),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -218,6 +234,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh),
+        What::Notch(f) => notch::size(st, sh, f),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
@@ -236,6 +253,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {
+        What::Notch(f) => notch::radius(f),
         What::Island(_) => (w.min(h) / 2.0).min(24.0),
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
@@ -263,6 +281,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Note => note::draw(ui),
+        What::Notch(f) => notch::draw(ui, f),
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {

@@ -7,6 +7,7 @@ use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::Tile;
 use smooth_core::{rect, Rect};
+use smooth_platform::apps::App;
 
 const PAD: f32 = 18.0;
 const TILE: f32 = 92.0;
@@ -25,7 +26,7 @@ const HEADING: f32 = 34.0;
 const FILE: f32 = 48.0;
 /// All apps as a list: a letter, and an app or a folder.
 const LETTER: f32 = 30.0;
-const APP: f32 = 42.0;
+const APP_ROW: f32 = 42.0;
 const AZ: &str = "A–Z";
 
 /// How many apps are next to each other, how many rows of pins there are before one has to scroll, and how many of all apps.
@@ -45,9 +46,23 @@ pub fn cols(st: &State, folder: bool) -> usize {
     }
 }
 /// The apps listed below the pins.
-fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
+fn listed(st: &State) -> Vec<&App> {
+    below(st, false)
+}
+/// The tools and papers that came with them, at the very end.
+fn extras(st: &State) -> Vec<&App> {
+    below(st, true)
+}
+fn below(st: &State, extra: bool) -> Vec<&App> {
     let s = &st.cfg.search;
-    st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
+    st.apps.iter().filter(|a| s.all_apps && a.extra == extra && !s.hidden.contains(&a.id)).collect()
+}
+fn extras_height(st: &State) -> f32 {
+    match (extras(st).len(), st.cfg.search.apps_as) {
+        (0, _) => 0.0,
+        (n, AppsAs::Grid) => HEADING + n.div_ceil(cols(st, false)) as f32 * TILE,
+        (n, AppsAs::List) => HEADING + n as f32 * APP_ROW,
+    }
 }
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
@@ -58,7 +73,7 @@ fn row_height(r: &Row) -> f32 {
     if matches!(r, Row::Letter(_)) {
         LETTER
     } else {
-        APP
+        APP_ROW
     }
 }
 /// The letters all apps begin with, and how far down each of them is.
@@ -102,12 +117,12 @@ fn list_height(st: &State) -> f32 {
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
     };
-    pins_height(st, usize::MAX) + files_height(st) + apps
+    pins_height(st, usize::MAX) + files_height(st) + apps + extras_height(st)
 }
 /// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
+    pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { extras_height(st) } else { HEADING + apps * TILE }
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -369,20 +384,37 @@ pub fn body(ui: &mut Ui) {
         }
     }
     // The list takes a moment after the start.
-    if listed(st).is_empty() {
-        return;
+    let list_of = st.cfg.search.apps_as == AppsAs::List;
+    let apps = listed(st);
+    if !apps.is_empty() {
+        let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
+        let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
+        let az = top.cut_right(w).center(w, 24.0);
+        ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
+        ui.center(AZ, az, 12.0, 600, c.dim);
+        ui.text(tr("All apps"), top, 13.0, 600, c.dim);
+        if list_of {
+            list(ui, &mut a);
+        } else {
+            tiles(ui, &mut a, &apps);
+        }
     }
-    let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
-    let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
-    let az = top.cut_right(w).center(w, 24.0);
-    ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
-    ui.center(AZ, az, 12.0, 600, c.dim);
-    ui.text(tr("All apps"), top, 13.0, 600, c.dim);
-    if st.cfg.search.apps_as == AppsAs::List {
-        return list(ui, a);
+    let extras = extras(st);
+    if !extras.is_empty() {
+        ui.text(tr("Tools and extras"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+        if list_of {
+            for app in extras {
+                app_row(ui, a.cut_top(APP_ROW), app, 0.0);
+            }
+        } else {
+            tiles(ui, &mut a, &extras);
+        }
     }
-    let cols = cols(st, false);
-    for row in listed(st).chunks(cols) {
+}
+
+fn tiles(ui: &mut Ui, a: &mut Rect, apps: &[&App]) {
+    let cols = cols(ui.st, false);
+    for row in apps.chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
             ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
@@ -391,12 +423,21 @@ pub fn body(ui: &mut Ui) {
         }
     }
 }
+/// An app in the list, `by` so much further in.
+fn app_row(ui: &mut Ui, r: Rect, app: &App, by: f32) {
+    let r = r.inset(2.0, 1.0);
+    let r = rect(r.x + by, r.y, r.w - by, r.h);
+    ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+    app_icon(ui, rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), &app.id);
+    ui.text(&app.name, rect(r.x + 48.0, r.y, r.w - 60.0, r.h), 13.0, 400, ui.c.text);
+}
 
-fn list(ui: &mut Ui, mut a: Rect) {
+fn list(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
     let all = listed(st);
     for row in rows(st) {
-        let r = a.cut_top(row_height(&row)).inset(2.0, 1.0);
+        let whole = a.cut_top(row_height(&row));
+        let r = whole.inset(2.0, 1.0);
         let (pic, text) = (rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), rect(r.x + 48.0, r.y, r.w - 60.0, r.h));
         match row {
             Row::Letter(l) => {
@@ -410,14 +451,7 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 ui.right(&count.to_string(), rect(r.right() - 84.0, r.y, 46.0, r.h), 12.0, 400, c.faint);
                 ui.text(&name, rect(text.x, r.y, text.w - 80.0, r.h), 13.0, 400, c.text);
             }
-            Row::App { at, inside } => {
-                let app = all[at];
-                let by = if inside { 32.0 } else { 0.0 };
-                let r = rect(r.x + by, r.y, r.w - by, r.h);
-                ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-                app_icon(ui, pic.offset(by, 0.0), &app.id);
-                ui.text(&app.name, rect(text.x + by, r.y, text.w - by, r.h), 13.0, 400, c.text);
-            }
+            Row::App { at, inside } => app_row(ui, whole, all[at], if inside { 32.0 } else { 0.0 }),
         }
     }
 }
@@ -532,12 +566,33 @@ mod tests {
         let top = pins_height(&st, usize::MAX) + HEADING;
         assert_eq!(letters(&st).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
         st.cfg.search.apps_as = AppsAs::List;
-        assert_eq!(letters(&st)[1], ('B', top + LETTER + APP));
-        assert_eq!(list_height(&st), top + 7.0 * LETTER + 8.0 * APP);
+        assert_eq!(letters(&st)[1], ('B', top + LETTER + APP_ROW));
+        assert_eq!(list_height(&st), top + 7.0 * LETTER + 8.0 * APP_ROW);
         st.cfg.search.hidden = vec!["Alpha".into()];
         assert_eq!(letters(&st)[0], ('B', top));
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
         assert_eq!(list_height(&st), 0.0);
+    }
+
+    #[test]
+    fn tools_come_last_and_hidden_apps_not_at_all() {
+        let mut st = state(Config::default());
+        let app = |id: &str, extra| App { id: id.into(), name: id.into(), extra, ..Default::default() };
+        st.apps = vec![app("Brave", false), app("Git FAQs", true), app("Notes", false)];
+        let ids = |v: Vec<&App>| v.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        let top = pins_height(&st, usize::MAX);
+        assert_eq!((ids(listed(&st)), ids(extras(&st))), (vec!["Brave".to_string(), "Notes".into()], vec!["Git FAQs".to_string()]));
+        assert_eq!(list_height(&st), top + 2.0 * (HEADING + TILE));
+        assert!(letters(&st).iter().all(|l| l.0 != 'G'), "the letters lead to the apps");
+        st.cfg.search.apps_as = AppsAs::List;
+        assert_eq!(list_height(&st), top + 2.0 * HEADING + 2.0 * LETTER + 3.0 * APP_ROW);
+        st.cfg.search.apps_as = AppsAs::Grid;
+        st.cfg.search.hidden = vec!["Notes".into(), "Git FAQs".into()];
+        assert_eq!((ids(listed(&st)), extras(&st).len()), (vec!["Brave".to_string()], 0));
+        // Out of the list is not out of reach.
+        assert!(crate::search::results(&st, "notes").iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "Notes")));
+        st.cfg.search.all_apps = false;
+        assert_eq!(list_height(&st), top);
     }
 
     #[test]

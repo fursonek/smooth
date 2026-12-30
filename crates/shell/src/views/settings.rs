@@ -29,6 +29,8 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Islands => (g::ISLANDS, tr("Islands")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
+        Page::Notch => ('\u{E9D9}', tr("Motion island")),
+        Page::Desk => ('\u{E8A9}', tr("Desktop")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -327,6 +329,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Downloads => tr("Downloads"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -388,6 +391,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.drive",
             "bar.adapter",
             "bar.bits",
+            "bar.combine",
+            "bar.groups",
+            "downloads.ring",
+            "downloads.sources",
             "bar.gpu",
             "bar.card",
             "bar.desktops",
@@ -433,6 +440,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.by_click",
             "switcher.this_screen",
         ],
+        Page::Desk => &["desktop.on", "desktop.shown", "desktop.blur", "desktop.after"],
+        Page::Notch => &["notch.on", "notch.show", "notch.screens", "notch.when", "notch.seconds", "notch.hover", "notch.bar_too", "notch.games", "notch.small", "notch.look", "notch.size"],
         Page::Home => &[
             "home.media",
             "home.timer",
@@ -477,6 +486,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.copilot",
             "alerts.opencode",
             "alerts.shots",
+            "alerts.outputs",
+            "alerts.battery",
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
@@ -512,6 +523,8 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Islands => islands(l),
         Page::Apps => apps(l),
         Page::Home => home(l),
+        Page::Notch => notch(l),
+        Page::Desk => desk(l),
         Page::Quick => quick(l),
         Page::Search => search(l),
         Page::Alerts => alerts(l),
@@ -708,6 +721,33 @@ fn bar(l: &mut List) {
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
 }
 
+/// Which islands share one piece of glass.
+fn combined(l: &mut List) {
+    let cfg = &l.ui.st.cfg;
+    let on: Vec<Island> = cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray())).collect();
+    if on.len() < 2 {
+        return;
+    }
+    l.section(tr("Combined islands"));
+    l.toggle(tr("Put several islands in one"), tr("They stand together on one piece of glass"), cfg.bar.combine, |c| {
+        c.bar.combine ^= true;
+        c.bar.gather();
+    });
+    if !cfg.bar.combine {
+        return;
+    }
+    // Two groups at least can be made, and always one more than there are.
+    let groups = (cfg.bar.groups.len() + 1).clamp(2, 4);
+    for i in on {
+        let now = cfg.bar.group_of(i);
+        let places: Vec<_> = std::iter::once((tr("Alone").to_string(), None))
+            .chain((0..groups).map(|n| (((b'A' + n as u8) as char).to_string(), Some(n))))
+            .map(|(name, to)| (name, now == to, Rc::new(move |c: &mut Config| c.bar.join(i, to)) as Change))
+            .collect();
+        let places: Vec<_> = places.iter().map(|(n, on, act)| (n.as_str(), *on, act.clone())).collect();
+        l.pick(island_name(i), "", &places);
+    }
+}
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -749,7 +789,7 @@ fn islands(l: &mut List) {
             .map(|(name, z)| {
                 (*name, now == *z, {
                     let z = *z;
-                    Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
+                    Rc::new(move |c: &mut Config| c.bar.place(i, z)) as Change
                 })
             })
             .collect();
@@ -807,10 +847,19 @@ fn islands(l: &mut List) {
                 picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
             );
         }
+        // Who the downloads island watches.
+        if i == Island::Downloads && now.is_some() {
+            use smooth_core::config::DownloadSource as S;
+            let names = ["Steam", "Epic Games", "EA app", "Ubisoft Connect", "Battle.net", "GOG Galaxy", tr("Microsoft Store and Xbox"), tr("Web browsers")];
+            for (&s, name) in S::ALL.iter().zip(names) {
+                l.switch(name, "", cfg.downloads.sources.contains(&s), Act::Set(Rc::new(move |c| c.downloads.toggle(s))));
+            }
+        }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
+    combined(l);
     // On an upright bar there is only room for the compact form.
     if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
         l.pick(
@@ -819,6 +868,7 @@ fn islands(l: &mut List) {
             picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
         );
     }
+    l.toggle(tr("Download ring around the browser"), tr("It fills with the download, then says 100%"), cfg.downloads.ring, |c| c.downloads.ring ^= true);
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;
@@ -980,6 +1030,65 @@ fn switcher(l: &mut List) {
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);
 }
 
+/// The cards on the desktop, and the blur while nobody is there.
+fn desk(l: &mut List) {
+    use smooth_core::desk::Shown;
+    let cfg = &l.ui.st.cfg;
+    let find = l.find.is_some();
+    l.toggle(tr("Widgets on the desktop"), tr("Cards on the wallpaper, behind all windows"), cfg.desktop.on, |c| c.desktop.on ^= true);
+    if cfg.desktop.on || find {
+        l.button(tr("Arrange the cards"), tr("Move them, change their size, add others"), tr("Open"), Act::Desk(crate::desk::Do::Arrange));
+        l.pick(
+            tr("When they are there"),
+            tr("When idle: they come by themselves and go at the first movement"),
+            picks!(cfg.desktop.shown, desktop.shown; tr("Always") => Shown::Always, tr("When idle") => Shown::Idle),
+        );
+    }
+    l.section(tr("While you are away"));
+    l.toggle(tr("Blur the rest when idle"), tr("Widgets and bar stand out. Not while a video plays"), cfg.desktop.blur, |c| c.desktop.blur ^= true);
+    if cfg.desktop.blur || cfg.desktop.on && cfg.desktop.shown == Shown::Idle || find {
+        let times = [(5u32, tr("5 s")), (10, tr("10 s")), (30, tr("30 s")), (60, tr("1 min")), (300, tr("5 min"))];
+        let times = times.map(|(n, name)| (name.to_string(), cfg.desktop.after == n, Act::Set(Rc::new(move |c: &mut Config| c.desktop.after = n))));
+        l.choose(tr("Idle after"), tr("Without a key or the mouse for so long"), &times);
+    }
+}
+/// The island at the top of the screen.
+fn notch(l: &mut List) {
+    use smooth_core::notch::{Activity, Look as Kind, Notch, Screens, Small, When};
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.toggle(tr("Motion island"), tr("At the top of the screen, for what goes on right now"), cfg.notch.on, |c| c.notch.on ^= true);
+    if !cfg.notch.on && l.find.is_none() {
+        return;
+    }
+    l.section(tr("What it shows"));
+    for a in Activity::ALL.iter().copied() {
+        l.switch(super::notch::name(a), "", cfg.notch.show.contains(&a), Act::Set(Rc::new(move |c| c.notch.toggle(a))));
+    }
+    l.toggle(tr("Keep it all on the bar, too"), tr("Otherwise it moves up from the bar and the pill"), cfg.notch.bar_too, |c| c.notch.bar_too ^= true);
+    l.section(tr("Where and when"));
+    l.pick(tr("Show it on"), "", picks!(cfg.notch.screens, notch.screens; tr("Main screen") => Screens::Main, tr("Screen in use") => Screens::Active, tr("Every screen") => Screens::Every));
+    l.toggle(tr("Come down for the pointer"), tr("Rest it at the middle of the upper edge"), cfg.notch.hover, |c| c.notch.hover ^= true);
+    let hint = match cfg.notch.when {
+        When::Running => tr("While something runs, else nothing"),
+        When::Always => tr("With nothing running it shows the time"),
+        When::News => tr("It comes when something begins or changes, then hides behind the edge"),
+    };
+    l.pick(tr("When it is there"), hint, picks!(cfg.notch.when, notch.when; tr("While something runs") => When::Running, tr("Always") => When::Always, tr("Only for news") => When::News));
+    let secs = [(5u32, tr("5 s")), (10, tr("10 s")), (20, tr("20 s")), (30, tr("30 s"))]
+        .map(|(n, name)| (name.to_string(), cfg.notch.seconds == n, Act::Set(Rc::new(move |c: &mut Config| c.notch.seconds = n))));
+    l.choose(tr("How long it stays"), tr("For news, and when it says something"), &secs);
+    l.toggle(tr("Calls over full screen"), tr("Everything else waits until a game or a video is over"), cfg.notch.games, |c| c.notch.games ^= true);
+    l.section(tr("Appearance"));
+    l.pick(
+        tr("What the pill shows"),
+        tr("With icons only, it says for a moment what is new"),
+        picks!(cfg.notch.small, notch.small; tr("Icons only") => Small::Icons, tr("Icons and text") => Small::Text),
+    );
+    l.pick(tr("Background"), "", picks!(cfg.notch.look, notch.look; tr("Black") => Kind::Black, tr("Glass") => Kind::Glass));
+    let (least, most) = Notch::SIZE;
+    l.amount(tr("Size"), &smooth_core::i18n::percent((cfg.notch.size * 100.0).round() as u8), (cfg.notch.size - least) / (most - least), Slide::Notch);
+}
 fn home(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -990,6 +1099,15 @@ fn home(l: &mut List) {
     l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+    l.section(tr("Tabs of the browser"));
+    if cfg.home.tabs {
+        let on = st.players.iter().any(|p| p.page.is_some());
+        l.button(tr("Every tab on its own"), if on { tr("Connected") } else { tr("Waits for a tab that plays") }, tr("Remove"), Act::Browser(false));
+        l.button(tr("Extension for the browser"), "", tr("Open folder"), Act::Url(crate::install::extension().to_string_lossy().into_owned()));
+        l.note(tr("In Brave, Chrome or Edge open the page of extensions, turn on “Developer mode”, choose “Load unpacked” and pick this folder. What plays is told only to Smooth on this PC."));
+    } else {
+        l.button(tr("Every tab on its own"), tr("With an extension: each tab that plays, and the icon of its page"), tr("Set up"), Act::Browser(true));
+    }
     l.section(tr("Timer and focus"));
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
     l.pick(tr("Quick timers"), tr("Minutes"), picks!(cfg.home.timers, home.timers; "3 · 10" => [3, 10], "5 · 15" => [5, 15], "10 · 30" => [10, 30], "20 · 60" => [20, 60]));
@@ -1110,6 +1228,8 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
     l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    l.toggle(tr("New headphones"), tr("When Bluetooth headphones connect, the pill offers to move the sound there"), cfg.alerts.outputs, |c| c.alerts.outputs ^= true);
+    l.toggle(tr("Low battery"), tr("When headphones have 20% left, and again at 10%"), cfg.alerts.battery, |c| c.alerts.battery ^= true);
     l.section("T3 Code");
     l.pick(
         tr("Agents"),
@@ -1450,9 +1570,13 @@ mod tests {
             "bar.tray_hidden",
             "pill.words",
             "pill.quiet",
+            "desktop.items",
             "search.own",
             "search.hidden",
             "alerts.muted",
+            // Kept with what they belong to: the extension, and the second output.
+            "home.tabs",
+            "general.also_delay",
             "alerts.no_flash",
             "weather.town",
             "feeds.github",

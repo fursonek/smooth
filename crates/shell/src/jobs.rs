@@ -73,6 +73,17 @@ pub enum Msg {
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
     Downloaded(os::downloads::Download),
+    /// What is downloading now.
+    /// A call or a voice chat that runs, and one that comes in.
+    Voice(Option<os::voice::Call>),
+    Ringing(Option<os::calls::Ringing>),
+    /// A picture was chosen for that card on the desktop.
+    DeskPicture(usize, String),
+    /// The cards on the desktop have faded.
+    DeskGone,
+    /// Nobody uses the computer any more, or somebody does again.
+    Idle(bool),
+    Downloads(os::loads::Report),
     /// Can Windows read words in pictures?
     Reads(bool),
     /// The words in a picture, or what went wrong.
@@ -602,15 +613,15 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
 fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
-    let app = claude_app_file();
-    let claude = app.is_some();
+    let app = claude_app_files();
+    let claude = !app.is_empty();
     let mut all = vec![];
     if cfg.claude {
         // An account nobody has used for a month is probably gone.
         let recent = os::util::now() - 30 * 86400;
         let told = smooth_core::store::claude_files(&data_dir()).into_iter().filter_map(|(account, f)| usage::claude_of(&account, &os::util::read(&f)?, age(&f)?));
         all.extend(told.filter(|p| p.id == "claude" || p.seen > recent));
-        all.extend(app.and_then(claude_app));
+        all.extend(claude_app(app));
         all.extend(ask::known(Who::Claude).0.filter(|_| cfg.ask_claude));
     }
     let home = cfg.codex.then(codex_home).flatten();
@@ -712,34 +723,25 @@ fn orca(f: Dated) -> Vec<Plan> {
         }
     }
 }
-/// In the folder of the Claude app: there is one for each edition of it, including MSIX packages.
-fn claude_app_file() -> Option<Dated> {
-    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
-    claude_app_file_in(dir("LOCALAPPDATA").as_deref(), dir("APPDATA").as_deref())
+fn claude_app_files() -> Vec<Dated> {
+    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from).unwrap_or_default();
+    let files = usage::claude_app_files(&dir("LOCALAPPDATA"), &dir("APPDATA"));
+    files.into_iter().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).collect()
 }
-fn claude_app_file_in(local: Option<&Path>, roaming: Option<&Path>) -> Option<Dated> {
-    const NAME: &str = "plan-usage-history.json";
-    let editions = local.into_iter().flat_map(|d| std::fs::read_dir(d.join("Claude-Data")).into_iter().flatten().flatten().map(|e| e.path()));
-    let msix = local.into_iter().flat_map(|d| {
-        std::fs::read_dir(d.join("Packages"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("claude_"))
-            .map(|e| e.path().join(r"LocalCache\Roaming\Claude"))
-    });
-    let files = editions.chain(msix).chain(roaming.map(|d| d.join("Claude"))).map(|d| d.join(NAME));
-    files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
-}
-fn claude_app(f: Dated) -> Option<Plan> {
-    // It is written a few times an hour and looked at more often.
-    static KEPT: Mutex<Option<(Dated, String)>> = Mutex::new(None);
+fn claude_app(files: Vec<Dated>) -> Vec<Plan> {
+    // They are written a few times an hour and looked at more often.
+    static KEPT: Mutex<Vec<(Dated, String)>> = Mutex::new(vec![]);
     let mut kept = KEPT.lock().unwrap();
-    if kept.as_ref().is_none_or(|k| k.0 != f) {
-        let text = os::util::read(&f.1)?;
-        *kept = Some((f, text));
+    kept.retain(|k| files.contains(&k.0));
+    for f in files {
+        if !kept.iter().any(|k| k.0 == f) {
+            // One that cannot be read just now is tried again the next time.
+            if let Some(text) = os::util::read(&f.1) {
+                kept.push((f, text));
+            }
+        }
     }
-    usage::claude_app(&kept.as_ref()?.1, os::util::now())
+    kept.iter().filter_map(|k| usage::claude_app(&k.1, os::util::now())).collect()
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
@@ -851,31 +853,6 @@ pub fn load_settings(link: &Link) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn claude_app_file_finds_msix_and_picks_newest() {
-        let base = std::env::temp_dir().join(format!("smooth-claude-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let local = base.join("Local");
-        let roaming = base.join("Roaming");
-        let old = roaming.join("Claude");
-        let msix = local.join("Packages").join("Claude_pzs8sxrjxfjjc").join("LocalCache").join("Roaming").join("Claude");
-        let other = local.join("Packages").join("Other_abc").join("LocalCache").join("Roaming").join("Claude");
-        for d in [&old, &msix, &other] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        std::fs::write(old.join("plan-usage-history.json"), "{}").unwrap();
-        // Ensure a distinct newer timestamp for the MSIX file.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let expected = msix.join("plan-usage-history.json");
-        std::fs::write(&expected, "{}").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(other.join("plan-usage-history.json"), "{}").unwrap();
-
-        let found = claude_app_file_in(Some(&local), Some(&roaming)).map(|(_, p)| p);
-        assert_eq!(found, Some(expected));
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
     #[test]
     fn looks_at_orca_again_when_it_wrote_something() {
         let f = std::env::temp_dir().join(format!("smooth-orca-{}.json", std::process::id()));

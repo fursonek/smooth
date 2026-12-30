@@ -148,6 +148,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Downloads => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -161,12 +162,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
 }
 
 /// The meters, which need no new picture while what they say stays the same.
-pub fn meters(st: &State) -> [(u32, String); 5] {
+pub fn meters(st: &State) -> [(u64, String); 5] {
     use super::topic::*;
     [(MEMORY, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
 }
 /// Those with a curve. It moves on even then.
-pub fn curves(st: &State) -> u32 {
+pub fn curves(st: &State) -> u64 {
     use super::topic::*;
     match st.cfg.bar.meters {
         _ if st.cfg.bar.edge.upright() => 0,
@@ -225,6 +226,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Downloads => super::downloads::words(st),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -246,6 +248,16 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             },
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            // Only a click on the words moves the sound away again: this pill is easily hit by one meant for another.
+            Pill::Handoff => {
+                let h = st.handoff.as_ref()?;
+                let (name, _) = headphones(st, h);
+                if st.sound.device == h.id {
+                    (format!("{name}: {}", tr("Sound plays here")), Act::Open(What::Quick(Quick::Sound)))
+                } else {
+                    (format!("{name}: {}", tr("Move sound here")), Act::Output(h.id.clone()))
+                }
+            }
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
@@ -259,6 +271,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Downloads => w("Downloads"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -548,6 +561,52 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// One download by its name, several as a number. No room at all while there is none.
+fn downloads(f: &mut Flow, st: &State) {
+    use smooth_platform::loads;
+    let c = f.c;
+    let Some(first) = st.downloads.first() else { return };
+    let many = st.downloads.len() > 1;
+    let sum = loads::Sum::of(&st.downloads);
+    let share = if many { sum.share() } else { first.share() };
+    f.gap(12.0);
+    if f.down {
+        match share {
+            Some(v) => {
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, c.accent, c.track);
+                    ui.p.icon(g::DOWNLOAD, r, 10.0, c.dim);
+                });
+                f.step(6.0);
+                f.sized(&percent(v), &percent(1.0), 11.0, 600, c.text);
+            }
+            None => f.icon(g::DOWNLOAD, 16.0, c.accent),
+        }
+        return f.gap(12.0);
+    }
+    let name = if many { super::downloads::several(st.downloads.len()) } else { first.name.clone() };
+    f.icon(g::DOWNLOAD, 14.0, c.dim);
+    f.gap(8.0);
+    let w = f.wide(&name, 12.5, 600).ceil() + 2.0;
+    f.add(w.min(130.0), |ui, r| ui.text(&name, r, 12.5, 600, c.text));
+    f.gap(10.0);
+    if let Some(v) = share {
+        f.add(64.0, |ui, r| super::downloads::line(ui, rect(r.x, r.cy() - 2.0, r.w, 4.0), v));
+        f.gap(10.0);
+        f.sized(&percent(v), &percent(1.0), 12.5, 600, c.text);
+    }
+    // Without the whole, or with several, the speed says that something happens.
+    if share.is_none() || many {
+        if share.is_some() {
+            f.gap(8.0);
+        }
+        let v = if many { sum.speed } else { first.speed };
+        let text = if v > 0.0 || first.state == loads::State::Running { speed(&st.cfg.bar, v) } else { super::downloads::state_name(first.state).to_string() };
+        f.sized(&text, &speed(&st.cfg.bar, 88.8 * 1048576.0), 12.0, 400, c.dim);
+    }
+    f.gap(14.0);
+}
+
 /// What a virtual desktop is called.
 pub fn desk_name(st: &State, n: usize) -> String {
     match st.desks.all.get(n).map_or("", |d| &d.name) {
@@ -628,6 +687,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::Downloads => return downloads(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -1082,7 +1142,18 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             if alert {
                 ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0, c.warn.alpha(0.22));
             }
-            if let Some(p) = progress {
+            // A file the browser is getting.
+            let load = st.web_load(t);
+            if let Some(load) = load {
+                let side = (icon.w + 11.0).min(38.0);
+                let (what, draw) = match load {
+                    WebLoad::Part(share) => ("ring", Drawn::Ring(share, c.good)),
+                    WebLoad::All => ("full", Drawn::Full(c.good, if c.good.r * 0.3 + c.good.g * 0.59 + c.good.b * 0.11 > 0.5 { Color::BLACK.alpha(0.86) } else { Color::WHITE })),
+                };
+                ui.out.sprites.push(Sprite { key: format!("{what}:{key}"), r: icon.center(side, side), draw, badge: None, magnify: true });
+            }
+            // The ring says it already.
+            if let Some(p) = progress.filter(|_| load.is_none()) {
                 // The dot grows along a line below it, or next to it from the bottom up. It comes first, since each goes
                 // beneath the ones before.
                 let col = match p.pace {
@@ -1177,9 +1248,17 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
-/// How wide a key of the music is, and what is before the title.
+/// What new headphones are called, and how full they are.
+fn headphones(st: &State, h: &Handoff) -> (String, Option<u8>) {
+    let Some(d) = st.sound.devices.iter().find(|d| d.id == h.id) else { return Default::default() };
+    match st.net.devices.iter().find(|b| d.container != 0 && b.container == d.container) {
+        Some(b) => (b.name.clone(), b.battery),
+        None => (smooth_core::handoff::short(&d.name).into(), None),
+    }
+}
+
+/// How wide a key of the music is.
 const KEY: f32 = 30.0;
-const COVER: f32 = 48.0;
 
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
@@ -1291,12 +1370,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 });
             }
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
+            let (cw, ch) = cover_size(st.cover.as_ref().map(|k| &*k.1), 30.0);
+            f.add(cw, |ui, r| {
+                ui.playing(r.center(cw, ch), if cw > ch { 7.0 } else { 9.0 });
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
@@ -1313,7 +1389,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
+            // The cover, and the gaps on both sides of it, are before the title.
+            let room = keys.width - 18.0 - cw;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
                 f.add(left, |ui, r| song(ui, st, t, r));
@@ -1429,6 +1506,35 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             });
             f.gap(20.0);
         }
+        Pill::Handoff => {
+            let Some(h) = &st.handoff else { return };
+            let (name, battery) = headphones(st, h);
+            let here = st.sound.device == h.id;
+            let mut sub = tr(if here { "Sound plays here" } else { "Connected" }).to_string();
+            if let Some(b) = battery {
+                sub += &format!(" · {}", smooth_core::i18n::percent(b));
+            }
+            f.gap(16.0);
+            f.icon(g::HEADPHONES, 17.0, c.accent);
+            f.gap(11.0);
+            let w = f.sh.measure(&name, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).clamp(60.0, 210.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(&name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            let (label, kind, to) = if here { (tr("Move back"), Kind::Normal, &h.back) } else { (tr("Move sound here"), Kind::Primary, &h.id) };
+            // Where the sound was may be gone, or it never was anywhere else.
+            if !here || h.back != h.id && st.sound.devices.iter().any(|d| d.id == h.back) {
+                f.gap(12.0);
+                let w = f.sh.measure(label, 13.0, 600, None).0.ceil() + 24.0;
+                f.add(w, |ui, r| {
+                    ui.button(r.center(w, 30.0), None, label, kind, Act::Output(to.clone()));
+                });
+                f.gap(8.0);
+            } else {
+                f.gap(18.0);
+            }
+        }
         Pill::Code => {
             let Some(k) = &st.code else { return };
             f.gap(18.0);
@@ -1543,11 +1649,10 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
             f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
+                // An upright bar has no room for the shape of a film.
+                let (w, h) = cover_size(st.cover.as_ref().map(|k| &*k.1), 30.0);
+                let k = (36.0 / w).min(1.0);
+                ui.playing(r.center(w * k, h * k), if w > h { 5.0 } else { 9.0 });
             });
             if st.cfg.pill.progress && t.duration > 0.0 {
                 f.gap(5.0);
@@ -1605,6 +1710,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         }
         Pill::Hint => sign(f, st.hint.as_ref().map_or(g::BELL, |h| h.glyph)),
         Pill::Shot => sign(f, g::CAMERA),
+        Pill::Handoff => sign(f, g::HEADPHONES),
         Pill::Code => sign(f, g::KEY),
     }
 }
@@ -1657,6 +1763,23 @@ fn level(f: &mut Flow, v: f32, wide: f32) {
 }
 
 /// `482913` → `482 913`.
+/// In a call: a pale disc with a rim while the microphone is open and silent, a full one while somebody speaks, and a microphone
+/// that is crossed out.
+pub fn voice_dot(ui: &mut Ui, r: Rect, mic: Mic) {
+    let c = ui.c;
+    let (x, y) = (r.cx(), r.cy());
+    match mic {
+        Mic::Muted => ui.p.icon(g::MIC_OFF, r, 15.0, c.bad),
+        Mic::Open => {
+            ui.p.circle(x, y, 7.5, c.good.alpha(0.35));
+            ui.p.ring(x, y, 7.5, 1.5, 1.0, c.good.alpha(0.6), c.good.alpha(0.6));
+        }
+        Mic::Talking => {
+            ui.p.circle(x, y, 11.5, c.good.alpha(0.22));
+            ui.p.circle(x, y, 8.0, c.good);
+        }
+    }
+}
 pub fn spaced(d: &str) -> String {
     let n = d.chars().count();
     if n < 5 || d.contains(['-', ' ']) {
@@ -1851,8 +1974,13 @@ mod tests {
             for i in Island::ALL.iter().copied() {
                 let (w, h) = size(&st, &sh, ctx, i);
                 assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
-                assert!(h > 0.0 || i == Island::Tray, "{i:?}");
+                assert!(h > 0.0 || matches!(i, Island::Tray | Island::Downloads), "{i:?}");
             }
+            // It is only there while something is on its way.
+            st.downloads = vec![smooth_platform::loads::Download::sample("web:a", smooth_core::config::DownloadSource::Browsers, "Brave")];
+            let (w, h) = size(&st, &sh, ctx, Island::Downloads);
+            assert!(w == H && h > 0.0);
+            st.downloads.clear();
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
             // Pointed at it says all, and is as wide as on a bar that lies.
             st.keys = Some(Keys { monitor: 0, width: pill_width(&st, &sh, ctx), hold: false });

@@ -303,6 +303,47 @@ impl Shared {
                 .count()
         }
     }
+    /// Which character of a paragraph `w` wide is at this point.
+    pub fn char_in(&self, text: &str, size: f32, weight: u16, w: f32, x: f32, y: f32) -> usize {
+        unsafe {
+            let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+            let Ok(l) = self.layout(text, size, weight, Some(w)) else { return 0 };
+            if l.HitTestPoint(x, y, &mut trail, &mut inside, &mut m).is_err() {
+                return 0;
+            }
+            let to = m.textPosition as usize + if trail.as_bool() { m.length as usize } else { 0 };
+            let mut n = 0;
+            text.chars()
+                .take_while(|c| {
+                    n += c.len_utf16();
+                    n <= to
+                })
+                .count()
+        }
+    }
+    /// Where the caret stands before character `at` of such a paragraph, and how high it is.
+    pub fn caret_in(&self, text: &str, size: f32, weight: u16, w: f32, at: usize) -> Rect {
+        let before: usize = text.chars().take(at).map(char::len_utf16).sum();
+        unsafe {
+            let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+            match self.layout(text, size, weight, Some(w)) {
+                Ok(l) if l.HitTestTextPosition(before as u32, false, &mut x, &mut y, &mut m).is_ok() => rect(x, y, 0.0, m.height),
+                _ => rect(0.0, 0.0, 0.0, size * 1.33),
+            }
+        }
+    }
+    /// The boxes behind the characters `from..to` of such a paragraph.
+    pub fn marked_in(&self, text: &str, size: f32, weight: u16, w: f32, from: usize, to: usize) -> Vec<Rect> {
+        let units = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>() as u32;
+        let (a, b) = (units(from), units(to));
+        let mut boxes = vec![DWRITE_HIT_TEST_METRICS::default(); 128];
+        let mut n = 0;
+        let read = |l: IDWriteTextLayout| unsafe { l.HitTestTextRange(a, b - a, 0.0, 0.0, Some(&mut boxes), &mut n) };
+        if b <= a || self.layout(text, size, weight, Some(w)).and_then(read).is_err() {
+            return vec![];
+        }
+        boxes.iter().take(n as usize).map(|m| rect(m.left, m.top, m.width.max(3.0), m.height)).collect()
+    }
 }
 
 /// An image in main memory; uploaded once per device.
@@ -615,6 +656,15 @@ impl<'a> Painter<'a> {
             self.dc.DrawText(text, &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
+    /// The same, turned clockwise around its middle.
+    pub fn icon_turned(&self, glyph: char, a: Rect, size: f32, col: Color, degrees: f32) {
+        let (b, k, (x, y)) = (self.base, self.scale, self.at(a).center_point());
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let turned = Matrix3x2 { M11: cos * k, M12: sin * k, M21: -sin * k, M22: cos * k, M31: b.M31 + k * (x - x * cos + y * sin), M32: b.M32 + k * (y - x * sin - y * cos) };
+        unsafe { self.dc.SetTransform(&turned) };
+        self.icon(glyph, a, size, col);
+        unsafe { self.dc.SetTransform(&b) };
+    }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {
         let gen = self.gfx.generation();
         if let Some((g, x)) = b.gpu.borrow().as_ref() {
@@ -653,6 +703,18 @@ impl<'a> Painter<'a> {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
             let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
             if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
+            }
+        }
+    }
+    /// The image stretched over `whole`, of which only what lies in `a` is shown.
+    pub fn image_part(&self, b: &Bitmap, whole: Rect, a: Rect, radius: f32, opacity: f32) {
+        let Some(img) = self.upload(b).filter(|_| self.sees(a)) else { return };
+        let (whole, a) = (self.at(whole), self.at(a));
+        let m = Matrix3x2 { M11: whole.w / b.w as f32, M12: 0.0, M21: 0.0, M22: whole.h / b.h as f32, M31: whole.x, M32: whole.y };
+        unsafe {
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
+            if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&D2D1_BRUSH_PROPERTIES { opacity, transform: m })) {
                 self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
             }
         }

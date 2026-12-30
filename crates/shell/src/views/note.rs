@@ -21,7 +21,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
         To::Sender | To::Flash | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
-        To::File(p) => Act::Url(p.clone()),
+        To::File(p) | To::Open(p) => Act::Url(p.clone()),
         To::Update => Act::Open(What::Update),
     };
     (pair(t.note.whole_sender(), format!("{}. {}", t.note.title, t.note.body)), act)

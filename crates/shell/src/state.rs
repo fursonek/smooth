@@ -13,6 +13,7 @@ use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
+use smooth_core::notch::Activity;
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
@@ -57,6 +58,8 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// The island at the top of the screen, in one of its forms.
+    Notch(crate::notch::Face),
     Settings(Page),
     Welcome(u8),
 }
@@ -111,6 +114,8 @@ pub enum Menu {
     Adapter,
     /// The graphics cards.
     Card,
+    /// A card on the desktop, by its place in the settings.
+    DeskCard(usize),
     RecycleBin,
     /// The question before a page of the settings starts over, or with About all of them.
     Reset(Page),
@@ -138,6 +143,10 @@ pub enum Page {
     /// Their icons on the bar, their windows and the switching between them.
     Apps,
     Home,
+    /// The island at the top of the screen.
+    Notch,
+    /// The cards on the desktop, and what happens while nobody is there.
+    Desk,
     Quick,
     Search,
     Alerts,
@@ -148,8 +157,24 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 16] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Notch,
+        Page::Desk,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -185,11 +210,16 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// The note on the desktop in `DeskState::writing`.
+    Desk,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
+    /// Volume of the second output, and how much later it plays.
+    Also,
+    Delay,
     Brightness(isize),
     App(String),
     Seek,
@@ -198,6 +228,8 @@ pub enum Slide {
     Corners,
     IconSize,
     Growth,
+    /// How large the island at the top is.
+    Notch,
     Recent,
     Distance,
     Size,
@@ -318,6 +350,8 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    /// Something with the cards on the desktop.
+    Desk(crate::desk::Do),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -341,6 +375,8 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Set up the extension for browsers, or remove it.
+    Browser(bool),
     Airplane(bool),
     Hotspot(bool),
     /// Connect a VPN, or let it go.
@@ -360,6 +396,8 @@ pub enum Act {
     AskForget(Option<String>),
     Forget(String),
     Output(String),
+    /// Play the same there too.
+    Also(Option<String>),
     Mixer,
     Mute,
     MuteApp(String, bool),
@@ -378,6 +416,14 @@ pub enum Act {
     Terminal(bool),
     Url(String),
     Reveal(String),
+    /// The details of one download, or all of them again; and pause or go on with one.
+    DownloadShow(Option<String>),
+    DownloadPause(String, bool),
+    /// Something with the island at the top of the screen.
+    Notch(crate::notch::Do),
+    /// Mute or unmute the microphone of the call that runs, and go to its program.
+    VoiceMute(bool),
+    VoiceOpen,
     /// Take a file off the list of those opened last. The file itself stays.
     Unlist(String),
     Copy(String),
@@ -464,6 +510,20 @@ impl Timer {
     }
 }
 
+/// The microphone of a call: silent, or somebody speaks into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mic {
+    Muted,
+    Open,
+    Talking,
+}
+impl Mic {
+    /// What to say of it when nobody can speak.
+    pub fn off(self) -> Option<&'static str> {
+        (self == Mic::Muted).then(|| tr("Microphone muted"))
+    }
+}
+
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -487,6 +547,8 @@ pub enum To {
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+    /// Something to open: a folder, or an address of a program.
+    Open(String),
 }
 
 /// What is known about new versions.
@@ -571,12 +633,24 @@ pub enum Pill {
     Hint,
     Toast,
     Shot,
+    /// Headphones have connected.
+    Handoff,
     Code,
     Timer,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
     Idle,
+}
+
+/// Headphones that have just connected, and whose sound can move there.
+#[derive(Clone, Debug)]
+pub struct Handoff {
+    pub id: String,
+    /// Where the sound was before.
+    pub back: String,
+    /// `None`: Windows is still deciding whether to move it by itself.
+    pub until: Option<Instant>,
 }
 
 /// Start, end, title, place, number of an own event, address of its video call.
@@ -658,6 +732,12 @@ pub struct State {
     /// Since when it has been silent.
     pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
+    /// The service behind the track, if it is one we know.
+    pub source: smooth_core::sites::Seen,
+    /// The same for every player, by its key.
+    pub sites: HashMap<u64, smooth_core::sites::Seen>,
+    /// Their pictures, ready to be drawn.
+    pub covers: Vec<(Arc<Pixels>, Rc<Bitmap>)>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
@@ -701,10 +781,14 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub handoff: Option<Handoff>,
     /// The app whose volume the pill shows, and how loud it is, if it is not that of everything.
     pub louder: Option<(String, f32)>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
+    /// The call or voice chat that runs, if anybody wants to know.
+    pub voice: Option<os::voice::Call>,
+    pub notch: crate::notch::NotchState,
     /// Until then the pill of an upright bar lies down for what has begun, see `pill_news`.
     pub told_until: Option<Instant>,
     /// The screen where a panel is open in the place an upright pill would lie down in.
@@ -720,6 +804,7 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
 
+    pub desk: crate::desk::DeskState,
     pub weather: Option<Weather>,
     /// The day whose hours the weather shows.
     pub forecast: usize,
@@ -728,6 +813,11 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    /// What is downloading, and the one of several that is looked at.
+    pub downloads: Vec<os::loads::Download>,
+    pub download_open: Option<String>,
+    /// Browsers that have just got all of a file, and until when that is to be seen.
+    pub web_full: Vec<(&'static str, Instant)>,
     pub screen: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
@@ -837,7 +927,41 @@ pub struct NoteRow {
     /// All of that sender are listed.
     pub open: bool,
 }
+/// how far a browser is with what it gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WebLoad {
+    /// `None`: it does not know itself how much there will be.
+    Part(Option<f32>),
+    All,
+}
+fn web_load(all: &[os::loads::Download], full: &[(&'static str, Instant)], browser: &str) -> Option<WebLoad> {
+    use smooth_core::config::DownloadSource;
+    let own: Vec<_> = all.iter().filter(|d| d.source == DownloadSource::Browsers && (d.from == browser || d.from == "Browser")).collect();
+    if own.is_empty() {
+        return full.iter().any(|f| f.0 == browser || f.0 == "Browser").then_some(WebLoad::All);
+    }
+    let known: Vec<_> = own.iter().filter_map(|d| Some((d.done, d.total?))).collect();
+    let (done, total) = known.iter().fold((0, 0), |s, d| (s.0 + d.0, s.1 + d.1));
+    // Not all of it before the browser says so.
+    Some(WebLoad::Part((total > 0).then(|| (done as f64 / total as f64).min(0.99) as f32)))
+}
+
 impl State {
+    /// What the ring around this app shows, if it is a browser that gets a file.
+    pub fn web_load(&self, t: &Task) -> Option<WebLoad> {
+        if !self.cfg.downloads.ring {
+            return None;
+        }
+        let browser = t.windows.iter().find_map(|h| os::loads::browser(&self.wins.iter().find(|w| w.hwnd == *h)?.exe))?;
+        web_load(&self.downloads, &self.web_full, browser)
+    }
+    /// The download the panel is about: the only one, or the one that was chosen.
+    pub fn download_shown(&self) -> Option<&os::loads::Download> {
+        match self.downloads.as_slice() {
+            [one] => Some(one),
+            all => all.iter().find(|d| Some(&d.key) == self.download_open.as_ref()),
+        }
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -880,6 +1004,9 @@ impl State {
             track: None,
             silent: None,
             players: vec![],
+            source: Default::default(),
+            sites: Default::default(),
+            covers: vec![],
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
@@ -911,8 +1038,11 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            handoff: None,
             louder: None,
             song_until: None,
+            voice: None,
+            notch: Default::default(),
             told_until: None,
             no_place: Cell::new(None),
             lyrics: None,
@@ -927,8 +1057,12 @@ impl State {
             towns: vec![],
             events: vec![],
             own: vec![],
+            desk: Default::default(),
             todos: vec![],
             stash: Default::default(),
+            downloads: vec![],
+            download_open: None,
+            web_full: vec![],
             screen: Default::default(),
             habits: Default::default(),
             accounts: vec![],
@@ -1086,6 +1220,20 @@ impl State {
     pub fn newest(&self) -> usize {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
         self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
+    }
+    /// The picture of a player, ready to be drawn.
+    pub fn drawn(&self, p: &Option<Arc<Pixels>>) -> Option<&Bitmap> {
+        let p = p.as_ref()?;
+        self.covers.iter().find(|k| Arc::ptr_eq(&k.0, p)).map(|k| &*k.1)
+    }
+    /// Players to choose from, if there is a choice.
+    pub fn choices(&self) -> Vec<&os::media::Player> {
+        let all: Vec<_> = self.players.iter().filter(|p| !p.title.is_empty()).collect();
+        if all.len() > 1 && self.track.is_some() {
+            all
+        } else {
+            vec![]
+        }
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
@@ -1292,7 +1440,7 @@ impl State {
         self.track.as_ref().filter(|t| self.heard(t))
     }
     fn heard(&self, t: &os::media::Track) -> bool {
-        self.cfg.pill.music && !self.cfg.pill.quiet.contains(&t.app)
+        self.cfg.pill.music && !os::media::is_quiet(&t.app, &self.cfg.pill.quiet)
     }
     /// The number of the line that is being sung.
     pub fn line(&self) -> Option<usize> {
@@ -1304,13 +1452,29 @@ impl State {
     }
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
-        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
+        let there = self.tells(monitor) && !self.notch_says() && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
         Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
+    }
+    /// Has this left the bar for the island at the top of the screen?
+    pub fn left(&self, a: Activity) -> bool {
+        self.cfg.notch.takes(a)
+    }
+    /// Has what is said now?
+    pub fn notch_says(&self) -> bool {
+        self.toast.as_ref().is_some_and(|t| self.left(crate::views::notch::kind_of(t)))
+    }
+    /// What the microphone of the call does.
+    pub fn voice_state(&self) -> Mic {
+        match &self.voice {
+            Some(c) if c.muted => Mic::Muted,
+            Some(c) if c.talking => Mic::Talking,
+            _ => Mic::Open,
+        }
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.volume_until.is_some_and(|t| t > now) && !self.left(Activity::Volume) {
             Pill::Volume
         } else if self.light.is_some_and(|l| l.1 > now) {
             Pill::Light
@@ -1325,16 +1489,18 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && !self.notch_says() && self.cfg.alerts.card == Corner::Off);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
-        } else if self.tells(monitor) && self.code.as_ref().is_some_and(|c| c.until > now) {
+        } else if self.handoff.as_ref().and_then(|h| h.until).is_some_and(|t| t > now) {
+            Pill::Handoff
+        } else if self.tells(monitor) && !self.left(Activity::Messages) && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
+        } else if self.music().is_some() && !self.left(Activity::Music) && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else {
             self.pill_rest()
@@ -1342,15 +1508,16 @@ impl State {
     }
     /// What it shows when nothing has just happened. That can last for hours.
     pub fn pill_rest(&self) -> Pill {
-        if self.timer.is_some() {
+        let music = self.music().filter(|_| !self.left(Activity::Music));
+        if self.timer.is_some() && !self.left(Activity::Timer) {
             Pill::Timer
-        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
+        } else if music.is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
+        } else if let Some((start, title)) = self.next_event().filter(|_| !self.left(Activity::Events)) {
             Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
+        } else if !self.busy_agents().is_empty() && !self.left(Activity::Agents) {
             Pill::Agents
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
+        } else if music.is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1413,6 +1580,13 @@ impl State {
     /// The app that stands for an agent.
     pub fn program(&self, a: &Agent) -> Option<&os::apps::App> {
         self.app_by(a.by).or_else(|| self.app(self.owner.get(&self.window(a)?.hwnd)?))
+    }
+    /// Which news of these agents are of interest. The island at the top shows those that wait, whatever the pill tells.
+    pub fn follows(&self, by: Maker) -> Agents {
+        match self.cfg.alerts.of(by) {
+            Agents::Off if self.cfg.notch.shows(Activity::Agents) => Agents::Needed,
+            a => a,
+        }
     }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {
@@ -1659,6 +1833,49 @@ pub mod tests {
         assert_eq!([st.pill(1), st.pill(2)], [Pill::Volume, Pill::Volume]);
     }
     #[test]
+    fn what_the_top_shows_leaves_the_pill_and_comes_back() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let soon = Instant::now() + Duration::from_secs(60);
+        let note =
+            os::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: "Hello".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let track = os::media::Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 9.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            rate: 1.0,
+            page: None,
+            icon: None,
+        };
+        (st.volume_until, st.timer, st.track) = (Some(soon), Some(Timer { total: 60, ends: soon, paused: None, focus: false }), Some(track));
+        st.toast = Some(Toast { note, until: soon, to: To::Sender });
+        // One after the other, as if what is in front were over.
+        let all = |st: &mut State| {
+            let mut v = vec![st.pill(1)];
+            let (volume, toast, timer) = (st.volume_until.take(), st.toast.take(), st.timer.take());
+            v.push(st.pill(1));
+            (st.volume_until, st.toast, st.timer) = (volume, toast, timer);
+            v
+        };
+        assert_eq!(all(&mut st), [Pill::Volume, Pill::Media]);
+        st.cfg.notch.on = true;
+        assert_eq!(all(&mut st), [Pill::Idle, Pill::Idle], "all of it is at the top");
+        st.cfg.notch.toggle(Activity::Messages);
+        st.cfg.notch.toggle(Activity::Music);
+        assert_eq!(all(&mut st), [Pill::Toast, Pill::Media], "what is switched off there stays here");
+        st.cfg.notch = smooth_core::notch::Notch { on: true, bar_too: true, ..Default::default() };
+        assert_eq!(all(&mut st), [Pill::Volume, Pill::Media], "on both");
+        st.cfg.notch = Default::default();
+        assert_eq!(all(&mut st), [Pill::Volume, Pill::Media], "and back");
+    }
+    #[test]
     fn a_stopwatch_counts_up_and_never_ends() {
         let mut t = Timer::up(Duration::from_secs(75));
         assert_eq!((t.shown().0.as_str(), t.over()), ("1:15", false));
@@ -1692,8 +1909,9 @@ pub mod tests {
             can_next: true,
             can_prev: true,
             can_seek: true,
-            source: Some(0),
-            sources: 1,
+            rate: 1.0,
+            page: None,
+            icon: None,
         }
     }
     #[test]
@@ -1876,5 +2094,19 @@ pub mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+
+    #[test]
+    fn the_ring_around_a_browser() {
+        use smooth_core::config::DownloadSource;
+        use WebLoad::*;
+        let one = |from: &'static str, done, total| os::loads::Download { done, total, ..os::loads::Download::sample("web:a", DownloadSource::Browsers, from) };
+        assert_eq!(web_load(&[], &[], "Edge"), None);
+        assert_eq!(web_load(&[one("Edge", 25, Some(100))], &[], "Edge"), Some(Part(Some(0.25))));
+        assert_eq!(web_load(&[one("Edge", 25, Some(100))], &[], "Firefox"), None);
+        assert_eq!(web_load(&[one("Edge", 25, None)], &[], "Edge"), Some(Part(None)), "a server that does not say it");
+        assert_eq!(web_load(&[one("Edge", 100, Some(100)), one("Edge", 100, Some(100))], &[], "Edge"), Some(Part(Some(0.99))), "the browser says when it is done");
+        assert_eq!(web_load(&[], &[("Edge", Instant::now())], "Edge"), Some(All));
+        assert_eq!(web_load(&[one("Edge", 1, Some(4))], &[("Edge", Instant::now())], "Edge"), Some(Part(Some(0.25))), "the next one has begun");
     }
 }

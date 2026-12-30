@@ -232,7 +232,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + outputs_height(st) + 44.0 + session_height(st)).min(620.0),
         Quick::Power => {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
             PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
@@ -273,7 +273,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let mut a = a;
             head(ui, &mut a, tr("Sound"), None);
             let st = ui.st;
-            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
+            ui.out.body = Some((a, 28.0 + outputs_height(st) + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
     }
@@ -607,7 +607,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
 fn device(st: &State, d: &Bluetooth) -> Option<Act> {
     match st.net.asked(d) {
         Some(a) if !a.failed => None,
-        _ if d.audio => Some(Act::Device(d.container, !d.connected)),
+        _ if d.can_link() => Some(Act::Device(d.container, !d.connected)),
         _ => Some(Act::Url(DEVICES.into())),
     }
 }
@@ -697,6 +697,28 @@ fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     }
     ui.text(label, a, 13.0, if on { 600 } else { 400 }, c.text);
     ui.spot(r, label, 12.0, act).role = Role::Radio(on);
+}
+
+fn outputs_height(st: &State) -> f32 {
+    st.sound.devices.len() as f32 * 44.0 + if st.sound.also.is_some() { 88.0 } else { 0.0 }
+}
+/// An output to choose, or to add to the one that is chosen.
+fn output(ui: &mut Ui, r: Rect, d: &smooth_platform::audio::Device) {
+    let (st, c) = (ui.st, ui.c);
+    let chosen = st.sound.device == d.id;
+    let also = st.sound.also.as_ref().is_some_and(|a| a.0 == d.id);
+    // The part of the same headphones that is for calls would only be in the way of the other.
+    let same = d.container != 0 && st.sound.devices.iter().any(|x| x.id == st.sound.device && x.container == d.container);
+    if chosen || same || st.sound.device.is_empty() {
+        return choice(ui, r, &d.name, chosen, Act::Output(d.id.clone()));
+    }
+    ui.p.fill(r, 12.0, if also { c.accent.alpha(0.12) } else { c.card });
+    ui.text(&d.name, rect(r.x + 14.0, r.y, r.w - 60.0, r.h), 13.0, if also { 600 } else { 400 }, c.text);
+    ui.spot(r, &d.name, 12.0, Act::Output(d.id.clone())).role = Role::Radio(false);
+    let b = rect(r.right() - 38.0, r.cy() - 15.0, 30.0, 30.0);
+    let (glyph, label, act) = if also { (g::CLOSE, tr("Stop playing here"), None) } else { (g::ADD, tr("Also play here"), Some(d.id.clone())) };
+    let s = ui.icon_button(b, glyph, &format!("{label}: {}", d.name), Act::Also(act));
+    s.tip = Some(label.into());
 }
 
 pub fn body(ui: &mut Ui, q: Quick) {
@@ -791,7 +813,10 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let (sub, col) = match st.net.asked(d) {
                     Some(a) if !a.failed => (under_way(a.connect), c.dim),
                     Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
-                    None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
+                    None if d.connected => (tr("Connected"), c.dim),
+                    None if d.can_link() => (tr("Paired"), c.dim),
+                    // Only the device can call the computer, not the other way round.
+                    None => (tr("Connects when you switch it on"), c.dim),
                 };
                 line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, device(st, d));
             }
@@ -811,7 +836,18 @@ pub fn body(ui: &mut Ui, q: Quick) {
             part(ui, a.cut_top(28.0), tr("Play through"), "ms-settings:sound");
             for d in &st.sound.devices {
                 let r = a.cut_top(44.0).inset(0.0, 2.0);
-                choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
+                output(ui, r, d);
+                if let Some((_, volume)) = st.sound.also.as_ref().filter(|x| x.0 == d.id) {
+                    let mut r = a.cut_top(44.0).inset(14.0, 4.0);
+                    ui.text(tr("Volume"), r.cut_left(76.0), 12.5, 400, c.dim);
+                    ui.right(&percent(*volume), r.cut_right(56.0), 12.5, 400, c.dim);
+                    ui.slider(r.center(r.w, 24.0), *volume, None, &format!("{}: {}", tr("Volume"), d.name), Slide::Also);
+                    let mut r = a.cut_top(44.0).inset(14.0, 4.0);
+                    let ms = st.cfg.general.also_delay;
+                    ui.text(tr("Delay"), r.cut_left(76.0), 12.5, 400, c.dim);
+                    ui.right(&format!("{ms} ms"), r.cut_right(56.0), 12.5, 400, c.dim);
+                    ui.slider(r.center(r.w, 24.0), ms as f32 / smooth_platform::twin::MOST as f32, None, tr("Delay"), Slide::Delay);
+                }
             }
             a.cut_top(12.0);
             part(ui, a.cut_top(28.0), tr("Apps"), "ms-settings:apps-volume");

@@ -2,7 +2,9 @@
 mod acts;
 mod app;
 mod ask;
+mod cards;
 mod clips;
+mod desk;
 mod drop;
 mod guard;
 mod icons;
@@ -10,6 +12,9 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod mist;
+mod notch;
+mod notch_picture;
 mod overlay;
 mod pick;
 mod render;
@@ -36,6 +41,8 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  --notch       open or close the motion island, with the keyboard
+  --notch-test  show a sample in it: call, music, download or message
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -68,11 +75,23 @@ fn main() {
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
+        // Started by a browser for our extension.
+        s if s.starts_with("chrome-extension://") => smooth_platform::browser::relay(),
         "--restore" => guard::give_back(),
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
+            }
+        }
+        "--notch" | "--notch-test" => {
+            let call = if first == "--notch" { Some(win::Call::Notch) } else { notch::Try::named(arg(1)).map(win::Call::Try) };
+            match call {
+                Some(c) => drop(win::call(c)),
+                None => {
+                    eprintln!("call, music, download or message?");
+                    std::process::exit(2);
+                }
             }
         }
         "--install" => end(install::install()),

@@ -2,7 +2,7 @@
 use crate::vpn::{self, Vpn};
 use crate::{headset, hotspot, Post};
 pub use smooth_core::bluetooth::Bluetooth;
-use smooth_core::bluetooth::{devices, kind, Level, Paired};
+use smooth_core::bluetooth::{address, devices, kind, Level, Paired};
 use smooth_core::hush::{out, Hush};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -435,11 +435,12 @@ fn sorts() -> [(bool, Result<HSTRING>); 2] {
 
 fn paired() -> Vec<Bluetooth> {
     const DEVICE: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    const ADDRESS: &HSTRING = h!("System.Devices.Aep.DeviceAddress");
     const MAJOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
     const MINOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Minor");
     const APPEARANCE: &HSTRING = h!("System.Devices.Aep.Bluetooth.Le.Appearance");
     let ask = |low_energy: bool, selector: Result<HSTRING>| -> Result<Vec<Paired>> {
-        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, DEVICE, MAJOR, MINOR, APPEARANCE]))?.join()?;
+        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, DEVICE, ADDRESS, MAJOR, MINOR, APPEARANCE]))?.join()?;
         let one = |d: DeviceInformation| {
             let p = d.Properties().ok()?;
             let class = property(&p, MAJOR).zip(property(&p, MINOR));
@@ -449,6 +450,7 @@ fn paired() -> Vec<Bluetooth> {
                 low_energy,
                 container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()),
                 kind: kind(class, property(&p, APPEARANCE)),
+                address: property::<HSTRING>(&p, ADDRESS).filter(|_| !low_energy).map_or(0, |a| address(&a.to_string())),
             })
         };
         Ok(all.into_iter().filter_map(one).collect())
@@ -602,11 +604,15 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     net.ask(device, connect);
                     // The driver may keep us waiting for its answer.
                     post(net.clone());
-                    let taken = headset::ask(device, connect);
+                    let address = net.devices.iter().find(|d| d.container == device).map_or(0, |d| d.address);
+                    let taken = headset::ask(device, connect, address);
                     later(&own, 600, Cmd::Asked(device, connect, if taken { 14 } else { 0 }));
                 }
                 Cmd::Asked(device, connect, left) => {
-                    let done = headset::ends().iter().any(|e| e.of == device && e.open) == connect;
+                    // Whatever makes no sound is only in the list of what is paired.
+                    let sound = net.devices.iter().any(|d| d.container == device && d.audio);
+                    let there = if sound { headset::ends().iter().any(|e| e.of == device && e.open) } else { paired().iter().any(|d| d.container == device && d.connected) };
+                    let done = there == connect;
                     if !done && left > 0 {
                         later(&own, 800, Cmd::Asked(device, connect, left - 1));
                     } else {

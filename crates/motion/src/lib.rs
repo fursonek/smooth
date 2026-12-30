@@ -175,6 +175,11 @@ impl Motion {
     pub fn panel(&self) -> Option<Spring> {
         self.spring(15.0, 0.78)
     }
+    /// The island at the top of the screen, whatever it turns into: there after a third of a second, a very little too far
+    /// on the way.
+    pub fn island(&self) -> Option<Spring> {
+        self.spring(19.0, 0.76)
+    }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)

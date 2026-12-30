@@ -142,6 +142,74 @@ impl Frame {
     }
 }
 
+/// a ring, or what is left of one, from the top around to the right. It runs down in the compositor.
+pub struct Arc {
+    pub visual: ShapeVisual,
+    ring: CompositionEllipseGeometry,
+}
+impl Arc {
+    pub fn new(gfx: &Gfx, r: Rect, line: f32, col: Color) -> Result<Arc> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
+        visual.SetSize(v2(r.w, r.h))?;
+        visual.SetOffset(v3(r.x, r.y))?;
+        let ring = c.CreateEllipseGeometry()?;
+        ring.SetCenter(v2(r.w / 2.0, r.h / 2.0))?;
+        ring.SetRadius(v2((r.w - line) / 2.0, (r.h - line) / 2.0))?;
+        let s = c.CreateSpriteShapeWithGeometry(&ring)?;
+        s.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
+        s.SetStrokeThickness(line)?;
+        s.SetStrokeStartCap(CompositionStrokeCap::Round)?;
+        s.SetStrokeEndCap(CompositionStrokeCap::Round)?;
+        visual.Shapes()?.Append(&s)?;
+        Ok(Arc { visual, ring })
+    }
+    /// `share` of it is there now, and none in `time`; `None`: it stays.
+    pub fn run(&self, share: f32, time: Option<Duration>) -> Result<()> {
+        self.ring.SetTrimStart(1.0 - share.clamp(0.0, 1.0))?;
+        let Some(time) = time.filter(|t| !t.is_zero()) else { return Ok(()) };
+        let c = self.ring.Compositor()?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &c.CreateLinearEasingFunction()?)?;
+        a.SetDuration(span(time))?;
+        self.ring.StartAnimation(h!("TrimStart"), &a)
+    }
+}
+
+impl Arc {
+    /// it fills up to this in `time`, from where it is; `None`: a piece of it goes round and round, for as long as
+    /// this ring is there.
+    pub fn fill(&self, share: Option<f32>, time: Option<Duration>) -> Result<()> {
+        let c = self.ring.Compositor()?;
+        let time = time.filter(|t| !t.is_zero());
+        let center = self.visual.Size()?;
+        self.visual.SetCenterPoint(v3(center.X / 2.0, center.Y / 2.0))?;
+        if share.is_none() && time.is_some() {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            let even = c.CreateLinearEasingFunction()?;
+            a.InsertKeyFrameWithEasingFunction(0.0, 0.0, &even)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, 360.0, &even)?;
+            a.SetDuration(span(Duration::from_millis(1600)))?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            self.visual.StartAnimation(h!("RotationAngleInDegrees"), &a)?;
+        }
+        let to = share.unwrap_or(0.22).clamp(0.0, 1.0);
+        let Some(time) = time else {
+            self.ring.StopAnimation(h!("TrimEnd"))?;
+            return self.ring.SetTrimEnd(to);
+        };
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrameWithEasingFunction(1.0, to, &c.CreateLinearEasingFunction()?)?;
+        a.SetDuration(span(time))?;
+        self.ring.StartAnimation(h!("TrimEnd"), &a)
+    }
+    /// Nothing of it yet.
+    pub fn empty(&self) -> Result<()> {
+        self.ring.SetTrimStart(0.0)?;
+        self.ring.SetTrimEnd(0.0)
+    }
+}
+
 /// Bars that dance to the music.
 pub struct Wave {
     pub visual: ShapeVisual,
@@ -190,6 +258,29 @@ impl Wave {
             let a = c.CreateScalarKeyFrameAnimation()?;
             a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
             a.SetDuration(span(time))?;
+            self.props.StartAnimation(n, &a)?;
+        }
+        Ok(())
+    }
+}
+
+/// how each bar goes up and down when nobody listens to the music: times in seconds, and heights on the way. The
+/// times have nothing in common, so it does not look like something that starts over.
+pub const DANCE: [(f32, [f32; 4]); 5] = [(1.13, [0.35, 0.9, 0.5, 0.75]), (0.89, [0.7, 0.3, 1.0, 0.45]), (1.31, [0.95, 0.5, 0.8, 0.3]), (1.01, [0.4, 0.85, 0.35, 0.95]), (1.21, [0.6, 0.25, 0.7, 0.4])];
+impl Wave {
+    /// go up and down by itself, in the compositor, until it is taken away.
+    pub fn dance(&self) -> Result<()> {
+        let c = self.props.Compositor()?;
+        let soft = c.CreateCubicBezierEasingFunction(v2(0.45, 0.0), v2(0.55, 1.0))?;
+        for (n, (time, high)) in BAR.iter().zip(DANCE) {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(0.0, high[0])?;
+            for (i, h) in high.iter().enumerate().skip(1) {
+                a.InsertKeyFrameWithEasingFunction(i as f32 / 4.0, *h, &soft)?;
+            }
+            a.InsertKeyFrameWithEasingFunction(1.0, high[0], &soft)?;
+            a.SetDuration(span(Duration::from_secs_f32(time)))?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
             self.props.StartAnimation(n, &a)?;
         }
         Ok(())

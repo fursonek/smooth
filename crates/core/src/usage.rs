@@ -2,6 +2,7 @@
 use crate::config::{Ai, Number, Showing};
 use crate::date::{Date, DAY};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 mod asked;
 mod money;
@@ -264,17 +265,37 @@ pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn
     }
     best
 }
+/// Every place where a copy of the Claude app may keep that history. An installation that is no longer used leaves its file behind, and a
+/// packaged one gets a folder of its own from Windows, so all of them have to be read to know which is the newest.
+pub fn claude_app_files(local: &Path, roaming: &Path) -> Vec<PathBuf> {
+    const NAME: &str = "plan-usage-history.json";
+    let inside = |p: PathBuf| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path());
+    let data = local.join("Claude-Data");
+    let packages = inside(local.join("Packages")).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("claude_")));
+    let packaged = packages.flat_map(|p| {
+        let cache = p.join("LocalCache");
+        let data = cache.join("Local").join("Claude-Data");
+        inside(data.clone()).chain([data, cache.join("Roaming").join("Claude")])
+    });
+    let dirs = inside(data.clone()).chain([data, roaming.join("Claude")]).chain(packaged);
+    dirs.map(|d| d.join(NAME)).filter(|f| f.is_file()).collect()
+}
 /// The history the Claude app keeps of the limits of the plan. It does not say when they start over, so a limit counts as over once all
-/// of its time has gone by since.
+/// of its time has gone by since. When that is true of all of them, the history says nothing about today.
 pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
-    let (seen, last) = v.get("samples")?.as_array()?.iter().filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s.get("u")?))).max_by_key(|s| s.0)?;
+    let used = |s: &Value, k: &str| Some(num(s.get("u")?, &[k])?.clamp(0.0, 100.0) as f32);
+    // Some samples are empty.
+    let told = v.get("samples")?.as_array()?.iter().filter(|s| used(s, "fh").or(used(s, "sd")).is_some());
+    let (seen, last) = told.filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s))).max_by_key(|s| s.0)?;
     let win = |k: &str, length: i64| {
-        let used = num(last, &[k])?.clamp(0.0, 100.0) as f32;
-        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length, worth: None })
+        let (used, over) = (used(last, k)?, now - seen >= length);
+        Some((over, Window { label: String::new(), used: if over { 0.0 } else { used }, resets_at: 0, length, worth: None }))
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
-    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
+    let known = windows.iter().any(|w| !w.0);
+    let windows = windows.into_iter().map(|w| w.1).collect();
+    known.then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
 }
 
 /// The last limits recorded in a Codex session file (one JSON object per line).
@@ -470,10 +491,31 @@ mod tests {
         let p = claude_app(APP, 101_000).unwrap();
         assert_eq!((p.id.as_str(), p.seen), ("claude", 101_000));
         assert_eq!(p.windows, [win(12.0, 0, 18000), win(28.0, 0, 7 * DAY)]);
-        assert_eq!((used(101_000 + 17_999), used(101_000 + 18_000), used(101_000 + 7 * DAY)), (vec![12.0, 28.0], vec![0.0, 28.0], vec![0.0, 0.0]));
+        assert_eq!((used(101_000 + 17_999), used(101_000 + 18_000)), (vec![12.0, 28.0], vec![0.0, 28.0]));
+        assert_eq!(claude_app(APP, 101_000 + 7 * DAY), None, "after a week nobody knows, which is not the same as nothing used");
+        let empty = APP.replace(r#""t":99000000"#, r#""t":102000000"#);
+        assert_eq!(claude_app(&empty, 102_000).unwrap().seen, 101_000, "an empty sample hides nothing");
         for bad in ["", "[]", "{}", r#"{"samples":[]}"#, r#"{"samples":[{"t":1,"u":{}}]}"#, r#"{"samples":[{"t":"x","u":{"fh":1}}]}"#] {
             assert_eq!(claude_app(bad, 0), None, "{bad}");
         }
+    }
+    #[test]
+    fn finds_every_copy_of_the_claude_app() {
+        let root = std::env::temp_dir().join(format!("smooth-claude-{}", std::process::id()));
+        let (local, roaming) = (root.join("Local"), root.join("Roaming"));
+        let package = local.join("Packages/Claude_abc/LocalCache");
+        let dirs = [local.join("Claude-Data/one"), roaming.join("Claude"), package.join("Roaming/Claude"), package.join("Local/Claude-Data/two")];
+        assert!(claude_app_files(&local, &roaming).is_empty());
+        for d in dirs.iter().chain([&local.join("Packages/Other_abc/LocalCache/Roaming/Claude")]) {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("plan-usage-history.json"), "{}").unwrap();
+        }
+        let mut found = claude_app_files(&local, &roaming);
+        let mut all: Vec<_> = dirs.iter().map(|d| d.join("plan-usage-history.json")).collect();
+        found.sort();
+        all.sort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found, all);
     }
     #[test]
     fn an_older_reading_can_know_when_it_starts_over() {

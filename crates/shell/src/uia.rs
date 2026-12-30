@@ -109,6 +109,18 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     Some((slot, place))
 }
 
+/// One piece of glass that has neither text fields nor a list.
+fn nodes(a: &App, slot: Slot, f: &crate::surface::Surface, k: f32) -> Vec<Node> {
+    let px = |r: Rect| crate::surface::px(r, k);
+    let group = surface_no(slot) << 20 | GROUP;
+    let mut out = vec![Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false }];
+    for p in f.page.order() {
+        let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
+        let name = if spot.detail.is_empty() { spot.label.clone() } else { format!("{}, {}", spot.label, spot.detail) };
+        out.push(Node { id: encode(slot, p), parent: group, name, role: Some(spot.role), r: px(r.offset(f.rect.x, f.rect.y)), value: spot.value, text: None, secret: false, hidden: false });
+    }
+    out
+}
 /// Copy what is shown now.
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
@@ -149,7 +161,24 @@ pub fn publish(a: &App) {
         }
         (s.input, Rc::new(out))
     });
-    let all: HashMap<_, _> = all.collect();
+    // The island at the top of the screen has windows of its own.
+    let above = a.notch.shown().map(|w| {
+        let nodes = w.parts.iter().flat_map(|(slot, f)| nodes(a, *slot, f, w.k)).collect();
+        (w.win, Rc::new(Snap { origin: w.origin, nodes, focus: w.focus.map_or(0, |(slot, p)| encode(slot, p)) }))
+    });
+    // So have the cards on the desktop.
+    let cards = a.desk_shown().map(|(win, r, k, name, out)| {
+        let group = surface_no(Slot::Pop) << 20 | GROUP;
+        let px = |r: Rect| crate::surface::px(r, k);
+        let node = |id, parent, name, role, r, value| Node { id, parent, name, role, r, value, text: None, secret: false, hidden: false };
+        let mut nodes = vec![node(group, 0, name, None, px(smooth_core::rect(0.0, 0.0, r.w / k, r.h / k)), 0.0)];
+        nodes.extend(out.spots.iter().enumerate().map(|(n, s)| {
+            let name = if s.detail.is_empty() { s.label.clone() } else { format!("{}, {}", s.label, s.detail) };
+            node(encode(Slot::Pop, Place::Chrome(n)), group, name, Some(s.role), px(s.r), s.value)
+        }));
+        (win, Rc::new(Snap { origin: (r.x as i32, r.y as i32), nodes, focus: 0 }))
+    });
+    let all: HashMap<_, _> = all.chain(above).chain(cards).collect();
     SNAPS.set(all);
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {
@@ -182,6 +211,15 @@ pub fn listening() -> bool {
 /// The keyboard is somewhere else now.
 pub fn focused(a: &App) {
     let Some((win, slot, p)) = a.focus else { return };
+    if listening() {
+        publish(a);
+        let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();
+        unsafe {
+            let _ = UiaRaiseAutomationEvent(&it, UIA_AutomationFocusChangedEventId);
+        }
+    }
+}
+pub fn focused_in(a: &App, win: isize, slot: Slot, p: Place) {
     if listening() {
         publish(a);
         let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();

@@ -3,6 +3,43 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- A motion island at the top of the screen for what goes on right now: music, downloads, calls, voice chats, timers, AI agents, the next
+  appointment and more. Point at the middle of the upper edge or click it to open it. Off until you switch it on under Settings → Motion
+  island, where you also choose what it shows.
+- Downloads: a ring fills around the browser on the bar, and an island for the bar shows what browsers, game launchers and the Microsoft Store
+  are downloading, with the time left. Both are off at first, under Settings → Islands → Downloads.
+- Several islands can be put together on one piece of glass, under Settings → Islands → "Combined islands".
+- Cards on the desktop, behind all windows: clock, calendar, weather, notes, pictures, music, batteries and more. Switch them on and arrange
+  them under Settings → Desktop.
+- A calm screen while you are away: after a while without a key or the mouse the windows blur, and the bar and the cards stand out. The first
+  movement brings everything back. Under Settings → Desktop.
+- These five come from Desktopsoftware by rafatahmed210907. The motion island goes back to one that dayumcodes proposed for Smooth.
+- Other Bluetooth devices than headphones can be disconnected in quick settings, too. They connect by themselves when you switch them on.
+- When Bluetooth headphones connect, the pill shows their name and battery. One click moves the sound there, and another moves it back.
+  Turn it off with "New headphones" under Settings → Notifications.
+- When more than one thing plays, the home panel and the player list them all with their pictures. Click one to control it, or pause it right
+  there. When something else starts to play after yours has stopped, the pill follows it.
+- An extension for Brave, Chrome and Edge tells Smooth about every tab that plays, with the icon of its page. Each tab can be paused,
+  skipped and brought to the front on its own. Set it up under Settings → Home panel. Nothing it says leaves your PC.
+- Two outputs can play the same, such as two pairs of Bluetooth headphones. Open Sound in quick settings and choose the plus beside the
+  second one. It has a volume of its own, and a delay in case the two are not in step.
+- Covers of videos keep their wide shape.
+- The pill warns you when Bluetooth headphones have 20% left, and again at 10%. Turn it off with "Low battery" under Settings →
+  Notifications.
+- A small badge on the cover shows where the music or video comes from: YouTube, Spotify, JioHotstar, Netflix, Prime Video and more, also
+  when it plays in a browser.
+- Start keeps tools, manuals and uninstallers apart: they are under "Tools and extras", below all apps. Search still finds them.
+
+### Fixed
+
+- The limits of Claude follow whichever Claude app told them last, also when there are several installations of it.
+- Claude no longer shows 100% left when its last numbers are more than a week old.
+- The cover of a song or video in a browser shows up also when the browser hands it over late.
+
 ## 0.7.1
 
 ### Fixed

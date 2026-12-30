@@ -99,6 +99,20 @@ impl App {
             self.at_desks(|| desks::go(to - now));
         }
     }
+    pub fn session(&mut self, s: Session) {
+        // As in Windows, Shift with Restart leads to the recovery options.
+        let shift = win::held(VK_SHIFT);
+        self.close(false);
+        self.save_now();
+        match s {
+            Session::Lock => util::session::lock(),
+            Session::Sleep => util::session::sleep(),
+            Session::Hibernate => util::session::hibernate(),
+            Session::SignOut => util::session::sign_out(),
+            Session::Restart => util::session::restart(shift),
+            Session::ShutDown => util::session::shut_down(),
+        }
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
@@ -325,6 +339,10 @@ impl App {
                         self.dirty |= topic::MEDIA;
                     }
                 }
+                if c == media::Cmd::Show {
+                    self.close(false);
+                    util::let_forward();
+                }
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(Timer::new(s, false)),
@@ -496,20 +514,8 @@ impl App {
                 }
             }
 
-            Act::Session(s) => {
-                // As in Windows, Shift with Restart leads to the recovery options.
-                let shift = win::held(VK_SHIFT);
-                self.close(false);
-                self.save_now();
-                match s {
-                    Session::Lock => util::session::lock(),
-                    Session::Sleep => util::session::sleep(),
-                    Session::Hibernate => util::session::hibernate(),
-                    Session::SignOut => util::session::sign_out(),
-                    Session::Restart => util::session::restart(shift),
-                    Session::ShutDown => util::session::shut_down(),
-                }
-            }
+            Act::Session(s) => self.session(s),
+            Act::Desk(d) => self.desk_do(d),
 
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
@@ -529,6 +535,21 @@ impl App {
                 }
                 self.switch(net::Cmd::Airplane(on));
                 self.dirty |= topic::NET;
+            }
+            Act::Browser(on) => {
+                let done = if on {
+                    crate::install::browser_setup()
+                } else {
+                    crate::install::browser_undo();
+                    Ok(())
+                };
+                match done {
+                    Ok(()) => self.set(|c| c.home.tabs = on),
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+                if self.st.cfg.home.tabs {
+                    let _ = self.to.media.send(media::Cmd::Browsers);
+                }
             }
             Act::Hotspot(on) => {
                 self.st.net.hotspot = Some(on);
@@ -596,7 +617,17 @@ impl App {
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
+                if let Some(t) = self.st.handoff.as_mut().and_then(|h| h.until.as_mut()) {
+                    // Long enough to see it, and to change one's mind.
+                    *t = Instant::now() + crate::app::HANDOFF;
+                }
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
+                self.dirty |= topic::SOUND;
+            }
+            Act::Also(id) => {
+                self.st.sound.also = id.clone().map(|id| (id, 0.0));
+                let _ = self.to.audio.send(audio::Cmd::AlsoDelay(self.st.cfg.general.also_delay));
+                let _ = self.to.audio.send(audio::Cmd::Also(id));
                 self.dirty |= topic::SOUND;
             }
             Act::Mixer => {
@@ -677,6 +708,26 @@ impl App {
                 self.st.recent.retain(|r| !r.1.eq_ignore_ascii_case(&p));
                 self.dirty |= topic::SEARCH;
                 jobs::forget_recent(&self.link, p);
+            }
+            Act::DownloadShow(key) => {
+                self.st.download_open = key;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Notch(d) => self.notch_do(d, at),
+            Act::VoiceMute(m) => {
+                if let Some(c) = &mut self.st.voice {
+                    c.muted = m;
+                }
+                let _ = self.to.voice.send(smooth_platform::voice::Cmd::Mute(m));
+                self.dirty |= topic::VIEW;
+            }
+            Act::VoiceOpen => {
+                if let Some(id) = self.st.voice.as_ref().map(|c| self.st.app_of(c.exe.clone())) {
+                    self.show(&id);
+                }
+            }
+            Act::DownloadPause(key, pause) => {
+                let _ = self.to.downloads.send(smooth_platform::loads::Cmd::Pause(key, pause));
             }
             Act::Reveal(p) => {
                 self.expect();
@@ -1002,7 +1053,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Desk => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1094,6 +1145,7 @@ impl App {
                     self.arrange(|p| p.rename(id, &t));
                 }
             }
+            Field::Desk => self.keep_note(true),
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
             Field::Engine => {

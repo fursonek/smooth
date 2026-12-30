@@ -5,10 +5,13 @@ use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use smooth_core::notch::Activity;
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
+/// The same between two islands on one piece of glass.
+const SEAM: f32 = 2.0;
 /// How far panels stay from the edges of the screen at least.
 const MARGIN: f32 = 8.0;
 /// How deep the strip is that is kept free for the bar.
@@ -39,7 +42,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let bar = &st.cfg.bar;
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
-    let order: Vec<_> = st.islands_on(ctx.monitor).collect();
+    // That of the downloads is only there while there are some, or while it is open.
+    let some = |i: &Island| *i != Island::Downloads || !st.downloads.is_empty() && !st.left(Activity::Downloads) || grown.is_some_and(|g| g.0 == *i);
+    let order: Vec<_> = st.islands_on(ctx.monitor).filter(some).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let long = |ctx: Ctx, i: Island| match i {
@@ -75,6 +80,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = long(*ctx, Island::Apps);
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
+    // Those that share a piece of glass stand closer to each other.
+    let near: Vec<Island> = [&left, &middle, &right].iter().flat_map(|r| r.windows(2)).filter(|p| bar.together(p[0].kind, p[1].kind)).map(|p| p[0].kind).collect();
+    let tuck = |r: Vec<Item<Island>>| r.into_iter().map(|i| Item { w: i.w - if near.contains(&i.kind) { GAP - SEAM } else { 0.0 }, ..i }).collect::<Vec<_>>();
+    let (left, middle, right) = (tuck(left), tuck(middle), tuck(right));
     let mut placed = rows([&left, &middle, &right], width, GAP, margin);
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
@@ -90,6 +99,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         };
         placed = grow(&placed, i, s.0, hold, width, GAP, margin);
     }
+    placed.iter_mut().filter(|p| near.contains(&p.kind)).for_each(|p| p.w += GAP - SEAM);
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let deep = match grown {
@@ -108,6 +118,23 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Up to here all counts from where the bar begins, which is the right end.
         out.iter_mut().for_each(|p| p.1 = p.1.mirror(ctx.w));
     }
+    out
+}
+/// Which islands share one piece of glass, and where that is. `held`: this one hangs on the pointer.
+pub fn packs(st: &State, places: &[(Island, Rect)], held: Option<Island>) -> Vec<(Vec<Island>, Rect)> {
+    let bar = &st.cfg.bar;
+    let mut out: Vec<(Vec<Island>, Rect)> = vec![];
+    for (i, r) in places.iter().filter(|p| Some(p.0) != held && bar.group_of(p.0).is_some()) {
+        match out.last_mut().filter(|o| bar.together(o.0[0], *i) && bar.zone(o.0[0]) == bar.zone(*i)) {
+            Some((all, a)) => {
+                all.push(*i);
+                let (x, y) = (a.x.min(r.x), a.y.min(r.y));
+                *a = rect(x, y, a.right().max(r.right()) - x, a.bottom().max(r.bottom()) - y);
+            }
+            None => out.push((vec![*i], *r)),
+        }
+    }
+    out.retain(|p| p.0.len() > 1);
     out
 }
 /// Whether the pill tells something next to an upright bar that has no place for it at rest.
@@ -191,6 +218,9 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
     let from = |x: f32, w: f32| if mirrored(st) { ctx.w - x - w } else { x };
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| from(x, p.1.w) - from(p.1.x, p.1.w)).filter(|dx| *dx != 0.0) else { return };
     let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
+    let mut row = row;
+    let near: Vec<Island> = places.windows(2).filter(|p| st.cfg.bar.together(p[0].0, p[1].0) && zone(p[0].0) == zone(p[1].0)).map(|p| p[0].0).collect();
+    row.iter_mut().filter(|p| near.contains(&p.kind)).for_each(|p| p.w -= GAP - SEAM);
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
     let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
     places.retain_mut(|(k, r)| row.iter().find(|p| p.kind == *k).map(|p| r.x = from(p.x, r.w)).is_some());
@@ -444,6 +474,43 @@ mod tests {
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
         }
+    }
+    #[test]
+    fn combined_islands_stand_close_on_one_piece_of_glass() {
+        let sh = shared();
+        for edge in [Edge::Bottom, Edge::Left] {
+            let (mut ctx, mut st) = screen(2560.0, 1440.0);
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Status, Island::Cpu, Island::Github, Island::Memory];
+            let alone = islands(&st, &sh, &mut ctx, None);
+            assert!(packs(&st, &alone, None).is_empty(), "off at first");
+            st.cfg.bar.combine = true;
+            st.cfg.bar.groups = vec![vec![Island::Cpu, Island::Memory]];
+            st.cfg.bar.gather();
+            let v = islands(&st, &sh, &mut ctx, None);
+            let at = |i: Island| v.iter().position(|p| p.0 == i).unwrap();
+            assert_eq!(at(Island::Cpu) + 1, at(Island::Memory));
+            let seat = |r: Rect| edge.seat((ctx.w, ctx.h), r);
+            let (a, b, c) = (seat(v[at(Island::Cpu)].1), seat(v[at(Island::Memory)].1), seat(v[at(Island::Github)].1));
+            assert_eq!((b.at - a.end(), c.at - b.end()), (SEAM, GAP));
+            let was = |i: Island| seat(alone.iter().find(|p| p.0 == i).unwrap().1).len;
+            assert_eq!((a.len, b.len), (was(Island::Cpu), was(Island::Memory)), "as wide as alone");
+            let all = packs(&st, &v, None);
+            assert_eq!(all.len(), 1);
+            assert_eq!((all[0].0.as_slice(), seat(all[0].1).at, seat(all[0].1).end()), (&[Island::Cpu, Island::Memory][..], a.at, b.end()));
+            assert!(packs(&st, &v, Some(Island::Cpu)).is_empty(), "one hangs on the pointer");
+        }
+    }
+    #[test]
+    fn downloads_only_take_room_while_there_are_some() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.put(Island::Downloads, Some(Zone::Middle));
+        let there = |v: Vec<(Island, Rect)>| v.iter().any(|(i, r)| *i == Island::Downloads && r.w > 40.0);
+        assert!(!there(islands(&st, &sh, &mut ctx, None)));
+        assert!(there(islands(&st, &sh, &mut ctx, Some((Island::Downloads, (300.0, 100.0))))), "its panel stays when the last one is done");
+        st.downloads = vec![smooth_platform::loads::Download::sample("steam:1", smooth_core::config::DownloadSource::Steam, "Steam")];
+        assert!(there(islands(&st, &sh, &mut ctx, None)));
     }
     #[test]
     fn the_button_for_the_desktop_goes_to_the_corner() {

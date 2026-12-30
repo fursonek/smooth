@@ -14,7 +14,7 @@ use smooth_core::color::Color;
 use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
+use smooth_motion::{Motion, Spring};
 use smooth_platform::taskbar::{strip_rect, Strip};
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
@@ -65,7 +65,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some_and(|i| st.cfg.bar.floats() || st.cfg.bar.group_of(i).is_some() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -209,6 +209,14 @@ fn ask_again(tries: &mut u8, lost: bool) -> bool {
     lost && *tries <= STRIP_TRIES
 }
 
+/// Several islands on one piece of glass.
+struct Pack {
+    all: Vec<Island>,
+    glass: Glass,
+    carrier: Carrier,
+    r: Rect,
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -227,6 +235,8 @@ pub struct Overlay {
     feeler: SpriteVisual,
     /// One piece of glass from side to side, under the islands.
     band: Option<Glass>,
+    /// The same under islands that are combined.
+    packs: Vec<Pack>,
     /// A window fills this screen, up to the bar.
     pub filled: bool,
     /// The thin line where a hidden bar is, and its colour.
@@ -323,6 +333,7 @@ impl Overlay {
             _target: target,
             feeler,
             band: None,
+            packs: vec![],
             line: None,
             filled: false,
             bars,
@@ -375,7 +386,7 @@ impl Overlay {
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
     /// How strong the shadows are, and how round.
-    fn shadow(st: &State) -> (f32, f32) {
+    pub fn shadow(st: &State) -> (f32, f32) {
         (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
     }
     fn glow(st: &State) -> Color {
@@ -441,6 +452,9 @@ impl Overlay {
         }
         if let Some(b) = &self.band {
             b.style(&self.style, &st.pal)?;
+        }
+        for p in &self.packs {
+            p.glass.style(&self.style, &st.pal)?;
         }
         self.target = None;
         if let Some((l, _)) = self.line.take() {
@@ -516,7 +530,7 @@ impl Overlay {
         self.feeler.SetIsVisible(live)
     }
     /// One strip of glass with everything on it, or a piece for each island.
-    fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
+    fn unite(&mut self, st: &State, motion: Motion, places: &[(Island, Rect)], held: Option<Island>, spring: Option<Spring>) -> Result<()> {
         let (whole, time) = (self.whole(st), motion.popover());
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
@@ -534,13 +548,54 @@ impl Overlay {
                 _ => {}
             }
         }
+        self.pack(st, motion, if whole { vec![] } else { layout::packs(st, places, held) }, spring)?;
         // Islands that are leaving stay as they are.
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
                 let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
-                s.glass.bare(whole && flat, time)?;
+                let packed = self.packs.iter().any(|p| p.all.contains(i));
+                s.glass.bare((whole || packed) && flat, time)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Lay a piece of glass under each of these groups of islands.
+    fn pack(&mut self, st: &State, motion: Motion, all: Vec<(Vec<Island>, Rect)>, spring: Option<Spring>) -> Result<()> {
+        let mut old = std::mem::take(&mut self.packs);
+        for (all, r) in all {
+            let shape = Shape { rect: px(r, self.scale), radius: views::radius(st, &What::Island(all[0]), (r.w, r.h)) * self.scale };
+            match old.iter().position(|p| p.all.iter().any(|i| all.contains(i))) {
+                Some(k) => {
+                    let mut p = old.remove(k);
+                    let moved = p.glass.move_to(shape, spring);
+                    (p.all, p.r) = (all, r);
+                    self.packs.push(p);
+                    moved?;
+                }
+                None => {
+                    let glass = Glass::new(&self.gfx, self.whole_screen())?;
+                    glass.style(&self.style, &st.pal)?;
+                    glass.move_to(shape, None)?;
+                    let carrier = Carrier::new(&self.gfx, &glass)?;
+                    let kids = self.bars.Children()?;
+                    match &self.band {
+                        Some(b) => kids.InsertAbove(&carrier.visual, &b.root)?,
+                        None => kids.InsertAtBottom(&carrier.visual)?,
+                    }
+                    if self.side.shows(all[0]) {
+                        glass.fade_in(motion.popover())?;
+                    } else {
+                        carrier.stow()?;
+                        glass.show()?;
+                    }
+                    self.packs.push(Pack { all, glass, carrier, r });
+                }
+            }
+        }
+        for p in old {
+            self.bars.Children()?.Remove(&p.carrier.visual)?;
         }
         Ok(())
     }
@@ -578,7 +633,7 @@ impl Overlay {
     }
 
     /// Bring everything on this screen in line with the state.
-    pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+    pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u64) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -716,7 +771,7 @@ impl Overlay {
             self.leaving.push((s, c));
         }
 
-        self.unite(st, motion, held.map(|h| h.0))?;
+        self.unite(st, motion, &places, held.map(|h| h.0), if unseen || first { None } else { motion.panel() })?;
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
@@ -873,7 +928,7 @@ impl Overlay {
     }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
-    pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
+    pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u64) -> Result<()> {
         if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
@@ -1213,27 +1268,37 @@ impl Overlay {
         // The pill alone comes out from below itself.
         let far = |s: Seat| if self.alone { 0.0 } else { (s.at - x).max(x - s.end()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
-        let (first, last) = list.iter().map(|l| far(self.seat(l.1.rect))).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
+        // Combined islands go and come together with the glass they are on.
+        let on = |i: Island, r: Rect| self.packs.iter().find(|p| p.all.contains(&i)).map_or(r, |p| p.r);
+        let (first, last) = list.iter().map(|l| far(self.seat(on(l.0, l.1.rect)))).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
-        for (i, s, c, on) in list {
-            let place = self.seat(s.rect);
+        for (i, s, c, comes) in list {
+            let place = self.seat(on(i, s.rect));
             let f = far(place);
             // Gathered under the pointer, from where they spread out.
             let pull = if self.alone { 0.0 } else { ((x - place.middle()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let near = (1.0 - f / 600.0).max(0.0);
-            let _ = if on {
+            let glass = self.packs.iter().find(|p| p.all[0] == i);
+            let _ = if comes {
                 let after = motion.wave(f - first);
                 if i == Island::Apps {
                     let _ = s.page.emerge(&cx, x - place.at, after);
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
-                c.enter(self.away(st, s.rect, pull, 0.66 - 0.36 * near), motion.emerge(near), after, motion.content_out())
+                let away = self.away(st, s.rect, pull, 0.66 - 0.36 * near);
+                if let Some(p) = glass {
+                    let _ = p.carrier.enter(self.away(st, p.r, pull, 0.66 - 0.36 * near), motion.emerge(near), after, motion.content_out());
+                }
+                c.enter(away, motion.emerge(near), after, motion.content_out())
             } else {
                 // The furthest go first, the last one is where the pointer was.
                 let after = motion.wave((last - f) * 0.4);
                 longest = longest.max(after);
                 // Not beside something full screen, which is to have the edge at once.
                 let run_up = motion.run_up(near).filter(|_| !self.alone && !self.kept_off);
+                if let Some(p) = glass {
+                    let _ = p.carrier.leave(self.away(st, p.r, pull * 0.6, 0.72), motion.sink(), after, motion.sinking(), run_up);
+                }
                 c.leave(self.away(st, s.rect, pull * 0.6, 0.72), motion.sink(), after, motion.sinking(), run_up)
             };
         }
@@ -1448,6 +1513,9 @@ impl Overlay {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
+        for p in &self.packs {
+            soon(p.glass.tick(now).ok().flatten());
+        }
         let mut gone = false;
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);

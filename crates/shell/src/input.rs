@@ -860,6 +860,9 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                if self.st.cfg.bar.combine {
+                    self.set(|c| c.bar.gather());
+                }
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
@@ -897,6 +900,9 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                if self.st.cfg.bar.combine {
+                    self.set(|c| c.bar.gather());
+                }
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -927,6 +933,20 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Volume(v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Also => {
+                if let Some(a) = &mut self.st.sound.also {
+                    a.1 = v;
+                }
+                let _ = self.to.audio.send(audio::Cmd::AlsoVolume(v));
+                self.dirty |= topic::SOUND;
+            }
+            Slide::Delay => {
+                // In tens: nobody hears less.
+                let ms = (v * smooth_platform::twin::MOST as f32 / 10.0).round() as u32 * 10;
+                let _ = self.to.audio.send(audio::Cmd::AlsoDelay(ms));
+                self.set(|c| c.general.also_delay = ms);
+                self.dirty |= topic::SOUND;
+            }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
                     (x.volume, x.muted) = (v, false);
@@ -955,6 +975,10 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Notch => {
+                let (least, most) = smooth_core::notch::Notch::SIZE;
+                self.set(|c| c.notch.size = ((least + (most - least) * v) * 20.0).round() / 20.0)
+            }
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
@@ -962,7 +986,7 @@ impl App {
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
-    fn slide_end(&mut self, s: &Slide) {
+    pub fn slide_end(&mut self, s: &Slide) {
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
             (Slide::Seek, Some(t)) => {
@@ -1279,7 +1303,9 @@ impl App {
                 }
             }
         }
-        if let Some((n, _)) = self.front() {
+        if let Some(h) = self.note_window() {
+            win::cancel_ime(h);
+        } else if let Some((n, _)) = self.front() {
             win::cancel_ime(self.screens[n].input);
         }
     }
@@ -1319,7 +1345,7 @@ impl App {
         !self.st.masked(f) && if text.is_empty() { self.st.rtl } else { starts_rtl(text) }
     }
     /// Typing into a field; `true` when it changed the text.
-    fn edit_key(&mut self, f: Field, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
+    pub fn edit_key(&mut self, f: Field, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         let host = self.link_host();
         let k = if self.reads_left(f) { turned(k) } else { k };
         let t = self.st.drafts.entry(f).or_default();
@@ -1418,6 +1444,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Desk => self.note_typed(),
             _ => {}
         }
     }

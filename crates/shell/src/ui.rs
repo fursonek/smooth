@@ -89,11 +89,13 @@ pub mod g {
     pub const HOME: char = '\u{E80F}';
     pub const SEE: char = '\u{E7B3}';
     pub const HIDE: char = '\u{ED1A}';
+    pub const SHOW: char = '\u{E7B3}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
     pub const STASH: char = '\u{F0E3}';
     pub const BOLT: char = '\u{E945}';
+    pub const STAR: char = '\u{E735}';
     pub const SCREEN: char = '\u{E7F4}';
     pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
@@ -207,11 +209,19 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// How much of a file has come, around the icon of the browser that gets it. `None`: it goes round until that is known.
+    Ring(Option<f32>, Color),
+    /// All of it has: over the icon, with the colour of what is written on it.
+    Full(Color, Color),
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
     pub fn turns(&self) -> bool {
         matches!(self, Drawn::Mark | Drawn::Squares)
+    }
+    /// Whether it lies around an icon.
+    pub fn around(&self) -> bool {
+        matches!(self, Drawn::Ring(..) | Drawn::Full(..))
     }
 }
 impl PartialEq for Drawn {
@@ -219,6 +229,8 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Ring(a, x), Drawn::Ring(b, y)) => a == b && x == y,
+            (Drawn::Full(a, x), Drawn::Full(b, y)) => a == b && x == y,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
@@ -243,6 +255,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// It moves by itself: nobody listens to what is played.
+    pub dance: bool,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
@@ -571,11 +585,88 @@ impl<'a, 'p> Ui<'a, 'p> {
             None => self.picture(&app, r),
         }
     }
+    /// The picture of what plays with the service in the corner. Without a picture the service is all there is.
+    pub fn playing(&self, r: Rect, radius: f32) {
+        if let Some(t) = &self.st.track {
+            self.art(r, radius, self.st.cover.as_ref().map(|c| &*c.1), &t.app, self.st.source.site, self.st.drawn(&t.icon));
+        }
+    }
+    /// `icon`: that of the page. It says more than a mark of ours.
+    pub fn art(&self, r: Rect, radius: f32, cover: Option<&Bitmap>, app: &str, site: Option<&smooth_core::sites::Site>, icon: Option<&Bitmap>) {
+        let app = || IconRef::App(crate::views::home::player_app(self.st, app));
+        match (cover, icon, site) {
+            (Some(k), ..) => {
+                self.p.image(k, r, radius, 1.0);
+                // Small covers need a badge that is large for them, or nobody could tell what it is.
+                let s = (r.h * 0.3).max(16.0).round();
+                let b = rect(r.right() - s + s * 0.2, r.bottom() - s + s * 0.2, s, s);
+                // A rim, so that it stands out from any picture.
+                let rim = |col| self.p.circle(b.cx(), b.cy(), s / 2.0 + (s * 0.08).max(1.5), col);
+                let dark = if self.c.dark { smooth_core::color::rgb(0x111114) } else { Color::WHITE };
+                match (icon, site) {
+                    (Some(i), _) => {
+                        rim(dark);
+                        // Pages draw their icons for a light ground more often than for a dark one.
+                        self.p.circle(b.cx(), b.cy(), s / 2.0, Color::WHITE);
+                        self.p.image_fit(i, b.center(s * 0.68, s * 0.68), 1.0);
+                    }
+                    (None, Some(x)) => {
+                        rim(dark);
+                        self.site(x, b, s / 2.0);
+                    }
+                    (None, None) => self.picture(&app(), b),
+                }
+            }
+            (None, None, Some(x)) => self.site(x, r, radius),
+            (None, None, None) if r.h < 60.0 => self.picture(&app(), r),
+            (None, i, None) | (None, i, Some(_)) => {
+                self.plate(r, radius, self.c.track);
+                let place = r.center(r.h * 0.48, r.h * 0.48);
+                match i {
+                    Some(i) => self.p.image_fit(i, r.center(r.h * 0.56, r.h * 0.56), 1.0),
+                    None => self.picture(&app(), place),
+                }
+            }
+        }
+    }
+    /// The mark of a service.
+    fn site(&self, x: &smooth_core::sites::Site, r: Rect, radius: f32) {
+        use smooth_core::sites::Mark;
+        self.p.fill(r, radius, x.color);
+        let h = r.h;
+        match x.mark {
+            Mark::Play => self.p.icon(g::PLAY, r, h * 0.5, x.ink),
+            Mark::Star => self.p.icon(g::STAR, r, h * 0.58, x.ink),
+            Mark::Text(s) => self.center(s, r, h * 0.62, 700, x.ink),
+            // Three arcs over each other, as they come from a loudspeaker.
+            Mark::Waves => {
+                for (n, w) in [(0.0, 0.1), (1.0, 0.085), (2.0, 0.07)] {
+                    let (radius, y) = (h * (0.42 - 0.07 * n), r.cy() + h * (0.21 + 0.09 * n));
+                    let half = 0.125 - 0.008 * n;
+                    // An arc starts at the top, so one across it has two halves.
+                    self.p.arc(r.cx(), y, radius, h * w, -half, half, x.ink);
+                }
+            }
+        }
+    }
     pub fn empty(&self, r: Rect, glyph: char, title: &str, sub: &str) {
         let a = r.center(r.w - 40.0, 78.0);
         self.p.icon(glyph, rect(a.x, a.y, a.w, 26.0), 22.0, self.c.faint);
         self.center(title, rect(a.x, a.y + 32.0, a.w, 20.0), 13.0, 600, self.c.dim);
         self.center(sub, rect(a.x, a.y + 52.0, a.w, 18.0), 12.0, 400, self.c.faint);
+    }
+}
+
+/// Where a cover goes that may be `h` high: a square, or the shape of a film for those of videos. Pictures of 4:3 count
+/// as such too, for YouTube puts black bars above and below.
+pub fn cover_size(cover: Option<&Bitmap>, h: f32) -> (f32, f32) {
+    match cover {
+        Some(b) if b.w * 10 >= b.h * 13 => {
+            // A little lower, so that it does not look much larger than a square one.
+            let h = (h * 0.86).round();
+            ((h * 16.0 / 9.0).round(), h)
+        }
+        _ => (h, h),
     }
 }
 
@@ -596,11 +687,22 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// How thick the ring around an icon is.
+pub const RING: f32 = 3.0;
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        // What is there of it goes round above this, in the compositor.
+        Drawn::Ring(_, col) => p.arc(r.cx(), r.cy(), (r.w - RING) / 2.0, RING, 0.0, 1.0, col.alpha(0.26)),
+        Drawn::Full(col, ink) => {
+            p.circle(r.cx(), r.cy(), r.w / 2.0, *col);
+            let (all, size) = (smooth_core::i18n::percent(100u32), r.w * 0.31);
+            let w = p.measure(&all, size, 700);
+            p.text(&all, rect(r.cx() - w / 2.0, r.cy() - size, w + 6.0, size * 2.0), Ui::style(size, 700, *ink, smooth_compose::Align::Left));
+        }
         // Four drops around a point, or four squares; the same in every language.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

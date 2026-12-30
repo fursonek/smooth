@@ -141,6 +141,13 @@ impl TextBox {
         let clean: String = clean.chars().take(MOST.saturating_sub(self.len() - (b - a))).collect();
         self.replace(a, b, &clean);
     }
+    /// The same for text of several lines.
+    pub fn insert_lines(&mut self, s: &str) {
+        let (a, b) = self.selection();
+        let room = crate::desk::TEXT_MOST.saturating_sub(self.len() - (b - a));
+        let clean: String = crate::desk::clean(s).chars().take(room).collect();
+        self.replace(a, b, &clean);
+    }
     fn to(&self, m: Move) -> usize {
         let c: Vec<char> = self.text.chars().collect();
         let mut i = self.caret;
@@ -240,6 +247,15 @@ mod tests {
         assert_eq!(t.text, "one 3");
         t.insert("a\r\nb");
         assert_eq!(t.text, "one a b3");
+    }
+    #[test]
+    fn a_note_has_lines() {
+        let mut t = TextBox::new("ab");
+        t.go(Move::Left, false);
+        t.insert_lines("1\r\n2");
+        assert_eq!((t.text.as_str(), t.caret), ("a1\n2b", 4));
+        t.insert_lines(&"x".repeat(5000));
+        assert_eq!(t.len(), crate::desk::TEXT_MOST);
     }
     #[test]
     fn an_emoji_is_one_sign() {

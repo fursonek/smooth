@@ -35,6 +35,10 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
     }
+    // A picture on the desktop.
+    if let Some(p) = key.strip_prefix(crate::views::desk::PICTURE) {
+        return image::load(p, 1280).ok();
+    }
     if key.starts_with("tray:") || key.is_empty() {
         return None;
     }

@@ -152,6 +152,7 @@ pub fn uninstall() -> Done {
             let _ = std::fs::remove_file(f);
         }
     }
+    browser_undo();
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);
@@ -326,9 +327,66 @@ pub fn claude_line() {
     println!("{out}");
 }
 
+// The extension that tells what plays in which tab. Browsers take one from a folder only by the user's own hand, and
+// speak to a program only if it is written down in the registry.
+
+/// The name the extension asks for.
+const HOST: &str = "dev.smooth.media";
+/// Follows from the key in its manifest, so it is the same on every computer.
+const EXTENSION: &str = "ebcgfodnoognadopmghngpgedihoehhe";
+const BROWSERS: [&str; 6] = [r"Google\Chrome", r"BraveSoftware\Brave-Browser", r"Microsoft\Edge", "Chromium", "Vivaldi", r"Opera Software\Opera Stable"];
+const FILES: [(&str, &[u8]); 5] = [
+    ("manifest.json", include_bytes!("../../../extension/manifest.json")),
+    ("background.js", include_bytes!("../../../extension/background.js")),
+    ("link.js", include_bytes!("../../../extension/link.js")),
+    ("page.js", include_bytes!("../../../extension/page.js")),
+    ("icon.png", include_bytes!("../../../extension/icon.png")),
+];
+
+fn host_key(browser: &str) -> String {
+    format!(r"Software\{browser}\NativeMessagingHosts\{HOST}")
+}
+/// The folder that the user gives to the browser.
+pub fn extension() -> PathBuf {
+    util::data_dir().join("browser").join("extension")
+}
+/// Also called at every start: this copy of Smooth may be a newer one, or in another place.
+pub fn browser_setup() -> Result<(), String> {
+    let dir = extension();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for (name, bytes) in FILES {
+        let p = dir.join(name);
+        if std::fs::read(&p).ok().as_deref() != Some(bytes) {
+            write_atomic(&p, bytes).map_err(|e| e.to_string())?;
+        }
+    }
+    let host = serde_json::json!({
+        "name": HOST,
+        "description": "Smooth",
+        "path": exe(),
+        "type": "stdio",
+        "allowed_origins": [format!("chrome-extension://{EXTENSION}/")],
+    });
+    let file = util::data_dir().join("browser").join("host.json");
+    write_atomic(&file, host.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    for b in BROWSERS {
+        // Several others look where Chrome does. Nobody else gets a key for a browser that is not there.
+        if b == BROWSERS[0] || util::reg_exists(HKEY_CURRENT_USER, &format!(r"Software\{b}")) {
+            util::reg_set_text(HKEY_CURRENT_USER, &host_key(b), "", &file.to_string_lossy()).map_err(|e| e.message())?;
+        }
+    }
+    Ok(())
+}
+pub fn browser_undo() {
+    for b in BROWSERS {
+        util::reg_delete_tree(HKEY_CURRENT_USER, &host_key(b));
+    }
+    let _ = std::fs::remove_dir_all(util::data_dir().join("browser"));
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{copy, starts};
+    use super::{copy, starts, EXTENSION, FILES};
     use std::path::Path;
 
     #[test]
@@ -351,6 +409,18 @@ mod tests {
             "ccusage statusline",
         ] {
             assert_eq!(copy(own), None, "{own}");
+        }
+    }
+
+    #[test]
+    fn the_extension_goes_by_the_name_we_allow() {
+        let v: serde_json::Value = serde_json::from_slice(FILES[0].1).unwrap();
+        let key = smooth_core::pages::base64(v["key"].as_str().unwrap()).unwrap();
+        let hash = smooth_platform::util::sha256(&key);
+        let id: String = hash.chars().take(32).map(|c| (b'a' + c.to_digit(16).unwrap() as u8) as char).collect();
+        assert_eq!(id, EXTENSION);
+        for script in ["background.js", "link.js", "page.js"] {
+            assert!(FILES.iter().any(|f| f.0 == script) && std::str::from_utf8(FILES[0].1).unwrap().contains(script));
         }
     }
 }

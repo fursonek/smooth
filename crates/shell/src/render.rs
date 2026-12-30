@@ -31,6 +31,16 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
+/// Tests come and go on threads of their own. When the last of them with COM ends, Windows unloads what the compositor comes
+/// from, and the next test would call into nothing. With this COM stays until the process ends.
+#[cfg(test)]
+pub fn com_stays() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        windows::Win32::System::Com::CoIncrementMTAUsage().unwrap();
+    });
+}
+
 /// `what out.png [light] [contrast] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
 /// be open beside the whole bar, or what its pill tells.
@@ -95,6 +105,17 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
+        // The cards on the desktop. `arrange`: while they are being moved. `gallery`: each of them in each size.
+        if name == "desk" {
+            if has("arrange") {
+                (st.desk.arranging, st.desk.chosen) = (true, Some(1));
+            }
+            if has("gallery") {
+                st.cfg.desktop.items = gallery(&gfx, &st, (screen.0, screen.1 - 62.0));
+            }
+            let size = (screen.0 as u32, screen.1 as u32);
+            return desktop(&gfx, &mut st, val("wall"), size, scale, args.get(1).map_or("out.png", |s| s.as_str()));
+        }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
@@ -124,6 +145,81 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+const NOTE: &str = "Milk, bread, tea\nAsk Ola about Saturday";
+
+/// Every card in every size, side by side.
+fn gallery(gfx: &Rc<Gfx>, st: &State, (w, h): (f32, f32)) -> Vec<smooth_core::desk::Item> {
+    use smooth_core::desk::*;
+    let area = rect(0.0, 0.0, w, h);
+    let (mut x, mut y, mut row) = (GAP, GAP, 0.0f32);
+    let mut out = vec![];
+    for size in CardSize::ALL {
+        for kind in Kind::ALL {
+            let mut item = Item { kind: *kind, size: *size, style: CardStyle::Dark, seconds: *kind == Kind::Clock, ..Default::default() };
+            if *kind == Kind::Picture {
+                item.file = r"C:\Windows\Web\Screen\img104.jpg".into();
+            }
+            let (w, h) = views::desk::size(st, &gfx.shared, &views::desk::Card { item: item.clone(), n: 0, light_ink: true });
+            if x + w > area.w - GAP {
+                (x, y, row) = (GAP, y + row + GAP, 0.0);
+            }
+            put(&mut item, rect(x, y, w, h), area);
+            (x, row) = (x + w + GAP, row.max(h));
+            out.push(item);
+        }
+    }
+    out
+}
+/// All cards on a whole screen, as they lie there. Says how long the painting took.
+fn desktop(gfx: &Rc<Gfx>, st: &mut State, wall: Option<&str>, (w, h): (u32, u32), scale: f32, out: &str) -> Result<()> {
+    let picture = os::wallpaper::Picture::File(wall.unwrap_or(r"C:\Windows\Web\Wallpaper\Windows\img0.jpg").into());
+    let whole = os::wallpaper::pixels(&picture, w, h);
+    let mut blurred = os::wallpaper::pixels(&picture, w / 8, h / 8);
+    blurred.blur(9);
+    let small = Bitmap::new(blurred.w, blurred.h, blurred.bgra);
+    let ground = Bitmap::new(whole.w, whole.h, whole.bgra);
+    for i in st.cfg.desktop.items.iter_mut().filter(|i| i.kind == smooth_core::desk::Kind::Note) {
+        (i.text, i.edited) = (NOTE.into(), Date::new(2026, 5, 13).at(15 * 60 + 27));
+    }
+    let all = |st: &State| -> Result<Vec<(Rect, Rc<Bitmap>)>> {
+        let screen = rect(0.0, 0.0, w as f32, h as f32);
+        // As much as the bar takes.
+        let area = rect(0.0, 0.0, w as f32, h as f32 - 62.0 * scale);
+        let unit = crate::desk::unit_of(area, scale);
+        let mut out = vec![];
+        let mut add = |r: Rect, bgra| out.push((r, Bitmap::new(r.w as u32, r.h as u32, bgra)));
+        for (n, item) in st.cfg.desktop.items.iter().enumerate() {
+            let mut card = views::desk::Card { item: item.clone(), n, light_ink: true };
+            let (cw, ch) = views::desk::size(st, &gfx.shared, &card);
+            let r = smooth_core::desk::place(item, (cw * unit, ch * unit), area);
+            let r = rect(r.x.round(), r.y.round(), r.w.round(), r.h.round());
+            card.light_ink = views::desk::light_behind(&small, rect(r.x / screen.w, r.y / screen.h, r.w / screen.w, r.h / screen.h)) < views::desk::LIGHT;
+            let from = Instant::now();
+            let bgra = crate::desk::paint(gfx, st, &card, r, unit, Some((&small, screen)), st.desk.arranging)?.0;
+            eprintln!("{:?}: {} × {}, {:.1} ms", item.kind, r.w, r.h, from.elapsed().as_secs_f32() * 1000.0);
+            add(r, bgra);
+        }
+        if st.desk.arranging {
+            let (r, unit) = crate::desk::strip_place(area, scale);
+            add(r, crate::desk::strip(gfx, st, r, unit)?.0);
+        }
+        Ok(out)
+    };
+    // The first time finds out which pictures are needed.
+    all(st)?;
+    let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
+    for k in wanted {
+        let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        st.icons.borrow_mut().insert(k, i);
+    }
+    let cards = all(st)?;
+    let bgra = gfx.offscreen(w, h, 1.0, |p| {
+        p.image(&ground, p.area(), 0.0, 1.0);
+        cards.iter().for_each(|(r, b)| p.image(b, *r, 0.0, 1.0));
+    })?;
+    os::image::save_png(std::path::Path::new(out), &Pixels { w, h, bgra })
+}
+
 /// Words made up for the picture.
 fn sing(st: &mut State) {
     let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
@@ -142,6 +238,9 @@ fn over(st: &State) -> Toast {
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
+    if let Some(form) = name.strip_prefix("notch-") {
+        return crate::notch_picture::scene(st, form).map(|f| vec![What::Notch(f)]);
+    }
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "bar-squares" => {
@@ -337,13 +436,77 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
-            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
+            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true, ..Default::default() });
             st.owner.insert(401, id.into());
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
         }
+        // `playing:Spotify` in the pill and `player:Netflix` in the home panel; with `-` the picture is missing.
+        _ if name.starts_with("playing:") || name.starts_with("player:") => {
+            let (view, site) = name.split_once(':').unwrap_or_default();
+            if site.ends_with('-') {
+                st.cover = None;
+            }
+            let title = format!("Northern Lights - {}", site.trim_end_matches('-'));
+            st.source = Default::default();
+            st.source = st.source.look("MSEdge", "Northern Lights", "The Quiet Hours", &[title]);
+            if view == "player" {
+                What::Home
+            } else {
+                st.timer = None;
+                What::Island(smooth_core::config::Island::Pill)
+            }
+        }
+        // The picture of a video, and the icon of a page we have no mark for.
+        "video" | "pill-video" => {
+            let bgra = (0..180u32).flat_map(|y| (0..320u32).flat_map(move |x| [90 + (x / 3) as u8, 60 + (y / 2) as u8, 200 - (y / 2) as u8, 255])).collect();
+            let p = Pixels { w: 320, h: 180, bgra };
+            let icon = Arc::new(Pixels { w: 32, h: 32, bgra: (0..32 * 32).flat_map(|i| if i / 32 > 8 { [40, 140, 20, 255] } else { [30, 30, 30, 255] }).collect() });
+            st.covers = [&Arc::new(p.clone()), &icon].map(|p| ((*p).clone(), Bitmap::new(p.w, p.h, p.bgra.clone()))).into();
+            st.cover = Some((st.covers[0].0.clone(), st.covers[0].1.clone(), None));
+            st.source = Default::default();
+            for (key, title) in [(1, "Northern Lights"), (2, "Evening news")] {
+                st.players.push(os::media::Player {
+                    key,
+                    app: "MSEdge".into(),
+                    playing: key == 1,
+                    can_play_pause: true,
+                    title: title.into(),
+                    cover: Some(st.covers[0].0.clone()),
+                    current: key == 1,
+                    page: Some("www.radio.example".into()),
+                    icon: Some(icon.clone()),
+                    ..Default::default()
+                });
+            }
+            if let Some(t) = &mut st.track {
+                (t.icon, t.page) = (Some(icon), Some("www.radio.example".into()));
+            }
+            if name == "video" {
+                What::Home
+            } else {
+                (st.timer, st.code) = (None, None);
+                What::Island(smooth_core::config::Island::Pill)
+            }
+        }
+        // Several at once, one of them without a picture.
+        "players" => {
+            let cover = st.track.as_ref().and_then(|t| t.cover.clone());
+            st.covers = cover.iter().map(|p| (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
+            for (key, title, site, playing) in [(1, "Northern Lights", "YouTube", true), (2, "Harbour in the Rain", "Spotify", false), (3, "Episode 4", "JioHotstar", false)] {
+                let cover = cover.clone().filter(|_| key != 3);
+                st.sites.insert(key, smooth_core::sites::Seen::default().look("MSEdge", title, "", &[format!("{title} - {site}")]));
+                st.players.push(os::media::Player { key, app: "MSEdge".into(), playing, can_play_pause: true, title: title.into(), cover, current: key == 1, ..Default::default() });
+            }
+            What::Home
+        }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "sound-both" => {
+            st.sound.also = Some(("b".into(), 0.45));
+            st.cfg.general.also_delay = 40;
+            What::Quick(Quick::Sound)
+        }
         "quick-drives" => {
             let disk = |letter, label: &str, free: u64| os::stats::Disk { letter, label: label.into(), free: free << 30, total: 256 << 30, busy: 0.0 };
             st.drives = vec![os::drives::Drive { number: 2, disks: vec![disk('E', "Holiday", 28)] }, os::drives::Drive { number: 3, disks: vec![disk('F', "Backup", 81), disk('G', "Photos", 40)] }];
@@ -507,7 +670,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", "pill")) => {
                 (st.cfg.pill.at_rest, st.cfg.pill.words) = (AtRest::Words, "Back at two".into());
                 st.bright = Some(70);
-                let player = |key, app: &str| os::media::Player { key, app: app.into(), playing: true, can_play_pause: true, can_prev: true, can_next: true };
+                let player = |key, app: &str| os::media::Player { key, app: app.into(), playing: true, can_play_pause: true, can_prev: true, can_next: true, ..Default::default() };
                 st.players = vec![player(1, "MSEdge"), player(2, "Spotify.exe")];
                 st.cfg.pill.quiet = vec!["MSEdge".into()];
                 st.drafts.insert(Field::Words, TextBox::new("Back at two"));
@@ -563,6 +726,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
                     }
                     "volume" => st.volume_until = Some(soon),
+                    // Before and after the sound has moved.
+                    "headphones" | "moved" => {
+                        let (id, back) = if mode == "moved" { ("a", "b") } else { ("b", "a") };
+                        st.handoff = Some(Handoff { id: id.into(), back: back.into(), until: Some(soon) });
+                    }
                     "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
@@ -940,7 +1108,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
@@ -987,9 +1155,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app("Notes", "Notes", ""),
         app("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Settings", ""),
     ];
+    st.apps.push(os::apps::App { extra: true, ..app("Prompt", "Command Prompt", "") });
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
-    let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
+    let ids: Vec<String> = st.apps.iter().filter(|a| !a.extra).map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
     let jump = |label: &str| smooth_core::jumps::Jump { label: label.into(), ..Default::default() };
     st.jumps = vec![smooth_core::jumps::Group { title: "Recent Folders".into(), jumps: ["Letters", "Recipes", "garden-planner [SSH: greenhouse]"].map(jump).to_vec() }];
@@ -1045,10 +1214,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
-        source: Some(1),
-        sources: 3,
+        rate: 1.0,
+        page: None,
+        icon: None,
     });
-    let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
+    st.source = st.source.look("MSEdge", "Northern Lights", "The Quiet Hours", &["Northern Lights - YouTube".into()]);
+    let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h, ..Default::default() };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
         volume: 0.62,
@@ -1057,10 +1228,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        also: None,
         stepped: None,
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4 };
+    let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4, address: n as u64 };
     let vpn = |name: &str, connected| os::vpn::Vpn { name: name.into(), connected };
     st.net = os::net::Net {
         online: true,

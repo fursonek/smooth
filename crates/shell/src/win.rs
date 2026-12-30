@@ -94,14 +94,32 @@ pub enum Ev {
     Drag(isize, crate::drop::Load, Option<(i32, i32)>),
     /// Let go there: files, or else pictures that are none yet, or else text.
     Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Vec<Vec<u8>>, Option<String>),
+    /// Escape was pressed while this window asked for it, whoever has the keyboard.
+    Escape(isize),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
-    Show = 1,
-    Quit = 2,
+    Show,
+    Quit,
+    /// Open or close the island at the top of the screen, and show a sample in it.
+    Notch,
+    Try(crate::notch::Try),
+}
+impl Call {
+    const ALL: [Call; 7] = {
+        use crate::notch::Try;
+        [Call::Show, Call::Quit, Call::Notch, Call::Try(Try::Call), Call::Try(Try::Music), Call::Try(Try::Download), Call::Try(Try::Message)]
+    };
+    /// Another version may be running: the numbers never change.
+    fn number(self) -> usize {
+        Call::ALL.iter().position(|c| *c == self).unwrap_or(0) + 1
+    }
+    fn of(n: usize) -> Call {
+        n.checked_sub(1).and_then(|n| Call::ALL.get(n)).copied().unwrap_or(Call::Show)
+    }
 }
 
 /// A turn of the wheel, or two fingers on a touchpad.
@@ -204,7 +222,7 @@ fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
 
-unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+pub unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let me = id(h);
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
@@ -369,6 +387,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 WTS_SESSION_UNLOCK => push(Ev::Visible(true)),
                 _ => {}
             },
+            WM_HOTKEY => push(Ev::Escape(me)),
             WM_QUERYENDSESSION => {
                 push(Ev::Ending);
                 return LRESULT(1);
@@ -386,7 +405,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
+            _ if m == call && call != 0 => push(Ev::Call(Call::of(w.0))),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -507,33 +526,47 @@ pub fn host() -> Result<isize> {
     }
 }
 
+const COMMON: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0);
+
+/// They cover much of the screen, but are not a program in full screen.
+fn no_program(h: HWND) {
+    unsafe {
+        // Without this mark Windows takes them for one, turns on "do not disturb" by itself, and notifications arrive without
+        // a sound.
+        let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
+        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+    }
+}
+/// A window that shows things and lets every click through.
+pub fn pane(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let show = CreateWindowExW(COMMON | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        // On Windows 10 this would take the blur away again.
+        if !smooth_platform::util::see_behind(id(show)) {
+            let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        }
+        no_program(show);
+        Ok(id(show))
+    }
+}
 /// A pair of windows for one screen: one covering it that shows things and lets every click through,
 /// and one invisible window sized tightly to its active region so fullscreen detectors (such as live
 /// wallpaper engines and Windows itself) do not mistake a focused panel for a fullscreen app.
 pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
-        let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
-        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
-        // On Windows 10 this would take the blur away again.
-        if !smooth_platform::util::see_behind(id(show)) {
-            let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
-        }
+        let show = pane(x, y, w, h)?;
         // From Explorer, see `host`.
-        let _ = ChangeWindowMessageFilterEx(show, STRIP, MSGFLT_ALLOW, None);
-        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        let _ = ChangeWindowMessageFilterEx(hwnd(show), STRIP, MSGFLT_ALLOW, None);
+        let input = CreateWindowExW(COMMON, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(show))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
-        for h in [show, input] {
-            // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
-            // turns on "do not disturb" by itself, and notifications arrive without a sound.
-            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
-            let on = BOOL(1);
-            use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
-            // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
-            let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
-        }
-        Ok((id(show), id(input)))
+        no_program(input);
+        Ok((show, id(input)))
     }
 }
 fn takes_front(h: HWND) -> bool {
@@ -598,6 +631,12 @@ pub fn destroy(h: isize) {
 pub fn nudge(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_NULL, WPARAM(0), LPARAM(0));
+    }
+}
+/// Hear of Escape in this window although another one has the keyboard. That one does not get it then.
+pub fn escape(h: isize, on: bool) {
+    unsafe {
+        let _ = if on { RegisterHotKey(Some(hwnd(h)), 1, MOD_NOREPEAT, VK_ESCAPE.0 as u32) } else { UnregisterHotKey(Some(hwnd(h)), 1) };
     }
 }
 /// Does one of our windows hold the mouse?
@@ -745,7 +784,7 @@ pub fn call(c: Call) -> Option<u32> {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
-        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+        PostMessageW(Some(h), call_message(), WPARAM(c.number()), LPARAM(0)).ok().map(|_| pid)
     }
 }
 
