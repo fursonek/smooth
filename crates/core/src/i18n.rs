@@ -385,7 +385,7 @@ macro_rules! languages {
 // English first, then by name. A new language is added here and gets its file in `lang/`.
 languages!(
     "en" "id" "ca" "cs" "da" "de" "et" "es" "fr" "hr" "it" "lv" "lt" "hu" "nl" "nb" "pl" "pt" "ro" "sk" "sl" "sr" "fi" "sv" "vi" "tr"
-    "el" "bg" "kk" "ru" "uk" "ar" "fa" "hi" "bn" "th" "ja" "zh-cn" "zh-tw" "ko"
+    "el" "bg" "kk" "ru" "uk" "ar" "fa" "he" "hi" "bn" "th" "ja" "zh-cn" "zh-tw" "ko"
 );
 
 pub fn locales() -> &'static [Locale] {
@@ -431,6 +431,11 @@ static TYPED: AtomicU64 = AtomicU64::new(0);
 pub fn set_typed(names: &[String]) {
     TYPED.store(names.iter().filter_map(|n| place(n)).fold(0, |all, i| all | 1 << i), Ordering::Relaxed);
 }
+/// Whether the user has a keyboard for this language, or has chosen it.
+pub fn written(code: &str) -> bool {
+    let typed = TYPED.load(Ordering::Relaxed);
+    language_code() == code || LOCALES.iter().position(|l| l.code == code).is_some_and(|i| typed >> i & 1 == 1)
+}
 /// What the user chose, or the language of the system for `auto` and for what is no longer known.
 pub fn resolve(setting: &str, system: &str) -> &'static str {
     find(setting).or_else(|| find(system)).unwrap_or(&LOCALES[SOURCE]).code
@@ -448,7 +453,8 @@ pub fn zero() -> char {
 }
 /// Between two things in a row.
 pub fn comma() -> &'static str {
-    if rtl() {
+    // Hebrew has the one of Latin.
+    if rtl() && language_code() != "he" {
         "، "
     } else {
         ", "
@@ -654,6 +660,11 @@ mod tests {
         assert_eq!(crate::date::clock(0, false), "12:00 ق.ظ");
         assert_eq!(comma(), "، ");
         assert_eq!(together("4 × 3".into()), "\u{200e}4 × 3\u{200e}\u{200f}");
+        set_language("he");
+        assert_eq!((rtl(), zero(), comma()), (true, '0', ", "));
+        assert_eq!((f(1), f(2)), ("חלון אחד".into(), "2 חלונות".into()));
+        assert_eq!((long_date(d), month_year(d)), ("יום חמישי, 24 בדצמבר".into(), "דצמבר 2026".into()));
+        assert_eq!(exact(90), "1ד׳ 30שנ׳");
         set_language("en");
     }
     #[test]
@@ -705,6 +716,7 @@ mod tests {
             ("ar-SA", "ar"),
             ("ar-EG", "ar"),
             ("fa-IR", "fa"),
+            ("he-IL", "he"),
             ("sw-KE", "en"),
         ];
         for (name, code) in some {

@@ -136,11 +136,17 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
         t.m = Some(30);
         i += n;
     }
-    let before = before.filter(|(_, n)| t.sure || !["am", "in", "en", "por", "ce", "cet", "matin", "soir"].contains(&low[at].as_str()) || ends_with(say, |w| &w.at, &low[..at + n]) > 0);
+    let before = before.filter(|(_, n)| {
+        t.sure || !["am", "in", "en", "por", "ce", "cet", "matin", "soir", "בבוקר", "בערב", "בצהריים", "בצהרים", "בלילה"].contains(&low[at].as_str()) || ends_with(say, |w| &w.at, &low[..at + n]) > 0
+    });
     let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
     t.dotted &= t.pm.is_none();
+    // Hebrew has one word for the night before and after twelve.
+    if t.pm == Some(true) && matches!(t.h, 1..=5 | 12) && low[at..i].iter().any(|w| w == "בלילה") {
+        t.pm = Some(false);
+    }
     (t.sure || t.pm.is_some()).then_some(())?;
     // "Movie tonight at 8:30". The same hours as in `plain_hour`.
     if t.pm.is_none() && (5..=11).contains(&t.h) && (0..low.len()).any(|i| evening(say, low, i)) {
@@ -409,6 +415,12 @@ fn apart(w: &'static Words, part: &str) -> String {
     out + rest
 }
 
+/// Where a Hebrew word for "at" ends that is written together with the number behind it: `ב-3`, `ב15:30`.
+fn glued(say: Say, tok: &str) -> Option<usize> {
+    let ends = say.iter().flat_map(|w| &w.at).filter(|a| a.starts_with('ב')).filter(|a| tok.strip_prefix(**a).is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit())));
+    ends.map(|a| a.len()).max()
+}
+
 /// `page` is the day that is meant when the text names none.
 pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
     read(&words(), text, today, page)
@@ -425,7 +437,16 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         };
         text = narrow(&text).split_whitespace().map(|p| split(p) + " ").collect();
     }
-    let toks: Vec<&str> = text.split_whitespace().collect();
+    // Those that stood right behind the one before them do so again in the title.
+    let (mut toks, mut close): (Vec<&str>, Vec<usize>) = (vec![], vec![]);
+    for tok in text.split_whitespace() {
+        let (at, number) = tok.split_at(glued(say, tok).unwrap_or(0));
+        if !at.is_empty() {
+            toks.push(at);
+            close.push(toks.len());
+        }
+        toks.push(number);
+    }
     // The point of a large Turkish `İ` is a sign of its own when it is small.
     let low: Vec<String> = toks.iter().map(|t| bare(&narrow(t)).to_lowercase().replace('\u{307}', "")).collect();
     let mut day = None;
@@ -483,7 +504,8 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         words.push(i);
         i += 1;
     }
-    let title = words.iter().map(|i| toks[*i]).collect::<Vec<_>>().join(" ").trim_matches([',', '،', ' ']).to_string();
+    let space = |i: &usize| if close.contains(i) { "" } else { " " };
+    let title = words.iter().map(|i| space(i).to_string() + toks[*i]).collect::<String>().trim_matches([',', '،', ' ']).to_string();
     (!title.is_empty()).then_some(Entry { title, day: day.unwrap_or(page), minutes })
 }
 
@@ -825,6 +847,28 @@ mod tests {
             ("ar", "طبيب ٥ كانون الثاني الساعة ٣ م", "طبيب", 12, Some(900)),
             ("ar", "شراء 3 تفاحات", "شراء 3 تفاحات", 0, None),
             ("ar", "الساعة 3 وربع", "الساعة 3 وربع", 0, None),
+            ("he", "רופא שיניים מחר ב-3", "רופא שיניים", 1, Some(900)),
+            ("he", "רופא שיניים מחר ב-15:30", "רופא שיניים", 1, Some(930)),
+            ("he", "רופא מחרתיים בשעה 9", "רופא", 2, Some(540)),
+            ("he", "ארוחה ביום שבת ב13:00", "ארוחה", 2, Some(780)),
+            ("he", "ארוחה בשבת", "ארוחה", 2, None),
+            ("he", "פגישה ביום ראשון ב-9 וחצי", "פגישה", 3, Some(570)),
+            ("he", "פגישה בשני ב-10", "פגישה", 4, Some(600)),
+            ("he", "פגישה יום ג׳ 8:00", "פגישה", 5, Some(480)),
+            ("he", "סרט הערב ב-8", "סרט", 0, Some(1200)),
+            ("he", "סרט מחר ב-8 בערב", "סרט", 1, Some(1200)),
+            ("he", "סרט מחר בערב ב-8", "סרט", 1, Some(1200)),
+            ("he", "טיסה מחר ב-1 בלילה", "טיסה", 1, Some(60)),
+            ("he", "מסיבה ב-11 בלילה", "מסיבה", 0, Some(1380)),
+            ("he", "ארוחה מחר בצהריים", "ארוחה", 1, Some(720)),
+            ("he", "רופא ב-5 בינואר", "רופא", 12, None),
+            ("he", "רופא 5 בינואר ב-15:00", "רופא", 12, Some(900)),
+            ("he", "לקנות 3 תפוחים", "לקנות 3 תפוחים", 0, None),
+            ("he", "לטפל ב-3 משימות", "לטפל ב-3 משימות", 0, None),
+            ("he", "בערב 3 חברים באים", "בערב 3 חברים באים", 0, None),
+            ("he", "לראות פרק שני", "לראות פרק שני", 0, None),
+            ("he", "לבקר בשני מקומות", "לבקר בשני מקומות", 0, None),
+            ("he", "פגישה ב-9 ורבע", "פגישה ב-9 ורבע", 0, None),
             ("fa", "دندان‌پزشک فردا ساعت ۱۵:۳۰", "دندان‌پزشک", 1, Some(930)),
             ("fa", "ناهار شنبه ساعت 1 بعد از ظهر", "ناهار", 2, Some(780)),
             ("fa", "جلسه پس‌فردا 9 صبح", "جلسه", 2, Some(540)),
