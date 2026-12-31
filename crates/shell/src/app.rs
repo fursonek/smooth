@@ -1701,6 +1701,11 @@ impl App {
                     self.instead_of_bubble();
                 }
             }
+            Msg::Windows(wins::Change::Capture(h)) => {
+                for s in &mut self.screens {
+                    s.go_below(h);
+                }
+            }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();

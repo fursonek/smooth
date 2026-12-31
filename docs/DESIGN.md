@@ -336,7 +336,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - Pointing at “Show desktop” shows the desktop by the same effect of Windows as the preview of a window, if peeking is on.
 - “Show desktop” puts the desktop in front of a program in full screen without minimising it. What is behind the desktop covers nothing.
 - The window of a screenshot tool lies over everything, the bar too, and the taskbar would not show it. The bar stays where it is below it, instead of
-  leaving and coming back for every screenshot.
+  leaving and coming back for every screenshot. Some tools, Snow Shot for one, show that window again without putting it above all others. So Smooth
+  hears of it when it is shown (`Change::Capture`), goes right behind it, and is not raised above it until it is gone.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in

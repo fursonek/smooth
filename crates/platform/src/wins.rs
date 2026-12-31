@@ -4,6 +4,7 @@ use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32
 use crate::Post;
 use smooth_core::config::Profile;
 use smooth_core::layout::{follow_room, land, Sides};
+use smooth_core::stash::is_shot;
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -634,6 +635,24 @@ pub fn lies_over(h: isize, ours: isize) -> bool {
     let top = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
     top && !stays(h) && above(h, ours) && !game_running()
 }
+/// Is this the picture of the screen that a screenshot tool lets you choose from? Not every tool puts it above all others,
+/// and `fullscreen` leaves out those that are see-through.
+pub fn captures(h: isize, monitor: isize) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        // What takes longer comes last: this is asked of every window that is shown.
+        if h == 0 || !IsWindowVisible(w).as_bool() || !capture_style(WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32)) {
+            return false;
+        }
+        let mut r = RECT::default();
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let there = GetWindowRect(w, &mut r).is_ok() && GetMonitorInfoW(HMONITOR(monitor as _), &mut i).as_bool() && covers(r, i.rcMonitor);
+        there && !cloaked(w) && process_path(pid(w)).is_some_and(|exe| is_shot(&exe, None))
+    }
+}
+fn capture_style(ex: WINDOW_EX_STYLE) -> bool {
+    ex.contains(WS_EX_TOPMOST) && !click_through(ex)
+}
 fn above(h: isize, other: isize) -> bool {
     let next = |w: &HWND| unsafe { GetWindow(*w, GW_HWNDNEXT).ok() };
     // The order can change while we walk through it.
@@ -834,6 +853,8 @@ pub enum Change {
     Banner,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// A screenshot tool has put its picture over a screen; the window with it.
+    Capture(isize),
 }
 
 /// Keep the banners of Windows off the screen, because we show what they say.
@@ -920,6 +941,9 @@ pub fn watch(post: Post<Change>) {
                 Change::Moved
             }
             EVENT_OBJECT_SHOW => {
+                if captures(id(h), monitor_of(id(h))) {
+                    return tell(Change::Capture(id(h)));
+                }
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
@@ -1141,6 +1165,17 @@ mod tests {
         for h in [bar, shot, low] {
             let _ = unsafe { DestroyWindow(hwnd(h)) };
         }
+    }
+    #[test]
+    fn only_what_takes_clicks_above_all_others_is_a_capture() {
+        // Snow Shot has the first, the Snipping Tool the second.
+        assert!(capture_style(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED));
+        assert!(capture_style(WS_EX_TOPMOST));
+        assert!(!capture_style(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT), "while it scrolls, clicks go through");
+        assert!(!capture_style(WS_EX_TOOLWINDOW | WS_EX_LAYERED));
+        let shown = id(unsafe { CreateWindowExW(WS_EX_TOPMOST, w!("STATIC"), None, WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, None, None, None, None) }.unwrap());
+        assert!(!captures(shown, monitor_of(shown)), "too small, and of another program");
+        let _ = unsafe { DestroyWindow(hwnd(shown)) };
     }
     #[test]
     fn one_program_scales_games() {

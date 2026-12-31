@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### Fixed
+
+- The bar and open panels stay below the picture of Snow Shot and other screenshot tools, so a selection can start there.
+
 ## 0.7.1
 
 ### Fixed

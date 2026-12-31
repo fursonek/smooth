@@ -589,6 +589,10 @@ pub fn below(h: isize, other: isize) {
         let _ = to(hwnd(other));
     }
 }
+/// Right behind a window that stays on top, and on top of everything else.
+pub fn behind(h: isize, other: isize) {
+    let _ = unsafe { SetWindowPos(hwnd(h), Some(hwnd(other)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+}
 pub fn destroy(h: isize) {
     unsafe {
         let _ = DestroyWindow(hwnd(h));
