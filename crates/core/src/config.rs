@@ -558,6 +558,8 @@ pub struct Bar {
     pub tray_hidden: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
     pub tray_arrow: bool,
+    /// Islands placed on the opposite edge of the screen (e.g. top when the bar is at the bottom).
+    pub opposite: Vec<Island>,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -703,6 +705,30 @@ impl Bar {
     /// Whether there is something for the island of the tray.
     pub fn has_tray(&self) -> bool {
         self.tray_arrow || !self.tray_pins.is_empty()
+    }
+    /// The opposite screen edge for split-edge layouts.
+    pub fn opposite_edge(&self) -> Edge {
+        match self.edge {
+            Edge::Bottom => Edge::Top,
+            Edge::Top => Edge::Bottom,
+            Edge::Left => Edge::Right,
+            Edge::Right => Edge::Left,
+        }
+    }
+    /// Whether `i` is placed on the opposite edge of the screen.
+    pub fn on_opposite(&self, i: Island) -> bool {
+        self.opposite.contains(&i)
+    }
+    /// Move `i` to or from the opposite edge. `ShowDesktop` stays on the primary edge.
+    pub fn toggle_opposite(&mut self, i: Island) {
+        if i == Island::ShowDesktop {
+            return;
+        }
+        if self.opposite.contains(&i) {
+            self.opposite.retain(|x| *x != i);
+        } else {
+            self.opposite.push(i);
+        }
     }
     /// What is pinned needs an island. It starts next to the clock, wherever that is.
     pub fn place_tray(&mut self) {
@@ -1184,6 +1210,7 @@ impl Default for Bar {
             by_tray: vec![],
             tray_hidden: vec![],
             tray_arrow: false,
+            opposite: vec![],
         }
     }
 }
@@ -1902,5 +1929,20 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn split_bar_opposite_edge_islands() {
+        let mut b = Bar::default();
+        assert_eq!(b.opposite_edge(), Edge::Top);
+        b.edge = Edge::Left;
+        assert_eq!(b.opposite_edge(), Edge::Right);
+        b.toggle_opposite(Island::Status);
+        assert!(b.on_opposite(Island::Status));
+        b.toggle_opposite(Island::ShowDesktop);
+        assert!(!b.on_opposite(Island::ShowDesktop), "ShowDesktop stays on primary edge");
+        b.toggle_opposite(Island::Status);
+        assert!(!b.on_opposite(Island::Status));
+        let parsed = Config::parse("[bar]\nopposite = [\"status\", \"cpu\"]\n");
+        assert_eq!(parsed.bar.opposite, [Island::Status, Island::Cpu]);
     }
 }
