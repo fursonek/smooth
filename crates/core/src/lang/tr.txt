@@ -951,3 +951,6 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Open on the clicked screen = Tıklanan ekranda aç
+Open or move to that screen = O ekranda açar veya taşır
+New windows = Yeni pencereler

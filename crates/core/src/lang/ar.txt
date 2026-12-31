@@ -956,3 +956,6 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Open on the clicked screen = افتح على الشاشة المنقورة
+Open or move to that screen = فتح أو نقل إلى تلك الشاشة
+New windows = النوافذ الجديدة

@@ -952,3 +952,6 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Open on the clicked screen = Відкривати на натиснутому екрані
+Open or move to that screen = Відкриває або переносить туди
+New windows = Нові вікна

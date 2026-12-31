@@ -15,7 +15,8 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, OpenOnScreen, Scrolling, Showing, Shows, StartButton, Symbol, TellOn,
+    Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -30,7 +31,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -160,6 +161,8 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How long the pill of an upright bar lies there for what has just begun.
 const TOLD: Duration = Duration::from_millis(3500);
+/// How long a launched app has to open its window before its target screen expires.
+const PENDING_OPEN_TTL: Duration = Duration::from_secs(12);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -202,6 +205,43 @@ struct Passing {
     before: isize,
     /// The windows that were open then.
     known: Vec<isize>,
+}
+
+/// An app launched from a specific screen whose new window should land on that screen.
+struct PendingOpen {
+    app_id: String,
+    exe_hint: String,
+    monitor: isize,
+    known: HashSet<isize>,
+    expires_at: Instant,
+}
+
+fn exe_hint_name(path: &str) -> String {
+    let name = path.trim().trim_matches('"').rsplit(['\\', '/']).next().unwrap_or("");
+    let low = name.to_ascii_lowercase();
+    // Self-updating launchers such as Discord/Slack use Update.exe; their windows match by app id.
+    if low.ends_with(".exe") && low != "update.exe" {
+        low
+    } else {
+        String::new()
+    }
+}
+
+/// Find and consume the oldest pending launch matching a newly appeared window.
+fn take_pending(pending: &mut Vec<PendingOpen>, now: Instant, hwnd: isize, owner: &str, aumid: &str, exe: &str) -> Option<isize> {
+    pending.retain(|p| p.expires_at > now);
+    let win_exe = exe_hint_name(exe);
+    let matches = |p: &PendingOpen| {
+        if p.known.contains(&hwnd) {
+            return false;
+        }
+        (!owner.is_empty() && owner.eq_ignore_ascii_case(&p.app_id))
+            || (!aumid.is_empty() && aumid.eq_ignore_ascii_case(&p.app_id))
+            || (!owner.is_empty() && (smooth_core::tasks::is_profile(owner, &p.app_id) || smooth_core::tasks::is_profile(&p.app_id, owner)))
+            || (!p.exe_hint.is_empty() && !win_exe.is_empty() && win_exe.eq_ignore_ascii_case(&p.exe_hint))
+    };
+    let i = pending.iter().position(matches)?;
+    Some(pending.remove(i).monitor)
 }
 
 /// Replace the pictures of the screens. Returns whether any of them changed.
@@ -335,6 +375,7 @@ pub struct App {
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
+    pending_opens: Vec<PendingOpen>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
@@ -522,6 +563,7 @@ impl App {
             soft: false,
             before: 0,
             passing: None,
+            pending_opens: vec![],
             active: false,
             tray_menu: None,
             covered: vec![],
@@ -1457,6 +1499,24 @@ impl App {
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
         wins::let_forward();
     }
+    /// Remember that launching `id` from `monitor` should place its new window on that screen.
+    pub fn plan_open(&mut self, id: &str, monitor: isize) {
+        if self.st.cfg.bar.open_on_screen == OpenOnScreen::Off || monitor == 0 || id.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        self.pending_opens.retain(|p| p.expires_at > now);
+        if self.pending_opens.len() >= 16 {
+            self.pending_opens.remove(0);
+        }
+        let st = &self.st;
+        let profile_exe = st.profile(id).map(|p| exe_hint_name(&p.start().0)).filter(|e| !e.is_empty());
+        let app_exe = || st.app(id).map(|a| exe_hint_name(&a.target)).filter(|e| !e.is_empty());
+        let win_exe = || st.wins.iter().find(|w| st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| exe_hint_name(&w.exe)).filter(|e| !e.is_empty());
+        let exe_hint = profile_exe.or_else(app_exe).or_else(win_exe).unwrap_or_else(|| exe_hint_name(id));
+        let known = st.wins.iter().map(|w| w.hwnd).collect();
+        self.pending_opens.push(PendingOpen { app_id: id.into(), exe_hint, monitor, known, expires_at: now + PENDING_OPEN_TTL });
+    }
     /// This is the window that was started, or one that wants to come forward and may not.
     fn pass_to(&mut self, h: isize) -> bool {
         let Some(p) = self.passing.take() else { return false };
@@ -2364,6 +2424,7 @@ impl App {
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
         let all = self.lister.list(on_bar || in_switcher);
+        let prev_hwnds: HashSet<isize> = if self.pending_opens.is_empty() { HashSet::new() } else { self.st.wins.iter().map(|w| w.hwnd).collect() };
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
@@ -2453,6 +2514,26 @@ impl App {
             let sh = &self.gfx.shared;
             if self.screens.iter().any(|s| s.m.id == self.st.monitor && !crate::layout::more_apps(&self.st, sh, s.ctx)) {
                 self.close(!self.soft);
+            }
+        }
+        if self.st.cfg.bar.open_on_screen == OpenOnScreen::Off {
+            self.pending_opens.clear();
+        } else if !self.pending_opens.is_empty() {
+            let now = Instant::now();
+            let mut moved = false;
+            let st = &self.st;
+            let info = |w: &wins::Win| (w.hwnd, st.owner.get(&w.hwnd).cloned().unwrap_or_default(), w.aumid.clone(), w.exe.clone());
+            let fresh: Vec<_> = st.wins.iter().filter(|w| !prev_hwnds.contains(&w.hwnd) && !wins::is_consent(w.hwnd)).map(info).collect();
+            for (hwnd, owner_id, aumid, exe) in fresh {
+                if take_pending(&mut self.pending_opens, now, hwnd, &owner_id, &aumid, &exe).is_some_and(|target| wins::move_to_monitor(hwnd, target)) {
+                    if !self.run.hands_off {
+                        wins::front(hwnd);
+                    }
+                    moved = true;
+                }
+            }
+            if moved {
+                self.after(Tick::Windows, 200);
             }
         }
         if let Some(p) = &self.passing {
@@ -3863,5 +3944,31 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn pending_open_matches_new_windows_and_expires() {
+        let now = Instant::now();
+        let entry = |app_id: &str, exe_hint: &str, monitor, known: &[isize], ttl: Duration| PendingOpen {
+            app_id: app_id.into(),
+            exe_hint: exe_hint.into(),
+            monitor,
+            known: known.iter().copied().collect(),
+            expires_at: now + ttl,
+        };
+        let mut q = vec![entry("Chrome", "chrome.exe", 2, &[10], Duration::from_secs(12)), entry("Discord.Discord", "", 3, &[], Duration::from_secs(12))];
+        // Pre-existing window is ignored even when app id matches.
+        assert_eq!(take_pending(&mut q, now, 10, "Chrome", "", r"C:\chrome.exe"), None);
+        // Browser profile window matches its browser app id and consumes the entry.
+        assert_eq!(take_pending(&mut q, now, 11, "Chrome.Profile1", "", r"C:\chrome.exe"), Some(2));
+        assert_eq!(take_pending(&mut q, now, 12, "Chrome", "", r"C:\chrome.exe"), None);
+        // Expired entries are pruned without matching.
+        assert_eq!(take_pending(&mut q, now + Duration::from_secs(13), 20, "Discord.Discord", "", r"C:\Discord.exe"), None);
+        assert!(q.is_empty());
+        // Exe hint matches when owner differs, while Update.exe is not used as a hint.
+        assert_eq!(exe_hint_name(r"C:\Apps\Update.exe"), "");
+        assert_eq!(exe_hint_name(r#""C:\Tools\Code.exe""#), "code.exe");
+        q.push(entry("custom", "code.exe", 4, &[], Duration::from_secs(12)));
+        assert_eq!(take_pending(&mut q, now, 30, "other", "", r"C:\Users\me\Code.exe"), Some(4));
     }
 }

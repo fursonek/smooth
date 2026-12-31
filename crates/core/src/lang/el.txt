@@ -951,3 +951,6 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Open on the clicked screen = Άνοιγμα στην επιλεγμένη οθόνη
+Open or move to that screen = Άνοιγμα ή μετακίνηση εκεί
+New windows = Νέα παράθυρα

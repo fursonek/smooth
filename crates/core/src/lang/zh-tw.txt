@@ -950,3 +950,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Open on the clicked screen = 在點擊的螢幕開啟視窗
+Open or move to that screen = 開啟或移至該螢幕
+New windows = 僅新視窗

@@ -7,7 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
 use smooth_core::agents::Maker;
-use smooth_core::config::{Island, Several, Tool, Tools};
+use smooth_core::config::{Island, OpenOnScreen, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::layout::Seat;
@@ -169,19 +169,20 @@ impl App {
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
                 self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
             }
-            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
+            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w], at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
-            Act::Admin(id) => self.launch(id, true),
+            Act::Launch(id) => self.launch(id, false, Some(at.monitor)),
+            Act::Admin(id) => self.launch(id, true, Some(at.monitor)),
             Act::Jump(exe, args) => {
+                self.plan_open(&exe, at.monitor);
                 self.expect();
                 self.close(false);
                 util::thread("launch", move || {
                     util::run(&exe, &args, false);
                 });
             }
-            Act::Document(id, file) => self.open_files(id, vec![file]),
-            Act::NewWindow(id) => self.launch(id, false),
+            Act::Document(id, file) => self.open_files(id, vec![file], Some(at.monitor)),
+            Act::NewWindow(id) => self.launch(id, false, Some(at.monitor)),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -202,7 +203,7 @@ impl App {
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
-            Act::StartTile(Tile::App(id)) => self.launch(id, false),
+            Act::StartTile(Tile::App(id)) => self.launch(id, false, Some(at.monitor)),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
             Act::EditFolder(id) => {
                 self.show_folder(Some(id));
@@ -277,8 +278,9 @@ impl App {
                 self.later(Tick::Stats, 200);
             }
             Act::Window(h) => {
+                let move_to = (matches!(self.panel(), Some(What::Windows(_))) && self.st.cfg.bar.open_on_screen == OpenOnScreen::All && at.monitor != 0).then_some(at.monitor);
                 self.close(false);
-                wins::activate(h);
+                self.activate_on(h, move_to);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
@@ -787,33 +789,37 @@ impl App {
             let own = self.st.cfg.bar.by_tray.iter().any(|x| x == id);
             let icon = self.st.blinking.get(id).cloned().or_else(|| own.then(|| self.icon_behind(id)).flatten());
             return match icon {
-                Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
-                _ => self.launch(id.to_string(), false),
+                Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i, Some(monitor)),
+                _ => self.launch(id.to_string(), false, Some(monitor)),
             };
         }
-        self.turn_to(id, &w);
+        self.turn_to(id, &w, monitor);
     }
     /// The same for some windows, front to back, and the picture they share.
-    fn turn_to(&mut self, id: &str, w: &[isize]) {
+    fn turn_to(&mut self, id: &str, w: &[isize], monitor: isize) {
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
-        match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
+        let window_monitor = front.map_or(0, |i| wins::monitor_of(w[i]));
+        match click_window(w, self.st.active, away, window_monitor, monitor, self.st.cfg.bar.open_on_screen) {
+            ClickWindow::Minimize(h) => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                wins::minimize(h);
             }
-            Some(_) => {
+            ClickWindow::Focus { hwnd, move_to } => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.activate_on(hwnd, move_to);
             }
-            None => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-                wins::activate(w[0]);
-            }
+        }
+    }
+    /// Focus `h`, moving it onto `monitor` first when requested.
+    fn activate_on(&mut self, h: isize, monitor: Option<isize>) {
+        if monitor.is_some_and(|m| wins::move_to_monitor(h, m)) {
+            wins::front(h);
+            self.after(Tick::Windows, 200);
+        } else {
+            wins::activate(h);
         }
     }
     /// A click on a notification whose program finds the right place by itself, and comes to the front there.
@@ -837,7 +843,7 @@ impl App {
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     pub fn show(&mut self, id: &str) {
         match self.st.blinking.get(id).cloned() {
-            Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
+            Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i, None),
             _ => self.bring_any(id),
         }
     }
@@ -847,7 +853,10 @@ impl App {
     }
     /// Bring back a program that runs without a window: a click on its icon in the notification area. If nothing comes of
     /// it, it is started like any other.
-    fn call_back(&mut self, id: &str, i: &tray::Icon) {
+    fn call_back(&mut self, id: &str, i: &tray::Icon, monitor: Option<isize>) {
+        if let Some(m) = monitor {
+            self.plan_open(id, m);
+        }
         let front = wins::foreground();
         self.expect();
         self.close(false);
@@ -870,13 +879,16 @@ impl App {
     }
     fn bring(&mut self, id: &str, window: Option<isize>) {
         let Some(w) = window else {
-            return self.launch(id.to_string(), false);
+            return self.launch(id.to_string(), false, None);
         };
         self.close(false);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
         wins::activate(w);
     }
-    fn launch(&mut self, id: String, admin: bool) {
+    fn launch(&mut self, id: String, admin: bool, monitor: Option<isize>) {
+        if let Some(m) = monitor {
+            self.plan_open(&id, m);
+        }
         self.expect();
         self.close(false);
         self.starts(&id);
@@ -891,7 +903,10 @@ impl App {
         });
     }
     /// Files were dropped on an app: it opens them.
-    pub fn open_files(&mut self, id: String, files: Vec<String>) {
+    pub fn open_files(&mut self, id: String, files: Vec<String>, monitor: Option<isize>) {
+        if let Some(m) = monitor {
+            self.plan_open(&id, m);
+        }
         self.expect();
         self.close(false);
         self.starts(&id);
@@ -1132,5 +1147,50 @@ impl App {
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClickWindow {
+    Minimize(isize),
+    Focus { hwnd: isize, move_to: Option<isize> },
+}
+
+/// Decide what clicking an app's icon on `clicked_monitor` does to its windows `w` (front to back).
+fn click_window(w: &[isize], active: isize, active_minimized: bool, window_monitor: isize, clicked_monitor: isize, mode: OpenOnScreen) -> ClickWindow {
+    let front = w.iter().position(|h| *h == active);
+    let move_on_all = (mode == OpenOnScreen::All && clicked_monitor != 0).then_some(clicked_monitor);
+    match front.filter(|_| !active_minimized) {
+        Some(i) if w.len() == 1 => {
+            if move_on_all.is_some_and(|m| window_monitor != m) {
+                ClickWindow::Focus { hwnd: w[i], move_to: move_on_all }
+            } else {
+                ClickWindow::Minimize(w[i])
+            }
+        }
+        Some(_) => ClickWindow::Focus { hwnd: *w.last().unwrap(), move_to: move_on_all },
+        None => ClickWindow::Focus { hwnd: w[0], move_to: move_on_all },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_single_window_on_another_screen_moves_instead_of_minimizing() {
+        assert_eq!(click_window(&[10], 10, false, 1, 2, OpenOnScreen::All), ClickWindow::Focus { hwnd: 10, move_to: Some(2) });
+        assert_eq!(click_window(&[10], 10, false, 2, 2, OpenOnScreen::All), ClickWindow::Minimize(10));
+        assert_eq!(click_window(&[10], 10, false, 1, 2, OpenOnScreen::New), ClickWindow::Minimize(10));
+        assert_eq!(click_window(&[10], 10, false, 1, 2, OpenOnScreen::Off), ClickWindow::Minimize(10));
+    }
+
+    #[test]
+    fn inactive_minimized_and_multi_window_clicks_move_only_in_all_mode() {
+        assert_eq!(click_window(&[10], 10, true, 1, 2, OpenOnScreen::All), ClickWindow::Focus { hwnd: 10, move_to: Some(2) });
+        assert_eq!(click_window(&[10], 99, false, 1, 2, OpenOnScreen::All), ClickWindow::Focus { hwnd: 10, move_to: Some(2) });
+        assert_eq!(click_window(&[10, 20], 10, false, 1, 2, OpenOnScreen::All), ClickWindow::Focus { hwnd: 20, move_to: Some(2) });
+        assert_eq!(click_window(&[10, 20], 10, false, 1, 2, OpenOnScreen::New), ClickWindow::Focus { hwnd: 20, move_to: None });
+        assert_eq!(click_window(&[10], 99, false, 1, 0, OpenOnScreen::All), ClickWindow::Focus { hwnd: 10, move_to: None });
     }
 }

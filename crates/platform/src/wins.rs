@@ -371,6 +371,32 @@ pub struct Landing {
 fn from(r: RECT) -> Rect {
     rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
 }
+/// Primary monitor work-area offset: `WINDOWPLACEMENT.rcNormalPosition` is relative to this.
+fn workspace_offset() -> (i32, i32) {
+    unsafe {
+        let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(primary, &mut i).as_bool() {
+            (i.rcWork.left - i.rcMonitor.left, i.rcWork.top - i.rcMonitor.top)
+        } else {
+            (0, 0)
+        }
+    }
+}
+
+/// The monitor window `w` is on, or will restore onto when minimised.
+fn home_monitor(w: HWND, p: &WINDOWPLACEMENT) -> HMONITOR {
+    unsafe {
+        if IsIconic(w).as_bool() {
+            let (ox, oy) = workspace_offset();
+            let r = RECT { left: p.rcNormalPosition.left + ox, top: p.rcNormalPosition.top + oy, right: p.rcNormalPosition.right + ox, bottom: p.rcNormalPosition.bottom + oy };
+            MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST)
+        } else {
+            MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)
+        }
+    }
+}
+
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
 /// Others keep their size.
@@ -388,7 +414,7 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
             x as f32
         };
-        let (was, to) = (MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST));
+        let (was, to) = (home_monitor(w, &p), MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST));
         let (old, new) = (info(was)?, info(to)?);
         let hidden = IsIconic(w).as_bool();
         let maximized = IsZoomed(w).as_bool() || hidden && p.flags.contains(WPF_RESTORETOMAXIMIZED);
@@ -423,11 +449,12 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
     unsafe {
         let (w, r) = (hwnd(h), l.place);
         if IsIconic(w).as_bool() || IsZoomed(w).as_bool() {
+            let (ox, oy) = workspace_offset();
             let p = WINDOWPLACEMENT {
                 length: size_of::<WINDOWPLACEMENT>() as u32,
                 flags: WPF_ASYNCWINDOWPLACEMENT,
                 showCmd: SW_SHOWNOACTIVATE.0 as u32,
-                rcNormalPosition: RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 },
+                rcNormalPosition: RECT { left: r.x as i32 - ox, top: r.y as i32 - oy, right: r.right() as i32 - ox, bottom: r.bottom() as i32 - oy },
                 ..Default::default()
             };
             if SetWindowPlacement(w, &p).is_err() {
@@ -445,6 +472,35 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         }
         true
     }
+}
+/// Move window `h` onto `monitor`, keeping its size or maximised state. Returns `false` if it
+/// is already there, is full screen, or Windows does not allow moving it.
+pub fn move_to_monitor(h: isize, monitor: isize) -> bool {
+    if h == 0 || monitor == 0 || fullscreen(h).is_some() {
+        return false;
+    }
+    let w = hwnd(h);
+    let current = unsafe {
+        if IsIconic(w).as_bool() {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if GetWindowPlacement(w, &mut p).is_ok() {
+                id_of(home_monitor(w, &p))
+            } else {
+                monitor_of(h)
+            }
+        } else {
+            monitor_of(h)
+        }
+    };
+    if current == monitor {
+        return false;
+    }
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut i) }.as_bool() {
+        return false;
+    }
+    let (cx, cy) = ((i.rcWork.left + i.rcWork.right) / 2, (i.rcWork.top + i.rcWork.bottom) / 2);
+    landing(h, cx, cy).is_some_and(|l| move_to(h, &l))
 }
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
@@ -1178,5 +1234,15 @@ mod tests {
         assert!(!is_shell_overlay("CabinetWClass", r"C:\Windows\explorer.exe"));
         assert!(!is_shell_overlay("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
         assert!(!is_shell_overlay("GLFW30", r"C:\Program Files\Java\bin\javaw.exe"));
+    }
+    #[test]
+    fn move_to_monitor_skips_invalid_or_same_screen() {
+        assert!(!move_to_monitor(0, 1));
+        let w = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("screen"), WS_POPUP, 0, 0, 100, 100, None, None, None, None) }.unwrap();
+        let h = id(w);
+        let mon = monitor_of(h);
+        assert!(!move_to_monitor(h, 0));
+        assert!(!move_to_monitor(h, mon));
+        let _ = unsafe { DestroyWindow(w) };
     }
 }

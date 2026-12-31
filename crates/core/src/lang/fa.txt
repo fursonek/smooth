@@ -956,3 +956,6 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Open on the clicked screen = باز کردن در نمایشگر کلیک‌شده
+Open or move to that screen = باز یا جابه‌جا کردن در آن نمایشگر
+New windows = پنجره‌های جدید

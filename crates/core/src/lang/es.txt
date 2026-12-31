@@ -954,3 +954,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Automático
+Open on the clicked screen = Abrir en la pantalla clicada
+Open or move to that screen = Abre o mueve a esa pantalla
+New windows = Ventanas nuevas

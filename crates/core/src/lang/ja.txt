@@ -950,3 +950,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Open on the clicked screen = クリックした画面で開く
+Open or move to that screen = その画面で開くか移動する
+New windows = 新しいウィンドウ

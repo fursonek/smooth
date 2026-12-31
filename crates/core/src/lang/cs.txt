@@ -947,3 +947,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Open on the clicked screen = Otevírat na kliknuté obrazovce
+Open or move to that screen = Otevře nebo přesune na ni
+New windows = Nová okna

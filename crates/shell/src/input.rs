@@ -2255,15 +2255,15 @@ impl App {
     }
     pub fn dropped(&mut self, h: isize, load: Load, at: (i32, i32), files: Vec<String>, pictures: Vec<Vec<u8>>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        let goal = self.index(h).and_then(|n| {
+        let dropped = self.index(h).and_then(|n| {
             let (x, y) = self.screens[n].desktop_point(at.0, at.1);
-            self.goal(n, x, y, load)
+            Some((self.screens[n].m.id, self.goal(n, x, y, load)?))
         });
         self.dragged(h, load, None);
-        match goal.filter(|_| !files.is_empty()) {
-            Some(Goal::Bin) => return self.recycle(files),
-            Some(Goal::Open(id)) => return self.open_files(id, files),
-            Some(Goal::Pin(after)) => {
+        match dropped.filter(|_| !files.is_empty()) {
+            Some((_, Goal::Bin)) => return self.recycle(files),
+            Some((monitor, Goal::Open(id))) => return self.open_files(id, files, Some(monitor)),
+            Some((_, Goal::Pin(after))) => {
                 let link = self.link.clone();
                 util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after)));
                 return self.later(Tick::Unhover, 350);

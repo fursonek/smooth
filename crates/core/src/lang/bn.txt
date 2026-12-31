@@ -950,3 +950,6 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Open on the clicked screen = ক্লিক করা স্ক্রিনে খুলুন
+Open or move to that screen = সেই স্ক্রিনে খুলুন বা সরান
+New windows = নতুন উইন্ডো

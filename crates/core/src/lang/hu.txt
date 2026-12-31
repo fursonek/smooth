@@ -948,3 +948,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Open on the clicked screen = Megnyitás a kattintott képernyőn
+Open or move to that screen = Megnyitja vagy áthelyezi oda
+New windows = Új ablakok

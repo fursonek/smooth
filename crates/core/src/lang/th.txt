@@ -952,3 +952,6 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Open on the clicked screen = เปิดบนหน้าจอที่คลิก
+Open or move to that screen = เปิดหรือย้ายไปที่หน้าจอนั้น
+New windows = เฉพาะหน้าต่างใหม่

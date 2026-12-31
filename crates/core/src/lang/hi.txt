@@ -947,3 +947,6 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Open on the clicked screen = क्लिक की गई स्क्रीन पर खोलें
+Open or move to that screen = उस स्क्रीन पर खोलें या ले जाएं
+New windows = नई विंडो

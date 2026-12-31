@@ -950,3 +950,6 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Open on the clicked screen = Buka di layar yang diklik
+Open or move to that screen = Buka atau pindah ke layar itu
+New windows = Jendela baru

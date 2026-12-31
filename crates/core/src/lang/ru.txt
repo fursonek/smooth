@@ -948,3 +948,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Open on the clicked screen = Открывать на экране нажатия
+Open or move to that screen = Открывать или переносить туда
+New windows = Новые окна

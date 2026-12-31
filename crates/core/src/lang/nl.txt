@@ -952,3 +952,6 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Open on the clicked screen = Openen op aangeklikt scherm
+Open or move to that screen = Opent of verplaatst daarnaartoe
+New windows = Nieuwe vensters

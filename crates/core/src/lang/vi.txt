@@ -952,3 +952,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Open on the clicked screen = Mở trên màn hình đã nhấp
+Open or move to that screen = Mở hoặc chuyển sang màn hình đó
+New windows = Cửa sổ mới

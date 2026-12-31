@@ -949,3 +949,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Open on the clicked screen = 클릭한 화면에서 열기
+Open or move to that screen = 해당 화면에서 열거나 이동
+New windows = 새 창

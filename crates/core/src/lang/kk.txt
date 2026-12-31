@@ -952,3 +952,6 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Open on the clicked screen = Басылған экранда ашу
+Open or move to that screen = Сол экранда ашу не жылжыту
+New windows = Жаңа терезелер
