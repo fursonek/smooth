@@ -223,6 +223,7 @@ Colour picker = Birač boja
 Night light = Noćno svjetlo
 Battery saver = Štednja
 Hotspot = Pristupna točka
+Ethernet = Ethernet
 Mute microphones = Isključi mikrofone
 Microphone = Mikrofon
 Dark mode = Tamni način

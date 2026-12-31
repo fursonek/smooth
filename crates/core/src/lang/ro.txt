@@ -218,6 +218,7 @@ Colour picker = Pipetă
 Night light = Lumină nocturnă
 Battery saver = Economie baterie
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Oprește microfoanele
 Microphone = Microfon
 Dark mode = Mod întunecat

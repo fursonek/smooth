@@ -223,6 +223,7 @@ Colour picker = Cuentagotas
 Night light = Luz nocturna
 Battery saver = Modo ahorro
 Hotspot = Punto de acceso
+Ethernet = Ethernet
 Mute microphones = Silenciar los micrófonos
 Microphone = Micrófono
 Dark mode = Modo oscuro

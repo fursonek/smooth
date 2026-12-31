@@ -220,6 +220,7 @@ Colour picker = Σταγονόμετρο
 Night light = Νυχτερινό φως
 Battery saver = Εξοικονόμηση
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Σίγαση μικροφώνων
 Microphone = Μικρόφωνο
 Dark mode = Σκούρο θέμα

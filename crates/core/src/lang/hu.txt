@@ -217,6 +217,7 @@ Colour picker = Színpipetta
 Night light = Éjszakai fény
 Battery saver = Akkukímélő
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Mikrofonok némítása
 Microphone = Mikrofon
 Dark mode = Sötét mód

@@ -221,6 +221,7 @@ Colour picker = Түс тамызғыш
 Night light = Түнгі жарық
 Battery saver = Қуат үнемдеу
 Hotspot = Хотспот
+Ethernet = Ethernet
 Mute microphones = Микрофондарды өшіру
 Microphone = Микрофон
 Dark mode = Қараңғы режим

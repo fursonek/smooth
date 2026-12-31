@@ -222,6 +222,7 @@ Colour picker = Pipette
 Night light = Mode nuit
 Battery saver = Économiseur
 Hotspot = Point d’accès
+Ethernet = Ethernet
 Mute microphones = Désactiver les micros
 Microphone = Micro
 Dark mode = Mode sombre

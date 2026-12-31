@@ -215,6 +215,7 @@ Colour picker = Próbnik koloru
 Night light = Światło nocne
 Battery saver = Tryb oszczędny
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Wycisz mikrofony
 Microphone = Mikrofon
 Dark mode = Tryb ciemny

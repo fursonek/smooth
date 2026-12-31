@@ -216,6 +216,7 @@ Colour picker = रंग चुनें
 Night light = नाइट लाइट
 Battery saver = बैटरी सेवर
 Hotspot = हॉटस्पॉट
+Ethernet = Ethernet
 Mute microphones = माइक्रोफ़ोन म्यूट करें
 Microphone = माइक्रोफ़ोन
 Dark mode = गहरा मोड

@@ -221,6 +221,7 @@ Colour picker = ตัวเลือกสี
 Night light = ไฟกลางคืน
 Battery saver = ประหยัดแบตเตอรี่
 Hotspot = ฮอตสปอต
+Ethernet = อีเทอร์เน็ต
 Mute microphones = ปิดเสียงไมโครโฟน
 Microphone = ไมโครโฟน
 Dark mode = โหมดมืด

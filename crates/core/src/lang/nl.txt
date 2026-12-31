@@ -221,6 +221,7 @@ Colour picker = Kleurkiezer
 Night light = Nachtlamp
 Battery saver = Batterijbesparing
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Microfoons dempen
 Microphone = Microfoon
 Dark mode = Donkere modus

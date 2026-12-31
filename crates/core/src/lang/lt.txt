@@ -222,6 +222,7 @@ Colour picker = Pipetė
 Night light = Naktinė šviesa
 Battery saver = Taupymas
 Hotspot = Prieigos taškas
+Ethernet = Ethernet
 Mute microphones = Nutildyti mikrofonus
 Microphone = Mikrofonas
 Dark mode = Tamsusis režimas

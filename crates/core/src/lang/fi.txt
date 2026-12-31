@@ -221,6 +221,7 @@ Colour picker = Värinpoiminta
 Night light = Yövalo
 Battery saver = Virransäästö
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Mykistä mikrofonit
 Microphone = Mikrofoni
 Dark mode = Tumma tila

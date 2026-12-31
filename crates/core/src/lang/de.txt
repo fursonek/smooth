@@ -216,6 +216,7 @@ Colour picker = Farbpipette
 Night light = Nachtmodus
 Battery saver = Stromsparmodus
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Mikrofone stummschalten
 Microphone = Mikrofon
 Dark mode = Dunkler Modus

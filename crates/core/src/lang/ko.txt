@@ -218,6 +218,7 @@ Colour picker = 색상 선택기
 Night light = 야간 모드
 Battery saver = 배터리 절약
 Hotspot = 핫스팟
+Ethernet = 이더넷
 Mute microphones = 마이크 음소거
 Microphone = 마이크
 Dark mode = 다크 모드

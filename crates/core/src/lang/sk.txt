@@ -222,6 +222,7 @@ Colour picker = Výber farby
 Night light = Nočné osvetlenie
 Battery saver = Šetrič batérie
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Stlmiť mikrofóny
 Microphone = Mikrofón
 Dark mode = Tmavý režim

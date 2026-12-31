@@ -219,6 +219,7 @@ Colour picker = 取色器
 Night light = 夜间模式
 Battery saver = 节电模式
 Hotspot = 热点
+Ethernet = 以太网
 Mute microphones = 将麦克风静音
 Microphone = 麦克风
 Dark mode = 深色模式

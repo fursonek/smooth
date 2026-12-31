@@ -224,6 +224,7 @@ Colour picker = Comptagotes
 Night light = Llum nocturna
 Battery saver = Estalvi de bateria
 Hotspot = Zona Wi-Fi
+Ethernet = Ethernet
 Mute microphones = Silencia els micròfons
 Microphone = Micròfon
 Dark mode = Mode fosc

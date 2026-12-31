@@ -343,6 +343,7 @@ pub enum Act {
     Bluetooth(bool),
     Airplane(bool),
     Hotspot(bool),
+    Ethernet(bool),
     /// Connect a VPN, or let it go.
     Vpn(String, bool),
     Night(bool),
