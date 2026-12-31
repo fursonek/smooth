@@ -617,6 +617,11 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         if overlay_style(ex) {
             return None;
         }
+        let cls = class(w);
+        // WeChat and QQ cover the screen with a borderless Qt window for their screenshot area; it is no full-screen app.
+        if cls.starts_with("Qt") && process_path(pid).is_some_and(|exe| is_chat_screenshot(&cls, &exe)) {
+            return None;
+        }
         let mut r = RECT::default();
         GetWindowRect(w, &mut r).ok()?;
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
@@ -625,8 +630,14 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
+        is_fullscreen_window(&cls, style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
     }
+}
+/// Is this the full-screen Qt window with which WeChat or QQ lays its screenshot area over the screen? It hides the bar without
+/// any help; one that stepped aside for it would come back afterwards, as if something had happened.
+fn is_chat_screenshot(class: &str, exe: &str) -> bool {
+    let stem = file_stem(exe).to_lowercase();
+    matches!(stem.as_str(), "weixin" | "qq" | "qqkit") && class.starts_with("Qt") && class.ends_with("QWindowIcon")
 }
 /// Is this a window for a moment, right over `ours`? A screenshot tool puts one over everything, and the taskbar would not show
 /// it. It hides the bar without any help. One that left for it would come back afterwards, as if something had happened.
@@ -1147,6 +1158,20 @@ mod tests {
         assert!(is_scaler(r"C:\SteamLibrary\steamapps\common\Lossless Scaling\LosslessScaling.exe") && is_scaler(r"d:\losslessscaling.exe"));
         for other in [r"C:\Discord\Discord.exe", r"C:\Games\FakeLosslessScaling.exe", ""] {
             assert!(!is_scaler(other), "{other}");
+        }
+    }
+    #[test]
+    fn chat_screenshot_overlays_are_not_full_screen_apps() {
+        assert!(is_chat_screenshot("Qt51514QWindowIcon", r"C:\Program Files\Tencent\Weixin\Weixin.exe"));
+        assert!(is_chat_screenshot("Qt51519QWindowIcon", r"C:\Program Files\Tencent\QQNT\QQ.exe"));
+        assert!(is_chat_screenshot("Qt51519QWindowIcon", r"C:\Program Files\Tencent\QQNT\versions\9.9.39-56063\resources\app\qqkit\QQKit-portable\QQKit.exe"));
+        for (class, exe) in [
+            ("Qt51514QWindowIcon", r"C:\Apps\Other.exe"),
+            ("Chrome_WidgetWin_1", r"C:\Program Files\Tencent\Weixin\Weixin.exe"),
+            ("QtQmlWindowIcon", r"C:\Program Files\Tencent\QQNT\QQ.exe"),
+            ("", r"C:\Program Files\Tencent\Weixin\Weixin.exe"),
+        ] {
+            assert!(!is_chat_screenshot(class, exe), "{class} {exe}");
         }
     }
     #[test]
