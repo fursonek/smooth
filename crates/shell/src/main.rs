@@ -10,6 +10,7 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod moves;
 mod overlay;
 mod pick;
 mod render;
@@ -24,7 +25,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util};
+use smooth_platform::{effects, taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -115,6 +116,7 @@ fn run(trial: bool) {
         panicked()
     }));
     if let Err(e) = app::start(how) {
+        effects::restore();
         taskbar::give_back(PATIENCE);
         install::failed(&e);
         std::process::exit(1);
@@ -128,6 +130,7 @@ fn panicked() -> ! {
         util::end_thread();
     }
     smooth_core::store::finish_writing();
+    effects::restore();
     taskbar::give_back(PATIENCE);
     util::end_process(guard::PANIC)
 }

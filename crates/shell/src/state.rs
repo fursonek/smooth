@@ -95,6 +95,9 @@ pub enum Menu {
     SecondCalendar,
     /// The typefaces to choose from.
     Fonts,
+    /// The ways a window can go into its icon, and those it can fill the screen in.
+    Minimize,
+    Maximize,
     /// The screens to change the settings for.
     Screens,
     /// The ways to show the date.
@@ -978,7 +981,7 @@ impl State {
     pub fn moves(&self) -> bool {
         match self.cfg.look.animations {
             Animations::Windows => self.look.animations,
-            Animations::On => true,
+            Animations::On | Animations::Custom => true,
             Animations::Off => false,
         }
     }
@@ -1517,6 +1520,7 @@ pub mod tests {
             assert_eq!(now(Animations::Windows, Saving::Windows), (windows, windows));
             assert_eq!(now(Animations::On, Saving::Always), (true, true));
             assert_eq!(now(Animations::Off, Saving::Never), (false, false));
+            assert_eq!(now(Animations::Custom, Saving::Never), (true, false), "whoever asks for these wants to see them");
         }
     }
     #[test]

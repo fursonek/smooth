@@ -136,6 +136,8 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    /// The picture of a window has arrived.
+    Moves,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
     /// The Start menu of Windows is there although the key is ours.
@@ -383,6 +385,8 @@ pub struct App {
     pub shots: smooth_core::stash::ShotOffers,
     /// The Start menu of Windows; see `start`.
     pub theirs: crate::start::Theirs,
+    /// Windows on their way into their icons and back; see `moves`.
+    pub moves: crate::moves::Moves,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
     /// Where the sound went when it was last heard of.
@@ -552,6 +556,7 @@ impl App {
             flight: None,
             shots: Default::default(),
             theirs: Default::default(),
+            moves: Default::default(),
             bubble: Default::default(),
             output: String::new(),
             banner: Default::default(),
@@ -574,6 +579,7 @@ impl App {
         }
         crate::clips::sweep(&a.st.stash);
         a.look();
+        a.take_effects();
         a.windows();
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
@@ -1175,6 +1181,7 @@ impl App {
                 self.st.blinking.retain(|_, i| blinks.on(&(i.hwnd, i.uid)));
                 self.dirty |= topic::APPS;
             }
+            Tick::Moves => self.arrive(),
         }
     }
 
@@ -1233,6 +1240,7 @@ impl App {
                 if (look, contrast) != (self.st.look, self.st.contrast) {
                     (self.st.look, self.st.contrast) = (look, contrast);
                     self.look();
+                    self.take_effects();
                     self.restyle();
                     self.wallpaper();
                 }
@@ -1687,7 +1695,16 @@ impl App {
                     self.after(Tick::Windows, 40);
                 }
             }
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Minimized(h)) => {
+                self.stowed(h);
+                self.after(Tick::Windows, 40);
+            }
+            Msg::Windows(wins::Change::Moved) => {
+                self.resized();
+                if self.minds() {
+                    self.after(Tick::Look, 60);
+                }
+            }
             Msg::Windows(wins::Change::Banner) => {
                 self.to.notes(notify::Cmd::Look);
                 if self.banner.shown(Instant::now()) {
@@ -2120,6 +2137,7 @@ impl App {
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
         self.st.tray_drag = None;
+        self.end_moves();
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -2287,13 +2305,21 @@ impl App {
         }
         self.reserve();
     }
+    /// Does it matter to the bar where the window in front is? Nothing else tells that one was maximised by its button. A hidden
+    /// bar at the top or the right has to know it too, to leave the window in front its buttons.
+    fn minds(&self) -> bool {
+        let bar = &self.st.cfg.bar;
+        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(bar.edge, Edge::Top | Edge::Right);
+        bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id)))
+    }
+    /// Hear about every step of the window in front, but only if that matters to somebody.
+    pub fn follow(&self) {
+        wins::FOLLOW.store(self.minds() || self.moves.on(), Relaxed);
+    }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
+        self.follow();
         let c = &self.st.cfg;
-        // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
-        // too, to leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -2444,6 +2470,7 @@ impl App {
             }
         }
         self.activated();
+        self.remember_places();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
@@ -3507,6 +3534,9 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
+        if was.look.animations != now.look.animations {
+            self.take_effects();
+        }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
             self.start_over();
@@ -3713,6 +3743,8 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
+        self.end_moves();
+        os::effects::restore();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

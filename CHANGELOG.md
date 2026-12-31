@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Windows can be poured into their icon like a genie into its bottle, and out of it again. Choose "Custom" at Settings → Appearance →
+  Animations, and two lists appear: one for minimising, with a genie, a magic lamp, a shrink, a cascade and a fall, and one for maximising,
+  with a zoom, a jelly, an unfolding and a swing. It works at all four edges.
+
 ## 0.7.1
 
 ### Fixed

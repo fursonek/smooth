@@ -86,6 +86,8 @@ you do not need can be hidden, all under *Settings → Islands*.
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations, or when you switch them off in Smooth alone.
+With *Settings → Appearance → Animations → Custom*, a window you minimise is poured into its icon like a genie into its bottle, or shrinks,
+cascades or falls into it, and one you maximise fills the screen with a zoom, a jelly, an unfolding or a swing.
 While Windows saves energy, Smooth does too: calmer, with glass made from the wallpaper and nothing that keeps moving.
 If you use a contrast theme in Windows, Smooth takes on its colours, with plain backgrounds instead of glass and outlines around cards,
 buttons and fields.
@@ -302,6 +304,9 @@ that one, because Google does not want other programs to.
   menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
+- While *Animations* is set to *Custom*, the window animations of Windows are off for all windows. They come back when you choose
+  something else or quit Smooth. A window that another program brings back from its icon appears without an animation, and one that is maximised
+  may show its new size for a moment before it moves.
 - Touch screens have been tried on one computer only. Not tried at all: input method editors, games in exclusive full screen.
 
 ## The code

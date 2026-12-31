@@ -297,7 +297,7 @@ copies Explorer's updated rectangle back, so in-process, elevated, and third-par
 
 Windows asks every shell hook where a window goes when it is minimised (`HSHELL_GETMINRECT`) and waits only a moment for the answer. The
 main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar
-rest and passes everything else on. The animation is still the one of Windows.
+rest and passes everything else on. The animation is still the one of Windows, unless *Window animations* below take its place.
 
 ## The profiles of a browser
 
@@ -413,6 +413,30 @@ The public interface of Windows (`IVirtualDesktopManager`) only tells on which d
 change from version to version. So the island reads what Explorer writes into the registry (`platform/desks.rs`; the thread that waits for
 changes there exists only while the island or the wheel needs it), and presses Win+Ctrl+→ and the like to change something. A notch of the
 wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`).
+
+## Window animations
+
+Only with `look.animations = "custom"`. There is no interface to replace the animation Windows plays when a window is minimised or maximised, and a
+program that looked for one inside other processes would break rule 5. So what moves is a picture. The *stage* (`compose/stage.rs`) is a window
+over all screens that lets every click through, lies right behind the bar, and is hidden while nothing moves. It holds live pictures from the window
+manager, cut into strips. Each strip has a matrix and an opacity that the compositor plays from a list of values, so rule 3 holds here too.
+
+`core/warp.rs` works out the strips and knows nothing of Windows. A strip is a trapezoid: a matrix with perspective makes the lower edge of
+one exactly as wide as the upper edge of the next, which is why the genie has smooth sides and no steps. For a bar at the left or the right
+across and down change places before and after (`warp::turned`), and the strips stand upright. A new animation is one more function there, a name in
+`config.rs`, and a line in the settings.
+
+- *Away*: when the click is ours, the picture comes first and the window goes after it. Otherwise Windows reports the start of it.
+- *Back*: the picture first. The window is only told to come when the picture has arrived, since nobody may hide a window of
+  another program. Windows that something else brings back are there before we hear of it, so they are not animated.
+- *Maximised, and back*: the window has its new size by the time we hear of it. So the picture moves in front of a copy of what is behind the window:
+  the desktop and the other windows of that screen. Not while a window is dragged, and not for a video in full screen.
+
+While the bar is away, a window goes over the edge at the place where its icon would be, and without an icon over the middle of that edge.
+
+The animation of Windows has to be off meanwhile, or there would be two. `platform/effects.rs` does that with `SPI_SETANIMATION`, for this session only, and
+in the manner of the taskbar: `animation.txt` holds what it was like before anything is changed, and the way out, the guard, the next start
+and `smooth --restore` all put it back.
 
 ## Notification-area icons
 
@@ -611,6 +635,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
+| `animation.txt` | there only while the window animations of Windows are switched off |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |

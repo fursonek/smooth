@@ -446,6 +446,61 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         true
     }
 }
+/// What can be seen of a window, on the desktop, without the invisible edges that are there to be grabbed. A
+/// minimised one is nowhere.
+pub fn bounds(h: isize) -> Option<Rect> {
+    let (w, mut r) = (hwnd(h), RECT::default());
+    unsafe {
+        if IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() {
+            return None;
+        }
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(w, &mut r).ok()?;
+        }
+    }
+    Some(from(r)).filter(|r| r.w > 0.0 && r.h > 0.0)
+}
+/// Where a minimised window will be when it is back, as far as Windows tells. It does not tell about one at the side of the screen.
+pub fn restored(h: isize) -> Option<Rect> {
+    unsafe {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(hwnd(h), &mut p).ok()?;
+        let m = MonitorFromRect(&p.rcNormalPosition, MONITOR_DEFAULTTONEAREST);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(m, &mut i).ok().ok()?;
+        if p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+            return Some(from(i.rcWork));
+        }
+        // Counted from the corner of the part that is free for windows, and with the invisible edges.
+        let (dx, dy) = (i.rcWork.left - i.rcMonitor.left, i.rcWork.top - i.rcMonitor.top);
+        let edge = 7.0 * GetDpiForWindow(hwnd(h)).max(96) as f32 / 96.0;
+        let r = from(p.rcNormalPosition).offset(dx as f32, dy as f32);
+        Some(rect(r.x + edge, r.y, r.w - 2.0 * edge, r.h - edge)).filter(|r| r.w > 0.0 && r.h > 0.0)
+    }
+}
+pub fn maximized(h: isize) -> bool {
+    unsafe { IsZoomed(hwnd(h)).as_bool() }
+}
+/// Is it only an icon? One that Windows has set aside is not, see `minimized`.
+pub fn iconic(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() }
+}
+/// Is somebody dragging it, or one of its edges?
+pub fn dragged(h: isize) -> bool {
+    unsafe {
+        let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        GetGUIThreadInfo(GetWindowThreadProcessId(hwnd(h), None), &mut i).is_ok() && i.flags.contains(GUI_INMOVESIZE)
+    }
+}
+/// The window with the wallpaper and the icons, and where it is.
+pub fn desktop() -> Option<(isize, Rect)> {
+    unsafe {
+        let h = FindWindowW(w!("Progman"), None).ok()?;
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).ok()?;
+        Some((id(h), from(r))).filter(|d| d.1.w > 0.0 && d.1.h > 0.0)
+    }
+}
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
@@ -824,6 +879,8 @@ pub fn hide_bubble(h: isize) {
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
+    /// This one is about to be minimised, or has just been.
+    Minimized(isize),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -894,6 +951,7 @@ thread_local! {
     /// Listens to the thread of the banner that is there.
     static BANNERS: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
+    static ZOOMED: Cell<(isize, bool)> = const { Cell::new((0, false)) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
@@ -909,11 +967,17 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 Change::Foreground
             }
+            EVENT_SYSTEM_MINIMIZESTART => Change::Minimized(id(h)),
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
-                if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
+                if unsafe { GetAncestor(h, GA_ROOT) } != h {
+                    return;
+                }
+                // Filling the screen, or no longer doing so, is always worth a word.
+                let size = (id(h), maximized(id(h)));
+                if ZOOMED.replace(size) == size && MOVED.get().is_some_and(|t| now - t < MOVES) {
                     return;
                 }
                 MOVED.set(Some(now));

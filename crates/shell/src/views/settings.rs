@@ -272,6 +272,26 @@ macro_rules! picks {
     };
 }
 
+pub fn minimize_name(x: Minimize) -> &'static str {
+    match x {
+        Minimize::Genie => tr("Genie"),
+        Minimize::Lamp => tr("Magic lamp"),
+        Minimize::Shrink => tr("Shrink"),
+        Minimize::Cascade => tr("Cascade"),
+        Minimize::Fall => tr("Fall over"),
+        Minimize::Off => tr("Off"),
+    }
+}
+pub fn maximize_name(x: Maximize) -> &'static str {
+    match x {
+        Maximize::Zoom => tr("Zoom"),
+        Maximize::Jelly => tr("Jelly"),
+        Maximize::Unfold => tr("Unfold"),
+        Maximize::Swing => tr("Swing"),
+        Maximize::Off => tr("Off"),
+    }
+}
+
 pub fn calendar_name(of: Calendar) -> &'static str {
     match of {
         Calendar::Off => tr("Off"),
@@ -357,6 +377,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.accent",
             "look.font",
             "look.animations",
+            "look.minimize",
+            "look.maximize",
             "look.style",
             "look.speed",
             "look.marquee",
@@ -608,7 +630,17 @@ fn look(l: &mut List) {
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
     l.select(tr("Typeface"), "", font, wide, Menu::Fonts);
     l.section(tr("Motion"));
-    l.pick(tr("Animations"), "", picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off));
+    l.pick(
+        tr("Animations"),
+        "",
+        picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off, tr("Custom") => Animations::Custom),
+    );
+    if cfg.look.animations == Animations::Custom {
+        let names = Minimize::ALL.iter().map(|x| minimize_name(*x)).chain(Maximize::ALL.iter().map(|x| maximize_name(*x)));
+        let wide = names.map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+        l.select(tr("Minimising"), "", minimize_name(cfg.look.minimize), wide, Menu::Minimize);
+        l.select(tr("Maximising"), "", maximize_name(cfg.look.maximize), wide, Menu::Maximize);
+    }
     if !st.moves() {
         if cfg.look.animations == Animations::Windows {
             l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));

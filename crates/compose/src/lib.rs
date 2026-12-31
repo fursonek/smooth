@@ -7,9 +7,11 @@ pub mod painter;
 pub mod parts;
 pub mod play;
 pub mod reading;
+pub mod stage;
 pub mod thumbs;
 
 pub use gfx::{Gfx, Layer};
 pub use glass::{Backdrop, Glass, GlassStyle, Shape};
 pub use painter::{Align, Bitmap, Painter, TextStyle};
+pub use stage::Stage;
 pub use thumbs::Thumbs;

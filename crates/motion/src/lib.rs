@@ -247,6 +247,14 @@ impl Motion {
             self.time(560.0)
         }
     }
+    /// A window on its way into its icon, or out of it.
+    pub fn stow(&self) -> Duration {
+        self.time(460.0)
+    }
+    /// A window that fills the screen, or stops doing so.
+    pub fn resize(&self) -> Duration {
+        self.time(340.0)
+    }
     /// Hover and press feedback drawn by the app itself.
     pub fn feedback(&self) -> Option<Spring> {
         self.spring(32.0, 1.0)

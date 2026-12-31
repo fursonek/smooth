@@ -548,6 +548,28 @@ fn let_click_take_front(h: HWND) {
         unsafe { SetWindowLongW(h, GWL_EXSTYLE, GetWindowLongW(h, GWL_EXSTYLE) ^ WS_EX_NOACTIVATE.0 as i32) };
     }
 }
+/// A window over all screens for pictures of windows on their way. It lets every click through, and is hidden while there are none.
+pub fn stage() -> Result<(isize, (i32, i32))> {
+    unsafe {
+        let [x, y, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|m| GetSystemMetrics(m));
+        let hi = GetModuleHandleW(None)?;
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let s = CreateWindowExW(ex, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetLayeredWindowAttributes(s, COLORREF(0), 255, LWA_ALPHA);
+        // Not a program in full screen either; see `pair`.
+        let _ = SetPropW(s, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(s, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        Ok((id(s), (x, y)))
+    }
+}
+/// Show a window right behind another one, or in front of all if there is none.
+pub fn show_behind(h: isize, front: Option<isize>) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(front.map_or(HWND_TOPMOST, hwnd)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    }
+}
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {

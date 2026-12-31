@@ -374,6 +374,14 @@ impl Overlay {
         let r = bar.page.out.sprites.iter().find(|s| s.key == id)?.r.offset(bar.rect.x, bar.rect.y);
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
+    /// Where a window goes that is put away, on the desktop: into its icon or, while the bar is away, over the edge where that is.
+    pub fn target(&self, icon: &str, edge: Edge) -> Option<Rect> {
+        let bar = self.surface(Slot::Bar(Island::Apps))?;
+        let r = bar.page.out.sprites.iter().find(|s| s.key == icon)?.r.offset(bar.rect.x, bar.rect.y);
+        let r = px(r, self.scale).offset(self.m.x as f32, self.m.y as f32);
+        let all = rect(self.m.x as f32, self.m.y as f32, self.m.w as f32, self.m.h as f32);
+        Some(if self.side.shows(Island::Apps) { r } else { smooth_core::warp::over(edge, r, all) })
+    }
     /// How strong the shadows are, and how round.
     fn shadow(st: &State) -> (f32, f32) {
         (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)

@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, Maximize, Minimize};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -224,6 +224,16 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let used = Some(now).filter(|n| !n.is_empty()).map(|n| line(n, n));
             let others = st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| line(f, f));
             [line("", tr("Like Windows"))].into_iter().chain(used).chain([None]).chain(others).collect()
+        }
+        Menu::Minimize => {
+            let now = st.cfg.look.minimize;
+            let line = |to: Minimize| i(if now == to { g::CHECK } else { NONE }, super::settings::minimize_name(to), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.minimize = to)));
+            Minimize::ALL.iter().map(|x| line(*x)).collect()
+        }
+        Menu::Maximize => {
+            let now = st.cfg.look.maximize;
+            let line = |to: Maximize| i(if now == to { g::CHECK } else { NONE }, super::settings::maximize_name(to), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.maximize = to)));
+            Maximize::ALL.iter().map(|x| line(*x)).collect()
         }
         Menu::Engine => {
             let now = st.cfg.search.engine;

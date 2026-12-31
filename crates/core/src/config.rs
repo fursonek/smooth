@@ -139,8 +139,17 @@ choice!(
 );
 choice!(Theme { Dark, Light, Auto });
 choice!(
-    /// Whether things move: as Windows is told to, in any case, or not at all.
-    Animations { Windows, On, Off }
+    /// Whether things move: as Windows is told to, in any case, or not at all. `Custom`: in any case, and windows do it our way,
+    /// see `Minimize` and `Maximize`.
+    Animations { Windows, On, Off, Custom }
+);
+choice!(
+    /// How a window gets into its icon, and out of it again.
+    Minimize { Genie, Lamp, Shrink, Cascade, Fall, Off }
+);
+choice!(
+    /// How a window gets to the size of the screen, and back.
+    Maximize { Zoom, Jelly, Unfold, Swing, Off }
 );
 choice!(MotionStyle { Springy, Calm });
 choice!(
@@ -460,6 +469,8 @@ pub struct Look {
     pub accent: String,
     pub font: String,
     pub animations: Animations,
+    pub minimize: Minimize,
+    pub maximize: Maximize,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -1118,6 +1129,8 @@ impl Default for Look {
             accent: String::new(),
             font: String::new(),
             animations: Animations::Windows,
+            minimize: Minimize::Genie,
+            maximize: Maximize::Zoom,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             saving: Saving::Windows,

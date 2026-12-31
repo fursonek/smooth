@@ -1,6 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
-//! Windows taskbar comes back.
-use smooth_platform::{taskbar, util};
+//! Windows taskbar comes back, and so do the animations of Windows if ours took their place.
+use smooth_platform::{effects, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -43,9 +43,10 @@ fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
     (crashed && lived > Duration::from_secs(60) && row < 3).then_some(row)
 }
 
-/// Everything we have changed about Explorer.
+/// Everything we have changed about Explorer and Windows.
 pub fn give_back() {
     smooth_platform::indicator::restore();
+    effects::restore();
     let rooms = taskbar::hidden().then(taskbar::Rooms::now);
     taskbar::restore();
     if let Some(rooms) = rooms {
