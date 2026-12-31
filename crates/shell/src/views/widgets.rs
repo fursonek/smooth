@@ -20,28 +20,58 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 const CARD_GAP: f32 = 6.0;
 const CARD_MIN: f32 = 120.0;
 const MARGIN: f32 = 13.0;
+/// How high the pictures of windows are.
+const PICTURE: f32 = PREVIEW.1 - 42.0;
 
-/// Wide enough for the window's shape at the usual preview height, without side bands.
-fn card_width_for(w: i32, h: i32) -> f32 {
-    if w <= 0 || h <= 0 {
-        return PREVIEW.0;
-    }
-    let shot = PREVIEW.1 - 42.0;
-    (16.0 + shot * (w as f32 / h as f32)).clamp(CARD_MIN, PREVIEW.0)
+/// The room around a preview.
+struct Frame {
+    /// From the edge of the panel to the cards.
+    margin: f32,
+    /// From the edge of a card to its picture.
+    pad: f32,
+    /// Above the picture: the name, or no more than at the sides.
+    head: f32,
 }
-fn card_width(hwnd: isize) -> f32 {
-    smooth_platform::wins::extent(hwnd).map_or(PREVIEW.0, |(w, h)| card_width_for(w, h))
-}
-fn card_widths(list: &[&Win]) -> Vec<f32> {
-    if list.is_empty() {
-        return vec![PREVIEW.0];
+impl Frame {
+    fn of(st: &State) -> Frame {
+        let (margin, pad, named) = if st.cfg.bar.tight_previews { (6.0, 4.0, 26.0) } else { (MARGIN, 8.0, 34.0) };
+        Frame { margin, pad, head: if st.cfg.bar.preview_names { named } else { pad } }
     }
-    list.iter().map(|w| card_width(w.hwnd)).collect()
+    fn card_height(&self) -> f32 {
+        self.head + PICTURE + self.pad
+    }
+}
+
+/// Width over height of what a preview shows of a window, kept from getting too thin or too long.
+pub fn aspect(st: &State, hwnd: isize) -> f32 {
+    smooth_platform::wins::shape(hwnd, st.cfg.bar.trim_previews).map_or(1.6, |(w, h)| w as f32 / h as f32).clamp(0.6, 2.4)
+}
+/// The part of `slot` a picture of that shape takes, in its middle.
+pub fn fitted(slot: Rect, aspect: f32) -> Rect {
+    let w = (slot.h * aspect).min(slot.w);
+    slot.center(w.round(), (w / aspect).round())
+}
+/// Wide enough for the picture, and for a few words of the title.
+fn card_width_for(aspect: f32, pad: f32) -> f32 {
+    (2.0 * pad + PICTURE * aspect).round().max(CARD_MIN)
+}
+fn card_widths(st: &State, list: &[&Win]) -> Vec<f32> {
+    if !st.cfg.bar.fit_previews || list.is_empty() {
+        return vec![PREVIEW.0 - 16.0 + 2.0 * Frame::of(st).pad; list.len().max(1)];
+    }
+    list.iter().map(|w| card_width_for(aspect(st, w.hwnd), Frame::of(st).pad)).collect()
 }
 
 /// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar.
 fn abreast(st: &State, ctx: Ctx) -> usize {
-    if st.cfg.bar.edge.upright() {
+    let upright = st.cfg.bar.edge.upright();
+    if st.cfg.bar.fit_previews {
+        // Shaped cards can be much wider, so no more of them than there is room for at their widest.
+        let f = Frame::of(st);
+        let room = ctx.w - 16.0 - 2.0 * f.margin - if upright { crate::layout::strip(st) } else { 0.0 };
+        return ((room / (card_width_for(2.4, f.pad) + CARD_GAP)) as usize).clamp(1, 4);
+    }
+    if upright {
         (((ctx.w - crate::layout::strip(st) - 36.0) / 236.0) as usize).clamp(1, 4)
     } else {
         4
@@ -54,12 +84,14 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
         What::Windows(id) => {
             let list = st.windows_on(id, ctx.monitor);
-            let widths = card_widths(&list);
+            let widths = card_widths(st, &list);
             let most = abreast(st, ctx);
             let rows = list.len().max(1).div_ceil(most);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             let width = widths.chunks(most).map(|row| row.iter().sum::<f32>() + CARD_GAP * row.len().saturating_sub(1) as f32).fold(0.0, f32::max);
-            (width + 2.0 * MARGIN, (rows as f32 * 176.0 + 20.0 + keys).min(max))
+            let f = Frame::of(st);
+            let height = rows as f32 * (f.card_height() + CARD_GAP) - CARD_GAP + 2.0 * f.margin;
+            (width + 2.0 * f.margin, (height + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -722,20 +754,21 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let mut area = ui.p.area();
     let player = preview_player(st, id);
     if let Some(p) = player {
-        let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
+        let keys = area.cut_bottom(TRANSPORT).offset(0.0, 3.0 - Frame::of(st).margin);
         let cmd = |b| Cmd::Preview(p.key, b);
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
     let most = abreast(st, ui.ctx);
     let rows = list.len().div_ceil(most).max(1);
-    let step = ((area.h - 20.0) / rows as f32).min(176.0);
-    let widths = card_widths(&list);
+    let f = Frame::of(st);
+    let step = ((area.h - (2.0 * f.margin - CARD_GAP)) / rows as f32).min(f.card_height() + CARD_GAP);
+    let widths = card_widths(st, &list);
     for (row, (items, widths)) in list.chunks(most).zip(widths.chunks(most)).enumerate() {
-        let mut x = MARGIN;
-        let y = MARGIN + row as f32 * step;
+        let mut x = f.margin;
+        let y = f.margin + row as f32 * step;
         for (w, width) in items.iter().zip(widths) {
-            let r = rect(x, y, *width, step - 6.0);
+            let r = rect(x, y, *width, step - CARD_GAP);
             let on = w.hwnd == st.active;
             if on {
                 ui.chosen(r, 15.0, 0.18);
@@ -748,17 +781,28 @@ fn app_windows(ui: &mut Ui, id: &str) {
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
-    let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
-    let x = h.cut_right(26.0);
-    if closes {
-        ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+    let f = Frame::of(ui.st);
+    // Without names there is no row for the button either. The middle button still closes a window.
+    if ui.st.cfg.bar.preview_names {
+        let mut h = rect(r.x + f.pad + 2.0, r.y + (f.head - 28.0).max(0.0) * 2.0 / 3.0, r.w - f.pad - 6.0, f.head.min(28.0));
+        let x = h.cut_right(26.0);
+        if closes {
+            ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+        }
+        ui.text(&w.title, h, 12.0, 400, ui.c.text);
     }
-    ui.text(&w.title, h, 12.0, 400, ui.c.text);
-    let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    let mut shot = rect(r.x + f.pad, r.y + f.head, r.w - 2.0 * f.pad, r.h - f.head - f.pad);
     if shot.h <= 0.0 {
         return;
     }
-    ui.plate(shot, 9.0, ui.c.card);
+    let fit = ui.st.cfg.bar.fit_previews;
+    if fit {
+        shot = fitted(shot, aspect(ui.st, w.hwnd));
+    }
+    // A minimized window may have no picture to cover what stands in for it.
+    if !fit || w.minimized {
+        ui.plate(shot, 9.0, ui.c.card);
+    }
     if w.minimized {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
@@ -950,12 +994,42 @@ mod tests {
 
     #[test]
     fn preview_cards_follow_the_shape_of_their_window() {
-        assert_eq!(card_width_for(0, 0), PREVIEW.0);
-        assert_eq!(card_width_for(16, 9), PREVIEW.0);
-        let portrait = card_width_for(305, 320);
-        assert!(portrait > CARD_MIN && portrait < PREVIEW.0, "{portrait}");
-        assert_eq!(card_width_for(100, 1000), CARD_MIN);
-        assert_eq!(size(&example(), Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 }, &What::Windows("Player".into())).0, 256.0);
+        assert_eq!(card_width_for(2.4, 8.0), 323.0);
+        assert_eq!(card_width_for(0.6, 8.0), CARD_MIN);
+        let slot = rect(0.0, 0.0, 214.0, 128.0);
+        // Wider than the place, and narrower.
+        assert_eq!(fitted(slot, 2.0), rect(0.0, 10.5, 214.0, 107.0));
+        assert_eq!(fitted(slot, 1.0), rect(43.0, 0.0, 128.0, 128.0));
+        let mut st = example();
+        let list: Vec<&Win> = st.wins.iter().collect();
+        assert!(card_widths(&st, &list).iter().all(|w| *w == PREVIEW.0), "as it was until it is switched on");
+        st.cfg.bar.fit_previews = true;
+        let list: Vec<&Win> = st.wins.iter().collect();
+        assert!(card_widths(&st, &list).iter().all(|w| *w == card_width_for(1.6, 8.0)));
+    }
+
+    #[test]
+    fn shaped_cards_stay_on_a_narrow_screen() {
+        let mut st = example();
+        st.cfg.bar.fit_previews = true;
+        for w in [1093.0, 1280.0, 1366.0, 1920.0, 2560.0] {
+            let most = abreast(&st, Ctx { w, h: 768.0, monitor: 1, apps: 1 });
+            let widest = most as f32 * card_width_for(2.4, 8.0) + (most - 1) as f32 * CARD_GAP + 2.0 * MARGIN;
+            assert!(most >= 1 && widest <= w - 16.0, "{most} on {w}");
+        }
+    }
+
+    #[test]
+    fn previews_can_be_tight_and_without_names() {
+        let mut st = example();
+        let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
+        let what = What::Windows("Player".into());
+        st.cfg.home.media = false;
+        assert_eq!(size(&st, ctx, &what), (256.0, 196.0), "as it was");
+        st.cfg.bar.tight_previews = true;
+        assert_eq!(size(&st, ctx, &what), (234.0, 170.0));
+        st.cfg.bar.preview_names = false;
+        assert_eq!(size(&st, ctx, &what), (234.0, 148.0));
     }
 
     #[test]

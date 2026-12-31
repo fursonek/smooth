@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
@@ -10,7 +10,7 @@ const HEAD: f32 = 32.0;
 /// Columns and tile size for `n` windows on this screen.
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
     let n = n.max(1);
-    let room = (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD);
+    let room = room(ctx);
     let tile = |cols: usize| (room.0 / cols as f32).min(330.0).min((room.1 / n.div_ceil(cols) as f32 - HEAD) * 1.6);
     // Allow a small reduction in tile width to avoid an unnecessarily tall grid.
     // E.g. nine windows on a 1920x1080 screen fit 5+4 almost as large as 3+3+3.
@@ -34,11 +34,56 @@ fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
     ((i % cols) as f32 + free as f32 / 2.0, row as f32)
 }
 
+/// How much room the windows may take.
+fn room(ctx: Ctx) -> (f32, f32) {
+    (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD)
+}
+/// Tiles as wide as their windows are shaped, all of one height, as high as lets them all fit. Each row stands in the
+/// middle. With them the width and height of all of it.
+fn rows(aspects: &[f32], room: (f32, f32)) -> (Vec<Rect>, f32, f32) {
+    // What is around a picture: beside it, and above and below it.
+    const BESIDE: f32 = 22.0;
+    const AROUND: f32 = 45.0;
+    let mut high = 196.0;
+    loop {
+        let widths: Vec<f32> = aspects.iter().map(|a| ((high * a).round() + BESIDE).clamp(100.0, room.0)).collect();
+        let mut lines: Vec<(usize, f32)> = vec![];
+        for w in &widths {
+            match lines.last_mut() {
+                Some(l) if l.1 + w <= room.0 => *l = (l.0 + 1, l.1 + w),
+                _ => lines.push((1, *w)),
+            }
+        }
+        let tall = lines.len() as f32 * (high + AROUND);
+        if tall <= room.1 || high <= 24.0 {
+            let wide = lines.iter().map(|l| l.1).fold(0.0, f32::max);
+            let mut cells = Vec::with_capacity(aspects.len());
+            let mut next = widths.iter();
+            for (row, (n, used)) in lines.iter().enumerate() {
+                let mut x = ((wide - used) / 2.0).floor();
+                for w in next.by_ref().take(*n) {
+                    cells.push(rect(x, row as f32 * (high + AROUND), *w, high + AROUND));
+                    x += w;
+                }
+            }
+            return (cells, wide, tall);
+        }
+        high -= 4.0;
+    }
+}
+fn aspects(st: &State) -> Vec<f32> {
+    st.switch.iter().map(|h| super::widgets::aspect(st, *h)).collect()
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
     if n == 0 {
         return (380.0, 130.0 + filter);
+    }
+    if st.cfg.switcher.fit {
+        let (_, w, h) = rows(&aspects(st), room(ctx));
+        return ((w + 2.0 * PAD).max(260.0), h + 2.0 * PAD + filter);
     }
     let (cols, w, h) = grid(n, ctx);
     ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
@@ -56,14 +101,21 @@ pub fn draw(ui: &mut Ui) {
     if st.switch.is_empty() {
         return ui.empty(a, g::WINDOW, tr("No windows"), if st.draft(Field::Filter).is_empty() { "" } else { tr("Nothing matches") });
     }
-    let (cols, w, h) = grid(st.switch.len(), ui.ctx);
-    let left = a.cx() - cols as f32 * w / 2.0;
+    let fit = st.cfg.switcher.fit;
+    let cells = if fit {
+        let (cells, w, _) = rows(&aspects(st), room(ui.ctx));
+        let left = a.cx() - w / 2.0;
+        cells.iter().map(|r| r.offset(left, a.y)).collect::<Vec<_>>()
+    } else {
+        let (cols, w, h) = grid(st.switch.len(), ui.ctx);
+        let left = a.cx() - cols as f32 * w / 2.0;
+        (0..st.switch.len()).map(|i| (i, cell(i, st.switch.len(), cols))).map(|(_, (x, y))| rect(left + x * w, a.y + y * h, w, h)).collect()
+    };
     let mut close = None;
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let (x, y) = cell(i, st.switch.len(), cols);
-        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
+        let r = cells[i].inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
@@ -81,8 +133,13 @@ pub fn draw(ui: &mut Ui) {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-        let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.plate(shot, 11.0, c.card);
+        let mut shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
+        if fit {
+            shot = super::widgets::fitted(shot, super::widgets::aspect(st, *hwnd));
+        }
+        if !fit || win.minimized {
+            ui.plate(shot, 11.0, c.card);
+        }
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
@@ -162,6 +219,34 @@ mod tests {
                 assert!(tw > 40.0, "{n} on {w}x{h}: {tw}");
             }
         }
+    }
+
+    #[test]
+    fn shaped_tiles_fit_the_screen_in_rows_of_one_height() {
+        let shapes = [1.778, 1.33, 0.6, 2.4];
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {
+            let room = room(Ctx { apps: 0, monitor: 0, w, h });
+            for n in 1..60 {
+                let aspects: Vec<f32> = (0..n).map(|i| shapes[i % 4]).collect();
+                let (cells, wide, tall) = rows(&aspects, room);
+                assert_eq!(cells.len(), n);
+                assert!(wide <= room.0 + 0.5 && tall <= room.1 + 0.5, "{n} on {w}x{h}: {wide}x{tall}");
+                assert!(cells.iter().all(|c| c.h == cells[0].h && c.x >= 0.0 && c.right() <= wide + 0.5));
+                // Each row in the middle.
+                for row in cells.chunk_by(|a, b| a.y == b.y) {
+                    let (left, right) = (row[0].x, wide - row[row.len() - 1].right());
+                    assert!((left - right).abs() <= 1.0, "{left} {right}");
+                }
+            }
+        }
+        let (cells, ..) = rows(&[1.778; 9], room(Ctx { apps: 0, monitor: 0, w: 2560.0, h: 1440.0 }));
+        assert_eq!(cells.iter().filter(|c| c.y == 0.0).count(), 5);
+    }
+    #[test]
+    fn a_shaped_picture_has_no_plate_and_the_others_keep_their_places() {
+        let mut st = state();
+        st.cfg.switcher.fit = true;
+        assert_eq!(drawn(&mut st, &[(1, "", false), (2, "", true)]), [1, 2]);
     }
 
     #[test]

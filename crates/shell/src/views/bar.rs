@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, PillWidth, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -109,7 +109,27 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let mut f = Flow::new(None, sh, st, ctx, i);
     island(&mut f, st, ctx, i);
-    f.size()
+    let (w, h) = f.size();
+    match pill_target(st, ctx).filter(|_| i == Island::Pill && !f.down) {
+        Some(to) => (w.max(to), h),
+        None => (w, h),
+    }
+}
+/// The width of the pill that is asked for while it says nothing that needs more.
+const MEDIUM: f32 = 260.0;
+/// How wide the pill is to be, if anything was chosen. A dot and nothing stay as small as they are.
+pub fn pill_target(st: &State, ctx: Ctx) -> Option<f32> {
+    let small = st.pill(ctx.monitor) == Pill::Idle && matches!(st.cfg.pill.at_rest, AtRest::Dot | AtRest::Nothing);
+    let wide = match st.cfg.pill.width {
+        PillWidth::AsIs => return None,
+        PillWidth::Home => true,
+        PillWidth::Medium => false,
+        PillWidth::Grows => false,
+    };
+    // On its way to the wide one, or back.
+    let grown = st.pill_grown.filter(|g| st.cfg.pill.width == PillWidth::Grows && g.0 == ctx.monitor).map_or(0.0, |g| g.1);
+    let to = if wide { super::home::W } else { MEDIUM + (super::home::W - MEDIUM) * grown };
+    (!small).then(|| to.min(ctx.w * 0.9).floor())
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
@@ -121,7 +141,7 @@ pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: false };
     pill(&mut f, st, ctx);
-    f.x.ceil()
+    f.x.ceil().max(pill_target(st, ctx).unwrap_or(0.0))
 }
 /// How high the pill is, or how wide on an upright bar, while it tells nothing that needs more.
 pub fn pill_h(st: &State) -> f32 {
@@ -164,7 +184,17 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+    let mut f = Flow::new(Some(ui), sh, st, ctx, i);
+    // What does not fill the width that was asked for stands in its middle. The media fill it, and the picture of a
+    // screenshot stays where it flies to.
+    if i == Island::Pill && !f.down && !matches!(st.pill(ctx.monitor), Pill::Media | Pill::Shot) {
+        if let Some(to) = pill_target(st, ctx) {
+            let mut said = Flow::new(None, sh, st, ctx, i);
+            island(&mut said, st, ctx, i);
+            f.x = ((to - said.x.ceil()) / 2.0).max(0.0).floor();
+        }
+    }
+    island(&mut f, st, ctx, i);
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -1320,10 +1350,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let target = pill_target(st, ctx).unwrap_or(0.0);
+            // What is left of a chosen width goes to the title, so that the wave stays at the end.
+            let shown = w.clamp(60.0, 210.0).max(target - (COVER + 14.0 + 26.0 + 16.0));
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
                 if singing(st) {
-                    f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
+                    f.add(LYRIC.min(ctx.w * 0.16).max(target - (COVER + 14.0 + 26.0 + 16.0)), |ui, r| sung(ui, st, t, r));
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
@@ -1727,6 +1759,46 @@ mod tests {
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
     }
 
+    #[test]
+    fn a_chosen_width_holds_for_the_pill() {
+        use super::*;
+        use smooth_core::config::Edge;
+        let gfx = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        let ctx = Ctx { apps: 4, monitor: 1, w: 1920.0, h: 1080.0 };
+        let wide = |st: &State, ctx| size(st, &gfx, ctx, Island::Pill).0;
+        let greeting = wide(&st, ctx);
+        for (chosen, grown, expected) in [
+            (PillWidth::Home, None, super::super::home::W),
+            (PillWidth::Medium, None, MEDIUM),
+            (PillWidth::Grows, None, MEDIUM),
+            (PillWidth::Grows, Some((1, 0.5)), (MEDIUM + super::super::home::W) / 2.0),
+            (PillWidth::Grows, Some((1, 1.0)), super::super::home::W),
+            (PillWidth::Grows, Some((2, 1.0)), MEDIUM),
+        ] {
+            (st.cfg.pill.width, st.pill_grown) = (chosen, grown);
+            assert_eq!(wide(&st, ctx), expected, "{chosen:?} {grown:?}");
+            st.track = Some(crate::state::tests::track("player", true));
+            assert_eq!(wide(&st, ctx), expected, "music, {chosen:?} {grown:?}");
+            st.track = None;
+        }
+        (st.cfg.pill.width, st.pill_grown) = (PillWidth::Home, None);
+        // Never more than the screen has room for.
+        assert_eq!(wide(&st, Ctx { w: 400.0, ..ctx }), 360.0);
+        // A dot and nothing stay small.
+        st.cfg.pill.at_rest = AtRest::Dot;
+        assert_eq!(wide(&st, ctx), PILL_H);
+        // What needs more keeps its own width.
+        st.cfg.pill.at_rest = AtRest::Words;
+        st.cfg.pill.words = "w".repeat(80);
+        st.cfg.pill.width = PillWidth::Medium;
+        assert!(wide(&st, ctx) > MEDIUM);
+        // An upright pill is left as it is.
+        (st.cfg.pill.at_rest, st.cfg.bar.edge) = (AtRest::Greeting, Edge::Left);
+        assert_eq!(wide(&st, ctx), PILL_H);
+        (st.cfg.bar.edge, st.cfg.pill.width) = (Edge::Bottom, PillWidth::AsIs);
+        assert_eq!(wide(&st, ctx), greeting);
+    }
     #[test]
     fn the_pill_keeps_its_width_while_the_volume_is_turned() {
         use super::*;

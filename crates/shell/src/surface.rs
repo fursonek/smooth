@@ -745,6 +745,7 @@ impl Page {
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
     fn sprites(&mut self, cx: &Cx) -> Result<()> {
         let k = cx.scale;
+        let follow = cx.motion.follow().filter(|_| !cx.st.pill_moving());
         let kids = self.above.Children()?;
         let edge = cx.st.cfg.bar.edge;
         let (long, deep) = edge.turn((self.size.w, self.size.h));
@@ -768,7 +769,7 @@ impl Page {
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
-                    d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
+                    d.go(r, q, follow, cx.motion.content_in())?;
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
@@ -803,7 +804,7 @@ impl Page {
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
-                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+                        glide(holder, r.x, r.y, follow.filter(|_| !fresh))?;
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;

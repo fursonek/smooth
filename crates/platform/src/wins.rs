@@ -232,6 +232,32 @@ pub fn extent(h: isize) -> Option<(i32, i32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
+/// The width and height a picture of a window has, also while it is minimized; with `client`, of what is inside it only.
+pub fn shape(h: isize, client: bool) -> Option<(i32, i32)> {
+    let w = hwnd(h);
+    let mut r = RECT::default();
+    unsafe {
+        if IsIconic(w).as_bool() {
+            // Its rectangle is off the screen and tiny. What counts is where it comes back to.
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(w, &mut p).ok()?;
+            r = p.rcNormalPosition;
+            if p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+                let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+                    r = m.rcWork;
+                }
+            }
+        } else if client {
+            GetClientRect(w, &mut r).ok()?;
+        } else {
+            return extent(h);
+        }
+    }
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
 /// The icon a window shows for itself. It may have to answer first, so not for the thread of the interface.
 pub fn icon(h: isize) -> Option<Pixels> {
     let w = hwnd(h);

@@ -15,7 +15,8 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, PillWidth, Scrolling, Showing, Shows, StartButton, Symbol, TellOn,
+    Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -85,6 +86,8 @@ pub enum Tick {
     StartGroup,
     /// The pointer left a preview.
     Unhover,
+    /// The pill is on its way to another width.
+    Grow,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -277,6 +280,10 @@ pub struct App {
     /// What the network thread keeps an eye on.
     watched: net::Watch,
     timers: Vec<(Tick, Instant)>,
+    /// The screen on whose pill the pointer is, if that makes the pill wider.
+    pointed: Option<isize>,
+    /// Since when the pill has been on its way to another width, and how far it had grown then.
+    grow: Option<(Instant, f32)>,
     /// What to show if no other song follows.
     next_track: Option<media::Track>,
     pub unsaved: Unsaved,
@@ -489,6 +496,8 @@ impl App {
             microphones: false,
             watched: Default::default(),
             timers: vec![],
+            pointed: None,
+            grow: None,
             next_track: None,
             unsaved: Unsaved::default(),
             writer,
@@ -1019,6 +1028,9 @@ impl App {
             Tick::Lyrics => self.ask_lyrics(),
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
+            // They are laid out for the width the pill has, so it has to be there first.
+            Tick::Keys if self.grow.is_some() => self.after(Tick::Keys, 60),
+            Tick::Grow => self.grow_pill(),
             Tick::Keys => {
                 if let Some((monitor, width)) = self.over_music() {
                     self.st.keys = Some(Keys { monitor, width, hold: false });
@@ -2207,10 +2219,47 @@ impl App {
         if s.edge.upright() {
             return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
-        (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
+        let wide = bar::pill_target(&self.st, s.ctx).unwrap_or(0.0);
+        (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w.max(wide)))
+    }
+    /// The screen on whose pill the pointer is, if that makes the pill wider.
+    fn over_growing_pill(&self) -> Option<isize> {
+        if self.st.cfg.pill.width != PillWidth::Grows {
+            return None;
+        }
+        let (win, Slot::Bar(Island::Pill), _) = self.hover? else { return None };
+        self.screens.iter().find(|s| s.input == win && !s.edge.upright()).map(|s| s.m.id)
+    }
+    /// One step of the pill towards the width it is to have. Its words and pictures are laid out anew for each, or they
+    /// would be at their new places before the glass is.
+    fn grow_pill(&mut self) {
+        let (Some((since, from)), Some((monitor, _))) = (self.grow, self.st.pill_grown) else { return };
+        let to = if self.pointed == Some(monitor) { 1.0 } else { 0.0 };
+        let time = self.motion.content_in().mul_f32(1.6);
+        let t = if time.is_zero() { 1.0 } else { (since.elapsed().as_secs_f32() / time.as_secs_f32()).min(1.0) };
+        let how = from + (to - from) * (1.0 - (1.0 - t).powi(3));
+        self.st.pill_grown = (t < 1.0 || to > 0.0).then_some((monitor, how));
+        self.dirty |= topic::PILL;
+        if t < 1.0 {
+            self.later(Tick::Grow, 10);
+        } else {
+            self.grow = None;
+        }
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
+        // First, so that the keys are laid out for the width the pill is about to have.
+        let pointed = self.over_growing_pill();
+        if pointed != self.pointed {
+            self.pointed = pointed;
+            // Another screen's pill starts from the beginning. The same one turns round where it is.
+            let how = self.st.pill_grown.filter(|g| pointed.is_none_or(|m| m == g.0)).map_or(0.0, |g| g.1);
+            if let Some(monitor) = pointed.or(self.st.pill_grown.map(|g| g.0)) {
+                self.st.pill_grown = Some((monitor, how));
+                self.grow = Some((Instant::now(), how));
+                self.grow_pill();
+            }
+        }
         match (self.over_music(), self.st.keys) {
             (Some(o), Some(k)) if o.0 == k.monitor => {}
             (None, None) => self.cancel(Tick::Keys),

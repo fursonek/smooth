@@ -239,6 +239,8 @@ pub struct Overlay {
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
+    /// How round the pictures are, of the usual.
+    round: f32,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
@@ -332,6 +334,7 @@ impl Overlay {
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
+            round: 1.0,
             thumbs_at: None,
             thumbs_for: vec![],
             strip: None,
@@ -650,6 +653,8 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
+                        // A growing pill is given each width in turn. A spring would lag behind what is painted on it.
+                        _ if *i == Island::Pill && st.pill_moving() => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -835,6 +840,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.picture_style(st);
         note(self.haul(st, motion, shown.cargo.as_ref(), dirty));
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -904,7 +910,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale * self.round);
         }
 
         let k = self.scale;
@@ -965,6 +971,12 @@ impl Overlay {
         if !self.thumbs.healthy() {
             self.recover_thumbs();
         }
+    }
+    fn picture_style(&mut self, st: &State) {
+        let switching = self.sheet.as_ref().is_some_and(|s| s.what == What::Switcher);
+        let fit = if switching { st.cfg.switcher.fit } else { st.cfg.bar.fit_previews };
+        self.thumbs.style = smooth_compose::Style { fill: fit, trim: st.cfg.bar.trim_previews };
+        self.round = if fit { st.cfg.look.corners / 100.0 } else { 1.0 };
     }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand. They
     /// cannot travel with it: they go when it sets out, and come when it is there.
@@ -1322,10 +1334,11 @@ impl Overlay {
         let r = self.edge.place(self.whole_screen(), Seat { at: at * self.scale, ..Default::default() });
         let _ = self.touch.at(r.x, r.y, time);
     }
-    /// An island rises to meet the pointer.
-    pub fn lift(&self, i: Island, up: bool, motion: Motion) {
+    /// An island rises to meet the pointer. A pill that is to be level with the others stays where it is.
+    pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        let by = if up && !motion.reduced { (3.0 * self.scale).round() } else { 0.0 };
+        let level = i == Island::Pill && st.cfg.pill.level;
+        let by = if up && !motion.reduced && !level { (3.0 * self.scale).round() } else { 0.0 };
         let _ = s.glass.lift(self.edge.inward(by), motion.follow());
     }
     /// Would something of this size show here, with the pointer there on the desktop?
@@ -1471,7 +1484,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale * self.round);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
