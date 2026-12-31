@@ -147,10 +147,16 @@ pub fn top(samples: &[Sample], windows: &HashSet<u32>, n: usize, by: By, gpu: im
 /// Whether one of these lists may offer to end it: neither the bar nor the desktop, and of what belongs to Windows only
 /// what somebody opened. `windows`: its folder; `own`: our own program.
 pub fn may_end(p: &Process, windows: &str, own: &str) -> bool {
-    let (exe, windows) = (p.exe.to_lowercase(), windows.to_lowercase());
-    let desktop = ["explorer.exe", "applicationframehost.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe"].contains(&name(&exe));
     // One without a path cannot be opened, let alone ended.
-    exe.contains('\\') && !desktop && !name(&exe).eq_ignore_ascii_case(name(own)) && (p.window || !exe.starts_with(&windows))
+    if !p.exe.contains('\\') {
+        return false;
+    }
+    // Asked for every program on every frame: compared where it lies, without a copy in small letters of any of them.
+    const NEVER: [&str; 4] = ["explorer.exe", "applicationframehost.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe"];
+    let exe = name(&p.exe);
+    let ours = exe.eq_ignore_ascii_case(name(own));
+    let windows = p.exe.as_bytes().get(..windows.len()).is_some_and(|b| b.eq_ignore_ascii_case(windows.as_bytes()));
+    !NEVER.iter().any(|n| exe.eq_ignore_ascii_case(n)) && !ours && (p.window || !windows)
 }
 
 #[cfg(test)]

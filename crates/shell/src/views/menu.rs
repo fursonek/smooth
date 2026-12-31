@@ -44,6 +44,24 @@ pub fn ending(st: &State, p: &Process) -> String {
 pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
+/// Bring the window of a program from the list of the hungriest, or start the program again when it runs without one:
+/// a program whose window was put away, or whose icon in the notification area cannot be reached, comes back this way.
+pub fn opening(st: &State, p: &Process) -> Option<Act> {
+    // One walk of the windows, front to back: the one in use first, the one in front otherwise.
+    let mut front = None;
+    for w in &st.wins {
+        if w.exe.eq_ignore_ascii_case(&p.exe) {
+            if w.hwnd == st.active {
+                return Some(Act::Window(w.hwnd));
+            }
+            front.get_or_insert(w.hwnd);
+        }
+    }
+    if let Some(hwnd) = front {
+        return Some(Act::Window(hwnd));
+    }
+    may_end(p).then(|| Act::Launch(p.exe.clone()))
+}
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
@@ -144,7 +162,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
-            let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone()))];
+            let mut v = vec![];
+            if let Some(act) = opening(st, p) {
+                v.push(i(g::WINDOW, tr("Open"), act));
+            }
+            v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone())));
             if may_end(p) {
                 v.extend([None, bad(g::STOP, tr("End task"), Act::Open(What::Menu(Menu::End(p.clone()))))]);
             }
@@ -505,5 +527,19 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+
+    #[test]
+    fn a_program_in_the_list_comes_forward_or_starts_again() {
+        let mut st = crate::ui::tests::state();
+        let win = |hwnd, exe: &str| smooth_platform::wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: exe.into(), pid: 0, minimized: false, monitor: 1 };
+        st.wins = vec![win(7, r"C:\Apps\Chat.exe"), win(9, r"C:\Apps\Chat.exe")];
+        st.active = 9;
+        let p = |exe: &str| Process { exe: exe.into(), ..Default::default() };
+        assert!(matches!(opening(&st, &p(r"C:\Apps\Chat.exe")), Some(Act::Window(9))), "the window in front comes first");
+        st.active = 0;
+        assert!(matches!(opening(&st, &p(r"C:\Apps\Chat.exe")), Some(Act::Window(7))), "another window of the same program");
+        assert!(matches!(opening(&st, &p(r"C:\Apps\Game.exe")), Some(Act::Launch(_))), "one running without a window starts again");
+        assert!(opening(&st, &p("explorer.exe")).is_none(), "what belongs to Windows is left alone");
     }
 }
