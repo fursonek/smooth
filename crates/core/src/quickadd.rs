@@ -729,6 +729,29 @@ mod tests {
         assert_eq!(p("Brunch the saturday"), Some(("Brunch the".into(), t.add(2), None)));
     }
     #[test]
+    fn urdu_quick_add() {
+        let t = Date::new(2026, 12, 24);
+        for (code, text, title, ahead, time) in [
+            ("ur", "ملاقات کل ۱۵:۳۰ بجے", "ملاقات", 1, 930),
+            ("ur", "ملاقات پرسوں 15:30", "ملاقات", 2, 930),
+            ("ur", "Mulaqat parso 15:30", "Mulaqat", 2, 930),
+            ("ur-latn", "Mulaqat kal 15:30 baje", "Mulaqat", 1, 930),
+            ("ur-latn", "Mulaqat parsoun 15:30", "Mulaqat", 2, 930),
+            ("ur-latn", "Film aaj sham 8:30", "Film", 0, 1230),
+        ] {
+            let e = read(&say(&["en", code]), text, t, t).expect(text);
+            assert_eq!((e.title.as_str(), e.day.days() - t.days(), e.minutes), (title, ahead, Some(time)), "{code}: {text}");
+        }
+        // The timer prefix is recognized even when the active UI locale is not Urdu.
+        for (text, seconds) in [
+            ("ٹائمر ۱۰ منٹ", 600),
+            ("ٹایمر ۲ گھنٹے", 7200),
+            ("timer 1 ghanton 30 mints", 5400),
+        ] {
+            assert_eq!(timer(text), Some(seconds), "{text}");
+        }
+    }
+    #[test]
     fn other_languages() {
         let t = Date::new(2026, 12, 24); // Thursday
         let all = [

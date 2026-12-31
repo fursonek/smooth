@@ -385,7 +385,7 @@ macro_rules! languages {
 // English first, then by name. A new language is added here and gets its file in `lang/`.
 languages!(
     "en" "id" "ca" "cs" "da" "de" "et" "es" "fr" "hr" "it" "lv" "lt" "hu" "nl" "nb" "pl" "pt" "ro" "sk" "sl" "sr" "fi" "sv" "vi" "tr"
-    "el" "bg" "kk" "ru" "uk" "ar" "fa" "hi" "bn" "th" "ja" "zh-cn" "zh-tw" "ko"
+    "el" "bg" "kk" "ru" "uk" "ar" "fa" "ur" "ur-latn" "hi" "bn" "th" "ja" "zh-cn" "zh-tw" "ko"
 );
 
 pub fn locales() -> &'static [Locale] {
@@ -654,6 +654,16 @@ mod tests {
         assert_eq!(crate::date::clock(0, false), "12:00 ق.ظ");
         assert_eq!(comma(), "، ");
         assert_eq!(together("4 × 3".into()), "\u{200e}4 × 3\u{200e}\u{200f}");
+        set_language("ur");
+        assert_eq!((rtl(), zero()), (true, '۰'));
+        assert_eq!((f(1), f(2)), ("1 کھڑکی".into(), "2 کھڑکیاں".into()));
+        assert_eq!((long_date(d), month_year(d)), ("جمعرات، 24 دسمبر".into(), "دسمبر 2026".into()));
+        assert_eq!(tr("Settings"), "ترتیبات");
+        set_language("ur-latn");
+        assert_eq!((rtl(), zero()), (false, '0'));
+        assert_eq!((f(1), f(2)), ("1 Window".into(), "2 Windows".into()));
+        assert_eq!((long_date(d), month_year(d)), ("Jumeraat, 24 December".into(), "December 2026".into()));
+        assert_eq!(tr("Settings"), "Settings");
         set_language("en");
     }
     #[test]
@@ -705,6 +715,10 @@ mod tests {
             ("ar-SA", "ar"),
             ("ar-EG", "ar"),
             ("fa-IR", "fa"),
+            ("ur-PK", "ur"),
+            ("ur-IN", "ur"),
+            ("ur-Latn", "ur-latn"),
+            ("ur-Latn-PK", "ur-latn"),
             ("sw-KE", "en"),
         ];
         for (name, code) in some {
