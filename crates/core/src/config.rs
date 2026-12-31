@@ -60,8 +60,8 @@ choice!(
     SwitcherAt { Middle, Bar }
 );
 choice!(
-    /// When the bar leaves by itself.
-    Hide { Never, Covered, Always }
+    /// When the bar leaves by itself: while anything reaches it, while the window in front does, or always.
+    Hide { Never, Covered, Active, Always }
 );
 choice!(
     /// Which screens tell about something new: all with a bar, the main one, or the one that is worked on.
@@ -1876,6 +1876,13 @@ mod tests {
         assert!(c.bar.screens.is_empty());
         // One value of a newer version does not lose the others.
         assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
+    }
+    #[test]
+    fn the_bar_leaves_only_while_the_window_in_front_reaches_it() {
+        let c = Config::parse("[bar]\nhide = 'active'\n[bar.screens.tv]\nhide = 'active'");
+        assert_eq!((c.bar.hide, c.bar.hide_on("tv")), (Hide::Active, Hide::Active));
+        let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!((c.bar.hide, c.bar.hide_on("tv")), (Hide::Active, Hide::Active), "what was written comes back as it was");
     }
     #[test]
     fn a_size_with_a_name_is_understood() {

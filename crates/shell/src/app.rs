@@ -2484,7 +2484,7 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
+        let follow = |h: Hide| h == Hide::Covered || h == Hide::Active || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
         wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
@@ -2688,12 +2688,13 @@ impl App {
         let scaled = wins::scaled();
         self.reached.clear();
         for s in &self.screens {
-            let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.hide_on(s.m.id) == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) {
-                self.reached.push(s.m.id);
-            }
+            let reaches = |h| wins::reaches(h, s.m.id, s.area(&self.st));
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
+            let hide = self.st.hide_on(s.m.id);
+            if hide == Hide::Covered && in_sight(&self.st.wins, &behind).any(|w| reaches(w.hwnd)) || hide == Hide::Active && top.is_some_and(reaches) {
+                self.reached.push(s.m.id);
+            }
             let full = [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input));
             let desktop = || wins::desktop_shown(rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32));
             if self.xbox || scaled.contains(&s.m.id) || full && !desktop() {
