@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Show apps with something new first = Yeni bir şeyi olan uygulamaları önce göster
+On a bar that has no room for all apps = Tüm uygulamaların sığmadığı bir çubukta

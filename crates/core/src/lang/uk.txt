@@ -952,3 +952,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Show apps with something new first = Спершу показувати програми з чимось новим
+On a bar that has no room for all apps = На панелі, де бракує місця для всіх програм

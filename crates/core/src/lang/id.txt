@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Show apps with something new first = Tampilkan aplikasi dengan hal baru lebih dulu
+On a bar that has no room for all apps = Di bilah yang tidak muat untuk semua aplikasi

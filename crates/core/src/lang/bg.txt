@@ -954,3 +954,5 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Show apps with something new first = Първо приложенията с нещо ново
+On a bar that has no room for all apps = На лента, където няма място за всички приложения

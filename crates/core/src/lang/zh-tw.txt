@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Show apps with something new first = 優先顯示有新消息的應用程式
+On a bar that has no room for all apps = 在放不下所有應用程式的工具列上

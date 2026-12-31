@@ -445,6 +445,10 @@ talking to Explorer until it is started again. How far a program is with somethi
 The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
 changes there the same way.
 
+With `bar.news_first`, `news.rs` keeps the apps that something has just come for: a notification, more on the badge than before, or a flashing
+button. Where some apps have no room, those come first until one of their windows is in front or nothing is left. What programs say in the first
+seconds counts as old, and nothing moves while the pointer is on the icons.
+
 ## Search
 
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters

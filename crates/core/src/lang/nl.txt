@@ -952,3 +952,5 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Show apps with something new first = Apps met iets nieuws eerst tonen
+On a bar that has no room for all apps = Op een balk waar niet alle apps op passen

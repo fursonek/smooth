@@ -638,6 +638,10 @@ pub struct State {
     pub opened: Vec<isize>,
     /// What programs put on their taskbar buttons, by window.
     pub badges: HashMap<isize, Rc<Bitmap>>,
+    /// What has just come for which app.
+    pub news: crate::news::News,
+    /// Apps with news, which come first on a bar that has no room for all of them.
+    pub front: Vec<String>,
     /// How far programs are with something, by window.
     pub progress: HashMap<isize, os::tray::Progress>,
     /// The numbers of apps from the Store.
@@ -866,6 +870,8 @@ impl State {
             closed: vec![],
             opened: vec![],
             badges: Default::default(),
+            news: Default::default(),
+            front: vec![],
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
@@ -1214,6 +1220,14 @@ impl State {
         } else {
             all
         }
+    }
+    /// The same in the order they have on a bar with room for so many. Those with news come first if some have to stay out.
+    pub fn row(&self, monitor: isize, room: usize) -> Vec<Task> {
+        let mut all = self.tasks_on(monitor);
+        if all.len() > room {
+            all.sort_by_key(|t| self.front.iter().position(|f| *f == t.id).unwrap_or(usize::MAX));
+        }
+        all
     }
     /// The window that a button stands for, if each has its own.
     pub fn one(&self, t: &Task) -> Option<&os::wins::Win> {

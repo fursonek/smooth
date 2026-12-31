@@ -948,3 +948,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Show apps with something new first = Az újdonságot jelző alkalmazások elöl
+On a bar that has no room for all apps = Olyan sávon, ahol nem fér el minden alkalmazás

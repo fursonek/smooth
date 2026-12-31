@@ -427,6 +427,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.labels",
             "bar.jumps",
             "bar.badges",
+            "bar.news_first",
             "bar.previews",
             "bar.peek",
             "switcher.place",
@@ -928,6 +929,7 @@ fn apps(l: &mut List) {
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
     l.toggle(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), cfg.bar.badges, |c| c.bar.badges ^= true);
+    l.toggle(tr("Show apps with something new first"), tr("On a bar that has no room for all apps"), cfg.bar.news_first, |c| c.bar.news_first ^= true);
     if cfg.bar.several != Several::Apart {
         let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
         l.pick(tr("Window previews"), tr("While pointing at an app"), which);
