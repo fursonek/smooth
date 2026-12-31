@@ -328,7 +328,10 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
             let act = Act::StartTile(tile.clone());
             match tile {
                 Tile::App(id) => {
-                    ui.spot(q, &st.app_name(id), 16.0, act).alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    let name = st.app_name(id);
+                    let s = ui.spot(q, &name, 16.0, act);
+                    s.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    s.tip = Some(name);
                 }
                 Tile::Folder(id) => {
                     let Some(f) = st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(*id)) else { continue };
@@ -385,7 +388,9 @@ pub fn body(ui: &mut Ui) {
     for row in listed(st).chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
-            ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+            let s = ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone()));
+            s.alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+            s.tip = Some(app.name.clone());
             app_icon(ui, tile_icon(q), &app.id);
             tile_name(ui, r, &app.name);
         }
@@ -414,9 +419,15 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 let app = all[at];
                 let by = if inside { 32.0 } else { 0.0 };
                 let r = rect(r.x + by, r.y, r.w - by, r.h);
-                ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                let label_w = text.w - by;
+                let cut = ui.p.measure(&app.name, 13.0, 400) > label_w;
+                let s = ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone()));
+                s.alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                if cut {
+                    s.tip = Some(app.name.clone());
+                }
                 app_icon(ui, pic.offset(by, 0.0), &app.id);
-                ui.text(&app.name, rect(text.x + by, r.y, text.w - by, r.h), 13.0, 400, c.text);
+                ui.text(&app.name, rect(text.x + by, r.y, label_w, r.h), 13.0, 400, c.text);
             }
         }
     }
@@ -556,5 +567,39 @@ mod tests {
                 assert!(icons[0].bottom() < icons[2].y);
             }
         }
+    }
+
+    #[test]
+    fn start_apps_show_their_full_name_in_a_tooltip() {
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = state(Config::default());
+        let ae24 = "Adobe After Effects 2024";
+        let ae25 = "Adobe After Effects 2025";
+        st.apps =
+            [smooth_platform::apps::App { id: "ae24".into(), name: ae24.into(), ..Default::default() }, smooth_platform::apps::App { id: "ae25".into(), name: ae25.into(), ..Default::default() }]
+                .into();
+        st.taskbar_pins = vec!["ae24".into(), "ae25".into()];
+        let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (604.0, 400.0), body);
+        let pinned = out.spots.iter().find(|s| matches!(&s.act, Act::StartTile(Tile::App(id)) if id == "ae24"));
+        assert_eq!(pinned.and_then(|s| s.tip.as_deref()), Some(ae24));
+        let all_app = out.spots.iter().find(|s| matches!(&s.act, Act::Launch(id) if id == "ae25"));
+        assert_eq!(all_app.and_then(|s| s.tip.as_deref()), Some(ae25));
+
+        let mut pins = st.start_pins();
+        pins.group(&Tile::App("ae25".into()), &Tile::App("ae24".into()), "Adobe");
+        st.cfg.bar.start_pins = Some(pins);
+        st.start_folder = Some(1);
+        let folder_out = easel.draw(&st, crate::ui::tests::screen(1080.0), (400.0, 200.0), folder_body);
+        let in_folder = folder_out.spots.iter().find(|s| matches!(&s.act, Act::StartTile(Tile::App(id)) if id == "ae24"));
+        assert_eq!(in_folder.and_then(|s| s.tip.as_deref()), Some(ae24));
+
+        // In list view, long names get a tooltip when they do not fit.
+        let long = "Adobe After Effects 2025 Enterprise Edition With Extra Long Name";
+        st.apps.push(smooth_platform::apps::App { id: "long".into(), name: long.into(), ..Default::default() });
+        st.cfg.search.apps_as = AppsAs::List;
+        st.cfg.search.pinned = false;
+        let list_out = easel.draw(&st, crate::ui::tests::screen(1080.0), (200.0, 400.0), body);
+        let long_row = list_out.spots.iter().find(|s| matches!(&s.act, Act::Launch(id) if id == "long"));
+        assert_eq!(long_row.and_then(|s| s.tip.as_deref()), Some(long));
     }
 }
