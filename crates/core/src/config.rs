@@ -455,7 +455,7 @@ pub struct Look {
     pub shadows: f32,
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
-    /// Corners that begin softly, instead of a piece of a circle.
+    /// Corners begin softly.
     pub continuous: bool,
     pub border: Border,
     /// `#rrggbb`; empty follows the wallpaper.
@@ -467,6 +467,17 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
+}
+impl Look {
+    /// The share of their radius corners get. Soft ones need more in the middle, or there is no room to see it.
+    pub fn round(&self) -> f32 {
+        let v = self.corners / 100.0;
+        if self.continuous {
+            v * (1.6 - 0.6 * v)
+        } else {
+            v
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1895,6 +1906,13 @@ mod tests {
         }
         assert!(Engine::KNOWN.iter().all(|k| site(k.2).is_some()));
         assert_eq!(Engine::KNOWN.len() + 1, Engine::ALL.len());
+    }
+    #[test]
+    fn soft_corners_get_more_in_the_middle() {
+        let of = |continuous| [0.0, 50.0, 100.0].map(|corners| (Look { corners, continuous, ..Look::default() }.round() * 100.0).round());
+        assert_eq!((of(false), of(true)), ([0.0, 50.0, 100.0], [0.0, 65.0, 100.0]));
+        let all = (0..=100).map(|v| Look { corners: v as f32, continuous: true, ..Look::default() }.round());
+        assert!(all.clone().zip(all.skip(1)).all(|(a, b)| a < b));
     }
     #[test]
     fn values_are_clamped() {
