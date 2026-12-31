@@ -283,13 +283,23 @@ edge, which one can choose; the windows hear of a new one only when the slider i
 Explorer does not always say so when it drops the strip, so the look every two seconds (see *Hiding*) compares the work area too, and asks for
 a new strip up to five times in a row.
 
+The hidden taskbar is told to hide itself, so that it keeps no room. Windows 11 lets it lie at other edges by now, but there it does not hide:
+the state stays as it was, and so do its 48 units, whatever edge our bar is at. Giving that room to the windows ourselves does not help, as
+Explorer takes it back as soon as a window is there. So a taskbar that does not hide is laid at the bottom, where it does (`taskbar::park`).
+Its edge goes into `taskbar-edge.txt` first. On the way out the setting comes first, as that needs no Explorer, and the file goes only when
+Explorer has answered; until then it says `1 back` instead of `1`, so that a bottom chosen later counts. Whoever moves the taskbar while it is
+hidden gets the new edge once we give it back; only the bottom cannot be told from what we did. Until then it is laid at the bottom again, as
+Windows says that the room has changed (`taskbar::strayed`). Should Explorer answer and the taskbar not hide at the bottom either, it goes
+back at once. Then the look above finds out how much it keeps at our edge (`taskbar::kept`), and the strip of glass is as deep as that if it
+is more.
+
 Windows takes what is maximised along to the new room, but not every time: we have seen it leave all of them where they were, with a gap at the
 edge or under the bar. So once the room has changed, on the way out, too, and by the guard after a crash, whatever has not followed is moved by
 as much as each side of the room has (`layout::follow_room`). Only a window that filled the old room exactly is touched, and none that is full
 screen.
 
 A bar can lie on one strip of glass from side to side, always or while a window fills the screen. The strip is exactly as high as what is
-reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
+kept free, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
 (`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
 there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
@@ -611,6 +621,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
+| `taskbar-edge.txt` | there only while the taskbar has to lie at the bottom for that; the edge it goes back to, with `back` once that is set but Explorer has not heard of it |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |

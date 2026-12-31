@@ -934,7 +934,7 @@ impl App {
             let mut point = (at.x, at.y);
             if screen.edge.upright() && matches!(at.slot, Slot::Bar(_)) {
                 // Programs open their menus at that point, above or below it. This way it is beside the bar.
-                let s = Seat { off: crate::layout::strip(&self.st), ..screen.seat(rect(at.x, at.y, 0.0, 0.0)) };
+                let s = Seat { off: crate::layout::deep(&self.st, screen.m.id), ..screen.seat(rect(at.x, at.y, 0.0, 0.0)) };
                 let r = screen.edge.place((screen.ctx.w, screen.ctx.h), s);
                 point = (r.x, r.y);
             }

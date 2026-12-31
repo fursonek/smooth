@@ -906,7 +906,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Right => (w - ctx.w, 0.0),
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
-                let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
+                let sunk = edge.inward(if whole { -layout::sink(st, ctx.monitor) } else { 0.0 });
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
                     if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {

@@ -472,6 +472,10 @@ impl Overlay {
             self.reserve(st, true);
         }
     }
+    /// How many pixels the hidden taskbar keeps at this edge, and the scale here.
+    pub fn kept(&self) -> (i32, f32) {
+        (smooth_platform::taskbar::kept(&self.m, self.edge), self.scale)
+    }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
         let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
@@ -491,10 +495,10 @@ impl Overlay {
         };
         wanted && self.side == Side::Here
     }
-    /// All that is kept free for the bar, in pixels: exactly as deep as `reserve` has it, or a line of the desktop would show.
+    /// All that is kept free for the bar, in pixels: exactly as deep as it is for the windows, or a line of the desktop would show.
     /// `over`: so much larger on all sides but the one towards the windows.
     fn band_place(&self, st: &State, over: f32) -> Rect {
-        let (all, deep) = (self.whole_screen(), (layout::strip(st) * self.scale).round());
+        let (all, deep) = (self.whole_screen(), (layout::deep(st, self.m.id) * self.scale).round());
         self.edge.place(all, Seat { at: -over, len: self.edge.turn(all).0 + 2.0 * over, off: -over, deep: deep + over })
     }
     /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
@@ -506,7 +510,7 @@ impl Overlay {
     fn feel(&self, st: &State) -> Result<()> {
         let live = matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here;
         if live {
-            let (all, off) = (self.whole_screen(), (layout::strip(st) + REACH - 2.0) * self.scale);
+            let (all, off) = (self.whole_screen(), (layout::deep(st, self.m.id) + REACH - 2.0) * self.scale);
             let r = self.edge.place(all, Seat { at: self.edge.turn(all).0 / 2.0, off, ..Default::default() });
             self.feeler.SetOffset(Vector3 { X: r.x.round(), Y: r.y.round(), Z: 0.0 })?;
             if let (Err(_), Ok(b)) = (self.feeler.Brush(), self.gfx.compositor.CreateHostBackdropBrush()) {
@@ -606,9 +610,9 @@ impl Overlay {
                 p.1 = edge.slide(p.1, (at - len / 2.0).clamp(0.0, (all - len).max(0.0)));
             }
         }
-        self.depth = layout::strip(st);
+        self.depth = layout::deep(st, self.m.id);
         if self.whole(st) {
-            let (x, y) = edge.inward(-layout::sink(st));
+            let (x, y) = edge.inward(-layout::sink(st, self.m.id));
             for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
                 *r = r.offset(x, y);
             }
@@ -1053,7 +1057,8 @@ impl Overlay {
         if i == Island::Pill && self.edge.upright() {
             // All of its place in the column, or the pill would lie down and get up again under a pointer that is still.
             let half = views::bar::pill_slot(st, &self.gfx.shared) / 2.0;
-            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
+            let rest = st.cfg.bar.distance - if self.whole(st) { layout::sink(st, self.m.id).min(0.0) } else { 0.0 };
+            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(rest) + views::bar::PILL_H);
         }
         if from < margin {
             from = 0.0;

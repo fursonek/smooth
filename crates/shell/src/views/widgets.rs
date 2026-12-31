@@ -21,7 +21,7 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 /// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar.
 fn abreast(st: &State, ctx: Ctx) -> usize {
     if st.cfg.bar.edge.upright() {
-        (((ctx.w - crate::layout::strip(st) - 36.0) / 236.0) as usize).clamp(1, 4)
+        (((ctx.w - crate::layout::deep(st, ctx.monitor) - 36.0) / 236.0) as usize).clamp(1, 4)
     } else {
         4
     }

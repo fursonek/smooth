@@ -80,6 +80,42 @@ pub fn follow_room(window: Sides, old: Sides, new: Sides, most: i32) -> Option<S
     (old != new && least >= 0 && largest <= most && largest - least <= 2).then(|| std::array::from_fn(|i| window[i] + new[i] - old[i]))
 }
 
+/// How deep the room along an edge of `screen` is that `bar`, a taskbar nobody sees, still keeps for itself: as much of it as
+/// maximised windows really stay away from, which is all outside of `room`. 0 for a taskbar at another edge.
+pub fn still_kept(screen: Sides, room: Sides, bar: Sides, edge: Edge) -> i32 {
+    let (reaches, free, whole) = match edge {
+        Edge::Left => (bar[2] - screen[0], room[0] - screen[0], screen[2] - screen[0]),
+        Edge::Top => (bar[3] - screen[1], room[1] - screen[1], screen[3] - screen[1]),
+        Edge::Right => (screen[2] - bar[0], screen[2] - room[2], screen[2] - screen[0]),
+        Edge::Bottom => (screen[3] - bar[1], screen[3] - room[3], screen[3] - screen[1]),
+    };
+    if reaches * 2 < whole {
+        reaches.min(free).max(0)
+    } else {
+        0
+    }
+}
+
+/// The number Windows has for a taskbar at the bottom, among 0 for the left, 1 for the top and 2 for the right.
+pub const TASKBAR_BOTTOM: u32 = 3;
+/// The edge a taskbar goes back to that was laid at the bottom: `noted` is what was written down before that, `now` is where it is set
+/// to lie. `None` if somebody has chosen another one in the meantime. Once it is set back the note says so, see `taskbar_is_back`, and
+/// from then on the bottom is somebody's choice, too.
+pub fn taskbar_home(noted: &str, now: u32) -> Option<u32> {
+    let mut parts = noted.split_whitespace();
+    let edge = parts.next()?.parse().ok().filter(|e| *e < TASKBAR_BOTTOM)?;
+    let back = parts.next().is_some();
+    (now == edge || now == TASKBAR_BOTTOM && !back).then_some(edge)
+}
+/// Whether somebody has moved the hidden taskbar away from the bottom, where it keeps no room. Not if it is just being given back.
+pub fn taskbar_strayed(noted: Option<&str>, now: u32) -> bool {
+    now < TASKBAR_BOTTOM && noted.is_none_or(|n| n.split_whitespace().nth(1).is_none())
+}
+/// The note for a taskbar that is set to lie at that edge again, while Explorer may not have heard of it.
+pub fn taskbar_is_back(edge: u32) -> String {
+    format!("{edge} back")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
     pub kind: K,
@@ -302,6 +338,58 @@ mod tests {
         assert_eq!(follow_room([100, 100, 900, 700], taskbar, all, 20), None);
         assert_eq!(follow_room([-8, -8, 1288, 1400], taskbar, all, 20), None);
         assert_eq!(follow_room([-8, -8, 2568, 1400], taskbar, taskbar, 20), None);
+    }
+    #[test]
+    fn a_taskbar_nobody_sees_can_still_keep_its_room() {
+        // The second screen lies to the left of the main one, and higher.
+        for screen in [[0, 0, 1920, 1080], [-2560, -300, 0, 1140]] {
+            let [l, t, r, b] = screen;
+            // Each edge with a taskbar of 60 pixels there, and the room without it.
+            let at = [
+                (Edge::Left, [l, t, l + 60, b], [l + 60, t, r, b]),
+                (Edge::Top, [l, t, r, t + 60], [l, t + 60, r, b]),
+                (Edge::Right, [r - 60, t, r, b], [l, t, r - 60, b]),
+                (Edge::Bottom, [l, b - 60, r, b], [l, t, r, b - 60]),
+            ];
+            for (edge, bar, room) in at {
+                assert_eq!(still_kept(screen, room, bar, edge), 60, "{edge:?}");
+                // It hides itself: all of the room is there, and only a line of it at the edge.
+                assert_eq!(still_kept(screen, screen, bar, edge), 0, "{edge:?}");
+                // Another program has a bar of its own next to it, which is not to be painted over.
+                let more = std::array::from_fn(|i| if room[i] == screen[i] { room[i] } else { room[i] + (room[i] - screen[i]) / 2 });
+                assert_eq!(still_kept(screen, more, bar, edge), 60, "{edge:?}");
+                for (other, bar, _) in at.iter().filter(|o| o.0 != edge) {
+                    assert_eq!(still_kept(screen, room, *bar, edge), 0, "{other:?} has nothing to do with {edge:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_hidden_taskbar_that_is_moved_is_noticed() {
+        for edge in 0..TASKBAR_BOTTOM {
+            assert!(taskbar_strayed(Some("1"), edge), "it was laid at the bottom, and is at {edge} now");
+            assert!(taskbar_strayed(None, edge), "it was at the bottom anyway");
+            assert!(!taskbar_strayed(Some(&taskbar_is_back(edge)), edge), "that was us");
+        }
+        for noted in [None, Some("1"), Some("1 back")] {
+            assert!(!taskbar_strayed(noted, TASKBAR_BOTTOM), "{noted:?}");
+        }
+        assert!(!taskbar_strayed(None, 7), "nothing we know");
+    }
+    #[test]
+    fn the_taskbar_goes_back_to_its_edge() {
+        for edge in 0..TASKBAR_BOTTOM {
+            let (noted, back) = (edge.to_string(), taskbar_is_back(edge));
+            assert_eq!(taskbar_home(&noted, TASKBAR_BOTTOM), Some(edge));
+            assert_eq!(taskbar_home(&back, TASKBAR_BOTTOM), None, "it was back already, so somebody wants it at the bottom");
+            for note in [noted, back] {
+                assert_eq!(taskbar_home(&note, edge), Some(edge), "it is set, but Explorer may not have heard of it yet");
+                assert_eq!(taskbar_home(&note, (edge + 1) % TASKBAR_BOTTOM), None, "somebody has moved it");
+            }
+        }
+        for noted in ["", "x", "3", "7", "-1"] {
+            assert_eq!(taskbar_home(noted, TASKBAR_BOTTOM), None, "{noted:?}");
+        }
     }
     #[test]
     fn who_is_away_keeps_the_place() {

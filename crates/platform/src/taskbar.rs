@@ -2,9 +2,10 @@
 //!
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
-use crate::util::data_dir;
+use crate::util::{data_dir, reg_flush, reg_set_u32, reg_u32};
 use smooth_core::config::Edge;
-use smooth_core::layout::Sides;
+use smooth_core::layout::{taskbar_home, taskbar_is_back, taskbar_strayed, Sides, TASKBAR_BOTTOM};
+use smooth_core::store::write_atomic;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -13,12 +14,18 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 fn note() -> PathBuf {
     data_dir().join("taskbar.txt")
+}
+/// The edge of the taskbar, for as long as it had to go to another one. In a file of its own: versions up to 0.7.1 do not know of it, and
+/// leave it to the next one that does.
+fn edge_note() -> PathBuf {
+    data_dir().join("taskbar-edge.txt")
 }
 
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
@@ -240,6 +247,8 @@ fn solid(h: HWND) {
 /// It is not ours, or is being given back, so nobody may hide it again. A copy that never took it leaves it alone, even
 /// if there is a note of another one.
 static RETURNED: AtomicBool = AtomicBool::new(true);
+/// It was to be put back, but there was no Explorer to do that.
+static UNFINISHED: AtomicBool = AtomicBool::new(false);
 
 pub fn hidden() -> bool {
     note().exists()
@@ -247,10 +256,11 @@ pub fn hidden() -> bool {
 pub fn hide() {
     ask(|| {
         let state = (!hidden()).then(state);
-        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
+        if state.is_some_and(|s| write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
             return;
         }
         RETURNED.store(false, SeqCst);
+        UNFINISHED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         for h in explorer_bars() {
             cover_one(h);
@@ -258,7 +268,109 @@ pub fn hide() {
         clear_all();
         set_state(ABS_AUTOHIDE);
         clear_all();
+        park();
     });
+}
+
+/// Where Windows 11 has the edge of its taskbar by now.
+const ADVANCED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+const LOCATION: &str = "TaskbarLocation";
+
+fn location() -> Option<u32> {
+    reg_u32(HKEY_CURRENT_USER, ADVANCED, LOCATION)
+}
+fn set_location(edge: u32) -> bool {
+    let set = reg_set_u32(HKEY_CURRENT_USER, ADVANCED, LOCATION, edge).is_ok();
+    reg_flush(HKEY_CURRENT_USER, ADVANCED);
+    set
+}
+/// Have Explorer look where its taskbar is to lie. Tells whether it has answered.
+fn tell_location(bars: &[HWND]) -> bool {
+    let tell = |h: &HWND| unsafe { SendMessageTimeoutW(*h, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("TraySettings").as_ptr() as isize), SMTO_ABORTIFHUNG, 500, None) }.0 != 0;
+    // All of them hear it, the one of the main screen counts.
+    bars.iter().map(tell).collect::<Vec<_>>().first().is_some_and(|b| *b)
+}
+/// It did not hide itself at the bottom either, so it is left where it is.
+static IN_VAIN: AtomicBool = AtomicBool::new(false);
+
+/// Windows 11 lets only a taskbar at the bottom hide itself. At any other edge it goes on keeping its room there, although nobody sees
+/// it. So for as long as it is hidden it lies at the bottom, wherever our bar is. Waits for Explorer.
+fn park() {
+    // Somebody may still be choosing an edge. Should that go on for longer, `strayed` brings us back.
+    for _ in 0..5 {
+        if IN_VAIN.load(SeqCst) || state() & ABS_AUTOHIDE != 0 || !lay_down() {
+            return;
+        }
+    }
+}
+/// Lay the taskbar at the bottom. Tells whether somebody has moved it again meanwhile.
+fn lay_down() -> bool {
+    match location() {
+        // We only ever lay it at the bottom, so this is what the user has chosen, perhaps just now. Written down before anything happens.
+        Some(edge) if edge < TASKBAR_BOTTOM => {
+            if write_atomic(&edge_note(), edge.to_string().as_bytes()).is_err() || !set_location(TASKBAR_BOTTOM) {
+                return false;
+            }
+        }
+        // Explorer may not have heard of it.
+        Some(_) if edge_note().exists() => {}
+        _ => return false,
+    }
+    let told = tell_location(&explorer_bars());
+    let mut hides = false;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(50));
+        if strayed() {
+            return true;
+        }
+        set_state(ABS_AUTOHIDE);
+        hides = state() & ABS_AUTOHIDE != 0;
+        if hides {
+            break;
+        }
+    }
+    // Without an answer it says nothing about the taskbar: Explorer lays it there when it is back, and `cover_again` goes on from here.
+    if told && !hides {
+        IN_VAIN.store(true, SeqCst);
+        if unpark() && tell_location(&explorer_bars()) {
+            forget_edge();
+        }
+    }
+    clear_all();
+    false
+}
+/// Whether somebody has moved the hidden taskbar, in the settings of Windows for example. Then `cover_again` lays it at the bottom again.
+pub fn strayed() -> bool {
+    let noted = std::fs::read_to_string(edge_note()).ok();
+    !RETURNED.load(SeqCst) && !IN_VAIN.load(SeqCst) && location().is_some_and(|now| taskbar_strayed(noted.as_deref(), now))
+}
+/// Set the edge back that the taskbar had. That needs no Explorer, so it is done even if that is gone already. Says whether Explorer has to
+/// hear of it.
+fn unpark() -> bool {
+    let Ok(noted) = std::fs::read_to_string(edge_note()) else { return false };
+    match location().and_then(|now| taskbar_home(&noted, now)) {
+        Some(edge) => {
+            let set = set_location(edge);
+            if set {
+                let _ = write_atomic(&edge_note(), taskbar_is_back(edge).as_bytes());
+            }
+            set
+        }
+        None => {
+            let _ = std::fs::remove_file(edge_note());
+            false
+        }
+    }
+}
+/// The taskbar is where it belongs, so nobody has to know its edge any more.
+fn forget_edge() {
+    let noted = std::fs::read(edge_note());
+    let _ = std::fs::remove_file(edge_note());
+    // Another copy may have laid it at the bottom at this very moment, and needs the note.
+    if let (Ok(noted), Some(TASKBAR_BOTTOM)) = (noted, location()) {
+        let edge = noted.split(|b| *b == b' ').next().unwrap_or_default();
+        let _ = write_atomic(&edge_note(), edge);
+    }
 }
 /// Hide what Explorer has made anew, such as the taskbar of another screen.
 pub fn cover() {
@@ -277,12 +389,16 @@ pub fn cover() {
 pub fn cover_again() {
     cover();
     ask(|| {
+        if UNFINISHED.swap(false, SeqCst) {
+            restore();
+        }
         if !RETURNED.load(SeqCst) && hidden() {
             clear_all();
             // Being told makes Explorer arrange its taskbars anew, and it may show one of them again over that.
             if state() & ABS_AUTOHIDE == 0 {
                 set_state(ABS_AUTOHIDE);
                 clear_all();
+                park();
             }
         }
     });
@@ -297,13 +413,19 @@ pub fn give_back(time: Duration) {
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
     crate::tray::return_tasks();
-    let Ok(t) = std::fs::read_to_string(note()) else { return };
-    let bars = explorer_bars();
-    if bars.is_empty() {
-        // Explorer is not running; it will start with a visible taskbar and the note stays for later.
+    let moved = unpark();
+    let was = std::fs::read_to_string(note()).ok();
+    if was.is_none() && !moved {
         return;
     }
+    // Also without Explorer, or the taskbar would be hidden again as soon as that is back.
     RETURNED.store(true, SeqCst);
+    let bars = explorer_bars();
+    if bars.is_empty() {
+        // Explorer is not running; it will start with a visible taskbar at its own edge, and the notes stay for later.
+        UNFINISHED.store(true, SeqCst);
+        return;
+    }
     let show = || {
         for h in &bars {
             unsafe {
@@ -313,8 +435,17 @@ pub fn restore() {
     };
     show();
     bars.iter().for_each(|h| solid(*h));
-    set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
+    let told = !moved || tell_location(&bars);
+    if let Some(t) = was {
+        set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
+    }
     // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
+    if !told && !tell_location(&bars) {
+        return;
+    }
+    if moved {
+        forget_edge();
+    }
     let _ = std::fs::remove_file(note());
     // Another copy that is still running may have hidden it in the meantime.
     show();
@@ -352,6 +483,20 @@ pub fn strip_rect(m: &crate::util::Monitor, edge: Edge, deep: i32) -> RECT {
         Edge::Left => RECT { right: all.left + d, ..all },
         Edge::Right => RECT { left: all.right - d, ..all },
     }
+}
+
+/// How deep the room is that the hidden taskbar still keeps at an edge of a screen. It is told to hide itself, which gives the
+/// room to the windows, but we have seen Windows 11 not do that for a taskbar at the top.
+pub fn kept(m: &crate::util::Monitor, edge: Edge) -> i32 {
+    let Some((l, t, r, b)) = work_area(m.id) else { return 0 };
+    let screen = [m.x, m.y, m.x + m.w, m.y + m.h];
+    let here = |h: &HWND| is_clear(*h) && unsafe { MonitorFromWindow(*h, MONITOR_DEFAULTTONEAREST) }.0 as isize == m.id;
+    let deep = |h: HWND| {
+        let mut bar = RECT::default();
+        unsafe { GetWindowRect(h, &mut bar) }.ok()?;
+        Some(smooth_core::layout::still_kept(screen, [l, t, r, b], [bar.left, bar.top, bar.right, bar.bottom], edge))
+    };
+    explorer_bars().into_iter().filter(here).filter_map(deep).max().unwrap_or(0)
 }
 
 /// Whether `work` (`left, top, right, bottom`) still overlaps the reserved edge strip.

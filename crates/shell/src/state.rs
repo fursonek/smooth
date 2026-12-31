@@ -709,6 +709,8 @@ pub struct State {
     pub told_until: Option<Instant>,
     /// The screen where a panel is open in the place an upright pill would lie down in.
     pub no_place: Cell<Option<isize>>,
+    /// How many pixels the hidden taskbar keeps at the edge of the bar, on which screen, and the scale there.
+    pub kept: HashMap<isize, (i32, f32)>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
     pub lyrics: Option<Arc<[Line]>>,
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
@@ -915,6 +917,7 @@ impl State {
             song_until: None,
             told_until: None,
             no_place: Cell::new(None),
+            kept: HashMap::new(),
             lyrics: None,
             light: None,
             hint: None,

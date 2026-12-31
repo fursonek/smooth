@@ -11,9 +11,19 @@ use std::cmp::Ordering;
 pub const GAP: f32 = 8.0;
 /// How far panels stay from the edges of the screen at least.
 const MARGIN: f32 = 8.0;
-/// How deep the strip is that is kept free for the bar.
+/// How deep the strip is that the bar asks for.
 pub fn strip(st: &State) -> f32 {
     st.cfg.bar.distance + bar::PILL_H + 4.0
+}
+/// How deep it really is on a screen. The hidden taskbar may keep more than the bar asks for, and glass from side to side has to
+/// end where the windows begin.
+pub fn deep(st: &State, monitor: isize) -> f32 {
+    let own = strip(st);
+    match st.kept.get(&monitor) {
+        // What was asked for is a whole number of pixels, too.
+        Some((kept, scale)) if *kept > (own * scale).round() as i32 => *kept as f32 / scale,
+        _ => own,
+    }
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -22,8 +32,8 @@ pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
     st.tasks_on(ctx.monitor).len() > ctx.apps
 }
 /// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass.
-pub fn sink(st: &State) -> f32 {
-    ((st.cfg.bar.distance - 4.0) / 2.0).round()
+pub fn sink(st: &State, monitor: isize) -> f32 {
+    (st.cfg.bar.distance - (deep(st, monitor) - bar::PILL_H) / 2.0).round()
 }
 
 /// Whether the islands go from right to left, as the taskbar of Windows does in such a language. An upright bar stays on the
@@ -125,7 +135,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
             let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(margin, most);
             *r = edge.place(screen, Seat { at, len, off: margin, deep });
         }
-        None if tells_beside(st, ctx.monitor) => all.push((Island::Pill, edge.place(screen, Seat { at: alone(st, ctx, len), len, off: strip(st), deep }))),
+        None if tells_beside(st, ctx.monitor) => all.push((Island::Pill, edge.place(screen, Seat { at: alone(st, ctx, len), len, off: self::deep(st, ctx.monitor), deep }))),
         None => {}
     }
 }
@@ -133,7 +143,8 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
     let pill = if st.cfg.bar.edge.upright() { bar::PILL_H } else { bar::pill_height(st, monitor) };
-    st.cfg.bar.distance + pill + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+    let air = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
+    (st.cfg.bar.distance + pill).max(deep(st, monitor) - 4.0) + air
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
@@ -214,15 +225,16 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let (from, (len, deep)) = (edge.seat(screen, from), edge.turn(s));
-    let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
+    let off = from.far().max(self::deep(st, ctx.monitor) - 7.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let point = edge.seat(screen, rect(x, y, 0.0, 0.0));
-    if point.off < strip(st) {
-        return above(st, ctx, edge.place(screen, Seat { off: strip(st), ..point }), s, 4.0);
+    let deep = deep(st, ctx.monitor);
+    if point.off < deep {
+        return above(st, ctx, edge.place(screen, Seat { off: deep, ..point }), s, 4.0);
     }
     within(ctx, rect(if st.rtl { x - s.0 } else { x }, if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y }, s.0, s.1))
 }
@@ -235,7 +247,7 @@ pub fn follow_island(edge: Edge, at: (f32, f32), was: Rect, is: Rect) -> (f32, f
 pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
     let top = matches!(c, Corner::TopLeft | Corner::TopRight);
-    let far = |edge: Edge| if st.cfg.bar.edge == edge { strip(st) + MARGIN } else { MARGIN };
+    let far = |edge: Edge| if st.cfg.bar.edge == edge { deep(st, ctx.monitor) + MARGIN } else { MARGIN };
     let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
     rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
 }
@@ -429,6 +441,37 @@ mod tests {
                         let end = edge.turn((w, h)).0 - MARGIN;
                         assert!((panel.middle() - island.middle()).abs() < 0.01 || panel.at == MARGIN || (panel.end() - end).abs() < 0.01, "{edge:?}: {r:?} {from:?}");
                     }
+                }
+            }
+        }
+    }
+    #[test]
+    fn the_strip_is_as_deep_as_the_room_the_windows_leave() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.distance = 0.0;
+        for scale in [1.1875, 1.0, 1.25, 1.5, 0.875] {
+            for edge in Edge::ALL.iter().copied() {
+                st.cfg.bar.edge = edge;
+                let pixels = |st: &State| (deep(st, 0) * scale).round() as i32;
+                st.kept.clear();
+                let (own, asked, sunk) = (pixels(&st), strip(&st), sink(&st, 0));
+                // It gave all of it away, or no more than the bar takes anyway: nothing is different.
+                for less in [0, 2, own - 1, own] {
+                    st.kept.insert(0, (less, scale));
+                    assert_eq!((deep(&st, 0), sink(&st, 0)), (asked, sunk), "{less} of {own}");
+                }
+                for more in [own + 1, own + 8, own + 20] {
+                    st.kept.insert(0, (more, scale));
+                    assert_eq!(pixels(&st), more, "to the pixel, {edge:?} {scale}");
+                    assert_eq!(deep(&st, 1), asked, "on another screen");
+                    // What lies on it is in its middle, and what opens begins behind it.
+                    let pill = islands(&st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Pill).unwrap().1;
+                    let pill = edge.seat((ctx.w, ctx.h), pill);
+                    assert!((pill.off - sink(&st, 0) + pill.deep / 2.0 - deep(&st, 0) / 2.0).abs() <= 0.5, "{edge:?} {scale}");
+                    assert!(inset(&st, 0) >= deep(&st, 0) + 6.0);
+                    let tip = edge.seat((ctx.w, ctx.h), above(&st, ctx, edge.place((ctx.w, ctx.h), pill), (120.0, 28.0), 10.0));
+                    assert!(tip.off >= deep(&st, 0) + 3.0 - 1e-3, "{edge:?} {scale}");
                 }
             }
         }
