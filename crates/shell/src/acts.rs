@@ -276,6 +276,11 @@ impl App {
                 }
                 self.later(Tick::Stats, 200);
             }
+            Act::OpenProgram(p) => match crate::views::menu::opening(&self.st, &p) {
+                Some(act) => self.act(act, at),
+                // Nothing to bring forward or start: its menu is the most a click can do.
+                None => self.act(Act::Open(What::Menu(Menu::Program(p))), at),
+            },
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);

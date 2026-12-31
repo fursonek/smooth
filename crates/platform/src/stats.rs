@@ -225,8 +225,11 @@ impl Sampler {
 
 /// See [`smooth_core::stats::may_end`].
 pub fn may_end(p: &Process) -> bool {
-    let (windows, own) = (crate::util::explorer(), std::env::current_exe().unwrap_or_default());
-    smooth_core::stats::may_end(p, windows.trim_end_matches("explorer.exe"), &own.to_string_lossy())
+    // Neither the folder of Windows nor our own program changes while this runs, and asking Windows for them costs far
+    // more than the rest of the question. The lists of the bar ask once per program on every frame, so ask once for all.
+    static KNOWN: LazyLock<(String, String)> = LazyLock::new(|| (crate::util::explorer(), std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned()));
+    let (windows, own) = &*KNOWN;
+    smooth_core::stats::may_end(p, windows.trim_end_matches("explorer.exe"), own)
 }
 /// End a program and all that works for it. The list it comes from may be old by now. `false` if something is left.
 pub fn end(p: &Process) -> bool {

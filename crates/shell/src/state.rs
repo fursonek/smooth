@@ -279,6 +279,9 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     EndProgram(os::stats::Process),
+    /// Bring a program of a list of the hungriest forward, or start it again when it has no window: looked for when
+    /// it is clicked, not for every program on every frame.
+    OpenProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
