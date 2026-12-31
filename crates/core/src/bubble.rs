@@ -36,6 +36,11 @@ impl Bubble {
     }
 }
 
+/// Whether a window of that size at 100 % scaling can be about the volume, which has a number next to its slider.
+pub fn volume_sized((w, h): (f32, f32)) -> bool {
+    (160.0..=245.0).contains(&w) && (55.0..=67.0).contains(&h)
+}
+
 /// Whether the window that has just opened, and that nobody can see yet, is about the brightness, so that the pill says it. A
 /// brightness that changes by itself has no window. `told`: how long ago it has changed, `taken`: how long ago the pill last
 /// said so, `ends`: it can go no further. `size` is that of the window at 100 % scaling.
@@ -49,6 +54,12 @@ pub fn brightness(told: Option<Duration>, taken: Option<Duration>, ends: bool, s
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_volume_is_known_by_its_size() {
+        // As measured on Windows 11, build 26200.
+        assert!(volume_sized((233.6, 61.6)) && volume_sized((192.0, 61.0)));
+        assert!(!volume_sized((260.0, 61.0)), "flight mode");
+    }
     #[test]
     fn only_the_brightness_stays_unseen() {
         let (slider, other) = ((192.0, 61.0), (260.0, 61.0));

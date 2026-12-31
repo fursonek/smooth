@@ -167,6 +167,7 @@ The keys for the brightness never reach a program at all, and by the time Window
 `platform/indicator.rs` keeps that window transparent for as long as the pill does the talking. When it opens and the brightness changes at the
 same moment, it is closed and the pill speaks; otherwise it is about something else, such as flight mode, and can be seen 150 ms later. A
 brightness that changes by itself has no window, and nothing is said. The guard and `--restore` make the window visible again.
+The same window tells the volume when a button on a headset changes it, so it is kept transparent for that as well.
 
 ## Fingers
 
