@@ -866,7 +866,7 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let s = edge.seat(screen, r);
     let n = if *w == What::Start { 0.0 } else { 2.0 };
-    edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
+    edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::app_slot(st), len: views::bar::SLOT, ..s })
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;

@@ -538,6 +538,7 @@ Its windows = Vinduene i den
 Titles next to the icons = Titler ved siden av ikonene
 While there is room for them = Så lenge det er plass
 App icon size = Størrelse på appikoner
+Extra icon spacing = Ekstra avstand mellom ikoner
 Icons of the apps = Ikonene til appene
 Show names while pointing = Vis navn ved peking
 Window previews = Forhåndsvisning av vinduer

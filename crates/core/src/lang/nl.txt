@@ -538,6 +538,7 @@ Its windows = De vensters ervan
 Titles next to the icons = Titels naast de pictogrammen
 While there is room for them = Zolang er ruimte voor is
 App icon size = Grootte van app-pictogrammen
+Extra icon spacing = Extra ruimte tussen pictogrammen
 Icons of the apps = Pictogrammen van de apps
 Show names while pointing = Namen tonen bij aanwijzen
 Window previews = Venstervoorbeelden

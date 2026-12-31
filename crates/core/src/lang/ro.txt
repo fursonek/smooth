@@ -535,6 +535,7 @@ Its windows = Ferestrele ei
 Titles next to the icons = Titluri lângă pictograme
 While there is room for them = Cât timp e loc pentru ele
 App icon size = Dimensiunea pictogramelor
+Extra icon spacing = Spațiu suplimentar între pictograme
 Icons of the apps = Pictogramele aplicațiilor
 Show names while pointing = Afișează numele la indicare
 Window previews = Previzualizări ale ferestrelor

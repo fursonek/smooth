@@ -538,6 +538,7 @@ Its windows = Оның терезелері
 Titles next to the icons = Белгіше жанындағы атаулар
 While there is room for them = Орын жеткенше
 App icon size = Қолданба белгішесінің өлшемі
+Extra icon spacing = Белгішелер арасындағы қосымша аралық
 Icons of the apps = Қолданба белгішелері
 Show names while pointing = Меңзегенде атауын көрсету
 Window previews = Терезелерді алдын ала көру

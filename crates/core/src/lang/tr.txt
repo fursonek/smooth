@@ -538,6 +538,7 @@ Its windows = Pencereleri
 Titles next to the icons = Simgelerin yanında başlıklar
 While there is room for them = Yer olduğu sürece
 App icon size = Uygulama simge boyutu
+Extra icon spacing = Simgeler arası ek boşluk
 Icons of the apps = Uygulama simgeleri
 Show names while pointing = Üzerine gelince adları göster
 Window previews = Pencere önizlemeleri

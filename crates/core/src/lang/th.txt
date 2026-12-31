@@ -538,6 +538,7 @@ Its windows = หน้าต่างของแอป
 Titles next to the icons = ชื่อหน้าต่างข้างไอคอน
 While there is room for them = เมื่อยังมีที่พอ
 App icon size = ขนาดไอคอนแอป
+Extra icon spacing = ระยะห่างเพิ่มเติมระหว่างไอคอน
 Icons of the apps = ไอคอนของแอป
 Show names while pointing = แสดงชื่อเมื่อชี้เมาส์
 Window previews = ภาพตัวอย่างหน้าต่าง

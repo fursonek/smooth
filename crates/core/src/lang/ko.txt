@@ -536,6 +536,7 @@ Its windows = 앱의 창
 Titles next to the icons = 아이콘 옆에 제목 표시
 While there is room for them = 공간이 있을 때만
 App icon size = 앱 아이콘 크기
+Extra icon spacing = 아이콘 사이 추가 간격
 Icons of the apps = 앱 아이콘
 Show names while pointing = 포인터를 올리면 이름 표시
 Window previews = 창 미리 보기

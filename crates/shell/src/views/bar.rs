@@ -20,6 +20,10 @@ use smooth_platform::tray::Pace;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// Distance from one button centre to the next, shared by painting and overflow.
+pub fn app_slot(st: &State) -> f32 {
+    SLOT + st.cfg.bar.icon_spacing as f32
+}
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
@@ -1012,7 +1016,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
     let all = st.tasks_on(ctx.monitor);
     let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
-    let each = ((ctx.w * 0.42 - all.len() as f32 * SLOT) / n.max(1.0)).min(130.0).floor();
+    let each = ((ctx.w * 0.42 - all.len() as f32 * app_slot(st)) / n.max(1.0)).min(130.0).floor();
     if each < 44.0 {
         (0.0, 0.0)
     } else {
@@ -1024,12 +1028,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
-    f.gap(5.0);
+    let slot = app_slot(st);
+    // Each wider slot adds half a gap on either side. Keep the two outer margins unchanged.
+    let inset = 5.0 - (slot - SLOT) / 2.0;
+    f.gap(inset);
     let tasks = st.tasks_on(ctx.monitor);
     // Without the button there has to be another way to Start, and something else on the island.
     let start = st.cfg.bar.start_button;
     if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let a = cell(r, edge, 36.0, 32.0);
             let draw = match start {
                 StartButton::Squares => Drawn::Squares,
@@ -1045,7 +1052,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
         let title = if t.windows.is_empty() { 0.0 } else { title };
-        f.add(SLOT + title, |ui, all| {
+        f.add(slot + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
             let on = t.windows.contains(&st.active);
@@ -1055,7 +1062,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.p.fill(line, 0.5, c.track);
             }
             if title > 0.0 {
-                ui.text(&name, rect(r.right() - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                ui.text(&name, rect(r.cx() + SLOT / 2.0 - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
             }
             let alert = st.alert(t);
             let open = if t.windows.is_empty() || key != t.id { String::new() } else { comma().to_string() + &plural(t.windows.len() as u64, "window", "windows") };
@@ -1116,21 +1123,21 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(cell(r, edge, 36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
     if st.cfg.bar.recycle_bin {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             ui.p.icon(g::DELETE, r, 18.0, c.dim);
             let s = ui.spot(cell(r, edge, 38.0, 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
             s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
     }
-    f.gap(5.0);
+    f.gap(inset);
 }
 
 /// What an agent is up to.
@@ -1800,18 +1807,48 @@ mod tests {
     }
 
     #[test]
+    fn extra_spacing_only_adds_room_between_app_buttons() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        st.tasks = (0..4).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+        let ctx = Ctx { apps: 4, monitor: 1, w: 1920.0, h: 1080.0 };
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            for gap in [0, 1, 8, Bar::ICON_SPACING_MAX] {
+                st.cfg.bar.icon_spacing = gap;
+                let dims = size(&st, &sh, ctx, Island::Apps);
+                let (len, deep) = edge.turn(dims);
+                assert_eq!((len, deep), (10.0 + 5.0 * SLOT + 4.0 * gap as f32, H));
+                let out = easel.draw(&st, ctx, dims, |ui| draw(ui, Island::Apps));
+                let icons: Vec<_> = out.sprites.iter().filter(|s| s.magnify).map(|s| edge.turn(s.r.center_point()).0).collect();
+                assert_eq!(icons.len(), 5);
+                assert_eq!(icons[0], 5.0 + SLOT / 2.0);
+                assert_eq!(len - icons[4], icons[0]);
+                assert!(icons.windows(2).all(|pair| pair[1] - pair[0] == SLOT + gap as f32));
+                let app = out.spots.iter().find(|s| s.drag.is_some()).unwrap().r;
+                assert_eq!(edge.turn((app.w, app.h)), (SLOT - 4.0, 34.0));
+            }
+        }
+    }
+
+    #[test]
     fn the_recycle_bin_stays_when_the_apps_are_many() {
         use super::*;
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
-        st.cfg.bar.recycle_bin = true;
         st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
         let mut ctx = Ctx { apps: 0, monitor: 1, w: 900.0, h: 600.0 };
-        let all = crate::layout::islands(&st, &sh, &mut ctx, None);
-        assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
-        let wide = size(&st, &sh, ctx, Island::Apps).0;
-        st.cfg.bar.recycle_bin = false;
-        assert_eq!(wide - size(&st, &sh, ctx, Island::Apps).0, SLOT);
+        for gap in [0, 8, Bar::ICON_SPACING_MAX] {
+            st.cfg.bar.icon_spacing = gap;
+            st.cfg.bar.recycle_bin = true;
+            let all = crate::layout::islands(&st, &sh, &mut ctx, None);
+            assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
+            let wide = size(&st, &sh, ctx, Island::Apps).0;
+            st.cfg.bar.recycle_bin = false;
+            assert_eq!(wide - size(&st, &sh, ctx, Island::Apps).0, SLOT + gap as f32);
+        }
     }
 
     #[test]

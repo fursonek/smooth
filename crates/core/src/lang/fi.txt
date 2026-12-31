@@ -538,6 +538,7 @@ Its windows = Sen ikkunat
 Titles next to the icons = Otsikot kuvakkeiden vieressä
 While there is room for them = Kun niille on tilaa
 App icon size = Sovelluskuvakkeiden koko
+Extra icon spacing = Kuvakkeiden lisäväli
 Icons of the apps = Sovellusten kuvakkeet
 Show names while pointing = Näytä nimet osoitettaessa
 Window previews = Ikkunoiden esikatselu

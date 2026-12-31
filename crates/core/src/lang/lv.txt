@@ -539,6 +539,7 @@ Its windows = Tās logi
 Titles next to the icons = Nosaukumi blakus ikonām
 While there is room for them = Kamēr tiem ir vieta
 App icon size = Lietotņu ikonu lielums
+Extra icon spacing = Papildu atstarpe starp ikonām
 Icons of the apps = Lietotņu ikonas
 Show names while pointing = Rādīt nosaukumus, norādot
 Window previews = Logu priekšskatījumi

@@ -536,6 +536,7 @@ Its windows = তার উইন্ডোগুলো
 Titles next to the icons = আইকনের পাশে শিরোনাম
 While there is room for them = যতক্ষণ জায়গা থাকে
 App icon size = অ্যাপ আইকনের আকার
+Extra icon spacing = আইকনের মাঝে বাড়তি ফাঁক
 Icons of the apps = অ্যাপের আইকন
 Show names while pointing = পয়েন্ট করলে নাম দেখাও
 Window previews = উইন্ডোর প্রিভিউ

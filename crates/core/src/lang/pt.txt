@@ -538,6 +538,7 @@ Its windows = As suas janelas
 Titles next to the icons = Títulos ao lado dos ícones
 While there is room for them = Enquanto houver espaço
 App icon size = Tamanho dos ícones
+Extra icon spacing = Espaço adicional entre ícones
 Icons of the apps = Ícones das aplicações
 Show names while pointing = Mostrar nomes ao apontar
 Window previews = Prévias das janelas

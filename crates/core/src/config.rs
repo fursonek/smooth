@@ -498,6 +498,8 @@ pub struct Bar {
     pub backing: Backing,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Additional space between adjacent app buttons, in device-independent pixels.
+    pub icon_spacing: u8,
     pub magnify: bool,
     /// How many times its size an icon has under the pointer.
     pub growth: f32,
@@ -768,6 +770,7 @@ impl Bar {
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.icon_spacing = self.icon_spacing.min(Bar::ICON_SPACING_MAX);
     }
 }
 
@@ -825,6 +828,7 @@ impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const ICON_SPACING_MAX: u8 = 20;
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
@@ -1147,6 +1151,7 @@ impl Default for Bar {
             distance: 8.0,
             backing: Backing::Off,
             icon_size: 26.0,
+            icon_spacing: 0,
             magnify: true,
             growth: 1.4,
             hop: true,
@@ -1491,6 +1496,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extra_icon_spacing_is_optional_bounded_and_saved() {
+        assert_eq!(Config::parse("[bar]\nicon_size = 27.0").bar.icon_spacing, 0);
+        assert_eq!(Config::parse("[bar]\nicon_spacing = 99").bar.icon_spacing, Bar::ICON_SPACING_MAX);
+        let c = Config::parse("[bar]\nicon_spacing = 8");
+        assert_eq!(c.bar.icon_spacing, 8);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.icon_spacing, 8);
+        assert_eq!(c.reset(&["bar.icon_spacing"]).bar.icon_spacing, 0);
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

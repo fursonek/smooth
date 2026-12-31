@@ -537,6 +537,7 @@ Its windows = ウィンドウ
 Titles next to the icons = アイコンの横にタイトルを表示
 While there is room for them = 空きがある間だけ
 App icon size = アプリアイコンのサイズ
+Extra icon spacing = アイコン間の追加の余白
 Icons of the apps = アプリのアイコン
 Show names while pointing = カーソルを合わせたときに名前を表示
 Window previews = ウィンドウのプレビュー

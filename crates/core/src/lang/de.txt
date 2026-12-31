@@ -534,6 +534,7 @@ Its windows = Ihre Fenster
 Titles next to the icons = Titel neben den Symbolen
 While there is room for them = Solange Platz dafür ist
 App icon size = Größe der App-Symbole
+Extra icon spacing = Zusätzlicher Symbolabstand
 Icons of the apps = Symbole der Apps
 Show names while pointing = Namen beim Zeigen einblenden
 Window previews = Fenstervorschau

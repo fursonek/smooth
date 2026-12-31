@@ -537,6 +537,7 @@ Its windows = Τα παράθυρά της
 Titles next to the icons = Τίτλοι δίπλα στα εικονίδια
 While there is room for them = Όσο υπάρχει χώρος
 App icon size = Μέγεθος εικονιδίων
+Extra icon spacing = Πρόσθετο κενό μεταξύ εικονιδίων
 Icons of the apps = Εικονίδια των εφαρμογών
 Show names while pointing = Εμφάνιση ονομάτων στην κατάδειξη
 Window previews = Προεπισκοπήσεις παραθύρων

@@ -537,6 +537,7 @@ Its windows = Selle aknad
 Titles next to the icons = Pealkirjad ikoonide kõrval
 While there is room for them = Kuni neile ruumi jätkub
 App icon size = Rakenduseikoonide suurus
+Extra icon spacing = Ikoonide lisavahe
 Icons of the apps = Rakenduste ikoonid
 Show names while pointing = Kuva nimed osutamisel
 Window previews = Akende eelvaated

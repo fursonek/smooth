@@ -535,6 +535,7 @@ Its windows = Его окна
 Titles next to the icons = Заголовки рядом со значками
 While there is room for them = Пока для них есть место
 App icon size = Размер значков приложений
+Extra icon spacing = Дополнительный интервал между значками
 Icons of the apps = Значки приложений
 Show names while pointing = Показывать названия при наведении
 Window previews = Миниатюры окон

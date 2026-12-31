@@ -540,6 +540,7 @@ Its windows = Ses fenêtres
 Titles next to the icons = Titres à côté des icônes
 While there is room for them = Tant qu'il y a de la place
 App icon size = Taille des icônes d'applications
+Extra icon spacing = Espacement supplémentaire entre les icônes
 Icons of the apps = Icônes des applications
 Show names while pointing = Afficher les noms au survol
 Window previews = Aperçus des fenêtres

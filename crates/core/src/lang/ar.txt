@@ -543,6 +543,7 @@ Its windows = نوافذه
 Titles next to the icons = العناوين بجانب الأيقونات
 While there is room for them = عند توفر مساحة
 App icon size = حجم أيقونات التطبيقات
+Extra icon spacing = مسافة إضافية بين الأيقونات
 Icons of the apps = أيقونات التطبيقات
 Show names while pointing = عرض الأسماء عند الإشارة
 Window previews = معاينات النوافذ

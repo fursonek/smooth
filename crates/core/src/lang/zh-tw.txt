@@ -537,6 +537,7 @@ Its windows = 它的視窗
 Titles next to the icons = 在圖示旁顯示標題
 While there is room for them = 空間足夠時
 App icon size = 應用程式圖示大小
+Extra icon spacing = 圖示額外間距
 Icons of the apps = 應用程式圖示
 Show names while pointing = 指標停留時顯示名稱
 Window previews = 視窗預覽

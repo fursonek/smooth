@@ -539,6 +539,7 @@ Its windows = Các cửa sổ
 Titles next to the icons = Tiêu đề cạnh biểu tượng
 While there is room for them = Khi còn chỗ
 App icon size = Kích thước biểu tượng ứng dụng
+Extra icon spacing = Khoảng cách bổ sung giữa các biểu tượng
 Icons of the apps = Biểu tượng ứng dụng
 Show names while pointing = Hiển thị tên khi trỏ
 Window previews = Xem trước cửa sổ

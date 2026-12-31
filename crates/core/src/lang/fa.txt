@@ -543,6 +543,7 @@ Its windows = پنجره‌های آن
 Titles next to the icons = عنوان‌ها کنار آیکون‌ها
 While there is room for them = تا وقتی جا برایشان باشد
 App icon size = اندازه آیکون برنامه‌ها
+Extra icon spacing = فاصلهٔ بیشتر بین نمادها
 Icons of the apps = آیکون برنامه‌ها
 Show names while pointing = نمایش نام هنگام اشاره
 Window previews = پیش‌نمایش پنجره‌ها

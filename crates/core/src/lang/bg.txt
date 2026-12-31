@@ -540,6 +540,7 @@ Its windows = Прозорците му
 Titles next to the icons = Заглавия до иконите
 While there is room for them = Докато има място за тях
 App icon size = Размер на иконите
+Extra icon spacing = Допълнително разстояние между иконите
 Icons of the apps = Икони на приложенията
 Show names while pointing = Показване на имената при посочване
 Window previews = Визуализации на прозорците

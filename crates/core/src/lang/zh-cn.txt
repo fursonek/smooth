@@ -537,6 +537,7 @@ Its windows = 它的窗口
 Titles next to the icons = 在图标旁显示标题
 While there is room for them = 空间足够时
 App icon size = 应用图标大小
+Extra icon spacing = 图标额外间距
 Icons of the apps = 应用图标
 Show names while pointing = 悬停时显示名称
 Window previews = 窗口预览

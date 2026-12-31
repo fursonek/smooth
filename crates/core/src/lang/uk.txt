@@ -538,6 +538,7 @@ Its windows = Її вікна
 Titles next to the icons = Заголовки поруч із піктограмами
 While there is room for them = Поки для них є місце
 App icon size = Розмір піктограм програм
+Extra icon spacing = Додатковий інтервал між піктограмами
 Icons of the apps = Піктограми програм
 Show names while pointing = Показувати назви при наведенні
 Window previews = Мініатюри вікон

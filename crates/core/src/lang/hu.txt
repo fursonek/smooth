@@ -535,6 +535,7 @@ Its windows = Ablakai
 Titles next to the icons = Címek az ikonok mellett
 While there is room for them = Amíg elférnek
 App icon size = Alkalmazásikonok mérete
+Extra icon spacing = Ikonok közötti extra térköz
 Icons of the apps = Az alkalmazások ikonjai
 Show names while pointing = Nevek megjelenítése rámutatáskor
 Window previews = Ablakok előnézete

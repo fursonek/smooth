@@ -539,6 +539,7 @@ Its windows = Jos langai
 Titles next to the icons = Pavadinimai prie piktogramų
 While there is room for them = Kol jiems yra vietos
 App icon size = Programų piktogramų dydis
+Extra icon spacing = Papildomas tarpas tarp piktogramų
 Icons of the apps = Programų piktogramos
 Show names while pointing = Rodyti pavadinimus užvedus
 Window previews = Langų peržiūros
