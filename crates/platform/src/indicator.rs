@@ -113,6 +113,8 @@ pub fn replace(light: bool, volume: bool, post: impl FnOnce() -> Post<u8>) {
         let (tx, rx) = std::sync::mpsc::channel();
         crate::util::thread("indicator", move || {
             POST.set(Some(post));
+            // A thread has no messages before it first asks for one, and what is sent to it until then is lost.
+            let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
             THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
             let _ = tx.send(());
             run();
