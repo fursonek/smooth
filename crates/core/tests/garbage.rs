@@ -221,6 +221,32 @@ fn toml_of(c: &config::Config) -> String {
 }
 
 #[test]
+fn answers_of_a_modem() {
+    let field = |kind: u8, inside: &[u8]| [&[kind], &(inside.len() as u16).to_le_bytes()[..], inside].concat();
+    let cell = [101, 0, 0xa1, 0xff, 0x6b, 0xfd, 0x76, 0xfe, 0, 0];
+    let here = [&[0, 0, 0xf1, 0x10, 0x34, 0x12, 13, 3, 2, 1, 0x14, 5, 101, 0, 0, 0, 0, 0, 1][..], &cell].concat();
+    let around = [&[0, 1, 0x22, 0x0b, 0, 0, 0, 1][..], &cell].concat();
+    let nr = [0, 0xf1, 0x10, 0, 0x12, 0x34, 13, 3, 2, 1, 0, 0, 0, 0, 0xf4, 1, 0x97, 0xff, 0x49, 0xfc, 125, 0];
+    let others = [1, 101, 0, 0x22, 0x0b, 3, 0, 0, 0, 126, 0, 1, 0, 0, 0, 1];
+    let seeds = [
+        [field(0x13, &here), field(0x14, &around), field(0x2e, &[0x80, 0xac, 9, 0]), field(0x2f, &nr)].concat(),
+        [field(0x13, &[101, 0, 0x14, 5, 5, 0, 0, 0, 122, 0]), field(0x15, &others)].concat(),
+        [field(0x14, &[0xde, 0xf6, 0xbd, 0xff, 0xa2, 0]), field(0x17, &[0xa1, 0xff, 120, 0]), field(0x18, &[0xf5, 0xff]), field(0x12, &others[1..])].concat(),
+    ];
+    // A letter for every byte
+    let seeds = seeds.map(|b| b.into_iter().map(char::from).collect::<String>());
+    feed(&seeds.each_ref().map(String::as_str), |t| {
+        let damaged: Vec<u8> = t.chars().map(|c| c as u8).collect();
+        let all = cellular::ask(|m| {
+            // The question comes back with success and the fields behind it
+            let (end, own) = if m[4] == 0 { (10, &[1, 2, 0, 3, 7][..]) } else { (11, &damaged[..]) };
+            Some([&m[..end], &[0, 0, 2, 4, 0, 0, 0, 0, 0], own].concat())
+        });
+        drop((cellular::sum(&all), cellular::ask(|_| Some(damaged.clone())), cellular::network(t)));
+    });
+}
+
+#[test]
 fn text_fields() {
     use edit::{Move, TextBox};
     let mut d = Dice(7);
