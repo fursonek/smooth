@@ -2,4 +2,3 @@
 *.pdb
 /out/
 __pycache__/
-/test-home/
