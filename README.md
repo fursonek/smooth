@@ -292,6 +292,63 @@ it is: a script that asks them every now and then and saves the answer is enough
 and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
 that one, because Google does not want other programs to.
 
+## Plugins
+
+A plugin is a program that puts an island of its own on the bar. It says what to show, and Smooth paints it. **It is not locked in: it can
+do whatever you can on this computer**, so switch on only those you trust. None is on until you turn it on under *Settings → Islands → Plugins*.
+
+Each has a folder in `%LOCALAPPDATA%\Smooth\plugins` (or `SMOOTH_HOME\plugins`), whose name has 1–64 ASCII letters, digits, `-` or `_`.
+In it is a `plugin.toml` (UTF-8, up to 64 KiB):
+
+```toml
+name = "Downloads"
+about = "How many files wait in Downloads"
+command = ["powershell", "-NoProfile", "-File", "main.ps1"]
+```
+
+The program runs in that folder, without a window. For each change it prints one line of JSON in UTF-8, as `main.ps1` does here:
+
+```powershell
+while ($true) {
+  $n = @(Get-ChildItem "$HOME\Downloads").Count
+  '{"icon":"\uE896","text":"' + $n + ' files"}'
+  Start-Sleep 60
+}
+```
+
+| | |
+|---|---|
+| `icon` | an emoji, or a glyph of Segoe Fluent Icons |
+| `text` | what the island says, up to 40 characters |
+| `compact` | optional label on an upright bar, up to 8 characters |
+| `ring` | optional progress ring, a number from 0 to 1 |
+| `panel` | rows of the panel a click opens, up to 50: `[{"title": "main", "sub": "Failed", "url": "https://…"}]` |
+
+Every line replaces the one before, and lines that are not such JSON are skipped. A row with a `url` opens that page; only `http://` and
+`https://` work. A row with an `id` instead sends `{"click":"that id"}` to the standard input of the plugin, and an island without a panel sends
+`{"click":""}`. A row can have a `chart` of numbers from 0 to 1: one, as in `"chart": [0.6]`, is a bar, and more, the oldest first, are a line of
+the last 120. Click IDs are limited to 512 UTF-8 bytes. Keep each reply below 256 KiB. Print at most ten lines a second, and flush after each one.
+
+Omit `refresh_seconds` for a persistent stream as in [PR #341](https://github.com/fursonek/smooth/pull/341).
+With `visibility = true`, a stream also receives `{"visible":true}` or `{"visible":false}` on first layout and on changes.
+Use these to suspend expensive work. A stream stays in memory while enabled.
+
+For occasional updates set `refresh_seconds = 300` (30–86400 seconds), or `0` for first display and clicks only.
+Smooth sends `{}` for an automatic refresh or a click as above, closes stdin, and expects one JSON reply and a successful exit within 15 seconds.
+The last reply remains on screen. Hidden islands defer automatic refreshes. A second click while that plugin is running is ignored.
+See [the optional Python helper](python/README.md) for an example. Smooth itself needs no interpreter.
+
+One trusted script can also provide up to 16 independently positioned islands in one process.
+Use `[[islands]]` entries with `id`, `name` and `every` (seconds; zero for show and clicks only).
+Smooth batches due visible members in `{"update":["cpu","ram"]}`. Clicks carry `{"island":"cpu","click":"clear"}`.
+The process returns `{"seq":1,"updates":{"cpu":{"text":"15%"}}}`; each included face replaces only that member.
+Disabling the last member stops the group. Slow callbacks and process failures affect the whole group.
+
+Streams write stderr to `errors.txt` next to `plugin.toml`; their panel shows the last line on exit. Snapshots discard stderr.
+After a failure, use **Start again** on the panel. Reopen settings to rescan manifests.
+
+Switching off a plugin or quitting Smooth closes its Windows job, ending processes still in the job.
+
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows. The island for them presses its shortcuts, which does nothing while a program that runs as

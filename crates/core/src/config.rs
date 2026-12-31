@@ -227,9 +227,13 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// `plugin:name`, one island for each.
+    #[serde(untagged)]
+    Plugin(crate::plugins::Id),
 }
 
 impl Island {
+    /// All but the plugins.
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
@@ -1832,6 +1836,15 @@ mod tests {
         assert!(status("[status]\nkeyboard = \"always\"").names_keyboard(&[pl]));
         let never = status("[status]\nkeyboard = \"never\"\nkeyboard_pill = 7");
         assert!(!never.names_keyboard(&[pl, en]) && never.keyboard_pill);
+    }
+    #[test]
+    fn plugins_keep_their_place_on_the_bar() {
+        let c = Config::parse("[bar]\norder = [\"plugin:builds\", \"screen-time\", \"status\", \"pill\", \"apps\"]");
+        let builds = Island::Plugin(crate::plugins::Id::new("builds").unwrap());
+        assert_eq!(c.bar.order[..2], [builds, Island::ScreenTime]);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("\"plugin:builds\""), "{text}");
+        assert_eq!(Config::parse(&text), c);
     }
     #[test]
     fn languages_round_trip() {

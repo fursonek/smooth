@@ -16,6 +16,7 @@ use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::layout::Seat;
+use smooth_core::plugins::{self, Id};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -49,6 +50,27 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if let Some(path) = val("plugin-group") {
+            if group_preview(&mut st, path).is_none() {
+                eprintln!("Invalid plugin preview: {path}");
+                std::process::exit(2);
+            }
+        }
+        // A saved reply is enough to preview a plugin. Do not discover or start programs here.
+        if let Some(path) = val("plugin-json") {
+            use std::io::Read;
+            let mut data = String::new();
+            let face = std::fs::File::open(path).and_then(|f| f.take(256 * 1024).read_to_string(&mut data)).ok().filter(|&n| n < 256 * 1024).and_then(|_| plugins::face(&data));
+            let Some(face) = face else {
+                eprintln!("Expected one UTF-8 plugin reply under 256 KiB: {path}");
+                std::process::exit(2);
+            };
+            if let Some((id, Ok(m))) = st.plugins.first_mut() {
+                m.name = val("plugin-name").unwrap_or("Plugin").into();
+                m.about.clear();
+                st.faces.insert(*id, Ok(face));
+            }
+        }
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
         }
@@ -122,6 +144,36 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// Render saved data only. No plugin discovery, execution or writes to the profile.
+fn group_preview(st: &mut State, path: &str) -> Option<()> {
+    use std::io::Read;
+    let mut data = String::new();
+    let limit = 5 << 20;
+    if std::fs::File::open(path).ok()?.take(limit).read_to_string(&mut data).ok()? >= limit as usize {
+        return None;
+    }
+    let entries = serde_json::from_str::<Vec<serde_json::Value>>(&data).ok()?;
+    if !(1..=16).contains(&entries.len()) {
+        return None;
+    }
+    st.plugins.clear();
+    st.faces.clear();
+    let bar = &mut st.cfg.bar;
+    bar.left.clear();
+    bar.order.clear();
+    bar.right.clear();
+    for entry in entries {
+        let id = Id::new("preview")?.member(entry["id"].as_str()?)?;
+        let mut m = plugins::manifest(id, "command=['preview']").ok()?;
+        m.name = entry["name"].as_str()?.into();
+        let face = plugins::face(&entry["face"].to_string())?;
+        st.plugins.push((id, Ok(m)));
+        st.faces.insert(id, Ok(face));
+        bar.order.push(Island::Plugin(id));
+    }
+    Some(())
 }
 
 /// Words made up for the picture.
@@ -520,6 +572,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.only = one.map(|_| st.displays[1].key.clone());
                 What::Settings(page(one.unwrap_or(p))?)
             }
+            Some(("widget", "plugin")) => What::Widget(Island::Plugin(st.plugins.first()?.0)),
+            Some(("island", "plugin")) => What::Island(Island::Plugin(st.plugins.first()?.0)),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("island", i)) => What::Island(island(i)?),
             Some(("pill", mode)) => {
@@ -1197,6 +1251,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
+    if let Some(id) = Id::new("builds") {
+        st.plugins = vec![(id, plugins::manifest(id, "name = \"Builds\"\nabout = \"What the build server is busy with\"\ncommand = [\"builds.exe\"]"))];
+        let said = r#"{"icon":"🔨","text":"2 builds","panel":[{"title":"smooth: main","sub":"Running for 3 minutes","chart":[0.6],"id":"1"},{"title":"smooth: plugins","sub":"Failed","id":"2"},{"title":"Build server","sub":"62 °C","chart":[0.38,0.4,0.39,0.44,0.58,0.71,0.74,0.7,0.73,0.6,0.49,0.45,0.43,0.52,0.66,0.62]},{"title":"All builds","url":"https://example.com"}]}"#;
+        st.faces = plugins::face(said).into_iter().map(|f| (id, Ok(f))).collect();
+    }
     st.towns = vec![];
     st
 }

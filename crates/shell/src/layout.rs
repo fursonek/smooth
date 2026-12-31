@@ -48,7 +48,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     };
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Plugin(_)) || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
     if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
@@ -390,6 +390,57 @@ mod tests {
             st.cfg.bar.toggle_tray_hidden(&format!("app:chat:{i}"));
         }
         assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+    }
+
+    #[test]
+    fn plugins_obey_screen_selection_and_repaint_independently() {
+        use crate::state::Display;
+        use crate::views::{needs_paint, topic};
+        use smooth_core::plugins::{face, manifest, Id};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.displays = ["desk", "tv"].map(|s| Display { monitor: isize::from(s == "tv"), key: s.into(), name: s.into() }).to_vec();
+        let [a, b] = ["first", "second"].map(|s| Id::new(s).unwrap());
+        for id in [a, b] {
+            st.cfg.bar.put(Island::Plugin(id), Some(Zone::Left));
+            st.plugins.push((id, manifest(id, "command = ['test']")));
+            st.faces.insert(id, Ok(face(r#"{"ring":0.5,"compact":"50%","text":"Working"}"#).unwrap()));
+        }
+        st.cfg.bar.on_screen("tv", |s| s.without.push(Island::Plugin(a)));
+        for edge in [Edge::Left, Edge::Right, Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            for m in [0, 1] {
+                ctx.monitor = m;
+                let placed = islands(&st, &sh, &mut ctx, None);
+                assert_eq!(placed.iter().any(|p| p.0 == Island::Plugin(a)), m == 0);
+                assert!(placed.iter().any(|p| p.0 == Island::Plugin(b) && on_screen(ctx, p.1)));
+            }
+        }
+        st.changed_plugins.push(a);
+        for what in [What::Island, What::Widget] {
+            assert!(needs_paint(&st, &what(Island::Plugin(a)), topic::PLUGINS));
+            assert!(!needs_paint(&st, &what(Island::Plugin(b)), topic::PLUGINS));
+            assert!(needs_paint(&st, &what(Island::Plugin(b)), topic::ALL));
+        }
+    }
+    #[test]
+    fn a_plugin_takes_space_only_while_it_is_there() {
+        use smooth_core::plugins::{face, manifest, Id};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let original = islands(&st, &sh, &mut ctx, None);
+        let id = Id::new("layout").unwrap();
+        let mine = Island::Plugin(id);
+        st.cfg.bar.order.push(mine);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        // Before it has said anything it shows its name.
+        st.plugins.push((id, manifest(id, "command = [\"x\"]")));
+        let name = bar::size(&st, &sh, ctx, mine).0;
+        assert!(name > 0.0 && islands(&st, &sh, &mut ctx, None).iter().any(|i| i.0 == mine));
+        st.faces.insert(id, Ok(face("{\"icon\":\"🔨\",\"text\":\"a good deal more than its name\"}").unwrap()));
+        assert!(bar::size(&st, &sh, ctx, mine).0 > name);
+        st.faces.insert(id, Err("broken".into()));
+        assert_eq!(bar::size(&st, &sh, ctx, mine).0, name);
     }
 
     #[test]
