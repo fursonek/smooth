@@ -1,9 +1,9 @@
-//! The little window in which Windows shows how bright the screen is. Its keys never reach a program, so it
-//! cannot be kept from opening, and once it is open it has been seen. So it is kept transparent, and only
-//! becomes visible when it turns out to show something else, such as flight mode.
+//! The little window in which Windows shows how bright the screen is, and how loud a headset made it. Such keys never
+//! reach a program, so it cannot be kept from opening, and once it is open it has been seen. So it is kept transparent,
+//! and only becomes visible when it turns out to show something else, such as flight mode.
 use crate::wins::{class, ISLAND};
 use crate::Post;
-use smooth_core::bubble::brightness;
+use smooth_core::bubble::{brightness, volume_sized};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -25,6 +25,8 @@ const LOOK: u32 = WM_APP + 1;
 
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static VEIL: AtomicBool = AtomicBool::new(false);
+/// Whether the pill says the brightness as well, and not only the volume.
+static BRIGHT: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(50);
 static VOLUME_ENDS: AtomicBool = AtomicBool::new(false);
 static TOLD: Mutex<Option<Instant>> = Mutex::new(None);
@@ -97,9 +99,12 @@ pub fn wake() {
         let _ = unsafe { PostThreadMessageW(t, LOOK, WPARAM(0), LPARAM(0)) };
     }
 }
-/// Whether something of ours shows the brightness instead. `post` hears each time it should, and how bright it is in percent.
+/// Whether something of ours shows the brightness or the volume instead. About the volume `wins::watch` tells, and who hears
+/// of it hides the window before anybody sees it. `post` hears each time it should, and how bright it is in percent.
 /// The first time it starts a thread, which costs nothing while nothing happens.
-pub fn replace(on: bool, post: impl FnOnce() -> Post<u8>) {
+pub fn replace(light: bool, volume: bool, post: impl FnOnce() -> Post<u8>) {
+    let on = light || volume;
+    BRIGHT.store(light, Relaxed);
     if VEIL.swap(on, Relaxed) == on {
         return;
     }
@@ -108,6 +113,8 @@ pub fn replace(on: bool, post: impl FnOnce() -> Post<u8>) {
         let (tx, rx) = std::sync::mpsc::channel();
         crate::util::thread("indicator", move || {
             POST.set(Some(post));
+            // A thread has no messages before it first asks for one, and what is sent to it until then is lost.
+            let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
             THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
             let _ = tx.send(());
             run();
@@ -134,15 +141,27 @@ pub fn volume_ends(yes: bool) {
     VOLUME_ENDS.store(yes, Relaxed);
 }
 
-fn about(h: HWND) -> bool {
+/// At 100 % scaling.
+fn size(h: HWND) -> (f32, f32) {
     let mut r = RECT::default();
     let k = unsafe {
         let _ = GetWindowRect(h, &mut r);
         GetDpiForWindow(h).max(96) as f32 / 96.0
     };
+    ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k)
+}
+/// Whether a window tells that the volume can go no further. Then nothing has changed that could be heard of. Where the pill
+/// says the brightness too, such a window may as well be about that, so there it is left alone.
+pub fn volume_end(h: isize) -> bool {
+    !BRIGHT.load(Relaxed) && VOLUME_ENDS.load(Relaxed) && volume_sized(size(crate::util::hwnd(h)))
+}
+fn about(h: HWND) -> bool {
+    if !BRIGHT.load(Relaxed) {
+        return false;
+    }
     let ago = |t: Option<Instant>| t.map(|t| t.elapsed());
     let ends = matches!(LEVEL.load(Relaxed), 0 | 100) && !VOLUME_ENDS.load(Relaxed);
-    brightness(ago(*TOLD.lock().unwrap()), ago(TAKEN.get()), ends, ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k))
+    brightness(ago(*TOLD.lock().unwrap()), ago(TAKEN.get()), ends, size(h))
 }
 /// The pill says it. Closed, the window opens anew with the next key, and that can be heard.
 fn take(h: Option<HWND>) {
@@ -177,7 +196,8 @@ fn listen(on: bool) {
     unsafe {
         let mut pid = 0;
         if on {
-            GetWindowThreadProcessId(FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default(), Some(&mut pid));
+            // Not simply the first window of that class, which is the one we keep for tray icons.
+            GetWindowThreadProcessId(crate::util::hwnd(crate::taskbar::main_bar()), Some(&mut pid));
         }
         if HOOK.get().map_or(0, |h| h.1) == pid {
             return;
@@ -203,7 +223,7 @@ fn look() {
     all().into_iter().filter(|h| !open.contains(h)).for_each(|h| alpha(h, 0));
     // While a key is held down it may get brighter and brighter without another window.
     let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < smooth_core::bubble::GOES_ON);
-    if open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
+    if BRIGHT.load(Relaxed) && open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
         take(None);
     }
 }

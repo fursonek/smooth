@@ -278,6 +278,10 @@ fn built_in_names() -> Option<Vec<String>> {
         Some(out)
     }
 }
+/// Whether a screen in use is built in. Without one Windows still tells a brightness, which is always 100.
+pub fn has_panel() -> bool {
+    built_in_names().is_none_or(|n| !n.is_empty())
+}
 /// The monitor that is the laptop's own panel. It need not be the main one: with a big screen on the desk it seldom is.
 fn own_panel(all: &[crate::util::Monitor], names: Option<&[String]>) -> Option<isize> {
     match names {
