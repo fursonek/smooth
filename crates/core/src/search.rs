@@ -197,20 +197,31 @@ fn slip(q: &[char], name: &[char], spare: bool) -> bool {
     }
 }
 
-/// An app by the file of its program, as people know it from elsewhere: `cmd`, `regedit`, `services.msc`. What only starts
-/// other programs says nothing about the app.
-pub fn program_score(query: &str, target: &str) -> Option<i32> {
+fn program_file(target: &str) -> Option<(&str, &str)> {
     const STARTERS: [&str; 11] = ["update", "launcher", "rundll32", "msiexec", "java", "javaw", "wscript", "cscript", "conhost", "chrome_proxy", "msedge_proxy"];
     let file = target.rsplit(['\\', '/']).next()?;
     let (name, end) = file.rsplit_once('.')?;
     let one_of = |all: &[&str], s: &str| all.iter().any(|a| s.eq_ignore_ascii_case(a));
-    if !one_of(&["exe", "msc", "cpl"], end) || one_of(&STARTERS, name) {
-        return None;
-    }
-    if one_of(&[name, file], query) {
+    (one_of(&["exe", "msc", "cpl"], end) && !one_of(&STARTERS, name)).then_some((name, file))
+}
+
+fn file_prefix(query: &str, file: &str) -> bool {
+    !query.is_empty() && file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query))
+}
+
+/// An app by the file of its program, as people know it from elsewhere: `cmd`, `regedit`, `services.msc`. What only starts
+/// other programs says nothing about the app.
+pub fn program_score(query: &str, target: &str) -> Option<i32> {
+    let (name, file) = program_file(target)?;
+    if name.eq_ignore_ascii_case(query) || file.eq_ignore_ascii_case(query) {
         return Some(1000);
     }
-    (query.len() > 1 && file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query))).then_some(290)
+    (query.len() > 1 && file_prefix(query, file)).then_some(290)
+}
+
+/// Whether `query` is a prefix of a real program file's name (including 1-letter queries when backed by a learned habit).
+pub fn program_prefix(query: &str, target: &str) -> bool {
+    program_file(target).is_some_and(|(_, file)| file_prefix(query, file))
 }
 
 /// `yt lofi` and friends. Returns the label and the address.
