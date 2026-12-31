@@ -175,6 +175,30 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     }
 }
 
+/// Fit the measured window titles into the space left by the icons. Short names keep their
+/// width; the others share what remains. Hide them all before a shortened one becomes unreadable.
+pub fn fit_titles(widths: &mut [f32], mut room: f32) {
+    for w in widths.iter_mut() {
+        *w = w.min(130.0);
+    }
+    if widths.iter().sum::<f32>() <= room {
+        return;
+    }
+    let mut sorted = widths.to_vec();
+    sorted.sort_unstable_by(f32::total_cmp);
+    for (i, w) in sorted.into_iter().enumerate() {
+        let share = (room / (widths.len() - i) as f32).floor();
+        if w > share {
+            let limit = if share < 44.0 { 0.0 } else { share };
+            for w in widths {
+                *w = w.min(limit);
+            }
+            break;
+        }
+        room -= w;
+    }
+}
+
 /// Where a dragged thing belongs, given the centres of all things in order (its own included).
 /// A neighbour gives way only once the pointer passes its centre.
 pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
@@ -419,6 +443,21 @@ mod tests {
         assert_eq!(fit_apps(5, 40.0, 10.0, 210.0), 5);
         assert_eq!(fit_apps(6, 40.0, 10.0, 210.0), 4);
         assert_eq!(fit_apps(3, 40.0, 10.0, 0.0), 0);
+    }
+    #[test]
+    fn short_titles_leave_room_for_long_ones() {
+        let fit = |room| {
+            let mut widths = [200.0, 18.0, 0.0, 90.0, 30.0];
+            fit_titles(&mut widths, room);
+            widths
+        };
+        assert_eq!(fit(500.0), [130.0, 18.0, 0.0, 90.0, 30.0]);
+        assert_eq!(fit(240.0), [102.0, 18.0, 0.0, 90.0, 30.0]);
+        assert_eq!(fit(137.0), [44.0, 18.0, 0.0, 44.0, 30.0]);
+        assert_eq!(fit(135.0), [0.0; 5]);
+        let mut short = [18.0, 31.0];
+        fit_titles(&mut short, 49.0);
+        assert_eq!(short, [18.0, 31.0], "both fit in full");
     }
     #[test]
     fn neighbours_wait_for_the_pointer() {

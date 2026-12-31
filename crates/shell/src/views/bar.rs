@@ -11,6 +11,7 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
 use smooth_core::stash::StashKind;
+use smooth_core::tasks::Task;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
@@ -20,6 +21,9 @@ use smooth_platform::tray::Pace;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+const APP_PAD: f32 = 5.0;
+const TITLE_SIZE: f32 = 12.5;
+const TITLE_PAD: f32 = 6.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
@@ -625,7 +629,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Pill if f.down => return brief(f, st, st.pill(ctx.monitor)),
         Island::Pill => return pill(f, st, ctx),
-        Island::Apps => return apps(f, st, ctx),
+        Island::Apps => {
+            let room = f.ui.as_ref().map_or(ctx.w, |ui| ui.p.area().w);
+            return apps(f, st, ctx, &st.tasks_on(ctx.monitor), room);
+        }
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -996,7 +1003,7 @@ pub struct AppButton {
     pub menu: Act,
     key: String,
 }
-pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
+pub fn button(st: &State, t: &Task) -> AppButton {
     let id = t.id.clone();
     match st.one(t) {
         Some(w) => AppButton { name: w.title.clone(), act: Act::One(id.clone(), w.hwnd), key: st.icon_of(&id, w.hwnd), menu: Act::Open(What::Menu(Menu::One(id, w.hwnd))) },
@@ -1004,31 +1011,54 @@ pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
     }
 }
 
-/// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
-/// screen, and go when that is too little to read.
-pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
-    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge.upright() {
-        return (0.0, 0.0);
-    }
-    let all = st.tasks_on(ctx.monitor);
-    let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
-    let each = ((ctx.w * 0.42 - all.len() as f32 * SLOT) / n.max(1.0)).min(130.0).floor();
-    if each < 44.0 {
-        (0.0, 0.0)
-    } else {
-        (each, each * n)
-    }
+// Without the button there has to be another way to Start, and something else on the island.
+fn show_start(st: &State, count: usize) -> bool {
+    st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || count == 0
 }
 
-fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
+/// The two ends, Start and the Recycle Bin.
+pub fn app_padding(st: &State, count: usize) -> f32 {
+    2.0 * APP_PAD + (show_start(st, count) as u8 + st.cfg.bar.recycle_bin as u8) as f32 * SLOT
+}
+
+/// Measure both weights so that changing the active window does not move its neighbours.
+fn titles(st: &State, sh: &Shared, tasks: &[Task], room: f32) -> Vec<f32> {
+    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge.upright() || room <= 0.0 {
+        return vec![];
+    }
+    let width = |s: &str| {
+        let w = sh.measure(s, TITLE_SIZE, 400, None).0.max(sh.measure(s, TITLE_SIZE, 600, None).0);
+        if w > 0.0 {
+            w.ceil() + TITLE_PAD
+        } else {
+            0.0
+        }
+    };
+    let mut widths: Vec<_> = tasks
+        .iter()
+        .map(|t| match st.one(t) {
+            Some(w) => width(&w.title),
+            None if t.windows.is_empty() => 0.0,
+            None => width(&st.app_name(&t.id)),
+        })
+        .collect();
+    smooth_core::layout::fit_titles(&mut widths, room);
+    widths
+}
+
+/// Measure within the space the other islands left. When painting, the island itself gives the limit.
+pub fn app_width(st: &State, sh: &Shared, ctx: Ctx, tasks: &[Task], room: f32) -> f32 {
+    let mut f = Flow::new(None, sh, st, ctx, Island::Apps);
+    apps(&mut f, st, ctx, tasks, room);
+    f.x.ceil()
+}
+
+fn apps(f: &mut Flow, st: &State, ctx: Ctx, tasks: &[Task], room: f32) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
-    let title = titles(st, ctx).0;
-    f.gap(5.0);
-    let tasks = st.tasks_on(ctx.monitor);
-    // Without the button there has to be another way to Start, and something else on the island.
+    f.gap(APP_PAD);
     let start = st.cfg.bar.start_button;
-    if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
+    if show_start(st, tasks.len()) {
         f.add(SLOT, |ui, r| {
             let a = cell(r, edge, 36.0, 32.0);
             let draw = match start {
@@ -1043,19 +1073,21 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     let n = tasks.len().min(ctx.apps);
+    let available = (ctx.w * 0.42).min(room - app_padding(st, tasks.len())) - tasks.len() as f32 * SLOT;
+    let widths = titles(st, f.sh, tasks, available);
     for (i, t) in tasks[..n].iter().enumerate() {
-        let title = if t.windows.is_empty() { 0.0 } else { title };
+        let title = widths.get(i).copied().unwrap_or_default();
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
             let on = t.windows.contains(&st.active);
-            let recent = |t: &smooth_core::tasks::Task| t.windows.is_empty() && !t.pinned;
+            let recent = |t: &Task| t.windows.is_empty() && !t.pinned;
             if recent(t) && (i == 0 || !recent(&tasks[i - 1])) {
                 let line = if edge.upright() { rect(all.cx() - 9.0, all.y - 0.5, 18.0, 1.0) } else { rect(all.x - 0.5, all.cy() - 9.0, 1.0, 18.0) };
                 ui.p.fill(line, 0.5, c.track);
             }
             if title > 0.0 {
-                ui.text(&name, rect(r.right() - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                ui.text(&name, rect(r.right() - 2.0, r.y, title - TITLE_PAD, r.h), TITLE_SIZE, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
             }
             let alert = st.alert(t);
             let open = if t.windows.is_empty() || key != t.id { String::new() } else { comma().to_string() + &plural(t.windows.len() as u64, "window", "windows") };
@@ -1130,7 +1162,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
     }
-    f.gap(5.0);
+    f.gap(APP_PAD);
 }
 
 /// What an agent is up to.
@@ -1797,6 +1829,38 @@ mod tests {
         assert_eq!(says(false), ["0 KB/s", "88 KB/s", "1.3 MB/s", "14.9 MB/s", "298 MB/s"]);
         assert_eq!(says(true), ["0 Kbps", "720 Kbps", "11.2 Mbps", "125 Mbps", "2.5 Gbps"]);
         assert_eq!([false, true].map(|bits| super::wide_speed(&Bar { bits, ..Default::default() })), ["88.8 MB/s", "88.8 Mbps"]);
+    }
+
+    #[test]
+    fn app_buttons_fit_their_titles_and_keep_their_places_when_focus_changes() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let easel = Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        (st.cfg.bar.several, st.cfg.bar.titles) = (Several::Apart, true);
+        st.tasks = vec![Task { id: "one".into(), windows: vec![1, 2, 3], pinned: true }, Task { id: "pin".into(), pinned: true, ..Default::default() }];
+        for (hwnd, title) in [(1, "微信"), (2, "A very long window title that will have to be cut"), (3, "i")] {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 0 });
+        }
+        let buttons = |st: &State| {
+            let mut ctx = screen(1080.0);
+            let area = crate::layout::islands(st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Apps).unwrap().1;
+            let out = easel.draw(st, ctx, (area.w, area.h), |ui| draw(ui, Island::Apps));
+            let cells: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).map(|s| s.r).collect();
+            assert_eq!(cells.len(), 4);
+            assert!(cells.windows(2).all(|p| p[0].right() + 4.0 == p[1].x));
+            assert_eq!(cells[3].right() + 7.0, area.w);
+            cells
+        };
+        st.active = 1;
+        let cells = buttons(&st);
+        assert!(cells[3].w < cells[2].w && cells[2].w < cells[0].w && cells[0].w < cells[1].w, "{cells:?}");
+        assert_eq!((cells[1].w, cells[3].w), (SLOT + 130.0 - 4.0, SLOT - 4.0));
+        st.active = 2;
+        assert_eq!(buttons(&st), cells);
+        st.wins[1].title = "EZ".into();
+        assert!(buttons(&st)[1].w < cells[1].w);
     }
 
     #[test]

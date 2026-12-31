@@ -54,25 +54,26 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
     let owner = grown.map(|(i, _)| i);
-    let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
-    loop {
+    let tasks = st.tasks_on(ctx.monitor);
+    let n = tasks.len();
+    let least = bar::app_padding(st, n);
+    let room = loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
+        let room = width - margin * 2.0 - others;
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
-            break;
+            break room;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
         let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
-        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
+        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break room };
         items.retain(|i| i.kind != out);
-    }
+    };
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = long(*ctx, Island::Apps);
+        i.w = bar::app_width(st, sh, *ctx, &tasks, room);
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin);
@@ -584,6 +585,7 @@ mod tests {
         (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
         let mut wide = |n: isize, on| {
             st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=n).collect(), pinned: true }];
+            st.names.insert("a".into(), "A long title that needs all the available space".into());
             st.cfg.bar.titles = on;
             let all = islands(&st, &sh, &mut ctx, None);
             (all.iter().find(|i| i.0 == Island::Apps).unwrap().1.w, ctx.apps)
@@ -591,6 +593,31 @@ mod tests {
         assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
         assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
         assert_eq!(wide(16, true), wide(16, false), "too many to read any");
+    }
+    #[test]
+    fn titles_give_way_to_icons_and_the_other_islands() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order = Island::ALL.to_vec();
+        st.cfg.bar.several = smooth_core::config::Several::Apart;
+        st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=6).collect(), pinned: true }];
+        st.names.insert("a".into(), "A long title that needs all the available space".into());
+        for edge in Edge::ALL {
+            st.cfg.bar.edge = *edge;
+            for span in [800.0, 1366.0, 1920.0, 2560.0] {
+                (ctx.w, ctx.h) = edge.turn((span, 1080.0));
+                st.cfg.bar.titles = false;
+                let icons = islands(&st, &sh, &mut ctx, None);
+                let n = ctx.apps;
+                st.cfg.bar.titles = true;
+                let titled = islands(&st, &sh, &mut ctx, None);
+                assert_eq!(ctx.apps, n);
+                assert!(icons.iter().map(|i| i.0).eq(titled.iter().map(|i| i.0)));
+                if edge.upright() || n < 6 {
+                    assert_eq!(icons, titled);
+                }
+            }
+        }
     }
     #[test]
     fn knows_when_there_are_more_apps() {
