@@ -1,5 +1,6 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
+use crate::corner::Sides;
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, single, span, ui_color};
 use crate::painter::TextStyle;
@@ -49,37 +50,72 @@ pub fn push(v: &impl Interface, y: f32, speed: f32, s: Spring) -> Result<()> {
 
 /// A rounded outline or highlight that glides from place to place.
 pub struct Frame {
-    pub visual: ShapeVisual,
-    geo: CompositionRoundedRectangleGeometry,
-    shape: CompositionSpriteShape,
+    pub visual: ContainerVisual,
+    body: Body,
     line: f32,
     /// Where it stands, and until when it can be seen if it is on its way out.
     at: Cell<Option<(Rect, Option<Instant>)>>,
+}
+enum Body {
+    Round(CompositionRoundedRectangleGeometry, CompositionSpriteShape),
+    /// Its place, and the light or the line that follows it.
+    Soft(CompositionPropertySet, Option<SpriteVisual>, Vec<CompositionSpriteShape>),
 }
 
 impl Frame {
     /// `line`: thickness of the outline; 0 for a filled highlight.
     pub fn new(gfx: &Gfx, area: (f32, f32), line: f32, col: Color) -> Result<Frame> {
-        let c = &gfx.compositor;
-        let visual = c.CreateShapeVisual()?;
+        let (visual, body) = if gfx.soft.get() { Self::soft(gfx, area, line, col)? } else { Self::round(gfx, line)? };
         visual.SetSize(v2(area.0, area.1))?;
         visual.SetOpacity(0.0)?;
+        let f = Frame { visual, body, line, at: Cell::new(None) };
+        f.color(gfx, col)?;
+        Ok(f)
+    }
+    fn round(gfx: &Gfx, line: f32) -> Result<(ContainerVisual, Body)> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
         let geo = c.CreateRoundedRectangleGeometry()?;
         let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
         if line > 0.0 {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
-        f.color(gfx, col)?;
-        Ok(f)
+        Ok((visual.cast()?, Body::Round(geo, shape)))
+    }
+    fn soft(gfx: &Gfx, area: (f32, f32), line: f32, col: Color) -> Result<(ContainerVisual, Body)> {
+        let c = &gfx.compositor;
+        let props = c.CreatePropertySet()?;
+        ["x", "y", "w", "h", "r"].iter().try_for_each(|n| props.InsertScalar(&HSTRING::from(*n), 0.0))?;
+        let sides = Sides { x: "g.x", y: "g.y", w: "g.w", h: "g.h", r: "g.r", of: &props };
+        if line > 0.0 {
+            let visual = c.CreateShapeVisual()?;
+            let shapes = sides.edging(gfx, 0.0, line, |_, _| c.CreateColorBrushWithColor(ui_color(col))?.cast())?;
+            shapes.iter().try_for_each(|s| visual.Shapes()?.Append(s))?;
+            return Ok((visual.cast()?, Body::Soft(props, None, shapes)));
+        }
+        let light = c.CreateSpriteVisual()?;
+        light.StartAnimation(h!("Offset"), &sides.expr("Vector3(g.x, g.y, 0)")?)?;
+        light.StartAnimation(h!("Size"), &sides.expr("Vector2(g.w, g.h)")?)?;
+        let mut visual: ContainerVisual = light.cast()?;
+        for clip in sides.clips(gfx)? {
+            let v = c.CreateContainerVisual()?;
+            v.SetSize(v2(area.0, area.1))?;
+            v.SetClip(&clip)?;
+            v.Children()?.InsertAtTop(&visual)?;
+            visual = v;
+        }
+        Ok((visual, Body::Soft(props, Some(light), vec![])))
     }
     pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
-        if self.line > 0.0 {
-            self.shape.SetStrokeBrush(&b)
-        } else {
-            self.shape.SetFillBrush(&b)
+        match &self.body {
+            Body::Round(_, shape) if self.line > 0.0 => shape.SetStrokeBrush(&b),
+            Body::Round(_, shape) => shape.SetFillBrush(&b),
+            Body::Soft(_, light, line) => {
+                light.iter().try_for_each(|l| l.SetBrush(&b))?;
+                line.iter().try_for_each(|s| s.SetStrokeBrush(&b))
+            }
         }
     }
     pub fn at(&self) -> Option<Rect> {
@@ -102,22 +138,28 @@ impl Frame {
         let i = self.line / 2.0;
         let a = r.inset(i, i);
         let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
-        self.geo.SetCornerRadius(v2(q, q))?;
-        match on.filter(|_| was.is_some()) {
-            Some(k) => self.shape_to(a, k)?,
-            None => {
-                self.geo.SetOffset(v2(a.x, a.y))?;
-                self.geo.SetSize(v2(a.w, a.h))?;
-                Self::parts(a).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?;
-            }
+        match &self.body {
+            Body::Round(geo, _) => geo.SetCornerRadius(v2(q, q))?,
+            Body::Soft(props, ..) => props.InsertScalar(h!("r"), q)?,
         }
-        Ok(())
+        match (on.filter(|_| was.is_some()), &self.body) {
+            (Some(k), _) => self.shape_to(a, k),
+            (None, Body::Round(geo, _)) => {
+                geo.SetOffset(v2(a.x, a.y))?;
+                geo.SetSize(v2(a.w, a.h))?;
+                Self::parts(a).into_iter().try_for_each(|(n, _, v)| put(geo, n, v))
+            }
+            (None, Body::Soft(props, ..)) => Self::parts(a).into_iter().try_for_each(|(_, n, v)| put(props, n, v)),
+        }
     }
     fn shape_to(&self, a: Rect, on: Spring) -> Result<()> {
-        Self::parts(a).into_iter().try_for_each(|(n, v)| go(&self.geo, n, None, v, Some(on), Duration::ZERO))
+        Self::parts(a).into_iter().try_for_each(|(round, soft, v)| match &self.body {
+            Body::Round(geo, _) => go(geo, round, None, v, Some(on), Duration::ZERO),
+            Body::Soft(props, ..) => go(props, soft, None, v, Some(on), Duration::ZERO),
+        })
     }
-    fn parts(a: Rect) -> [(&'static HSTRING, f32); 4] {
-        [(h!("Offset.X"), a.x), (h!("Offset.Y"), a.y), (h!("Size.X"), a.w), (h!("Size.Y"), a.h)]
+    fn parts(a: Rect) -> [(&'static HSTRING, &'static HSTRING, f32); 4] {
+        [(h!("Offset.X"), h!("x"), a.x), (h!("Offset.Y"), h!("y"), a.y), (h!("Size.X"), h!("w"), a.w), (h!("Size.Y"), h!("h"), a.h)]
     }
     /// Draw in by `by` under a finger, and out again with 0.
     pub fn squeeze(&self, by: f32, on: Option<Spring>) -> Result<()> {

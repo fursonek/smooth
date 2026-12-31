@@ -1,10 +1,11 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
+use crate::corner;
 use crate::glass::{fade, fade_late, go, go_at, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
-use smooth_shapes::Rect;
+use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -203,11 +204,15 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     let spot = c.CreateContainerVisual()?;
     spot.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
     spot.SetSize(Vector2 { X: r.w, Y: r.h })?;
-    let geo = c.CreateRoundedRectangleGeometry()?;
-    geo.SetSize(Vector2 { X: r.w, Y: r.h })?;
     let q = radius.min(r.w / 2.0).min(r.h / 2.0);
-    geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
-    spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+    if let Some(clip) = corner::clip(gfx, rect(0.0, 0.0, r.w, r.h), q)? {
+        spot.SetClip(&clip)?;
+    } else {
+        let geo = c.CreateRoundedRectangleGeometry()?;
+        geo.SetSize(Vector2 { X: r.w, Y: r.h })?;
+        geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
+        spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+    }
     let (x, y) = (at.0 - r.x, at.1 - r.y);
     // As far as the furthest corner.
     let reach = x.max(r.w - x).hypot(y.max(r.h - y)) * 1.35;

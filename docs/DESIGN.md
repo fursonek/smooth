@@ -61,9 +61,8 @@ the calm ones, and nothing moves without end: no sound wave, no title that scrol
 In a contrast theme (`State::contrast`) every colour is one of the theme, the glass is solid and has no shadow, and `Palette::edge` is set:
 `Ui::plate` and `Ui::chosen` draw an outline then, where a faint fill would not be seen.
 
-Corners can begin softly (`look.continuous`). The compositor has no such shape, so `compose/corner.rs` makes one corner of size 1 as a
-path, and the glass lies in four nested containers that are each clipped by it. Its place and size are expressions of the same five
-numbers, so this follows every spring as well. Without it there is only the one rounded rectangle.
+Corners can begin softly (`look.continuous`). `compose/corner.rs` has one corner of size 1 as a path, and the glass lies in four nested
+containers that are each clipped by it, stretched by expressions of the same numbers. The painter draws the same curve.
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).

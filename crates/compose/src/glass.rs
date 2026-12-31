@@ -2,7 +2,7 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
-use crate::corner;
+use crate::corner::Sides;
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
@@ -40,8 +40,6 @@ pub enum Backdrop {
 
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    /// The corner all of it is cut with, and its line, if corners begin softly.
-    corner: Option<(CompositionPath, CompositionPath)>,
     /// None at all, if nobody wants one.
     shadow: Option<CompositionNineGridBrush>,
     shadow_reach: f32,
@@ -51,8 +49,7 @@ pub struct GlassStyle {
 
 impl GlassStyle {
     /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `way`: where it falls, `(0, 1)` is down.
-    /// `continuous`: corners begin softly.
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32), continuous: bool) -> Result<GlassStyle> {
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
         let make = || -> Result<CompositionNineGridBrush> {
             let inset = reach + corner;
@@ -68,8 +65,7 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        let corner = if continuous { Some((corner::path(gfx, false)?, corner::path(gfx, true)?)) } else { None };
-        Ok(GlassStyle { backdrop, corner, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
 }
 
@@ -110,12 +106,10 @@ pub struct Glass {
     veil: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
-    /// The line around it where corners are round.
     line: CompositionSpriteShape,
-    /// Holds all that is clipped to the shape.
     body: ContainerVisual,
     round: CompositionGeometricClip,
-    /// What the body lies in where corners begin softly: each cuts off one of them, and the body the last.
+    /// Around the body where corners are soft. Each cuts off one, and the body the last.
     nest: RefCell<Vec<ContainerVisual>>,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -133,19 +127,6 @@ pub struct Glass {
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
-
-/// As parts of its size: top left, top right, bottom left, bottom right.
-const CORNERS: [(f32, f32); 4] = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
-/// How large a soft corner is, `inside` pixels within the shape. It never gets to nothing, since that could not be stretched.
-fn extent(inside: f32) -> String {
-    format!("Max(Min(g.r * {}, Min(g.w, g.h) / 2) - {inside}, 1)", corner::EARLIER)
-}
-/// Where the path of a corner goes, and how it is stretched and turned over.
-fn seat((x, y): (f32, f32), inside: f32) -> (HSTRING, HSTRING) {
-    let (sx, sy, e) = (1.0 - 2.0 * x, 1.0 - 2.0 * y, extent(inside));
-    let at = format!("Vector2(g.px - g.w * g.ax + g.w * {x} + {}, g.py - g.h * g.ay + g.h * {y} + {})", inside * sx, inside * sy);
-    (at.into(), format!("Vector2({e} * {sx}, {e} * {sy})").into())
-}
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
@@ -299,10 +280,11 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
         let wide = if p.edge.is_some() { 2.0 } else { 1.0 };
-        self.cut(s.corner.as_ref().map(|c| &c.0))?;
+        let soft = self.gfx.soft.get();
+        self.cut(soft)?;
         self.rim.Shapes()?.Clear()?;
-        if let Some((_, bend)) = &s.corner {
-            self.edging(bend, wide, p)?;
+        if soft {
+            self.edging(wide, p)?;
         } else {
             self.rim.Shapes()?.Append(&self.line)?;
         }
@@ -316,30 +298,30 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
-    /// Cut the glass with that corner, or with a rounded rectangle.
-    fn cut(&self, corner: Option<&CompositionPath>) -> Result<()> {
-        let c = &self.gfx.compositor;
+    fn sides(&self) -> Sides<'_> {
+        Sides { x: "(g.px - g.w * g.ax)", y: "(g.py - g.h * g.ay)", w: "g.w", h: "g.h", r: "g.r", of: &self.props }
+    }
+    fn cut(&self, soft: bool) -> Result<()> {
         let mut nest = self.nest.borrow_mut();
-        // Back to where it began.
+        if soft != nest.is_empty() {
+            return Ok(());
+        }
         if let (Some(first), Some(last)) = (nest.first(), nest.last()) {
             last.Children()?.Remove(&self.body)?;
             self.root.Children()?.Remove(first)?;
             self.root.Children()?.InsertAbove(&self.body, &self.shadow)?;
             nest.clear();
         }
-        let Some(path) = corner else { return self.body.SetClip(&self.round) };
-        let clip = |(x, y): (f32, f32)| -> Result<CompositionGeometricClip> {
-            let clip = c.CreateGeometricClipWithGeometry(&c.CreatePathGeometryWithPath(path)?)?;
-            let (at, size) = seat((x, y), 0.0);
-            clip.StartAnimation(h!("Offset"), &self.expr(&at)?)?;
-            clip.StartAnimation(h!("Scale"), &self.expr(&size)?)?;
-            Ok(clip)
-        };
+        if !soft {
+            return self.body.SetClip(&self.round);
+        }
+        let mut clips = self.sides().clips(&self.gfx)?;
+        let own = clips.pop();
         self.root.Children()?.Remove(&self.body)?;
-        for at in &CORNERS[..3] {
-            let v = c.CreateContainerVisual()?;
+        for clip in clips {
+            let v = self.gfx.compositor.CreateContainerVisual()?;
             v.SetSize(self.rim.Size()?)?;
-            v.SetClip(&clip(*at)?)?;
+            v.SetClip(&clip)?;
             match nest.last() {
                 Some(outer) => outer.Children()?.InsertAtTop(&v)?,
                 None => self.root.Children()?.InsertAbove(&v, &self.shadow)?,
@@ -349,52 +331,22 @@ impl Glass {
         if let Some(last) = nest.last() {
             last.Children()?.InsertAtTop(&self.body)?;
         }
-        self.body.SetClip(&clip(CORNERS[3])?)
+        own.map_or(Ok(()), |clip| self.body.SetClip(&clip))
     }
-    /// The line around glass with such corners: four bends and what is between them.
-    fn edging(&self, bend: &CompositionPath, wide: f32, p: &Palette) -> Result<()> {
-        // Where the line of round corners runs, too.
-        let half = 0.5;
+    fn edging(&self, wide: f32, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        let shapes = self.rim.Shapes()?;
-        let e = extent(half);
-        // One gradient from the top of the glass to its bottom, said in the numbers of each part: a bend is stretched and turned over.
-        let shade = |from: String, to: String| -> Result<CompositionLinearGradientBrush> {
+        let sides = self.sides();
+        let shade = |from: String, to: String| -> Result<CompositionBrush> {
             let b = c.CreateLinearGradientBrush()?;
             b.SetMappingMode(CompositionMappingMode::Absolute)?;
             b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
             b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
-            b.StartAnimation(h!("StartPoint"), &self.expr(&HSTRING::from(format!("Vector2(0, {from})")))?)?;
-            b.StartAnimation(h!("EndPoint"), &self.expr(&HSTRING::from(format!("Vector2(0, {to})")))?)?;
-            Ok(b)
+            b.StartAnimation(h!("StartPoint"), &sides.expr(&format!("Vector2(0, {from})"))?)?;
+            b.StartAnimation(h!("EndPoint"), &sides.expr(&format!("Vector2(0, {to})"))?)?;
+            b.cast()
         };
-        let (near, far) = (format!("-{half} / {e}"), format!("(g.h - {half}) / {e}"));
-        let (top, bottom) = (shade(near.clone(), far.clone())?, shade(far, near)?);
-        let sides = shade("g.py - g.h * g.ay".into(), "g.py - g.h * g.ay + g.h".into())?;
-        for (x, y) in CORNERS {
-            let s = c.CreateSpriteShapeWithGeometry(&c.CreatePathGeometryWithPath(bend)?)?;
-            s.SetIsStrokeNonScaling(true)?;
-            s.SetStrokeThickness(wide)?;
-            s.SetStrokeBrush(if y == 0.0 { &top } else { &bottom })?;
-            let (at, size) = seat((x, y), half);
-            s.StartAnimation(h!("Offset"), &self.expr(&at)?)?;
-            s.StartAnimation(h!("Scale"), &self.expr(&size)?)?;
-            shapes.Append(&s)?;
-        }
-        let (l, t) = (format!("g.px - g.w * g.ax + {half}"), format!("g.py - g.h * g.ay + {half}"));
-        let (r, b) = (format!("{l} + g.w - {}", half * 2.0), format!("{t} + g.h - {}", half * 2.0));
-        let level = |y: &str| (format!("Vector2({l} + {e}, {y})"), format!("Vector2({r} - {e}, {y})"));
-        let upright = |x: &str| (format!("Vector2({x}, {t} + {e})"), format!("Vector2({x}, {b} - {e})"));
-        for (from, to) in [level(&t), level(&b), upright(&l), upright(&r)] {
-            let line = c.CreateLineGeometry()?;
-            line.StartAnimation(h!("Start"), &self.expr(&HSTRING::from(from))?)?;
-            line.StartAnimation(h!("End"), &self.expr(&HSTRING::from(to))?)?;
-            let s = c.CreateSpriteShapeWithGeometry(&line)?;
-            s.SetStrokeThickness(wide)?;
-            s.SetStrokeBrush(&sides)?;
-            shapes.Append(&s)?;
-        }
-        Ok(())
+        let shapes = self.rim.Shapes()?;
+        sides.edging(&self.gfx, 0.5, wide, shade)?.iter().try_for_each(|s| shapes.Append(s))
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
