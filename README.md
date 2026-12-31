@@ -144,6 +144,9 @@ select the count to see the rest in quick settings. If a click on an app that on
 *Open by its tray icon* in its menu on the bar. Switch on *An arrow for the other tray icons* there to open all that are not pinned
 in a small panel at the bar instead.
 
+A click on a Wi-Fi network joins it, and Smooth asks for what is missing: a password, or a user name and a password in the networks of
+companies and schools. Before Windows trusts such a network, it asks you itself.
+
 If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
 switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.
@@ -298,6 +301,9 @@ that one, because Google does not want other programs to.
   administrator is in front.
 - Night light has no public interface. Its tile switches it as long as Windows writes it down the way it does today, and
   otherwise opens the page Windows has for it. Casting has none either, so that tile always opens the page.
+- Smooth signs in to Wi-Fi with a user name and a password (PEAP, or TTLS where the network has Passpoint, both with MSCHAPv2). For certificates,
+  SIM cards and other methods it opens the list of Windows. Once a network is saved there, Smooth joins it like any other. Windows takes what
+  Smooth saves for such a network, but signing in to a real one has not been tried yet.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. The Start
   menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
