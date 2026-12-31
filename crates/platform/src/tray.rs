@@ -732,15 +732,22 @@ fn call(owners: Vec<isize>) {
     }
 }
 
+/// Looks up `whereabouts` without panicking across FFI even if the mutex was poisoned.
+fn located_whereabouts(slot: &Mutex<Option<Located>>, bytes: &[u8]) -> Option<isize> {
+    slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|i| whereabouts(bytes, i))
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
             WM_COPYDATA => {
+                if l.0 == 0 {
+                    return LRESULT(0);
+                }
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                    let look = |i: &Mutex<Option<Located>>| i.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i));
-                    if let Some(at) = look(&HOVERED).or_else(|| look(&CLICKED)) {
+                    if let Some(at) = located_whereabouts(&HOVERED, bytes).or_else(|| located_whereabouts(&CLICKED, bytes)) {
                         return LRESULT(at);
                     }
                 }
@@ -1530,5 +1537,21 @@ mod tests {
         foreign[4] = 0x01;
         let other = icon(foreign);
         assert!(!other.of_windows() && other.available());
+    }
+    #[test]
+    fn copydata_ignores_null_lparam_and_survives_poisoned_lock() {
+        assert_eq!(unsafe { proc(HWND::default(), WM_COPYDATA, WPARAM(0), LPARAM(0)) }, LRESULT(0));
+        let slot = Arc::new(Mutex::new(Some(Located { hwnd: -256, uid: 7, guid: 0, place: RECT { left: 120, top: 480, right: 152, bottom: 512 } })));
+        let poisoned = Arc::clone(&slot);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("poison slot");
+        })
+        .join();
+        assert!(slot.lock().is_err());
+        let mut req: Vec<u8> = [0x3475_3423u32, 1, 40, 0, 0xFFFF_FF00, 7].iter().flat_map(|v| v.to_le_bytes()).collect();
+        req.extend(0u128.to_le_bytes());
+        let at = located_whereabouts(&slot, &req).map(|v| (v as i16, (v >> 16) as i16));
+        assert_eq!(at, Some((120, 480)));
     }
 }

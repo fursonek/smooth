@@ -358,19 +358,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_DEVICECHANGE if matches!(w.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => push(Ev::Plugged),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
-                PBT_POWERSETTINGCHANGE if l.0 != 0 => {
-                    let s = &*(l.0 as *const POWERBROADCAST_SETTING);
-                    if s.PowerSetting == GUID_ACTIVE_POWERSCHEME {
-                        push(Ev::Plan);
-                    } else if s.DataLength >= 1 {
-                        if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
-                            push(Ev::Visible(s.Data[0] != 0));
-                        } else if s.PowerSetting == GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS {
-                            push(Ev::Brightness(s.Data[0]));
-                        } else if s.PowerSetting == GUID_POWER_SAVING_STATUS {
-                            push(Ev::Saver(1, s.Data[0] != 0));
-                        } else if s.PowerSetting == ENERGY_SAVER {
-                            push(Ev::Saver(2, s.Data[0] != 0));
+                PBT_POWERSETTINGCHANGE => {
+                    if l.0 != 0 {
+                        let s = &*(l.0 as *const POWERBROADCAST_SETTING);
+                        if let Some(ev) = power_setting_event(s) {
+                            push(ev);
                         }
                     }
                 }
@@ -413,6 +405,27 @@ pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
 /// GUID_ENERGY_SAVER_STATUS of winnt.h: off, on, or on and strict.
 const ENERGY_SAVER: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
+
+fn power_setting_event(s: &POWERBROADCAST_SETTING) -> Option<Ev> {
+    if s.PowerSetting == GUID_ACTIVE_POWERSCHEME {
+        return Some(Ev::Plan);
+    }
+    if s.DataLength < 1 {
+        return None;
+    }
+    let byte = s.Data[0];
+    if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+        Some(Ev::Visible(byte != 0))
+    } else if s.PowerSetting == GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS {
+        Some(Ev::Brightness(byte))
+    } else if s.PowerSetting == GUID_POWER_SAVING_STATUS {
+        Some(Ev::Saver(1, byte != 0))
+    } else if s.PowerSetting == ENERGY_SAVER {
+        Some(Ev::Saver(2, byte != 0))
+    } else {
+        None
+    }
+}
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -560,7 +573,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         // From Explorer, see `host`.
         let _ = ChangeWindowMessageFilterEx(show, STRIP, MSGFLT_ALLOW, None);
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
-        SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        set_window_rgn(input, CreateRectRgn(0, 0, 0, 0));
         for h in [show, input] {
             // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
             // turns on "do not disturb" by itself, and notifications arrive without a sound.
@@ -598,6 +611,14 @@ pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
         let _ = SetWindowPos(hwnd(h), None, x, y, w, h_px, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOOWNERZORDER);
     }
 }
+/// Hands `rgn` to Windows on success, or deletes it if `SetWindowRgn` rejects it to avoid leaking a GDI handle.
+unsafe fn set_window_rgn(h: HWND, rgn: HRGN) -> bool {
+    let ok = unsafe { SetWindowRgn(h, Some(rgn), false) != 0 };
+    if !ok {
+        let _ = unsafe { DeleteObject(rgn.into()) };
+    }
+    ok
+}
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
 pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i32)]) {
     let (ox, oy) = origin;
@@ -608,7 +629,7 @@ pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i3
             CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
             let _ = DeleteObject(one.into());
         }
-        SetWindowRgn(hwnd(input), Some(all), false);
+        set_window_rgn(hwnd(input), all);
     }
 }
 pub fn visible(h: isize, on: bool) {
@@ -841,5 +862,34 @@ mod tests {
     fn a_notch_scrolls_as_far_as_windows_says() {
         let notch = |lines| Wheel { delta: -120, fine: false }.distance(lines, 500.0);
         assert_eq!((notch(0), notch(3), notch(6), notch(u32::MAX)), (0.0, 92.0, 184.0, 500.0));
+    }
+    #[test]
+    fn power_setting_ignores_null_and_empty_data() {
+        while next().is_some() {}
+        let done = unsafe { proc(HWND::default(), WM_POWERBROADCAST, WPARAM(PBT_POWERSETTINGCHANGE as usize), LPARAM(0)) };
+        assert_eq!(done.0, 0);
+        assert_eq!(next(), None, "null lparam must neither deref nor fall through to Ev::Power");
+        let make = |guid, len, byte| POWERBROADCAST_SETTING { PowerSetting: guid, DataLength: len, Data: [byte] };
+        for guid in [GUID_CONSOLE_DISPLAY_STATE, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, GUID_POWER_SAVING_STATUS, ENERGY_SAVER] {
+            assert_eq!(power_setting_event(&make(guid, 0, 1)), None);
+        }
+        assert_eq!(power_setting_event(&make(GUID_ACTIVE_POWERSCHEME, 0, 0)), Some(Ev::Plan));
+        assert_eq!(power_setting_event(&make(GUID_CONSOLE_DISPLAY_STATE, 1, 0)), Some(Ev::Visible(false)));
+        assert_eq!(power_setting_event(&make(GUID_CONSOLE_DISPLAY_STATE, 1, 1)), Some(Ev::Visible(true)));
+        assert_eq!(power_setting_event(&make(GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, 1, 75)), Some(Ev::Brightness(75)));
+        assert_eq!(power_setting_event(&make(GUID_POWER_SAVING_STATUS, 1, 1)), Some(Ev::Saver(1, true)));
+        assert_eq!(power_setting_event(&make(ENERGY_SAVER, 1, 2)), Some(Ev::Saver(2, true)));
+    }
+    #[test]
+    fn failed_set_window_rgn_deletes_region_handle() {
+        unsafe {
+            let rgn = CreateRectRgn(0, 0, 10, 10);
+            assert!(!rgn.is_invalid());
+            let mut rc = RECT::default();
+            assert_ne!(GetRgnBox(rgn, &mut rc), RGN_ERROR);
+            assert!(!set_window_rgn(HWND::default(), rgn));
+            let _ = GdiFlush();
+            assert_eq!(GetRgnBox(rgn, &mut rc), RGN_ERROR, "region handle must be freed when SetWindowRgn fails");
+        }
     }
 }
