@@ -951,3 +951,5 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Unfold app groups in the bar = Unfold app groups in the bar
+Expand a group inline on the bar instead of in a popup = Expand a group inline on the bar instead of in a popup

@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Unfold app groups in the bar = Unfold app groups in the bar
+Expand a group inline on the bar instead of in a popup = Expand a group inline on the bar instead of in a popup

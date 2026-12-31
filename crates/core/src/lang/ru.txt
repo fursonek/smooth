@@ -948,3 +948,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Unfold app groups in the bar = Раскрывать группы приложений в панели
+Expand a group inline on the bar instead of in a popup = Раскрывать группу прямо в панели вместо всплывающего окна

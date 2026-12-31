@@ -949,3 +949,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Unfold app groups in the bar = Unfold app groups in the bar
+Expand a group inline on the bar instead of in a popup = Expand a group inline on the bar instead of in a popup

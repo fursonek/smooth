@@ -953,3 +953,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Unfold app groups in the bar = Déplier les groupes d'apps dans la barre
+Expand a group inline on the bar instead of in a popup = Développe un groupe dans la barre au lieu d'une fenêtre

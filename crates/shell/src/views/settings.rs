@@ -392,6 +392,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.card",
             "bar.desktops",
             "bar.tray_arrow",
+            "bar.groups_inline",
             "status.seconds",
             "status.date",
             "status.two_lines",
@@ -823,6 +824,9 @@ fn islands(l: &mut List) {
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();
+    });
+    l.toggle(tr("Unfold app groups in the bar"), tr("Expand a group inline on the bar instead of in a popup"), cfg.bar.groups_inline, |c| {
+        c.bar.groups_inline ^= true;
     });
     l.section(island_name(Island::Status));
     let symbol = |l: &mut List, name: &str, s: Symbol| {
@@ -1439,6 +1443,7 @@ mod tests {
             "general.welcomed",
             "games.exes",
             "bar.pins",
+            "bar.groups",
             "bar.start_pins",
             "bar.hidden_apps",
             "bar.always_show",

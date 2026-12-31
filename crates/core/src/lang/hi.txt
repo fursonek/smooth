@@ -947,3 +947,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Unfold app groups in the bar = Unfold app groups in the bar
+Expand a group inline on the bar instead of in a popup = Expand a group inline on the bar instead of in a popup
