@@ -169,6 +169,7 @@ pub enum Field {
     Todo,
     Agenda,
     Timer,
+    WifiUser,
     WifiPassword,
     Town,
     Github,
@@ -1080,6 +1081,10 @@ impl State {
             DateShows::Full => format!("{d} {}", short()),
             DateShows::Off => String::new(),
         }
+    }
+    /// does everybody sign in to this network with a name of their own?
+    pub fn wants_login(&self, ssid: &str) -> bool {
+        self.net.networks.iter().any(|w| w.ssid == ssid && w.wants == os::net::Wants::Login)
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
