@@ -257,10 +257,56 @@ pub fn for_light(p: &Pixels) -> Option<Pixels> {
     }
     // Dark on white can be seen already, and so can colours on a white tile. A tile fills most of the square.
     let tile = all / 255 * 10 > p.w * p.h * 7 && (dark + colored) * 20 > all;
-    if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || all == 0 {
+    // A pale app card can keep transparent margin around its rounded corners, so the square it sits
+    // in is mostly empty and `tile` misses it. Read the bounds of the drawing instead.
+    let plate = light_plate(p) && (dark + colored) * 20 > all;
+    if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || plate || all == 0 {
         return None;
     }
     Some(exchange(p))
+}
+
+/// Whether the drawn pixels make one solid pale plate: the alpha bounds are mostly filled and most
+/// of that fill is light. A thin mark on transparent leaves its own bounds full of gaps.
+fn light_plate(p: &Pixels) -> bool {
+    let (w, h) = (p.w as usize, p.h as usize);
+    if w < 8 || h < 8 {
+        return false;
+    }
+    let px = |x: usize, y: usize| &p.bgra[(y * w + x) * 4..][..4];
+    let present = |x: usize, y: usize| px(x, y)[3] > 128;
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
+    let mut n = 0u64;
+    for y in 0..h {
+        for x in 0..w {
+            if present(x, y) {
+                n += 1;
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if n == 0 {
+        return false;
+    }
+    let area = ((x1 - x0) as u64) * ((y1 - y0) as u64);
+    // Rounded corners and a soft shadow take a little off the fill.
+    if n * 100 < area * 82 {
+        return false;
+    }
+    let mut light = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let q = px(x, y);
+            let (a, least) = (q[3] as u32, q[0].min(q[1]).min(q[2]) as u32);
+            if a > 128 && least * 5 > a * 3 {
+                light += 1;
+            }
+        }
+    }
+    light * 100 >= area * 62
 }
 /// Trim transparent margins, so icons from different sources end up the same size.
 /// Take the corners off a picture that fills its square. One with a shape of its own stays as it is.
@@ -398,6 +444,26 @@ mod tests {
             }
         }
         assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
+    }
+    #[test]
+    fn pale_cards_with_their_own_drawing_are_not_turned() {
+        // A light app card with transparent margin and dark/blue list lines: a tray icon such as TopPlan's.
+        let (w, h) = (24usize, 24usize);
+        let mut p = Pixels { w: w as u32, h: h as u32, bgra: vec![0u8; w * h * 4] };
+        let put = |p: &mut Pixels, x: usize, y: usize, c: [u8; 4]| {
+            let i = (y * w + x) * 4;
+            p.bgra[i..i + 4].copy_from_slice(&c);
+        };
+        for y in 3..21 {
+            for x in 3..21 {
+                put(&mut p, x, y, [245, 247, 252, 255]);
+            }
+        }
+        for x in 7..17 {
+            put(&mut p, x, 8, [40, 44, 60, 255]);
+            put(&mut p, x, 13, [200, 150, 60, 255]);
+        }
+        assert!(for_light(&p).is_none(), "a pale card carrying its own drawing stays as drawn");
     }
     #[test]
     fn blur_keeps_brightness() {
