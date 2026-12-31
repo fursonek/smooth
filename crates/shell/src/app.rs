@@ -348,6 +348,8 @@ pub struct App {
     explorer: isize,
     rooms: taskbar::Rooms,
     visible: bool,
+    /// Whether a screen is built in, whose brightness Windows changes.
+    built_in: bool,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
@@ -532,6 +534,7 @@ impl App {
             explorer: taskbar::main_bar(),
             rooms: taskbar::Rooms::now(),
             visible: true,
+            built_in: power::has_panel(),
             looks: 0,
             listening: None,
             mixing: false,
@@ -1142,7 +1145,10 @@ impl App {
                 self.reserve();
                 self.look_around();
             }
-            Tick::Display => self.rebuild(),
+            Tick::Display => {
+                self.built_in = power::has_panel();
+                self.rebuild();
+            }
             // Not while Explorer still has a screen to go.
             Tick::Rooms if !taskbar::calm(Duration::from_millis(100)) => self.after(Tick::Rooms, 100),
             Tick::Rooms => self.rooms.follow(),
@@ -2233,7 +2239,7 @@ impl App {
     }
     /// Whether the pill shows the brightness, and not Windows. That needs a bar that can be seen: on the lock screen there is none.
     fn tells_brightness(&self) -> bool {
-        self.st.cfg.pill.brightness && self.st.bright.is_some() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
+        self.st.cfg.pill.brightness && self.st.bright.is_some() && self.built_in && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
     }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
