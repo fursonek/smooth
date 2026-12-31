@@ -201,6 +201,28 @@ without one the names decide. It is read when the quick settings open. While the
 goes, and the levels are read then and every ten minutes. Without the rings nothing listens. What makers send in their own way, mostly
 to a receiver in a USB port, is not known to Windows and not shown.
 
+## Mobile data
+
+Windows lists several connections for one modem, and the one in use is often the one without a name. `core/mobile.rs` sums them up. The name is that of
+the provider: Windows may name the connection after the number of the SIM, which should not be on a bar that others see. Nothing announces a
+change of the signal, so it is read once a minute while the bar is on screen, and whenever quick settings open.
+
+Windows does not know which carriers a modem puts together, and with some modems not even the cell. So the page about the network asks the modem
+itself (`platform/cellular.rs`). Those by Qualcomm speak QMI, and Windows carries that to them for any program, without special rights. For each look,
+the modem hands out a number, answers three questions and gets the number back, whatever the answers were, because it only has a few of them.
+`core/cellular.rs` does the talking and puts the answers together: one lists the carriers, another one how well each cell is heard. The numbers of its
+messages are those of libqmi. Other modems are asked through Windows, which tells the cell but no carriers that are added to it.
+
+What the modem says is in memory that belongs to the answer of Windows. Read after that had been let go, 3 of 60 answers were nothing but zeros, so the
+answer is kept until all is copied. If Smooth is ended in the middle of a look, the number it was handed stays taken until the modem starts anew.
+
+A look takes a quarter of a second. It is repeated every two seconds while the page is open, and there is one when the page before it opens, so that it
+opens in its final size. The levels are those of the modem. The bars, which Windows works out in its own way, may not agree with them.
+
+An adapter can have many addresses. The page shows the two Windows would go online with through the modem, also while something else is in use. TA is the
+time a signal takes to the mast and back. The modem counts it in millionths of a second and phones in steps of their own, so the unit is written behind
+it. Near a mast it is 0 or 1.
+
 ## Sticks and disks
 
 `platform/drives.rs` lists what can be pulled out: what Windows calls removable and has a medium in it, and fixed disks on USB or FireWire, but never the
@@ -637,7 +659,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
+  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `mobile`, `cellular`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
