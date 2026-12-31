@@ -441,6 +441,7 @@ Tint = Renk yoğunluğu
 How strongly the glass is coloured = Camın ne kadar renkli görüneceğini belirler
 Shadows = Gölgeler
 Round corners = Köşe yuvarlaklığı
+Continuous corners = Sürekli köşeler
 Border = Kenarlık
 Clearer = Daha belirgin
 Save power = Güç tasarrufu

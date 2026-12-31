@@ -442,6 +442,7 @@ Tint = Tint
 How strongly the glass is coloured = Hoe sterk het glas gekleurd is
 Shadows = Schaduwen
 Round corners = Ronde hoeken
+Continuous corners = Vloeiende hoeken
 Border = Rand
 Clearer = Duidelijker
 Save power = Energie besparen

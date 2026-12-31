@@ -440,6 +440,7 @@ Tint = 色の濃さ
 How strongly the glass is coloured = ガラスに色を付ける強さ
 Shadows = 影
 Round corners = 角の丸み
+Continuous corners = なめらかな角
 Border = 枠線
 Clearer = はっきり
 Save power = 電力を節約

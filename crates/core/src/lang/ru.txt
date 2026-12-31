@@ -438,6 +438,7 @@ Tint = Оттенок
 How strongly the glass is coloured = Интенсивность окраски стекла
 Shadows = Тени
 Round corners = Скругление углов
+Continuous corners = Плавные углы
 Border = Рамка
 Clearer = Заметнее
 Save power = Экономия энергии

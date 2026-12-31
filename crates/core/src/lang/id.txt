@@ -440,6 +440,7 @@ Tint = Rona
 How strongly the glass is coloured = Seberapa kuat kaca diwarnai
 Shadows = Bayangan
 Round corners = Sudut membulat
+Continuous corners = Sudut menerus
 Border = Tepi
 Clearer = Lebih jelas
 Save power = Hemat daya

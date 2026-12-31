@@ -353,6 +353,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.tint",
             "look.shadows",
             "look.corners",
+            "look.continuous",
             "look.border",
             "look.accent",
             "look.font",
@@ -592,6 +593,9 @@ fn look(l: &mut List) {
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
     l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
+    if cfg.look.corners > 0.0 {
+        l.toggle(tr("Continuous corners"), "", cfg.look.continuous, |c| c.look.continuous ^= true);
+    }
     if own {
         l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
     }
