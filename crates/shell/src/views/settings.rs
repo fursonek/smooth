@@ -27,6 +27,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::BAR, tr("Bar")),
         Page::Islands => (g::ISLANDS, tr("Islands")),
+        Page::Charging => (g::CHARGING[7], tr("Charging")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
@@ -54,7 +55,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     nav.cut_top(8.0);
     let step = (nav.h / Page::ALL.len() as f32).min(38.0);
     let finding = finding(ui.st);
-    for x in Page::ALL {
+    for x in Page::ALL.into_iter().filter(|x| x.shown(ui.st)) {
         let r = nav.cut_top(step).inset(0.0, 1.0);
         let on = x == p && !finding;
         let (gl, name) = page(x);
@@ -100,7 +101,7 @@ fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> f32 {
         rows(&mut l, p);
         return l.a.h;
     }
-    for p in Page::ALL {
+    for p in Page::ALL.into_iter().filter(|p| p.shown(l.ui.st)) {
         l.find = Some(Find { page: Some(p), section: "" });
         rows(&mut l, p);
     }
@@ -379,6 +380,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.locked",
             "bar.scrolling",
         ],
+        Page::Charging => &["charging.pill", "charging.battery", "charging.design", "charging.seconds", "charging.sound"],
         Page::Islands => &[
             "bar.order",
             "bar.left",
@@ -510,6 +512,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Look => look(l),
         Page::Bar => bar(l),
         Page::Islands => islands(l),
+        Page::Charging => charging(l),
         Page::Apps => apps(l),
         Page::Home => home(l),
         Page::Quick => quick(l),
@@ -706,6 +709,36 @@ fn bar(l: &mut List) {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
     }
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
+}
+
+/// A sound for the charger as it is named: `halo` is Halo, and none is None.
+pub fn sound_name(name: &str) -> String {
+    let mut c = name.chars();
+    c.next().map_or_else(|| tr("None").to_string(), |f| f.to_uppercase().chain(c).collect())
+}
+
+fn charging(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.section(tr("Where it shows"));
+    l.toggle(tr("Show in the pill"), tr("It grows and says that it charges, with the level"), cfg.charging.pill, |c| c.charging.pill = !c.charging.pill);
+    l.toggle(tr("Show on the battery icon"), tr("It grows on the bar and moves while it charges"), cfg.charging.battery, |c| c.charging.battery = !c.charging.battery);
+    l.section(tr("Appearance"));
+    l.pick(
+        tr("Design"),
+        tr("How the battery icon looks while it charges"),
+        picks!(cfg.charging.design, charging.design; tr("Liquid") => ChargeDesign::Liquid, tr("Segments") => ChargeDesign::Segments, tr("Ripple") => ChargeDesign::Ripple),
+    );
+    l.pick(tr("For how long"), tr("Unplugging shows for half as long"), picks!(cfg.charging.seconds, charging.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+    l.section(tr("Sound"));
+    let label = sound_name(&cfg.charging.sound);
+    let widest = smooth_core::charge::SOUNDS.iter().map(|n| sound_name(n)).chain([sound_name("")]).map(|n| l.ui.p.measure(&n, 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("When the charger goes in"), tr("Each one plays when it is chosen"), &label, widest, Menu::ChargeSound);
+    if !cfg.charging.sound.is_empty() || l.find.is_some() {
+        let there = st.charge_service.0;
+        l.switch(tr("Also while it sleeps"), tr("A small service plays it then. Windows asks for permission"), there, Act::ChargeSleep(!there));
+    }
+    l.button(tr("Try it"), tr("As if the charger had just gone in"), tr("Show"), Act::ChargeTry);
 }
 
 fn islands(l: &mut List) {

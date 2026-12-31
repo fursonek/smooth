@@ -43,6 +43,18 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The service that plays the charging sound while the computer sleeps, and putting it in or out as an administrator. Before
+    // anything else: a service has no screen.
+    if args.first().is_some_and(|a| a == "--charge-sound") {
+        use smooth_platform::chargesound as sound;
+        let ok = match args.get(1).map_or("", |s| s.as_str()) {
+            "service" => sound::run_service(),
+            "install" => sound::install(args.get(2).map_or("", |s| s.as_str())).is_ok(),
+            "remove" => sound::remove().is_ok(),
+            _ => false,
+        };
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {

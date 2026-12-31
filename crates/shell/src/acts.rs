@@ -100,9 +100,10 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
-        // A menu is gone once something was chosen from it.
+        // A menu is gone once something was chosen from it. That of the charging sounds stays, to hear one after another.
         let chosen = at.slot == Slot::Menu;
-        if chosen {
+        let hearing = matches!(a, Act::ChargeSound(_)) && matches!(self.shown.menu.as_ref().map(|m| &m.what), Some(What::Menu(Menu::ChargeSound)));
+        if chosen && !hearing {
             self.close_menu();
         }
         let done = chosen && brings_nothing(&a);
@@ -704,6 +705,15 @@ impl App {
             }
             Act::Here => jobs::here(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
+            Act::ChargeTry => self.charge_try(),
+            Act::ChargeSound(name) => {
+                smooth_platform::chargesound::play(&name);
+                smooth_platform::chargesound::tell_service(&name);
+                self.set(move |c| c.charging.sound = name.clone());
+                // The menu stays open, and its tick moves to the one just chosen.
+                self.dirty |= topic::VIEW;
+            }
+            Act::ChargeSleep(on) => self.charge_sleep(on),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
