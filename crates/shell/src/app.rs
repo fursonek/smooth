@@ -107,6 +107,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub net: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -242,6 +243,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.net_usage = store::load(&file("network.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -323,6 +325,7 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        let _ = a.to.light.send(power::Cmd::Refresh);
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
@@ -490,7 +493,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.brightness_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -882,7 +885,22 @@ impl App {
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                    let changed = if !st.screens.is_empty() {
+                        v.iter().find_map(|n| {
+                            let old = st.screens.iter().find(|o| o.monitor == n.monitor)?;
+                            let op = (old.level.clamp(0.0, 1.0) * 100.0).round() as i32;
+                            let np = (n.level.clamp(0.0, 1.0) * 100.0).round() as i32;
+                            (op != np).then_some(n.level)
+                        })
+                    } else {
+                        None
+                    };
                     st.screens = v;
+                    if let Some(level) = changed {
+                        st.brightness_level = Some(level);
+                        st.brightness_until = Some(Instant::now() + Duration::from_millis(1500));
+                        self.dirty |= topic::PILL;
+                    }
                     self.dirty |= topic::SOUND;
                 }
             }
@@ -910,9 +928,20 @@ impl App {
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
                 }
+                let save_net = s.down_delta > 0 || s.up_delta > 0;
+                if save_net {
+                    st.session_net.0 = st.session_net.0.saturating_add(s.down_delta);
+                    st.session_net.1 = st.session_net.1.saturating_add(s.up_delta);
+                    let today = st.today();
+                    st.net_usage.add(today, s.down_delta, s.up_delta);
+                }
                 st.stats = s;
                 if let Some(t) = top {
                     st.top = t;
+                }
+                if save_net {
+                    self.unsaved.net = true;
+                    self.after(Tick::Save, 60_000);
                 }
                 self.dirty |= topic::STATS;
             }
@@ -1071,10 +1100,12 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
+        smooth_core::i18n::set_lang(match cfg.general.language {
+            Lang::Auto if sys.polish => smooth_core::i18n::UiLang::Pl,
+            Lang::Auto if sys.id => smooth_core::i18n::UiLang::Id,
+            Lang::Auto | Lang::En => smooth_core::i18n::UiLang::En,
+            Lang::Pl => smooth_core::i18n::UiLang::Pl,
+            Lang::Id => smooth_core::i18n::UiLang::Id,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
@@ -1395,7 +1426,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.brightness_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1569,6 +1600,9 @@ impl App {
             What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
+                if *w == What::Widget(Island::Network) {
+                    let _ = self.to.net.send(net::Cmd::Refresh);
+                }
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
@@ -2010,6 +2044,9 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        if u.net {
+            ok &= store::save(&file("network.json"), &st.net_usage).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.

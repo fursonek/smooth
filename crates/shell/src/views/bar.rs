@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, NetUnit};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -91,7 +91,7 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
         }),
-        Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Network => format!("{} {}, {} {}", tr("Download"), net_speed(s.down, st.cfg.bar.network_unit), tr("Upload"), net_speed(s.up, st.cfg.bar.network_unit)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -173,8 +173,41 @@ pub fn limit(ai: &Ai, used: f32) -> String {
         Count::Used => p,
     }
 }
-pub fn speed(v: f64) -> String {
-    format!("{}/s", bytes(v as u64))
+fn decimal(s: String) -> String {
+    if smooth_core::i18n::decimal_comma() {
+        s.replace('.', ",")
+    } else {
+        s
+    }
+}
+pub fn net_speed(v: f64, unit: NetUnit) -> String {
+    match unit {
+        NetUnit::Bytes => format!("{}/s", bytes(v.max(0.0) as u64)),
+        NetUnit::Bits => {
+            let bits = v.max(0.0) * 8.0;
+            let (n, u) = if bits >= 1e9 {
+                (bits / 1e9, "Gbps")
+            } else if bits >= 1e6 {
+                (bits / 1e6, "Mbps")
+            } else {
+                (bits / 1e3, "Kbps")
+            };
+            let s = if n >= 100.0 || u == "Kbps" { format!("{n:.0}") } else { format!("{n:.1}") };
+            format!("{} {u}", decimal(s))
+        }
+    }
+}
+pub fn link_speed(bps: u64) -> String {
+    let b = bps as f64;
+    if b >= 1e9 {
+        let g = b / 1e9;
+        let s = if (g - g.round()).abs() < 0.05 { format!("{g:.0}") } else { format!("{g:.1}") };
+        format!("{} Gbps", decimal(s))
+    } else if b >= 1e6 {
+        format!("{:.0} Mbps", b / 1e6)
+    } else {
+        format!("{:.0} Kbps", b / 1e3)
+    }
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -359,10 +392,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Network => {
+            let unit = st.cfg.bar.network_unit;
+            let sample = if unit == NetUnit::Bits { "888 Mbps" } else { "88.8 MB/s" };
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
                 f.text(&glyph.to_string(), 13.0, 600, c.accent);
                 f.gap(4.0);
-                f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
+                f.sized(&net_speed(v, unit), sample, 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
             }
         }
@@ -712,6 +747,20 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
+        Pill::Brightness => {
+            let v = st.brightness_level.or_else(|| st.screens.first().map(|s| s.level)).unwrap_or(0.0).clamp(0.0, 1.0);
+            f.gap(16.0);
+            f.icon(g::SUN, 16.0, c.text);
+            f.gap(12.0);
+            f.add(130.0, |ui, r| {
+                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+                ui.p.fill(b, 3.0, c.track);
+                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+            });
+            f.gap(12.0);
+            f.sized(&percent(v), "100%", 13.0, 600, c.text);
+            f.gap(16.0);
+        }
         Pill::Next(i) => {
             let e = &st.events[i];
             let min = (e.start - st.now + 59) / 60;
@@ -771,5 +820,17 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn formats_network_and_link_speeds() {
+        use smooth_core::config::NetUnit;
+        use smooth_core::i18n::{set_lang, UiLang};
+        set_lang(UiLang::En);
+        assert_eq!(super::net_speed(0.0, NetUnit::Bytes), "0 KB/s");
+        assert_eq!(super::net_speed(1.5e6, NetUnit::Bytes), "1.4 MB/s");
+        assert_eq!(super::net_speed(1.5e6, NetUnit::Bits), "12.0 Mbps");
+        assert_eq!(super::net_speed(150e6, NetUnit::Bits), "1.2 Gbps");
+        assert_eq!(super::link_speed(1_000_000_000), "1 Gbps");
+        assert_eq!(super::link_speed(866_700_000), "867 Mbps");
     }
 }

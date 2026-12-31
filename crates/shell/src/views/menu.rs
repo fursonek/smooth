@@ -7,6 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use smooth_platform::wins::Snap;
 
 struct Item {
     glyph: char,
@@ -116,6 +117,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Window(h) => vec![
+            i(g::LEFT, tr("Snap left"), Act::SnapWindow(*h, Snap::Left)),
+            i(g::RIGHT, tr("Snap right"), Act::SnapWindow(*h, Snap::Right)),
+            i(g::WINDOW, tr("Maximize"), Act::SnapWindow(*h, Snap::Maximize)),
+            i(g::DOWN, tr("Minimize"), Act::MinimizeWindow(*h)),
+            None,
+            bad(g::CLOSE, tr("Close"), Act::CloseWindow(*h)),
+        ],
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

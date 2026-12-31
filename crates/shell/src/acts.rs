@@ -117,12 +117,53 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::EndPids(name, mut pids) => {
+                pids.sort_unstable();
+                pids.dedup();
+                let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
+                if failed > 0 {
+                    self.say(tr("Windows did not allow it"), &name);
+                } else {
+                    self.later(Tick::Stats, 250);
+                }
+            }
             Act::Window(h) => {
-                self.close(false);
+                if self.panel() == Some(&What::Switcher) {
+                    self.end_switch();
+                } else {
+                    self.close(false);
+                }
                 wins::activate(h);
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
+                if self.st.switch.contains(&h) || self.switch_all.contains(&h) {
+                    self.st.switch.retain(|x| *x != h);
+                    self.switch_all.retain(|x| *x != h);
+                    self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                    self.dirty |= topic::VIEW;
+                }
+                self.after(Tick::Windows, 200);
+            }
+            Act::SnapWindow(h, how) => {
+                if self.panel() == Some(&What::Switcher) {
+                    self.end_switch();
+                } else {
+                    self.close(false);
+                }
+                wins::activate(h);
+                if !wins::snap(h, how) {
+                    self.say(tr("Windows did not allow it"), &wins::title(h));
+                }
+                self.after(Tick::Windows, 200);
+            }
+            Act::MinimizeWindow(h) => {
+                if self.panel() == Some(&What::Switcher) {
+                    self.end_switch();
+                } else {
+                    self.close(false);
+                }
+                wins::minimize(h);
                 self.after(Tick::Windows, 200);
             }
 
@@ -267,6 +308,12 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::BluetoothDevice(name, connect) => {
+                self.st.net.bt_busy = Some(name.clone());
+                self.st.net.bt_failed = None;
+                let _ = self.to.net.send(net::Cmd::BluetoothDevice(name, connect));
+                self.dirty |= topic::NET;
+            }
             Act::Connect(ssid, ask) => {
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
@@ -331,6 +378,10 @@ impl App {
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
+            }
+            Act::ResetNetSession => {
+                self.st.session_net = (0, 0);
+                self.dirty |= topic::STATS;
             }
             Act::Url(u) => {
                 self.expect();

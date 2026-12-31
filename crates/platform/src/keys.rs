@@ -29,6 +29,8 @@ pub enum Key {
     VolumeUp,
     VolumeDown,
     Mute,
+    BrightnessUp,
+    BrightnessDown,
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -178,6 +180,18 @@ impl Machine {
             };
             if let Some(k) = k {
                 return Verdict { swallow: true, mask: false, key: (down && !(was && k == Key::Mute)).then_some(k) };
+            }
+            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize] || self.down[VK_CONTROL.0 as usize];
+            if ctrl && self.alt && !self.shift && !on.switching {
+                let b = match v {
+                    VK_UP => Some(Key::BrightnessUp),
+                    VK_DOWN => Some(Key::BrightnessDown),
+                    _ => None,
+                };
+                if let Some(b) = b {
+                    self.alt_kept = true;
+                    return Verdict { swallow: true, mask: false, key: down.then_some(b) };
+                }
             }
         }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
@@ -411,5 +425,24 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn ctrl_alt_up_down_adjusts_brightness_and_masks_alt() {
+        let mut m = Machine::default();
+        let v = run(&mut m, &ALL, &[(VK_LCONTROL.0, true), (ALT, true), (VK_UP.0, true), (VK_UP.0, false), (VK_DOWN.0, true), (VK_DOWN.0, false), (ALT, false), (VK_LCONTROL.0, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::BrightnessUp) });
+        assert_eq!(v[3], Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(v[4], Verdict { swallow: true, mask: false, key: Some(Key::BrightnessDown) });
+        assert_eq!(v[5], Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(v[6], Verdict { swallow: false, mask: true, key: None });
+        // Ctrl+Alt+Shift+Up stays untouched for editors.
+        let mut m = Machine::default();
+        let v = run(&mut m, &ALL, &[(VK_LCONTROL.0, true), (ALT, true), (VK_LSHIFT.0, true), (VK_UP.0, true)]);
+        assert_eq!(v[3], Verdict::default());
+        // With media_keys/volume off, Ctrl+Alt+Up stays untouched.
+        let off = On { volume: false, ..ALL };
+        let mut m = Machine::default();
+        let v = run(&mut m, &off, &[(VK_LCONTROL.0, true), (ALT, true), (VK_UP.0, true)]);
+        assert_eq!(v[2], Verdict::default());
     }
 }

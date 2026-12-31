@@ -9,7 +9,7 @@ use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
+use smooth_core::store::{NetUsage, OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
@@ -69,6 +69,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// A single open window (from the window switcher).
+    Window(isize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,8 +162,11 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    EndPids(String, Vec<u32>),
     Window(isize),
     CloseWindow(isize),
+    SnapWindow(isize, os::wins::Snap),
+    MinimizeWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -195,6 +200,7 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     Bluetooth(bool),
+    BluetoothDevice(String, bool),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -207,6 +213,7 @@ pub enum Act {
     TrayMenu(usize),
     Wallpaper(String),
     ScreenDay(i64),
+    ResetNetSession,
     Url(String),
     Reveal(String),
     Copy(String),
@@ -323,6 +330,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Brightness,
     Toast,
     Shot,
     Code,
@@ -373,6 +381,9 @@ pub struct State {
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
+    /// Bytes downloaded and uploaded during this session (since launch or reset).
+    pub session_net: (u64, u64),
+    pub net_usage: NetUsage,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
@@ -383,6 +394,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub brightness_until: Option<Instant>,
+    pub brightness_level: Option<f32>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -462,6 +475,8 @@ impl State {
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
+            session_net: (0, 0),
+            net_usage: Default::default(),
             top: vec![],
             notes: vec![],
             notes_denied: false,
@@ -469,6 +484,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            brightness_until: None,
+            brightness_level: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -582,7 +599,11 @@ impl State {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        let vol = self.volume_until.filter(|t| *t > now);
+        let bri = self.brightness_until.filter(|t| *t > now);
+        if bri.is_some() && bri >= vol {
+            Pill::Brightness
+        } else if vol.is_some() {
             Pill::Volume
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -650,7 +671,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, id: false, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -673,7 +694,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, id: false, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

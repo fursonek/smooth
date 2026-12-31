@@ -7,8 +7,13 @@ use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
 use windows::Networking::Connectivity::*;
+use windows::Win32::Devices::Properties::{DEVPKEY_DeviceInterface_FriendlyName, DEVPKEY_Device_FriendlyName};
 use windows::Win32::Foundation::*;
+use windows::Win32::Media::Audio::*;
+use windows::Win32::Media::KernelStreaming::*;
+use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows::Win32::System::Com::*;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wifi {
@@ -30,11 +35,26 @@ pub struct Bluetooth {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
     pub online: bool,
+    /// Connected to a local network or captive portal without full internet access.
+    pub limited: bool,
+    /// Marked by Windows as a metered (fixed/variable cost) connection.
+    pub metered: bool,
     /// Name of the connection; the network's name on Wi-Fi.
     pub name: String,
     pub wireless: bool,
     /// 0–4.
     pub bars: u8,
+    /// 0–100 when connected over Wi-Fi.
+    pub signal: Option<u8>,
+    /// `"2.4 GHz"`, `"5 GHz"`, or `"6 GHz"` when known.
+    pub band: String,
+    pub channel: Option<u32>,
+    /// `"WPA3"`, `"WPA2"`, `"WPA"`, `"WEP"`, `"Unsecured"`, etc.
+    pub security: String,
+    pub ip: String,
+    pub gateway: String,
+    pub dns: String,
+    pub adapter: String,
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
@@ -44,6 +64,10 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Bluetooth device currently connecting or disconnecting.
+    pub bt_busy: Option<String>,
+    /// Bluetooth device whose last connect/disconnect attempt failed.
+    pub bt_failed: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -52,6 +76,9 @@ pub enum Cmd {
     Scan,
     WifiPower(bool),
     BluetoothPower(bool),
+    BluetoothDevice(String, bool),
+    BluetoothResult(String, bool, bool),
+    BluetoothCheck(String, bool, u8),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left.
     Check(String, u8),
@@ -68,13 +95,121 @@ fn power(kind: RadioKind, on: bool) {
     }
 }
 
+fn band_from_freq(khz: u32) -> &'static str {
+    match khz / 1000 {
+        2400..=2500 => "2.4 GHz",
+        5000..=5900 => "5 GHz",
+        5925..=7125 => "6 GHz",
+        _ => "",
+    }
+}
+
+fn band_from_channel(ch: u32) -> &'static str {
+    match ch {
+        1..=14 => "2.4 GHz",
+        32..=177 => "5 GHz",
+        _ => "",
+    }
+}
+
+fn auth_name(secured: bool, algo: i32) -> &'static str {
+    if !secured {
+        return "Unsecured";
+    }
+    match algo {
+        1 => "WEP",
+        2 => "WEP",
+        3 => "WPA-Enterprise",
+        4 => "WPA",
+        6 => "WPA2-Enterprise",
+        7 => "WPA2",
+        8 => "WPA3-Enterprise",
+        9 => "WPA3",
+        10 => "OWE",
+        11 => "WPA3-Enterprise",
+        _ => "",
+    }
+}
+
+fn ip_list_string(head: &IP_ADDR_STRING, limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur: *const IP_ADDR_STRING = head;
+    unsafe {
+        while !cur.is_null() && out.len() < limit {
+            let s = std::ffi::CStr::from_ptr((*cur).IpAddress.String.as_ptr().cast()).to_string_lossy().trim().to_string();
+            if !s.is_empty() && s != "0.0.0.0" && !out.contains(&s) {
+                out.push(s);
+            }
+            cur = (*cur).Next;
+        }
+    }
+    out
+}
+
+fn adapter_details(n: &mut Net) {
+    (n.ip, n.gateway, n.dns, n.adapter) = (String::new(), String::new(), String::new(), String::new());
+    unsafe {
+        let mut if_index = 0u32;
+        if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut if_index) != 0 || if_index == 0 {
+            return;
+        }
+        let mut row = MIB_IF_ROW2 { InterfaceIndex: if_index, ..Default::default() };
+        if GetIfEntry2(&mut row).is_ok() {
+            n.adapter = crate::util::text(&row.Description);
+        }
+        let mut size = 0u32;
+        let rc = GetAdaptersInfo(None, &mut size);
+        if (rc == ERROR_BUFFER_OVERFLOW.0 || rc == 0) && size > 0 {
+            let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+            if GetAdaptersInfo(Some(buf.as_mut_ptr().cast()), &mut size) == 0 {
+                let mut cur: *const IP_ADAPTER_INFO = buf.as_ptr().cast();
+                while !cur.is_null() {
+                    if (*cur).Index == if_index {
+                        n.ip = ip_list_string(&(*cur).IpAddressList, 1).into_iter().next().unwrap_or_default();
+                        n.gateway = ip_list_string(&(*cur).GatewayList, 1).into_iter().next().unwrap_or_default();
+                        if n.adapter.is_empty() {
+                            n.adapter = std::ffi::CStr::from_ptr((*cur).Description.as_ptr().cast()).to_string_lossy().trim().to_string();
+                        }
+                        break;
+                    }
+                    cur = (*cur).Next;
+                }
+            }
+        }
+        let mut dsize = 0u32;
+        let rc = GetPerAdapterInfo(if_index, None, &mut dsize);
+        if (rc == ERROR_BUFFER_OVERFLOW.0 || rc == 0) && dsize > 0 {
+            let mut buf = vec![0u64; (dsize as usize).div_ceil(8)];
+            if GetPerAdapterInfo(if_index, Some(buf.as_mut_ptr().cast()), &mut dsize) == 0 {
+                let info: &IP_PER_ADAPTER_INFO_W2KSP1 = &*buf.as_ptr().cast();
+                n.dns = ip_list_string(&info.DnsServerList, 2).join(", ");
+            }
+        }
+    }
+}
+
 fn status(n: &mut Net) {
-    (n.online, n.name, n.wireless, n.bars) = (false, String::new(), false, 0);
+    (n.online, n.limited, n.metered, n.name, n.wireless, n.bars) = (false, false, false, String::new(), false, 0);
+    (n.signal, n.band, n.channel, n.security) = (None, String::new(), None, String::new());
+    adapter_details(n);
     let Ok(p) = NetworkInformation::GetInternetConnectionProfile() else { return };
-    n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
+    if let Ok(level) = p.GetNetworkConnectivityLevel() {
+        n.online = level == NetworkConnectivityLevel::InternetAccess;
+        n.limited = matches!(level, NetworkConnectivityLevel::LocalAccess | NetworkConnectivityLevel::ConstrainedInternetAccess);
+    }
+    if let Ok(cost) = p.GetConnectionCost() {
+        if let Ok(kind) = cost.NetworkCostType() {
+            n.metered = matches!(kind, NetworkCostType::Fixed | NetworkCostType::Variable);
+        }
+    }
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
     n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
     n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
+    if n.wireless {
+        if let Some(w) = Wlan::open() {
+            w.fill_current(n);
+        }
+    }
 }
 
 struct Wlan {
@@ -173,6 +308,49 @@ impl Wlan {
             WlanDeleteProfile(self.handle, &self.interface, &HSTRING::from(profile), None);
         }
     }
+    fn fill_current(&self, n: &mut Net) {
+        unsafe {
+            let mut size = 0u32;
+            let mut data = std::ptr::null_mut();
+            let mut bssid = None;
+            if WlanQueryInterface(self.handle, &self.interface, wlan_intf_opcode_current_connection, None, &mut size, &mut data, None) == 0 && !data.is_null() {
+                if size as usize >= size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
+                    let attrs = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
+                    let assoc = &attrs.wlanAssociationAttributes;
+                    n.signal = Some(assoc.wlanSignalQuality.min(100) as u8);
+                    bssid = Some(assoc.dot11Bssid);
+                    let sec = &attrs.wlanSecurityAttributes;
+                    n.security = auth_name(sec.bSecurityEnabled.as_bool(), sec.dot11AuthAlgorithm.0).into();
+                }
+                WlanFreeMemory(data);
+            }
+            let (mut csize, mut cdata) = (0u32, std::ptr::null_mut());
+            if WlanQueryInterface(self.handle, &self.interface, wlan_intf_opcode_channel_number, None, &mut csize, &mut cdata, None) == 0 && !cdata.is_null() {
+                if csize as usize >= size_of::<u32>() {
+                    let ch = *(cdata as *const u32);
+                    if ch > 0 {
+                        n.channel = Some(ch);
+                    }
+                }
+                WlanFreeMemory(cdata);
+            }
+            if let Some(mac) = bssid {
+                let mut list: *mut WLAN_BSS_LIST = std::ptr::null_mut();
+                if WlanGetNetworkBssList(self.handle, &self.interface, None, dot11_BSS_type_any, false, None, &mut list) == 0 && !list.is_null() {
+                    let entries = std::slice::from_raw_parts((*list).wlanBssEntries.as_ptr(), (*list).dwNumberOfItems as usize);
+                    if let Some(e) = entries.iter().find(|e| e.dot11Bssid == mac) {
+                        n.band = band_from_freq(e.ulChCenterFrequency).into();
+                    }
+                    WlanFreeMemory(list.cast());
+                }
+            }
+            if n.band.is_empty() {
+                if let Some(ch) = n.channel {
+                    n.band = band_from_channel(ch).into();
+                }
+            }
+        }
+    }
 }
 impl Drop for Wlan {
     fn drop(&mut self) {
@@ -239,6 +417,65 @@ fn paired() -> Vec<Bluetooth> {
     out
 }
 
+fn matches_bt_name(endpoint: &str, device: &str) -> bool {
+    let (e, d) = (endpoint.trim().to_lowercase(), device.trim().to_lowercase());
+    if e.is_empty() || d.is_empty() {
+        return false;
+    }
+    let is_device = |s: &str| s == d || s.strip_prefix(&d).is_some_and(|rest| rest.starts_with(" hands-free") || rest.starts_with(" stereo") || rest.starts_with(" ag audio"));
+    if is_device(&e) {
+        return true;
+    }
+    e.split_once('(').and_then(|(_, r)| r.rsplit_once(')').map(|(x, _)| x.trim())).is_some_and(is_device)
+}
+
+fn dev_prop(d: &IMMDevice, key: &PROPERTYKEY) -> String {
+    unsafe {
+        let Ok(store) = d.OpenPropertyStore(STGM_READ) else { return String::new() };
+        store.GetValue(key).map(|v| v.to_string()).unwrap_or_default()
+    }
+}
+
+fn bt_audio_toggle(name: &str, connect: bool) -> bool {
+    const PKEY_FRIENDLY: PROPERTYKEY = PROPERTYKEY { fmtid: DEVPKEY_Device_FriendlyName.fmtid, pid: DEVPKEY_Device_FriendlyName.pid };
+    const PKEY_IFACE: PROPERTYKEY = PROPERTYKEY { fmtid: DEVPKEY_DeviceInterface_FriendlyName.fmtid, pid: DEVPKEY_DeviceInterface_FriendlyName.pid };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(en): Result<IMMDeviceEnumerator> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return false };
+        let prop = KSIDENTIFIER {
+            Anonymous: KSIDENTIFIER_0 {
+                Anonymous: KSIDENTIFIER_0_0 { Set: KSPROPSETID_BtAudio, Id: (if connect { KSPROPERTY_ONESHOT_RECONNECT } else { KSPROPERTY_ONESHOT_DISCONNECT }).0 as u32, Flags: KSPROPERTY_TYPE_GET },
+            },
+        };
+        let mut ok = false;
+        for flow in [eRender, eCapture] {
+            let Ok(list) = en.EnumAudioEndpoints(flow, DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0)) else { continue };
+            for i in 0..list.GetCount().unwrap_or(0) {
+                let Ok(dev) = list.Item(i) else { continue };
+                if !matches_bt_name(&dev_prop(&dev, &PKEY_IFACE), name) && !matches_bt_name(&dev_prop(&dev, &PKEY_FRIENDLY), name) {
+                    continue;
+                }
+                let Ok(topo): Result<IDeviceTopology> = dev.Activate(CLSCTX_ALL, None) else { continue };
+                let Ok(conn) = topo.GetConnector(0) else { continue };
+                let Ok(remote_id) = conn.GetDeviceIdConnectedTo() else { continue };
+                let remote = en.GetDevice(PCWSTR(remote_id.0));
+                CoTaskMemFree(Some(remote_id.0.cast()));
+                let Ok(remote) = remote else { continue };
+                let Ok(ks): Result<IKsControl> = remote.Activate(CLSCTX_ALL, None) else { continue };
+                let mut returned = 0u32;
+                if ks.KsProperty(&prop, size_of::<KSIDENTIFIER>() as u32, std::ptr::null_mut(), 0, &mut returned).is_ok() {
+                    ok = true;
+                }
+            }
+        }
+        ok
+    }
+}
+
+fn bt_toggle(name: &str, connect: bool) -> bool {
+    bt_audio_toggle(name, connect)
+}
+
 pub fn start(post: Post<Net>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -266,7 +503,48 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             let scan = matches!(cmd, Cmd::Scan);
             match cmd {
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
-                Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::BluetoothPower(on) => {
+                    if !on {
+                        net.bt_busy = None;
+                        net.bt_failed = None;
+                    }
+                    power(RadioKind::Bluetooth, on);
+                }
+                Cmd::BluetoothDevice(name, connect) => {
+                    net.bt_busy = Some(name.clone());
+                    net.bt_failed = None;
+                    let tx = own.clone();
+                    crate::util::thread("bluetooth", move || {
+                        let ok = bt_toggle(&name, connect);
+                        let _ = tx.send(Cmd::BluetoothResult(name, connect, ok));
+                    });
+                }
+                Cmd::BluetoothResult(name, connect, ok) => {
+                    if ok {
+                        later(&own, 1000, Cmd::BluetoothCheck(name, connect, 6));
+                    } else {
+                        if net.bt_busy.as_deref() == Some(&name) {
+                            net.bt_busy = None;
+                        }
+                        net.bt_failed = Some(name);
+                    }
+                }
+                Cmd::BluetoothCheck(name, want, left) => {
+                    net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+                    let done = net.devices.iter().any(|d| d.name == name && d.connected == want);
+                    if done {
+                        if net.bt_busy.as_deref() == Some(&name) {
+                            net.bt_busy = None;
+                        }
+                    } else if left > 0 && net.bluetooth == Some(true) {
+                        later(&own, 1000, Cmd::BluetoothCheck(name, want, left - 1));
+                    } else {
+                        if net.bt_busy.as_deref() == Some(&name) {
+                            net.bt_busy = None;
+                        }
+                        net.bt_failed = Some(name);
+                    }
+                }
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     if Wlan::open().is_some_and(|w| w.connect(&ssid, pw.as_deref())) {
@@ -337,5 +615,27 @@ mod tests {
         assert!(p.contains("<name>a&lt;b&gt;&amp;&quot;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w</keyMaterial>"));
         let open = super::profile("open", "");
         assert!(!open.contains("sharedKey") && open.contains(">manual<") && p.contains(">auto<"));
+    }
+    #[test]
+    fn wifi_band_and_auth_labels() {
+        assert_eq!(super::band_from_freq(2_437_000), "2.4 GHz");
+        assert_eq!(super::band_from_freq(5_745_000), "5 GHz");
+        assert_eq!(super::band_from_freq(6_115_000), "6 GHz");
+        assert_eq!(super::band_from_freq(0), "");
+        assert_eq!(super::band_from_channel(6), "2.4 GHz");
+        assert_eq!(super::band_from_channel(149), "5 GHz");
+        assert_eq!(super::auth_name(false, 1), "Unsecured");
+        assert_eq!(super::auth_name(true, 7), "WPA2");
+        assert_eq!(super::auth_name(true, 9), "WPA3");
+    }
+    #[test]
+    fn matches_bluetooth_audio_endpoints_precisely() {
+        assert!(super::matches_bt_name("Headphones (Sony WH-1000XM5)", "Sony WH-1000XM5"));
+        assert!(super::matches_bt_name("Headset (Sony WH-1000XM5 Hands-Free)", "Sony WH-1000XM5"));
+        assert!(super::matches_bt_name("sony wh-1000xm5 stereo", "Sony WH-1000XM5"));
+        assert!(super::matches_bt_name("AirPods Pro", "AirPods Pro"));
+        assert!(!super::matches_bt_name("Headphones (Sony WH-1000XM5)", "Sony WH-1000"));
+        assert!(!super::matches_bt_name("Speakers (Realtek Audio)", "Sony WH-1000XM5"));
+        assert!(!super::matches_bt_name("Speakers", ""));
     }
 }

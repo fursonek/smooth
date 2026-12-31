@@ -291,6 +291,55 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Snap {
+    Left,
+    Right,
+    Maximize,
+}
+
+fn snap_rect(work: Rect, edges: [f32; 4], snap: Snap) -> Rect {
+    let [l, t, r, b] = edges;
+    let left_w = (work.w / 2.0).floor();
+    let seen = match snap {
+        Snap::Left => rect(work.x, work.y, left_w, work.h),
+        Snap::Right => rect(work.x + left_w, work.y, work.w - left_w, work.h),
+        Snap::Maximize => work,
+    };
+    rect(seen.x - l, seen.y - t, seen.w + l + r, seen.h + t + b)
+}
+
+/// Snap or maximize window `h` within its current monitor's work area.
+pub fn snap(h: isize, how: Snap) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        let mon = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return false;
+        }
+        let work = from(info.rcWork);
+        if how == Snap::Maximize {
+            if IsIconic(w).as_bool() {
+                let _ = ShowWindowAsync(w, SW_RESTORE);
+            }
+            if !ShowWindowAsync(w, SW_MAXIMIZE).as_bool() {
+                return PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0)).is_ok();
+            }
+            return true;
+        }
+        let mut edges = [0.0; 4];
+        if !IsIconic(w).as_bool() && !IsZoomed(w).as_bool() {
+            let (mut r, mut q) = (RECT::default(), RECT::default());
+            if GetWindowRect(w, &mut r).is_ok() && DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
+                edges = [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.max(0) as f32);
+            }
+        }
+        let place = snap_rect(work, edges, how);
+        move_to(h, &Landing { monitor: id_of(mon), seen: work, place, maximized: false })
+    }
+}
+
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
@@ -589,5 +638,13 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn snap_rects_cover_work_area_and_include_edges() {
+        let work = rect(0.0, 0.0, 1921.0, 1040.0);
+        let edges = [7.0, 0.0, 7.0, 7.0];
+        assert_eq!(snap_rect(work, edges, Snap::Left), rect(-7.0, 0.0, 974.0, 1047.0));
+        assert_eq!(snap_rect(work, edges, Snap::Right), rect(953.0, 0.0, 975.0, 1047.0));
+        assert_eq!(snap_rect(work, [0.0; 4], Snap::Maximize), work);
     }
 }

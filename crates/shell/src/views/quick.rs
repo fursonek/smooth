@@ -41,7 +41,7 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 
 #[test]
 fn brightness_never_controls_a_different_screen() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, id: false, accent: None };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
@@ -402,14 +402,31 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
-                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let busy = st.net.bt_busy.as_deref() == Some(&d.name);
+                let failed = st.net.bt_failed.as_deref() == Some(&d.name);
+                let act = if busy { Act::None } else { Act::BluetoothDevice(d.name.clone(), !d.connected) };
+                let label = format!("{}: {}", d.name, if d.connected { tr("Disconnect") } else { tr("Connect") });
+                let s = ui.spot(r, &label, 12.0, act);
+                s.role = Role::Radio(d.connected);
+                s.tip = Some(if d.connected { tr("Disconnect") } else { tr("Connect") }.into());
+                let mut r = r.inset(12.0, 0.0);
+                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected || busy { c.accent } else { c.dim });
                 r.cut_left(12.0);
                 if let Some(b) = d.battery {
                     ui.right(&format!("{b}%"), r.cut_right(44.0), 12.5, 600, c.dim);
                 }
-                ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, if d.connected { 600 } else { 400 }, c.text);
+                let (sub, col) = if busy {
+                    (if d.connected { tr("Disconnecting…") } else { tr("Connecting…") }, c.accent)
+                } else if failed {
+                    (if d.connected { tr("Could not disconnect") } else { tr("Could not connect") }, c.warn)
+                } else if d.connected {
+                    (tr("Connected"), c.dim)
+                } else {
+                    (tr("Paired"), c.dim)
+                };
+                ui.text(sub, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
             }
         }
         Quick::Sound => {
@@ -470,7 +487,7 @@ mod tests {
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, id: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);

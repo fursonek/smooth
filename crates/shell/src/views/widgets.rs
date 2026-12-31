@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::config::{Count, Island, NetUnit, Seat};
 use smooth_core::date::{span, Date, DAY};
 use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
@@ -10,7 +10,12 @@ use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
 
+use std::rc::Rc;
+
 const PAD: f32 = 18.0;
+const STAT_W: f32 = 356.0;
+const NET_W: f32 = 364.0;
+const NET_PAD: f32 = 16.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
@@ -27,9 +32,13 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Memory | Island::Cpu => (STAT_W, PAD * 2.0 + 30.0 + 92.0 + 62.0 + 34.0 + TOP as f32 * 38.0 + 44.0),
+            Island::Network => {
+                let rows = net_rows(st).len();
+                let details = if rows > 0 { 12.0 + rows as f32 * 21.0 + 8.0 } else { 0.0 };
+                (NET_W, (NET_PAD * 2.0 + 32.0 + 62.0 + 102.0 + 62.0 + 80.0 + 90.0 + details + 34.0).min(max))
+            }
+            Island::Disk => (STAT_W, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 84.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -73,58 +82,61 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
+            let avail = s.mem_total.saturating_sub(s.mem_used);
+            stat_cards(ui, a.cut_top(52.0), &[(tr("Available"), bytes(avail)), (tr("Committed"), bytes(s.mem_committed))]);
+            a.cut_top(10.0);
+            let foot = a.cut_bottom(34.0);
+            a.cut_bottom(10.0);
             top(ui, a, true);
+            ui.button(foot, Some(g::SPEED), tr("Task Manager"), Kind::Normal, Act::Url("taskmgr.exe".into()));
         }
         Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
+            let s = &st.stats;
+            let right = if s.cores > 0 { format!("{} {}", s.cores, tr("cores")) } else { String::new() };
+            title(ui, &mut a, tr("Processor"), &right);
             let mut r = a.cut_top(80.0);
             a.cut_top(12.0);
             ui.card(r);
             r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
+            ui.text(&percent(s.cpu), r.cut_left(86.0), 26.0, 600, c.text);
             let mut h: Vec<f32> = st.cpu.iter().copied().collect();
             while h.len() < 60 {
                 h.insert(0, 0.0);
             }
-            ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
+            ui.p.chart(r, &h, 2.0, load_color(&c, s.cpu), true);
+            let up = if s.uptime_secs > 0 { span(s.uptime_secs as i64) } else { "–".into() };
+            let procs = if s.processes > 0 { s.processes.to_string() } else { "–".into() };
+            let threads = if s.threads > 0 { s.threads.to_string() } else { "–".into() };
+            stat_cards(ui, a.cut_top(52.0), &[(tr("Uptime"), up), (tr("Processes"), procs), (tr("Threads"), threads)]);
+            a.cut_top(10.0);
+            let foot = a.cut_bottom(34.0);
+            a.cut_bottom(10.0);
             top(ui, a, false);
+            ui.button(foot, Some(g::SPEED), tr("Task Manager"), Kind::Normal, Act::Url("taskmgr.exe".into()));
         }
-        Island::Network => {
-            title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
-            let r = a.cut_top(138.0);
-            a.cut_top(12.0);
-            ui.card(r);
-            let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
-            for (k, col) in [(0, c.accent), (1, c.good)] {
-                let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
-                while h.len() < 60 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
-            }
-            ui.right(&speed(peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
-                ui.card(r);
-                ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
-                ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
-            }
-        }
+        Island::Network => network(ui, ui.p.area().inset(NET_PAD, NET_PAD)),
         Island::Disk => {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
+                let r = a.cut_top(84.0).inset(0.0, 4.0);
                 ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
+                let mut q = r.inset(14.0, 10.0);
                 let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
                 let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} {} · {} {}", percent(d.busy), tr("active"), bytes(d.free), tr("free")), t.cut_right(180.0), 12.0, 400, c.dim);
+                ui.right(&format!("{} {} · {} {}", percent(d.busy), tr("active"), bytes(d.free), tr("free")), t.cut_right(190.0), 12.0, 400, c.dim);
                 ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+                q.cut_top(6.0);
+                let b = q.cut_top(7.0);
                 let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
                 ui.p.fill(b, 3.5, c.track);
                 ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+                q.cut_top(7.0);
+                let mut meta = q.cut_top(16.0);
+                let rw = format!("{} {} · {} {}", tr("Read"), net_speed(d.read_bps, NetUnit::Bytes), tr("Write"), net_speed(d.write_bps, NetUnit::Bytes));
+                ui.text(&rw, meta, 11.0, 400, c.dim);
+                let used = d.total.saturating_sub(d.free);
+                ui.right(&format!("{} / {}", bytes(used), bytes(d.total)), meta.cut_right(124.0), 11.0, 400, c.faint);
                 ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
             }
             a.cut_top(6.0);
@@ -161,6 +173,233 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
+fn net_rows(st: &State) -> Vec<(&'static str, String, bool)> {
+    let n = &st.net;
+    let mut rows = Vec::new();
+    if !n.ip.is_empty() {
+        rows.push((tr("Local IP"), n.ip.clone(), true));
+    }
+    if !n.gateway.is_empty() {
+        rows.push((tr("Gateway"), n.gateway.clone(), false));
+    }
+    if !n.dns.is_empty() {
+        rows.push(("DNS", n.dns.clone(), false));
+    }
+    let (ld, lu) = (st.stats.link_down, st.stats.link_up);
+    if ld > 0 || lu > 0 {
+        let label = if ld == lu {
+            link_speed(ld)
+        } else if ld == 0 {
+            link_speed(lu)
+        } else if lu == 0 {
+            link_speed(ld)
+        } else {
+            format!("↓ {} · ↑ {}", link_speed(ld), link_speed(lu))
+        };
+        rows.push((tr("Link speed"), label, false));
+    }
+    if n.wireless {
+        let mut parts = Vec::new();
+        if let Some(sig) = n.signal {
+            parts.push(format!("{sig}%"));
+        }
+        if !n.band.is_empty() {
+            parts.push(n.band.clone());
+        }
+        if let Some(ch) = n.channel {
+            parts.push(format!("Ch {ch}"));
+        }
+        if !n.security.is_empty() {
+            let sec = if n.security == "Unsecured" { tr("Unsecured") } else { &n.security };
+            parts.push(sec.to_string());
+        }
+        if !parts.is_empty() {
+            rows.push((tr("Signal"), parts.join(" · "), false));
+        }
+    }
+    if !n.adapter.is_empty() {
+        rows.push((tr("Adapter"), n.adapter.clone(), false));
+    }
+    rows
+}
+
+fn network(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let n = &st.net;
+    let unit = st.cfg.bar.network_unit;
+
+    // Header with unit toggle (MB/s vs Mbps).
+    let mut h = a.cut_top(26.0);
+    a.cut_top(6.0);
+    let units = [
+        ("MB/s".into(), unit == NetUnit::Bytes, Act::Set(Rc::new(|cfg| cfg.bar.network_unit = NetUnit::Bytes))),
+        ("Mbps".into(), unit == NetUnit::Bits, Act::Set(Rc::new(|cfg| cfg.bar.network_unit = NetUnit::Bits))),
+    ];
+    ui.segments(h.cut_right(106.0), &units);
+    ui.text(tr("Network"), h, 15.0, 600, c.text);
+
+    // Connection summary card (macOS Wi-Fi style).
+    let conn = a.cut_top(54.0);
+    a.cut_top(8.0);
+    ui.card(conn);
+    let mut q = conn.inset(12.0, 0.0);
+    let badge = q.cut_left(34.0).center(34.0, 34.0);
+    let (bg, fg) = if n.online {
+        (c.accent.alpha(0.22), c.accent)
+    } else if n.limited {
+        (c.warn.alpha(0.22), c.warn)
+    } else {
+        (c.track, c.dim)
+    };
+    ui.p.circle(badge.cx(), badge.cy(), 17.0, bg);
+    ui.p.icon(net_glyph(st), badge, 15.0, fg);
+    q.cut_left(10.0);
+    if n.metered {
+        let tag = tr("Metered");
+        let tw = (ui.p.measure(tag, 10.5, 600) + 14.0).max(56.0);
+        let pill = q.cut_right(tw).center(tw, 20.0);
+        ui.p.fill(pill, 10.0, c.warn.alpha(0.18));
+        ui.center(tag, pill, 10.5, 600, c.warn);
+        q.cut_right(8.0);
+    }
+    let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
+    ui.text(name, rect(q.x, q.cy() - 17.0, q.w, 18.0), 13.5, 600, c.text);
+    let (state_text, state_col) = if n.online {
+        (tr("Online"), c.good)
+    } else if n.limited {
+        (tr("Limited"), c.warn)
+    } else {
+        (tr("Offline"), c.faint)
+    };
+    let kind = if n.name.is_empty() {
+        ""
+    } else if n.wireless {
+        " · Wi-Fi"
+    } else {
+        " · Ethernet"
+    };
+    ui.p.circle(q.x + 3.5, q.cy() + 9.0, 3.0, state_col);
+    ui.text(&format!("{state_text}{kind}"), rect(q.x + 11.0, q.cy() + 1.0, q.w - 11.0, 16.0), 11.5, 400, c.dim);
+
+    // Live throughput chart with peak indicator.
+    let g = a.cut_top(94.0);
+    a.cut_top(8.0);
+    ui.card(g);
+    let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
+    let raw_peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(0.0f32, f32::max);
+    let top_row = rect(g.x + 12.0, g.y + 6.0, g.w - 24.0, 14.0);
+    ui.text(tr("Traffic"), top_row, 10.5, 600, c.faint);
+    ui.right(&format!("{} {}", tr("Peak"), net_speed(raw_peak as f64, unit)), top_row, 10.5, 400, c.faint);
+    let plot = rect(g.x + 12.0, g.y + 23.0, g.w - 24.0, g.h - 32.0);
+    ui.p.fill(rect(plot.x, plot.cy(), plot.w, 1.0), 0.0, c.line);
+    for (k, col) in [(0, c.accent), (1, c.good)] {
+        let mut hist: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
+        while hist.len() < 60 {
+            hist.insert(0, 0.0);
+        }
+        ui.p.chart(plot, &hist, 2.0, col, k == 0);
+    }
+
+    // Current Download / Upload speed cards.
+    for (r, (l, v, col)) in a.cut_top(54.0).columns(2, 8.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
+        ui.card(r);
+        ui.p.circle(r.x + 17.0, r.y + 17.0, 4.0, col);
+        ui.text(l, rect(r.x + 28.0, r.y + 7.0, r.w - 34.0, 17.0), 11.5, 400, c.dim);
+        ui.text(&net_speed(v, unit), rect(r.x + 14.0, r.y + 25.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+    }
+    a.cut_top(8.0);
+
+    // Total data usage card (Session + Today, with Session Reset).
+    let total_card = a.cut_top(72.0);
+    a.cut_top(8.0);
+    ui.card(total_card);
+    let mut t = total_card.inset(14.0, 8.0);
+    let mut th = t.cut_top(17.0);
+    let rw = ui.p.measure(tr("Reset"), 11.0, 500) + 22.0;
+    let reset = th.cut_right(rw);
+    ui.p.icon(g::RESTART, rect(reset.x + 2.0, reset.y, 14.0, reset.h), 11.0, c.faint);
+    ui.text(tr("Reset"), rect(reset.x + 18.0, reset.y, reset.w - 18.0, reset.h), 11.0, 500, c.dim);
+    ui.spot(reset.inset(-4.0, -2.0), tr("Reset"), 8.0, Act::ResetNetSession);
+    ui.text(tr("Total usage"), th, 11.5, 600, c.dim);
+    t.cut_top(3.0);
+    let (sd, su) = st.session_net;
+    let (td, tu) = st.net_usage.day(st.today());
+    for (label, d, u) in [(tr("Session"), sd, su), (tr("Today"), td, tu)] {
+        let mut row = t.cut_top(18.0);
+        ui.text(label, row.cut_left(64.0), 12.0, 400, c.dim);
+        let split = format!("↓ {} · ↑ {}", bytes(d), bytes(u));
+        let sw = ui.p.measure(&split, 11.5, 400) + 6.0;
+        ui.right(&split, row.cut_right(sw), 11.5, 400, c.dim);
+        ui.text(&bytes(d.saturating_add(u)), row, 12.5, 600, c.text);
+    }
+
+    // Last 7 days daily usage bar chart (from local network.json).
+    let wcard = a.cut_top(82.0);
+    a.cut_top(8.0);
+    ui.card(wcard);
+    let mut wa = wcard.inset(14.0, 7.0);
+    let today = st.today();
+    let days: Vec<_> = (0..7).rev().map(|i| today.add(-i)).collect();
+    let totals: Vec<_> = days.iter().map(|d| st.net_usage.day(*d)).collect();
+    let week_sum: u64 = totals.iter().map(|(d, u)| d.saturating_add(*u)).sum();
+    let mut wh = wa.cut_top(15.0);
+    let wsum = bytes(week_sum);
+    let wsw = ui.p.measure(&wsum, 11.0, 600) + 4.0;
+    ui.right(&wsum, wh.cut_right(wsw), 11.0, 600, c.dim);
+    ui.text(tr("Last 7 days"), wh, 11.0, 600, c.dim);
+    wa.cut_top(5.0);
+    let max_day = totals.iter().map(|(d, u)| d.saturating_add(*u)).max().unwrap_or(0).max(1) as f32;
+    for ((day, (d_bytes, u_bytes)), col_r) in days.into_iter().zip(totals).zip(wa.columns(7, 8.0)) {
+        let tot = d_bytes.saturating_add(u_bytes);
+        let frac = tot as f32 / max_day;
+        let bar = rect(col_r.x + 8.0, col_r.y, (col_r.w - 16.0).max(6.0), col_r.h - 15.0);
+        ui.p.fill(bar, 4.0, c.track);
+        if tot > 0 {
+            let bh = (bar.h * frac).max(4.0);
+            ui.p.fill(rect(bar.x, bar.bottom() - bh, bar.w, bh), 4.0, if day == today { c.accent } else { c.accent.alpha(0.42) });
+        }
+        ui.center(
+            weekday_short(day.weekday()).trim_end_matches('.'),
+            rect(col_r.x - 2.0, col_r.bottom() - 13.0, col_r.w + 4.0, 13.0),
+            9.5,
+            if day == today { 600 } else { 400 },
+            if day == today { c.text } else { c.faint },
+        );
+        let tip = format!("{}: {} (↓ {} · ↑ {})", capital(weekday(day.weekday())), bytes(tot), bytes(d_bytes), bytes(u_bytes));
+        let s = ui.spot(col_r, &tip, 6.0, Act::None);
+        s.glow = None;
+        s.tip = Some(tip);
+    }
+
+    // macOS Option-click style connection details card.
+    let rows = net_rows(st);
+    if !rows.is_empty() {
+        let dcard = a.cut_top(12.0 + rows.len() as f32 * 21.0);
+        a.cut_top(8.0);
+        ui.card(dcard);
+        let mut d = dcard.inset(14.0, 6.0);
+        for (label, value, copyable) in rows {
+            let mut row = d.cut_top(21.0);
+            if copyable {
+                let s = ui.spot(row.inset(-6.0, 0.0), &format!("{}: {}", tr("Copy"), value), 7.0, Act::Copy(value.clone()));
+                s.tip = Some(tr("Copy").into());
+                ui.p.icon(g::COPY, row.cut_right(16.0), 11.0, c.faint);
+                row.cut_right(4.0);
+            }
+            ui.text(label, row.cut_left(96.0), 11.5, 400, c.dim);
+            ui.right(&value, row, 11.5, 500, c.text);
+        }
+    }
+
+    // Footer actions.
+    let mut foot = a.cut_top(34.0);
+    if n.wifi.is_some() {
+        ui.button(foot.cut_left(104.0), Some(g::WIFI[4]), "Wi-Fi", Kind::Normal, Act::Open(What::Quick(Quick::Wifi)));
+        foot.cut_left(8.0);
+    }
+    ui.button(foot, Some(g::SETTINGS), tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network".into()));
+}
+
 fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let c = ui.c;
     let r = a.cut_top(80.0);
@@ -178,22 +417,38 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
+    if smooth_core::i18n::decimal_comma() {
         s.replace('.', ",")
     } else {
         s
     }
 }
+fn stat_cards(ui: &mut Ui, r: Rect, items: &[(&str, String)]) {
+    let c = ui.c;
+    for (cell, (label, val)) in r.columns(items.len(), 8.0).into_iter().zip(items) {
+        ui.card(cell);
+        ui.text(label, rect(cell.x + 12.0, cell.y + 7.0, cell.w - 20.0, 16.0), 11.0, 400, c.dim);
+        ui.text(val, rect(cell.x + 12.0, cell.y + 24.0, cell.w - 20.0, 20.0), 14.0, 600, c.text);
+    }
+}
+
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
     ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
+        let name = st.app_name(&p.exe);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
-        r.cut_left(10.0);
-        ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
-        ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
+        r.cut_left(8.0);
+        if !p.pids.is_empty() {
+            let x = r.cut_right(26.0).center(24.0, 24.0);
+            let s = ui.icon_button(x, g::CLOSE, &format!("{}: {name}", tr("End task")), Act::EndPids(name.clone(), p.pids.clone()));
+            s.tip = Some(tr("End task").into());
+            r.cut_right(4.0);
+        }
+        ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(66.0), 12.5, 600, c.text);
+        ui.text(&name, r, 13.0, 400, c.text);
     }
 }
 
@@ -555,7 +810,7 @@ mod tests {
     use super::*;
 
     fn example() -> State {
-        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, id: false, accent: None });
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {

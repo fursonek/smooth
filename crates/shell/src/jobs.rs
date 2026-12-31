@@ -203,8 +203,10 @@ pub fn stats(link: &Link) -> Sender<Option<bool>> {
             while let Ok(t) = rx.try_recv() {
                 top = t;
             }
-            let now = s.sample();
-            link.send(Msg::Stats(now, top.map(|m| s.top(6, m))));
+            let mut now = s.sample();
+            let list = top.map(|m| s.top(6, m));
+            (now.processes, now.threads) = s.counts();
+            link.send(Msg::Stats(now, list));
         }
     });
     tx
@@ -306,7 +308,11 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
+    let lang = match smooth_core::i18n::lang() {
+        smooth_core::i18n::UiLang::Pl => "pl",
+        smooth_core::i18n::UiLang::Id => "id",
+        smooth_core::i18n::UiLang::En => "en",
+    };
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));

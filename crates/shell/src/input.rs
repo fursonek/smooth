@@ -605,7 +605,11 @@ impl App {
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
-                self.volume(steps);
+                if win::held(VK_SHIFT) {
+                    self.brightness(self.screens[n].m.id, steps);
+                } else {
+                    self.volume(steps);
+                }
             }
             return;
         }
@@ -628,6 +632,17 @@ impl App {
     }
     fn volume_shown(&mut self) {
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+        self.dirty |= topic::SOUND | topic::PILL;
+    }
+    /// Brighter or dimmer without triggering Windows' own brightness indicator.
+    pub fn brightness(&mut self, monitor: isize, steps: i32) {
+        let Some(pos) = self.st.screens.iter().position(|s| s.monitor == monitor).or_else(|| (!self.st.screens.is_empty()).then_some(0)) else { return };
+        let id = self.st.screens[pos].monitor;
+        let next = (self.st.screens[pos].level + steps as f32 * 0.025).clamp(0.0, 1.0);
+        self.st.screens[pos].level = next;
+        let _ = self.to.light.send(smooth_platform::power::Cmd::Set(id, next));
+        self.st.brightness_level = Some(next);
+        self.st.brightness_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }
 
@@ -991,6 +1006,8 @@ impl App {
             }
             Key::VolumeUp => self.volume(2),
             Key::VolumeDown => self.volume(-2),
+            Key::BrightnessUp => self.brightness(self.here(), 2),
+            Key::BrightnessDown => self.brightness(self.here(), -2),
             Key::Mute => {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.st.sound.muted ^= true;
@@ -1078,8 +1095,9 @@ impl App {
     fn go_switcher(&mut self, dy: f32) {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
-        let Some(here) = s.page.out.spots.get(self.st.selected).map(|s| s.r) else { return };
-        let best = s.page.out.spots.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
+        let tiles: Vec<_> = s.page.out.spots.iter().filter(|s| matches!(s.act, Act::Window(_))).collect();
+        let Some(here) = tiles.get(self.st.selected).map(|s| s.r) else { return };
+        let best = tiles.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
             let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
             d(&a.1.r).total_cmp(&d(&b.1.r))
         });

@@ -303,9 +303,52 @@ fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     let (tx, rx) = channel::<Cmd>();
     crate::util::thread("brightness", move || {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+
         let mut screens: Vec<Screen> = vec![];
+        let mut own_id: Option<isize> = None;
+        let mut last_pct: Option<i32> = None;
+        let mut quiet_until: Option<Instant> = None;
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
-        while let Ok(first) = rx.recv() {
+        let pct = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round() as i32;
+
+        loop {
+            // Once a built-in laptop panel is known, poll \\.\LCD lightly so Fn brightness keys pop the pill.
+            let first = if own_id.is_some() {
+                match rx.recv_timeout(Duration::from_millis(120)) {
+                    Ok(c) => Some(c),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match rx.recv() {
+                    Ok(c) => Some(c),
+                    Err(_) => break,
+                }
+            };
+
+            let Some(first) = first else {
+                if let (Some(id), Some(v)) = (own_id, panel(None)) {
+                    let p = pct(v);
+                    if quiet_until.is_some_and(|t| Instant::now() < t) {
+                        last_pct = Some(p);
+                        if let Some(s) = screens.iter_mut().find(|s| s.monitor == id) {
+                            s.level = v;
+                        }
+                        continue;
+                    }
+                    if last_pct != Some(p) {
+                        last_pct = Some(p);
+                        if let Some(s) = screens.iter_mut().find(|s| s.monitor == id) {
+                            s.level = v;
+                            post(screens.clone());
+                        }
+                    }
+                }
+                continue;
+            };
+
             // A dragged slider sends many values; only the last one for each screen matters.
             let (mut look, mut set) = (false, vec![]);
             for c in std::iter::once(first).chain(rx.try_iter()) {
@@ -323,12 +366,20 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                     if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
                         s.level = v;
                     }
+                    if mine == Some(m) {
+                        last_pct = Some(pct(v));
+                        quiet_until = Some(Instant::now() + Duration::from_millis(400));
+                    }
                 }
             }
             if look {
                 let all = crate::util::monitors();
                 let mine = own(&all);
+                own_id = mine.filter(|id| all.iter().any(|m| m.id == *id) && panel(None).is_some());
                 screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
+                if let Some(id) = own_id {
+                    last_pct = screens.iter().find(|s| s.monitor == id).map(|s| pct(s.level));
+                }
                 post(screens.clone());
             }
         }

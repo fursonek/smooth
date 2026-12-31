@@ -19,6 +19,9 @@ pub struct Disk {
     pub total: u64,
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
+    /// Bytes per second.
+    pub read_bps: f64,
+    pub write_bps: f64,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
@@ -26,26 +29,41 @@ pub struct Stats {
     pub cpu: f32,
     pub mem_used: u64,
     pub mem_total: u64,
+    pub mem_committed: u64,
+    pub mem_commit_total: u64,
+    pub uptime_secs: u64,
+    pub cores: u32,
+    pub processes: u32,
+    pub threads: u32,
     pub disks: Vec<Disk>,
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    /// Bytes transferred on the active interface since the previous sample.
+    pub down_delta: u64,
+    pub up_delta: u64,
+    /// Link speed in bits per second (`0` if unknown).
+    pub link_down: u64,
+    pub link_up: u64,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
     pub exe: String,
     pub cpu: f32,
     pub memory: u64,
+    pub pids: Vec<u32>,
 }
 
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
-    net: Option<(u64, u64, Instant)>,
-    /// Idle time and clock of each drive, by its number.
-    drives: std::collections::HashMap<u32, (i64, i64)>,
+    net: Option<(u32, u64, u64, Instant)>,
+    /// Idle time, clock, read bytes, write bytes, and sample instant of each drive, by its number.
+    drives: std::collections::HashMap<u32, (i64, i64, i64, i64, Instant)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+    processes: u32,
+    threads: u32,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -70,27 +88,59 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
+        let (if_index, rx, tx, link_down, link_up) = traffic();
         let now = Instant::now();
         let (mut down, mut up) = (0.0, 0.0);
-        if let Some((r0, t0, at)) = self.net {
-            let s = (now - at).as_secs_f64().max(0.001);
-            (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
+        let (mut down_delta, mut up_delta) = (0, 0);
+        if let Some((i0, r0, t0, at)) = self.net {
+            if if_index != 0 && if_index == i0 && rx >= r0 && tx >= t0 {
+                let s = (now - at).as_secs_f64().max(0.001);
+                (down_delta, up_delta) = (rx - r0, tx - t0);
+                (down, up) = (down_delta as f64 / s, up_delta as f64 / s);
+            }
         }
-        self.net = Some((rx, tx, now));
+        self.net = (if_index != 0).then_some((if_index, rx, tx, now));
         let mut disks = disks();
-        self.activity(&mut disks);
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
+        self.activity(&mut disks, now);
+        Stats {
+            cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 },
+            mem_used: m.ullTotalPhys.saturating_sub(m.ullAvailPhys),
+            mem_total: m.ullTotalPhys,
+            mem_committed: m.ullTotalPageFile.saturating_sub(m.ullAvailPageFile),
+            mem_commit_total: m.ullTotalPageFile,
+            uptime_secs: unsafe { GetTickCount64() / 1000 },
+            cores: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(0),
+            processes: self.processes,
+            threads: self.threads,
+            disks,
+            down,
+            up,
+            down_delta,
+            up_delta,
+            link_down,
+            link_up,
+        }
     }
 
-    /// Partitions of one drive share its activity, as in Task Manager.
-    fn activity(&mut self, disks: &mut [Disk]) {
+    pub fn counts(&self) -> (u32, u32) {
+        (self.processes, self.threads)
+    }
+
+    /// Partitions of one drive share its activity and throughput, as in Task Manager.
+    fn activity(&mut self, disks: &mut [Disk], at: Instant) {
         let mut seen = std::collections::HashMap::new();
         for d in disks {
             let Some(n) = drive(d.letter) else { continue };
-            let Some(now) = seen.get(&n).copied().or_else(|| drive_times(n)) else { continue };
+            let Some(now) = seen.get(&n).copied().or_else(|| drive_times(n).map(|t| (t.0, t.1, t.2, t.3, at))) else { continue };
             seen.insert(n, now);
-            d.busy = self.drives.get(&n).map_or(0.0, |was| busy(*was, now));
+            if let Some(was) = self.drives.get(&n) {
+                d.busy = busy((was.0, was.1), (now.0, now.1));
+                let secs = now.4.saturating_duration_since(was.4).as_secs_f64();
+                if secs > 0.001 && now.2 >= was.2 && now.3 >= was.3 {
+                    d.read_bps = (now.2 - was.2) as f64 / secs;
+                    d.write_bps = (now.3 - was.3) as f64 / secs;
+                }
+            }
         }
         self.drives = seen;
     }
@@ -99,6 +149,7 @@ impl Sampler {
     pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
         let mut out: Vec<Process> = vec![];
         let mut seen = std::collections::HashMap::new();
+        let (mut processes, mut threads) = (0u32, 0u32);
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
         unsafe {
@@ -106,6 +157,8 @@ impl Sampler {
             let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             let mut more = Process32FirstW(s, &mut e).is_ok();
             while more {
+                processes = processes.saturating_add(1);
+                threads = threads.saturating_add(e.cntThreads);
                 let pid = e.th32ProcessID;
                 if let Some(p) = (pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()).flatten() {
                     let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
@@ -123,8 +176,9 @@ impl Sampler {
                             Some(o) => {
                                 o.cpu += cpu;
                                 o.memory += c.PrivateUsage as u64;
+                                o.pids.push(pid);
                             }
-                            None => out.push(Process { exe, cpu, memory: c.PrivateUsage as u64 }),
+                            None => out.push(Process { exe, cpu, memory: c.PrivateUsage as u64, pids: vec![pid] }),
                         }
                     }
                 }
@@ -134,6 +188,8 @@ impl Sampler {
         }
         self.per_process = seen;
         self.process_total = total;
+        self.processes = processes;
+        self.threads = threads;
         if by_memory {
             out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         } else {
@@ -144,18 +200,19 @@ impl Sampler {
     }
 }
 
-fn traffic() -> (u64, u64) {
+fn traffic() -> (u32, u64, u64, u64, u64) {
     unsafe {
         // Only the interface that leads to the internet; virtual ones would count twice.
         let mut i = 0u32;
-        if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 {
-            return (0, 0);
+        if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 || i == 0 {
+            return (0, 0, 0, 0, 0);
         }
         let mut row = MIB_IF_ROW2 { InterfaceIndex: i, ..Default::default() };
         if GetIfEntry2(&mut row).is_err() {
-            return (0, 0);
+            return (0, 0, 0, 0, 0);
         }
-        (row.InOctets, row.OutOctets)
+        let link = |v: u64| if v == u64::MAX { 0 } else { v };
+        (i, row.InOctets, row.OutOctets, link(row.ReceiveLinkSpeed), link(row.TransmitLinkSpeed))
     }
 }
 
@@ -181,8 +238,8 @@ fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
 fn drive(letter: char) -> Option<u32> {
     ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
 }
-fn drive_times(n: u32) -> Option<(i64, i64)> {
-    ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
+fn drive_times(n: u32) -> Option<(i64, i64, i64, i64)> {
+    ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime, p.BytesRead, p.BytesWritten))
 }
 
 /// The letters of the disks that are built in, or behave like it.
@@ -201,7 +258,7 @@ pub fn disks() -> Vec<Disk> {
             GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
             let mut b = [0u16; 64];
             let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
-            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0 })
+            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0, read_bps: 0.0, write_bps: 0.0 })
         })
         .collect()
 }

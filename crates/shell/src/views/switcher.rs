@@ -57,10 +57,17 @@ pub fn draw(ui: &mut Ui) {
         }
         let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
+        s.alt = Act::Open(What::Menu(Menu::Window(*hwnd)));
         s.glow = None;
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
+        if on {
+            let x = t.cut_right(20.0).center(20.0, 20.0);
+            ui.p.icon(g::CLOSE, x, 11.0, c.dim);
+            let close = ui.spot(x, &format!("{} {}", tr("Close"), win.title), 10.0, Act::CloseWindow(*hwnd));
+            close.tip = Some(tr("Close").into());
+        }
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }

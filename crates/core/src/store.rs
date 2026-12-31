@@ -96,6 +96,28 @@ pub struct ScreenTime {
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NetUsage {
+    /// Day → (downloaded bytes, uploaded bytes).
+    pub days: BTreeMap<String, (u64, u64)>,
+}
+
+impl NetUsage {
+    pub fn add(&mut self, day: Date, down: u64, up: u64) {
+        if down == 0 && up == 0 {
+            return;
+        }
+        let e = self.days.entry(day.key()).or_default();
+        e.0 = e.0.saturating_add(down);
+        e.1 = e.1.saturating_add(up);
+        let oldest = day.add(-60).key();
+        self.days.retain(|k, _| *k >= oldest);
+    }
+    pub fn day(&self, day: Date) -> (u64, u64) {
+        self.days.get(&day.key()).copied().unwrap_or((0, 0))
+    }
+}
+
 impl ScreenTime {
     pub fn add(&mut self, day: Date, app: &str, secs: i64) {
         *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
@@ -156,5 +178,17 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+    }
+    #[test]
+    fn net_usage() {
+        let mut n = NetUsage::default();
+        let d = Date::new(2026, 12, 24);
+        n.add(d.add(-100), 10, 20);
+        n.add(d, 100, 40);
+        n.add(d, 50, 10);
+        n.add(d, 0, 0);
+        assert_eq!(n.day(d), (150, 50));
+        assert_eq!(n.day(d.add(-1)), (0, 0));
+        assert_eq!(n.days.len(), 1);
     }
 }
