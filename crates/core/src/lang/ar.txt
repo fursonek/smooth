@@ -956,3 +956,4 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Where volume and brightness show = Where volume and brightness show

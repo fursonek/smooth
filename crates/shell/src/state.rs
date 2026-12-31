@@ -57,6 +57,8 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// Volume or brightness HUD at an edge of the screen.
+    Level,
     Settings(Page),
     Welcome(u8),
 }
@@ -1307,6 +1309,17 @@ impl State {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
         Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
     }
+    /// Volume or brightness when currently active, for the full-screen edge HUD.
+    pub fn level(&self) -> Option<Pill> {
+        let now = Instant::now();
+        if self.volume_until.is_some_and(|t| t > now) {
+            Some(Pill::Volume)
+        } else if self.light.is_some_and(|l| l.1 > now) {
+            Some(Pill::Light)
+        } else {
+            None
+        }
+    }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         let now = Instant::now();
@@ -1861,6 +1874,17 @@ pub mod tests {
         assert!(st.agenda(d.add(2)).is_empty());
         st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60) }).collect();
         assert_eq!([st.count(d, 3), st.count(d, 9), st.count(d.add(1), 3), st.count(d.add(2), 3)], [3, 6, 1, 0]);
+    }
+    #[test]
+    fn volume_and_brightness_use_edge_hud_only_when_configured() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        assert_eq!((st.pill(1), st.level()), (Pill::Idle, None));
+        let soon = Instant::now() + Duration::from_secs(60);
+        st.volume_until = Some(soon);
+        assert_eq!((st.pill(1), st.level()), (Pill::Volume, Some(Pill::Volume)));
+        st.volume_until = None;
+        st.light = Some((0.62, soon));
+        assert_eq!((st.pill(1), st.level()), (Pill::Light, Some(Pill::Light)));
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {
