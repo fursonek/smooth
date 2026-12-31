@@ -398,6 +398,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
+        "wifi-passpoint" => {
+            // One that a provider gets somebody into, and one nobody has been to yet
+            let near = os::net::Wifi { ssid: "Ferry Terminal".into(), signal: 90, secure: true, wants: Wants::Other, passpoint: true, known: true, connected: true, profile: "Harbour Mobile".into() };
+            let new = os::net::Wifi { ssid: "Airport".into(), signal: 60, secure: true, wants: Wants::Login, passpoint: true, ..Default::default() };
+            (st.wifi_ask, st.net.networks) = (Some(new.ssid.clone()), vec![near, new]);
+            What::Quick(Quick::Wifi)
+        }
         "wifi-login" | "wifi-asks" => {
             // The network of a company, and what comes after a sign-in when Windows does not know whom to trust there
             let office = os::net::Wifi { ssid: "Harbour Office".into(), signal: 80, secure: true, wants: Wants::Login, ..Default::default() };

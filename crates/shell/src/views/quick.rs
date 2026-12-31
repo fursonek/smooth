@@ -610,13 +610,17 @@ fn below(st: &State, w: &Wifi) -> usize {
     windows_asks(st, w) as usize + typed(st, w).len() + other_ways(st, w) as usize + opened(st, w) as usize
 }
 /// what there is to say about a network, and whether it is bad news
-fn about(st: &State, w: &Wifi) -> (&'static str, bool) {
-    match &st.net {
+fn about(st: &State, w: &Wifi) -> (String, bool) {
+    let (state, bad) = match &st.net {
         _ if joining(st, w) => (tr("Connecting…"), false),
         _ if w.connected => (tr("Connected"), false),
         Net { failed: Some(f), .. } if *f == w.ssid => (tr("Could not connect"), true),
         _ => ("", false),
-    }
+    };
+    // The one who gets somebody in has given it the name of its profile
+    let provider = if w.passpoint && w.profile != w.ssid { w.profile.as_str() } else { "" };
+    let all: Vec<_> = [state, if w.passpoint { "Passpoint" } else { "" }, provider].into_iter().filter(|s| !s.is_empty()).collect();
+    (all.join(" · "), bad)
 }
 
 fn wifi(ui: &mut Ui, mut a: Rect) {
@@ -786,7 +790,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let (about, bad) = about(st, w);
                 if let Some(act) = click(st, w) {
                     let s = ui.spot(r, &w.ssid, 12.0, act);
-                    (s.role, s.detail) = (Role::Radio(w.connected), about.into());
+                    (s.role, s.detail) = (Role::Radio(w.connected), about.clone());
                 }
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
@@ -799,7 +803,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 } else {
                     let weight = if w.connected || joining(st, w) { 600 } else { 400 };
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, weight, c.text);
-                    ui.text(about, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, if bad { c.warn } else { c.dim });
+                    ui.text(&about, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, if bad { c.warn } else { c.dim });
                 }
                 let hint = |ui: &mut Ui, mut f: Rect, text: &str, kind| {
                     let open = f.cut_right(90.0);
@@ -1107,5 +1111,19 @@ mod tests {
         let list = easel.draw(&st, ctx, (area.w, whole), |ui| body(ui, Quick::Wifi));
         assert_eq!(list.spots.iter().map(|s| s.r.bottom()).fold(0.0, f32::max), whole - 4.0);
         assert_eq!(list.edits.iter().map(|e| e.0).collect::<Vec<_>>(), [Field::WifiUser, Field::WifiPassword]);
+    }
+
+    #[test]
+    fn passpoint_is_told_with_its_provider() {
+        let mut st = crate::ui::tests::state();
+        let new = Wifi { passpoint: true, ..office(Wants::Login, false) };
+        let known = Wifi { known: true, profile: "Harbour Mobile".into(), ..new.clone() };
+        assert_eq!(about(&st, &office(Wants::Login, false)), (String::new(), false));
+        assert_eq!(about(&st, &new), ("Passpoint".into(), false));
+        assert_eq!(about(&st, &known).0, "Passpoint · Harbour Mobile");
+        assert_eq!(about(&st, &Wifi { connected: true, ..known }).0, "Connected · Passpoint · Harbour Mobile");
+        assert_eq!(about(&st, &Wifi { passpoint: true, ..office(Wants::Login, true) }).0, "Passpoint", "its own name says nothing new");
+        st.net.failed = Some("Office".into());
+        assert_eq!(about(&st, &new), ("Could not connect · Passpoint".into(), true));
     }
 }
