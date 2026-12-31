@@ -74,6 +74,8 @@ pub fn since_snip() -> Option<u64> {
 }
 
 const SHIFTS: [VIRTUAL_KEY; 3] = [VK_LSHIFT, VK_RSHIFT, VK_SHIFT];
+/// How soon after a physical Win tap a tool may replay it, in milliseconds.
+const WIN_REPLAY_MS: u32 = 100;
 
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
@@ -85,6 +87,8 @@ struct Machine {
     win_async: bool,
     /// Hardware timestamp when `win` became true.
     win_at: u32,
+    /// When we last answered a standalone Win release by hand.
+    win_tap: Option<u32>,
     /// Something else was pressed while Win was down, and Windows saw it.
     used: bool,
     /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
@@ -114,6 +118,7 @@ impl Default for Machine {
             by_hand: false,
             win_async: false,
             win_at: 0,
+            win_tap: None,
             used: false,
             kept: false,
             with: false,
@@ -213,14 +218,16 @@ impl Machine {
     fn step(&mut self, vk: u16, down: bool, on: &On, now: u32, injected: bool) -> Verdict {
         let i = vk as usize & 255;
         if matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) {
-            // Whoever keeps Win back for a moment sends it again while the finger is still on it. Without a finger on it,
-            // it is a press like any other: from a remote desktop, or the button of a mouse.
+            // Some tools send Win again while the finger is still on it. A separate injected press
+            // can be a real shortcut from a mouse or a remote desktop, so handle it until release.
             if injected && (self.win && self.by_hand || !down && !self.down[i]) {
                 return Verdict::default();
             }
             if down && !self.win {
                 self.by_hand = !injected;
             }
+        } else if down {
+            self.win_tap = None;
         }
         let was = std::mem::replace(&mut self.down[i], down);
         let mut out = self.decide(vk, down, was, injected, on, now);
@@ -251,6 +258,7 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
+                    let tap = self.win_tap.take();
                     // Still holding an Alt that came after Win, even one whose press passed for a repeat above.
                     self.used |= self.held_alt && !self.with;
                     // In a game Ctrl or Shift is often held for the game itself.
@@ -258,6 +266,12 @@ impl Machine {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
                         if !self.kept && !self.with {
+                            // A tool may replay the whole tap after the finger is up. Windows still
+                            // needs the mask, but toggling our Start again would undo the first tap.
+                            if injected && tap.is_some_and(|t| now.wrapping_sub(t) <= WIN_REPLAY_MS) {
+                                return out;
+                            }
+                            self.win_tap = self.by_hand.then_some(now);
                             out.key = Some(Key::Win);
                         }
                     }
@@ -965,6 +979,23 @@ mod tests {
         assert_eq!(m.step(LWIN, true, &ALL, 200, true), Verdict::default());
         assert_eq!(m.step(V, false, &ALL, 300, false), Verdict { swallow: true, mask: false, key: None });
         assert_eq!(m.step(LWIN, false, &ALL, 360, false), Verdict { swallow: false, mask: true, key: None });
+    }
+    #[test]
+    fn a_win_tap_replayed_after_release_masks_windows_without_toggling_twice() {
+        let toggle = Verdict { swallow: false, mask: true, key: Some(Key::Win) };
+        for win in [LWIN, VK_RWIN.0] {
+            let mut m = Machine::default();
+            let mut tap = |at: u32, injected| {
+                assert_eq!(m.step(win, true, &ALL, at.wrapping_sub(5), injected), Verdict::default());
+                m.step(win, false, &ALL, at, injected)
+            };
+            assert_eq!(tap(u32::MAX - 15, false), toggle);
+            assert_eq!(tap(15, true), Verdict { swallow: false, mask: true, key: None });
+            assert_eq!(tap(30, true), toggle, "only the first replay belongs to the physical tap");
+            assert_eq!(tap(60, false), toggle);
+            assert_eq!(tap(90, false), toggle, "two quick physical taps are two presses");
+            assert_eq!(tap(90 + WIN_REPLAY_MS + 10, true), toggle, "a later software tap stands alone");
+        }
     }
     #[test]
     fn a_win_key_sent_by_a_program() {
