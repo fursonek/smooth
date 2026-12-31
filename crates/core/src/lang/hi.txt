@@ -947,3 +947,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Drop here to hide = Drop here to hide
+What uses memory = What uses memory

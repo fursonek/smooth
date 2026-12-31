@@ -950,3 +950,5 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Drop here to hide = Drop here to hide
+What uses memory = What uses memory

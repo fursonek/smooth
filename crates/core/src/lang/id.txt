@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Drop here to hide = Drop here to hide
+What uses memory = What uses memory
