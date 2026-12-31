@@ -1260,6 +1260,8 @@ impl App {
                 self.dirty |= topic::CLOCK;
                 if on {
                     self.after(Tick::Display, 1500);
+                    // One more look, once Windows has settled what a locked session left behind.
+                    self.after(Tick::Display, 5000);
                     self.after(Tick::Look, 0);
                     if self.st.cfg.alerts.any_agents() {
                         self.after(Tick::Agents, 0);
@@ -2091,6 +2093,15 @@ impl App {
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
+            // What is on the screen has to be where we believe it is. A locked session can have Windows
+            // move or resize our windows behind our back, and then the bar looks one way and takes its
+            // clicks another, until everything is built again from what the screen says now.
+            if self.screens.iter().any(|s| s.drifted()) {
+                self.start_over();
+                // The screens may still be waking up.
+                self.after(Tick::Display, 2000);
+                return;
+            }
             if self.gfx.recover() {
                 for s in &mut self.screens {
                     s.recover_thumbs();

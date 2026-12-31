@@ -554,6 +554,12 @@ pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
         let _ = SetWindowPos(hwnd(h), None, x, y, w, h_px, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOOWNERZORDER);
     }
 }
+/// Where a window is, and how big, in pixels of the screen.
+pub fn rect_of(h: isize) -> (i32, i32, i32, i32) {
+    let mut r = RECT::default();
+    let _ = unsafe { GetWindowRect(hwnd(h), &mut r) };
+    (r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
 /// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
 pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i32)]) {
     let (ox, oy) = origin;

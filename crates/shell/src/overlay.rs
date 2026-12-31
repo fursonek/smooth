@@ -1401,6 +1401,21 @@ impl Overlay {
         win::visible(self.input, !gone);
     }
 
+    /// Whether one of the two windows is no longer where we put it. A session that is locked can have
+    /// Windows change the size of a window behind our back, and then what is drawn and what takes the
+    /// clicks are two different things, until somebody puts everything back in place.
+    pub fn drifted(&self) -> bool {
+        let at = |h| {
+            let (x, y, w, h) = win::rect_of(h);
+            (x, y, x + w, y + h)
+        };
+        let r = strip_rect(&self.m, self.edge, self.reach);
+        at(self.show) != (r.left, r.top, r.right, r.bottom) || {
+            let (x, y, w, h) = self.input_bounds;
+            at(self.input) != (self.m.x + x, self.m.y + y, self.m.x + x + w, self.m.y + y + h)
+        }
+    }
+
     fn span(&mut self, deep: i32) {
         if deep != self.reach {
             self.reach = deep;
