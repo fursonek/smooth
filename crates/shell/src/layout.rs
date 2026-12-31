@@ -233,10 +233,13 @@ pub fn follow_island(edge: Edge, at: (f32, f32), was: Rect, is: Rect) -> (f32, f
 }
 /// A corner of the screen, clear of the bar.
 pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
-    let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
-    let top = matches!(c, Corner::TopLeft | Corner::TopRight);
+    let top = matches!(c, Corner::TopLeft | Corner::TopCenter | Corner::TopRight);
     let far = |edge: Edge| if st.cfg.bar.edge == edge { strip(st) + MARGIN } else { MARGIN };
-    let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
+    let x = match c {
+        Corner::TopLeft | Corner::BottomLeft => far(Edge::Left),
+        Corner::TopCenter | Corner::BottomCenter => ((ctx.w - s.0) / 2.0).round(),
+        _ => ctx.w - s.0 - far(Edge::Right),
+    };
     rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
@@ -444,6 +447,19 @@ mod tests {
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
         }
+    }
+    #[test]
+    fn center_notification_card_respects_bar_edge() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let size = (360.0, 100.0);
+        st.cfg.bar.edge = Edge::Bottom;
+        let top = corner(&st, ctx, Corner::TopCenter, size);
+        assert_eq!((top.x, top.y), ((1920.0 - 360.0) / 2.0, MARGIN));
+        let bot = corner(&st, ctx, Corner::BottomCenter, size);
+        assert_eq!((bot.x, bot.y), ((1920.0 - 360.0) / 2.0, 1080.0 - 100.0 - strip(&st) - MARGIN));
+        st.cfg.bar.edge = Edge::Top;
+        let top_with_bar = corner(&st, ctx, Corner::TopCenter, size);
+        assert_eq!(top_with_bar.y, strip(&st) + MARGIN);
     }
     #[test]
     fn the_button_for_the_desktop_goes_to_the_corner() {

@@ -949,3 +949,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Soft pulse = Soft pulse
+A gentle ring around a new notification card = A gentle ring around a new notification card

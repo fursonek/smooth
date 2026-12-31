@@ -952,3 +952,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Soft pulse = Soft pulse
+A gentle ring around a new notification card = A gentle ring around a new notification card

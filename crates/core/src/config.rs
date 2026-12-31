@@ -68,8 +68,8 @@ choice!(
     TellOn { All, Main, Used }
 );
 choice!(
-    /// The corner of the screen where notifications have a card of their own, if any.
-    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight }
+    /// Where on the screen notifications have a card of their own, if any.
+    Corner { Off, TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight }
 );
 choice!(
     /// Which limit of an account stands for all of them.
@@ -1005,6 +1005,8 @@ pub struct Alerts {
     pub in_pill: bool,
     /// On a card there instead of in the pill.
     pub card: Corner,
+    /// A soft pulse around a new notification card.
+    pub pulse: bool,
     /// Keep the banners of Windows off the screen meanwhile.
     pub only_ours: bool,
     /// Tell about a window that flashes, too.
@@ -1281,6 +1283,7 @@ impl Default for Alerts {
             quiet_shared: true,
             in_pill: true,
             card: Corner::Off,
+            pulse: false,
             only_ours: false,
             flashing: false,
             screen: TellOn::All,
@@ -1902,5 +1905,14 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn center_notification_cards_and_pulse() {
+        let def = Config::default();
+        assert_eq!((def.alerts.card, def.alerts.pulse), (Corner::Off, false));
+        let top = Config::parse("[alerts]\ncard = \"top-center\"\npulse = true\n");
+        assert_eq!((top.alerts.card, top.alerts.pulse), (Corner::TopCenter, true));
+        let bot = Config::parse("[alerts]\ncard = \"bottom-center\"\n");
+        assert_eq!((bot.alerts.card, bot.alerts.pulse), (Corner::BottomCenter, false));
     }
 }

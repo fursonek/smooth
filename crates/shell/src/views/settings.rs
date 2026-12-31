@@ -467,6 +467,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.quiet_shared",
             "alerts.in_pill",
             "alerts.card",
+            "alerts.pulse",
             "alerts.only_ours",
             "alerts.flashing",
             "alerts.screen",
@@ -1098,10 +1099,22 @@ fn alerts(l: &mut List) {
     l.section(tr("Notifications"));
     l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
     l.toggle(tr("Quiet while the screen is shared"), tr("Or recorded, or shown the same by a projector"), cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
-    let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), ("↖", Some(Corner::TopLeft)), ("↗", Some(Corner::TopRight)), ("↙", Some(Corner::BottomLeft)), ("↘", Some(Corner::BottomRight))];
+    let places = [
+        (tr("Off"), None),
+        (tr("Pill"), Some(Corner::Off)),
+        ("↖", Some(Corner::TopLeft)),
+        ("↑", Some(Corner::TopCenter)),
+        ("↗", Some(Corner::TopRight)),
+        ("↙", Some(Corner::BottomLeft)),
+        ("↓", Some(Corner::BottomCenter)),
+        ("↘", Some(Corner::BottomRight)),
+    ];
     let place = cfg.alerts.in_pill.then_some(cfg.alerts.card);
     let set = |p: Option<Corner>| Rc::new(move |c: &mut Config| (c.alerts.in_pill, c.alerts.card) = (p.is_some(), p.unwrap_or(Corner::Off))) as Change;
     l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
+    if cfg.alerts.in_pill && cfg.alerts.card != Corner::Off {
+        l.toggle(tr("Soft pulse"), tr("A gentle ring around a new notification card"), cfg.alerts.pulse, |c| c.alerts.pulse ^= true);
+    }
     if cfg.bar.all_screens {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
     }

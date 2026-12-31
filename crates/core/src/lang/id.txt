@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Soft pulse = Soft pulse
+A gentle ring around a new notification card = A gentle ring around a new notification card

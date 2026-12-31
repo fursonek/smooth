@@ -947,3 +947,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Soft pulse = Soft pulse
+A gentle ring around a new notification card = A gentle ring around a new notification card
