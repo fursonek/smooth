@@ -13,6 +13,8 @@ pub mod g {
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
     pub const WIFI: [char; 5] = ['\u{EB5E}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
+    /// no network, then one to five bars
+    pub const SIGNAL: [char; 6] = ['\u{E871}', '\u{E86C}', '\u{E86D}', '\u{E86E}', '\u{E86F}', '\u{E870}'];
     pub const ETHERNET: char = '\u{E839}';
     pub const OFFLINE: char = '\u{F384}';
     pub const BLUETOOTH: char = '\u{E702}';
@@ -117,6 +119,7 @@ pub enum Role {
     /// Work that goes on by itself.
     Progress,
     Field,
+    Text,
 }
 
 #[derive(Clone)]
@@ -375,6 +378,11 @@ impl<'a, 'p> Ui<'a, 'p> {
             pic: None,
         });
         self.out.spots.last_mut().unwrap()
+    }
+    /// something to read: it does nothing, but screen readers find it, and the keyboard scrolls the page with it
+    pub fn reading(&mut self, r: Rect, label: &str) {
+        let s = self.spot(r, label, 0.0, Act::None);
+        (s.role, s.glow) = (Role::Text, None);
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);

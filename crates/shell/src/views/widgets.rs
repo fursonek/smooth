@@ -119,7 +119,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Network => {
             let bar = &st.cfg.bar;
-            let name = if bar.adapter.is_empty() { &st.net.name } else { &st.stats.adapter };
+            let name: &str = if bar.adapter.is_empty() { net_name(st) } else { &st.stats.adapter };
             meter_title(ui, &mut a, tr("Network"), if name.is_empty() { tr("Not connected") } else { name });
             let r = a.cut_top(138.0);
             a.cut_top(12.0);

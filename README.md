@@ -72,7 +72,7 @@ with the week. With many accounts the panel can put those of one service togethe
 permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
 under *Notifications*.
 
-**Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
+**Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, mobile data, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
 hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
@@ -136,6 +136,10 @@ goes to the next, and a right click opens a menu to add or close one.
 
 If an open window is missing from the bar and Alt+Tab, look under *Settings → Apps and windows → Always show*. Apps that ask to be left out are listed
 there, and so are overlays that let clicks through. Switch one on to see its windows.
+
+With a modem for mobile data, the bar shows its signal: dim while something else is in use, and with the kind of network, such as `LTE`,
+while you are online with it. *Mobile data* in quick settings switches it on and off. Its arrow leads to the network you are in, and a click
+on that shows the IP addresses, the cell, and the carriers the modem puts together, with the signal of each.
 
 To keep a notification-area icon on the bar, open quick settings and drag it there, or choose *Pin icons* beside *In the background*.
 You can also use *Settings → Islands → Tray icons*, where icons you never need can be hidden. Pinned icons appear together while their
@@ -302,6 +306,8 @@ that one, because Google does not want other programs to.
   menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
+- Mobile data has been tried with one LTE modem, made by Qualcomm. Others can only tell what Windows knows of them, and 5G has only been tested
+  with made-up data.
 - Touch screens have been tried on one computer only. Not tried at all: input method editors, games in exclusive full screen.
 
 ## The code
