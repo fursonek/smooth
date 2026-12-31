@@ -464,6 +464,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-limits" => What::Menu(Menu::Limits),
         "menu-engine" => What::Menu(Menu::Engine),
+        "menu-start-size" => What::Menu(Menu::StartSize),
         "search-settings" => {
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);
             What::Settings(Page::Search)

@@ -105,6 +105,8 @@ pub enum Menu {
     AtRest,
     /// What the web is searched with.
     Engine,
+    /// Adaptive and fixed sizes for Start and search.
+    StartSize,
     /// The drives the disk island can be about.
     Drive,
     /// The network adapters to measure.

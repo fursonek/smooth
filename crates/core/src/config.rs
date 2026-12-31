@@ -174,7 +174,12 @@ choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
     StartButton { Smooth, Squares, Picture, Hidden }
 );
-choice!(StartSize { Small, Normal, Large });
+choice!(StartSize { Small, Normal, Large, FixedSmall, FixedMedium, FixedLarge });
+impl StartSize {
+    pub fn fixed(self) -> bool {
+        matches!(self, Self::FixedSmall | Self::FixedMedium | Self::FixedLarge)
+    }
+}
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
 
 impl Engine {

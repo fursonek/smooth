@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -224,6 +224,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let used = Some(now).filter(|n| !n.is_empty()).map(|n| line(n, n));
             let others = st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| line(f, f));
             [line("", tr("Like Windows"))].into_iter().chain(used).chain([None]).chain(others).collect()
+        }
+        Menu::StartSize => {
+            let line = |&size: &StartSize| {
+                let check = if st.cfg.search.start_size == size { g::CHECK } else { NONE };
+                i(check, super::settings::start_size_name(size), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.start_size = size)))
+            };
+            StartSize::ALL.iter().map(line).collect()
         }
         Menu::Engine => {
             let now = st.cfg.search.engine;
@@ -492,6 +499,21 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_size_menu_selects_and_saves_each_preset() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(1080.0);
+        for (index, &size) in StartSize::ALL.iter().enumerate() {
+            let menu = items(&st, ctx, &Menu::StartSize);
+            let Act::Set(set) = &menu[index].as_ref().unwrap().act else { panic!("missing size action") };
+            set(&mut st.cfg);
+            st.cfg = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!(st.cfg.search.start_size, size);
+            let checked: Vec<_> = items(&st, ctx, &Menu::StartSize).into_iter().flatten().filter(|i| i.glyph == g::CHECK).map(|i| i.label).collect();
+            assert_eq!(checked, [super::super::settings::start_size_name(size)]);
+        }
+    }
+
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

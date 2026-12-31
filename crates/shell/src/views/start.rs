@@ -31,9 +31,9 @@ const AZ: &str = "A–Z";
 /// How many apps are next to each other, how many rows of pins there are before one has to scroll, and how many of all apps.
 fn shape(st: &State) -> (usize, usize, f32) {
     match st.cfg.search.start_size {
-        StartSize::Small => (5, 2, 1.4),
-        StartSize::Normal => (6, 3, 2.4),
-        StartSize::Large => (8, 4, 3.4),
+        StartSize::Small | StartSize::FixedSmall => (5, 2, 1.4),
+        StartSize::Normal | StartSize::FixedMedium => (6, 3, 2.4),
+        StartSize::Large | StartSize::FixedLarge => (8, 4, 3.4),
     }
 }
 /// How many pins are next to each other, in Start itself and in a folder.
@@ -107,24 +107,39 @@ fn list_height(st: &State) -> f32 {
 /// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State) -> f32 {
     let (_, pins, apps) = shape(st);
+    if st.cfg.search.start_size.fixed() {
+        // Reserve the preset's rows even if the list is empty. Extra content scrolls.
+        return HEADER + pins as f32 * TILE + HEADING + apps * TILE;
+    }
     pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
 }
 
+fn search_height(list: f32) -> f32 {
+    PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    if searching(st) {
+    if !st.cfg.search.start_size.fixed() && searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (800.0f32.min(ctx.w - 24.0), search_height(list));
     }
     rest(st, ctx)
 }
-/// While nothing is looked for.
+/// Start's resting bounds, also used throughout a fixed-size search.
 fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
-    let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
+    let mut w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
     // In the middle of the screen it leaves the bar alone.
     let room = ctx.h - if st.cfg.search.start_at == StartAt::Middle { (2.0 * crate::layout::strip(st)).max(120.0) } else { 24.0 };
-    (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st) + 10.0 + 40.0 + PAD).min(room))
+    let mut h = PAD + 48.0 + 12.0 + shown_height(st) + 10.0 + 40.0 + PAD;
+    if st.cfg.search.start_size.fixed() {
+        // Keep room for both the result list and the action labels in compact searches.
+        w = w.max(576.0);
+        // Even the smallest preset needs room for all results and the six app actions.
+        h = h.max(search_height((ROWS as f32 * ROW).max(CARD + 6.0 * LINE)));
+    }
+    (w.min(ctx.w - 24.0), h.min(room))
 }
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.
 pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
@@ -435,7 +450,8 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
     a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
+    let share = if st.cfg.search.start_size == StartSize::FixedSmall { 0.44 } else { 0.4 };
+    let mut side = a.cut_right(a.w * share);
     a.cut_right(14.0);
     if st.results.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
@@ -506,12 +522,52 @@ mod tests {
     }
 
     #[test]
+    fn fixed_sizes_keep_the_same_bounds_through_a_search() {
+        let mut st = state(Config::default());
+        let hit = Hit { title: "Notes".into(), sub: String::new(), icon: IconRef::Glyph(g::SEARCH), act: Act::None, kind: "App", more: vec![], score: 1 };
+        for at in [StartAt::Pill, StartAt::Button, StartAt::Middle] {
+            st.cfg.search.start_at = at;
+            for (w, h) in [(2048.0, 1152.0), (1366.0, 768.0), (800.0, 600.0)] {
+                let ctx = Ctx { w, h, apps: 0, monitor: 0 };
+                let mut previous = (0.0, 0.0);
+                for preset in [StartSize::FixedSmall, StartSize::FixedMedium, StartSize::FixedLarge] {
+                    st.cfg.search.start_size = preset;
+                    let initial = size(&st, ctx);
+                    assert!(initial.0 <= w && initial.1 <= h);
+                    if h > 1000.0 {
+                        assert!(initial.0 > previous.0 && initial.1 > previous.1);
+                    }
+                    previous = initial;
+                    for (text, count) in [("n", ROWS), ("no", 3), ("notes", 1), ("noteszzz", 0), ("", 0)] {
+                        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(text));
+                        st.results = vec![hit.clone(); count];
+                        assert_eq!(size(&st, ctx), initial, "{preset:?} {at:?} {w}x{h} {text}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_sizes_still_follow_the_results() {
+        let mut st = state(Config::default());
+        let ctx = crate::ui::tests::screen(1080.0);
+        for preset in [StartSize::Small, StartSize::Normal, StartSize::Large] {
+            st.cfg.search.start_size = preset;
+            st.drafts.clear();
+            let initial = size(&st, ctx);
+            st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
+            assert_ne!(size(&st, ctx), initial);
+        }
+    }
+
+    #[test]
     fn start_in_the_middle_keeps_its_field_in_place_and_off_the_bar() {
         let mut cfg = Config::default();
         cfg.search.start_at = StartAt::Middle;
         let mut st = state(cfg);
         st.taskbar_pins = (0..20).map(|i| i.to_string()).collect();
-        for size in [StartSize::Small, StartSize::Normal, StartSize::Large] {
+        for &size in StartSize::ALL {
             st.cfg.search.start_size = size;
             for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (960.0, 540.0)] {
                 let ctx = Ctx { apps: 0, monitor: 0, w, h };

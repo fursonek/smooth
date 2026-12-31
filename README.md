@@ -121,6 +121,9 @@ language is [a small change](CONTRIBUTING.md#languages).
 
 Each of these can be handed back to Windows in the settings.
 
+To keep Start the same size as you type or clear a search, choose *Fixed small*, *Fixed medium* or *Fixed large* under
+*Settings → Start and search → Size of Start*. Small, Normal and Large still adjust to the contents.
+
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
