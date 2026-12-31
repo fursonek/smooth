@@ -230,6 +230,8 @@ impl PartialEq for Drawn {
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
+    /// 溢出时图标可用的区域和应用总数，不含开始、更多和回收站按钮。
+    pub app_strip: Option<(Rect, usize)>,
     /// Full cells, including the spaces between shortcuts and the end of the last row.
     pub pin_cells: Vec<Rect>,
     /// Where the scrolled part goes and how tall it is.
@@ -263,6 +265,9 @@ impl Out {
         self.edits.iter_mut().for_each(|e| flip(&mut e.1));
         self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
+        if let Some((r, _)) = &mut self.app_strip {
+            flip(r);
+        }
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
     }
@@ -647,7 +652,7 @@ pub mod tests {
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
-        gfx: Rc<smooth_compose::Gfx>,
+        pub(crate) gfx: Rc<smooth_compose::Gfx>,
         _queue: DispatcherQueueController,
     }
     impl Easel {

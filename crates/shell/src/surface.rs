@@ -458,6 +458,7 @@ pub const STEP: f32 = 6.0;
 pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
+    app_icons: Option<ContainerVisual>,
     chrome: Layer,
     size: Rect,
     body: Option<Body>,
@@ -495,6 +496,7 @@ impl Page {
         Ok(Page {
             root,
             above,
+            app_icons: None,
             chrome,
             size: Rect::default(),
             body: None,
@@ -601,9 +603,10 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.done();
         })?;
+        let previous_clip = self.out.app_strip.map(|(r, _)| r);
         self.out = out;
         self.parts(cx, soft)?;
-        self.sprites(cx)?;
+        self.sprites(cx, matches!(w, What::Island(smooth_core::config::Island::Apps)), previous_clip)?;
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
         self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
@@ -742,19 +745,47 @@ impl Page {
         Ok(())
     }
 
+    fn sprite_host(&self, key: &str) -> &ContainerVisual {
+        self.app_icons.as_ref().filter(|_| key != views::bar::START).unwrap_or(&self.above)
+    }
+
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
-    fn sprites(&mut self, cx: &Cx) -> Result<()> {
+    fn sprites(&mut self, cx: &Cx, apps: bool, previous_clip: Option<Rect>) -> Result<()> {
         let k = cx.scale;
-        let kids = self.above.Children()?;
         let edge = cx.st.cfg.bar.edge;
         let (long, deep) = edge.turn((self.size.w, self.size.h));
+        let mut motion = cx.motion;
+        if apps {
+            // 开始按钮不随应用移动。只裁剪滚动方向，给图标放大和跳动留出空间。
+            let c = &cx.gfx.compositor;
+            if self.app_icons.is_none() {
+                let icons = c.CreateContainerVisual()?;
+                self.above.Children()?.InsertAtBottom(&icons)?;
+                self.app_icons = Some(icons);
+            }
+            let icons = self.app_icons.as_ref().unwrap();
+            if let Some((clip, _)) = self.out.app_strip {
+                let r = px(clip, k);
+                icons.SetSize(Vector2 { X: self.size.w, Y: self.size.h })?;
+                let clip = if edge.upright() { c.CreateInsetClipWithInsets(-deep, r.y, -deep, long - r.bottom())? } else { c.CreateInsetClipWithInsets(r.x, -deep, long - r.right(), -deep)? };
+                icons.SetClip(&clip)?;
+            } else {
+                icons.SetClip(None)?;
+            }
+            motion.reduced |= cx.st.saving();
+        }
+        // 过滤后裁剪区可能消失，预加载的图标不能从开始按钮或岛外飞入、淡出。
+        let hidden = |s: &Sprite| s.key != views::bar::START && previous_clip.is_some_and(|r| s.r.right() <= r.x || s.r.x >= r.right() || s.r.bottom() <= r.y || s.r.y >= r.bottom());
+        let resized = previous_clip != self.out.app_strip.map(|(r, _)| r);
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
         for s in &list {
+            let kids = self.sprite_host(&s.key).Children()?;
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
+            let entering = fresh || resized && was.as_ref().is_some_and(|l| hidden(&l.sprite));
             let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None, badge: None });
             let q = r.h / 2.0;
             match &s.draw {
@@ -768,7 +799,7 @@ impl Page {
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
-                    d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
+                    d.go(r, q, motion.follow().filter(|_| !entering), motion.content_in())?;
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
@@ -803,11 +834,11 @@ impl Page {
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
-                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+                        glide(holder, r.x, r.y, motion.follow().filter(|_| !entering))?;
                     }
-                    if fresh && !first {
-                        fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                    if entering && !first {
+                        fade(holder, Some(0.0), 1.0, motion.content_in(), Duration::ZERO)?;
+                        scale(&l.visual, Some(0.35), 1.0, motion.bounce(), Duration::ZERO)?;
                     }
                 }
             }
@@ -815,7 +846,7 @@ impl Page {
             live.sprite = s.clone();
             self.sprites.insert(s.key.clone(), live);
         }
-        let out = cx.motion.popover();
+        let out = motion.popover();
         for (_, l) in old {
             let v: Visual = match (&l.pic, &l.dot) {
                 (Some((holder, l)), _) => {
@@ -825,16 +856,22 @@ impl Page {
                 (_, Some(d)) => d.visual.cast()?,
                 _ => continue,
             };
-            fade(&v, None, 0.0, out, Duration::ZERO)?;
-            self.gone.push((self.above.clone(), v, Instant::now() + out));
+            let host = self.sprite_host(&l.sprite.key);
+            if hidden(&l.sprite) || out.is_zero() {
+                host.Children()?.Remove(&v)?;
+            } else {
+                fade(&v, None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((host.clone(), v, Instant::now() + out));
+            }
         }
         self.out.sprites = list;
         // New ones came in on top.
         self.raise_held()
     }
     fn raise_held(&self) -> Result<()> {
-        if let Some((holder, _)) = self.held.as_ref().and_then(|k| self.sprites.get(k)?.pic.as_ref()) {
-            let kids = self.above.Children()?;
+        let Some(key) = &self.held else { return Ok(()) };
+        if let Some((holder, _)) = self.sprites.get(key).and_then(|s| s.pic.as_ref()) {
+            let kids = self.sprite_host(key).Children()?;
             kids.Remove(holder)?;
             kids.InsertAtTop(holder)?;
         }
@@ -1322,6 +1359,45 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filtering_an_overflowing_bar_fades_only_visible_icons_and_respects_reduced_motion() -> Result<()> {
+        use smooth_core::config::{Animations, Island, Saving};
+        let easel = crate::ui::tests::Easel::new();
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = Ctx { apps: 3, monitor: 1, w: 900.0, h: 600.0 };
+        let what = What::Island(Island::Apps);
+        let mut st = crate::ui::tests::state();
+        st.tasks = (0..8).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: if i == 7 { vec![1] } else { vec![] }, pinned: true }).collect();
+        let view = st.app_views.entry(ctx.monitor).or_default();
+        view.resize(8, 3);
+        view.reveal(4);
+        let glass = Glass::new(gfx, (ctx.w, ctx.h))?;
+        for (animations, saving) in [(Animations::On, Saving::Never), (Animations::Off, Saving::Never), (Animations::On, Saving::Always)] {
+            (st.cfg.look.animations, st.cfg.look.saving) = (animations, saving);
+            st.cfg.bar.running_only = false;
+            let motion = Motion { reduced: !st.moves(), ..Default::default() };
+            let cx = |st| Cx { gfx, st, motion, ctx, scale: 1.0, lens: &lens };
+            let mut page = Page::new(&cx(&st), &glass)?;
+            let paint = |page: &mut Page, st: &State| {
+                let (w, h) = views::bar::size(st, &gfx.shared, ctx, Island::Apps);
+                page.paint(&Cx { gfx, st, motion, ctx, scale: 1.0, lens: &lens }, &glass, &what, rect(0.0, 0.0, w, h), false)
+            };
+            paint(&mut page, &st)?;
+            assert!(page.out.app_strip.is_some());
+            st.cfg.bar.running_only = true;
+            paint(&mut page, &st)?;
+            assert!(page.out.app_strip.is_none());
+            assert_eq!(page.out.spots.iter().filter_map(|s| s.act.app().cloned()).collect::<Vec<_>>(), ["7"]);
+            assert_eq!(page.gone.len(), if st.moves() && !st.saving() { 3 } else { 0 });
+            assert!(page.tick(Instant::now() + Duration::from_secs(1)).is_none());
+            st.cfg.bar.running_only = false;
+            paint(&mut page, &st)?;
+            assert!(page.out.app_strip.is_some());
+            page.remove(&glass);
+        }
+        Ok(())
+    }
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));

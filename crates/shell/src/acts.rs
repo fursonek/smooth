@@ -12,7 +12,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::layout::Seat;
 use smooth_core::removal::Remove;
-use smooth_core::start::{StartPins, Tile};
+use smooth_core::start::{QuickLaunch, StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
@@ -52,6 +52,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Pin(_)
             | Act::Unpin(_)
             | Act::StartPin(..)
+            | Act::QuickLaunch(..)
             | Act::ResetIcon(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
@@ -202,6 +203,8 @@ impl App {
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
+            Act::QuickLaunch(id, true) => self.add_quick_launch(id, self.st.cfg.bar.quick_launch.ids().len()),
+            Act::QuickLaunch(id, false) => self.set(|c| c.bar.quick_launch.remove(&id)),
             Act::StartTile(Tile::App(id)) => self.launch(id, false),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
             Act::EditFolder(id) => {
@@ -974,6 +977,21 @@ impl App {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::AGENDA;
+    }
+
+    pub fn add_quick_launch(&mut self, id: String, at: usize) {
+        let mut row = self.st.cfg.bar.quick_launch.clone();
+        match row.insert(&id, at) {
+            Ok(true) => {
+                let profile = self.st.profile(&id).cloned();
+                self.set(|c| {
+                    c.bar.quick_launch = row;
+                    c.bar.profiles.extend(profile.map(|p| (id, p)));
+                });
+            }
+            Ok(false) => {}
+            Err(_) => self.say(tr("Quick Launch"), &tr("You can add up to {} apps.").replace("{}", &QuickLaunch::LIMIT.to_string())),
+        }
     }
 
     /// Change what is pinned in Start. From the first change on it has pins of its own.

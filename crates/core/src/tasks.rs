@@ -10,6 +10,13 @@ pub struct Task {
     pub pinned: bool,
 }
 
+impl Task {
+    /// 以当前任务栏能显示的窗口为准，固定项和最近使用项可能没有窗口。
+    pub fn running(&self) -> bool {
+        !self.windows.is_empty()
+    }
+}
+
 /// `order` is the user's arrangement and survives between calls; new apps go to its end.
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
@@ -56,7 +63,7 @@ pub fn left_out<'a>(windows: impl Iterator<Item = (&'a str, Option<Aside>)>) -> 
 
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
-    now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
+    now.iter().filter(|t| t.running() && !before.iter().any(|b| b.id == t.id && b.running()))
 }
 
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
@@ -167,7 +174,7 @@ pub fn arguments(own: &str, files: &[String]) -> String {
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
-    own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
+    own.filter(|t| t.running() || pins && t.pinned).collect()
 }
 
 /// An icon for every window, where the one of its app was. `opened`: the windows as they came, so that a click does not
@@ -589,6 +596,16 @@ mod tests {
         let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
         assert_eq!(ids(&t), "xacb");
         assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+    }
+    #[test]
+    fn running_apps_include_open_pins_but_not_closed_pins_or_recent_apps() {
+        let windows = [(1, "b".into()), (2, "x".into()), (3, "b".into())];
+        let mut tasks = arrange(&mut vec![], &s(&["a", "b"]), &windows, &[]);
+        tasks.extend(recent(&tasks, ["y"].into_iter(), 1));
+        assert_eq!(ids(&tasks), "abxy");
+        tasks.retain(Task::running);
+        assert_eq!(ids(&tasks), "bx");
+        assert_eq!(tasks[0].windows, [1, 3]);
     }
     #[test]
     fn a_screen_with_only_its_own_windows() {

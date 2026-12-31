@@ -2,7 +2,10 @@
 //! a column, and what is a width here is a height there.
 
 use crate::config::Edge;
+use crate::finger::Glide;
+use crate::wheel::{Steps, NOTCH};
 use crate::{rect, Rect};
+use std::time::Instant;
 
 /// A place as the bar sees it: where along the bar it begins and how long it is, how far from the edge of the screen it
 /// begins and how deep it reaches into it. For a bar that lies those are a width and a height, for an upright one the
@@ -172,6 +175,69 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
         count
     } else {
         slots.saturating_sub(1)
+    }
+}
+
+/// 每块屏幕单独保留图标区的起点。以槽位为单位，允许两端的图标只露出一部分。
+#[derive(Default)]
+pub struct AppViewport {
+    count: usize,
+    capacity: usize,
+    start: f32,
+    glide: Glide,
+}
+
+impl AppViewport {
+    pub fn start(&self) -> f32 {
+        self.start
+    }
+
+    /// capacity 已扣除“更多应用”按钮占用的位置。
+    pub fn resize(&mut self, count: usize, capacity: usize) {
+        if (count, capacity) != (self.count, self.capacity) {
+            (self.count, self.capacity) = (count, capacity);
+            self.start = self.start.min(self.last());
+            self.glide = Glide::default();
+        }
+    }
+
+    fn last(&self) -> f32 {
+        if self.capacity == 0 {
+            return 0.0;
+        }
+        self.count.saturating_sub(self.capacity) as f32
+    }
+
+    /// 向下滚动查看后面的应用。返回值表示视口目标是否改变。
+    pub fn wheel(&mut self, delta: i32, fine: bool, now: Instant, animate: bool) -> bool {
+        let last = self.last();
+        if delta == 0 || last == 0.0 {
+            return false;
+        }
+        let slots = if fine { -(delta as f32) / NOTCH as f32 } else { -Steps::notches(delta) as f32 };
+        let by = if fine && animate {
+            self.glide.advance(slots, now)
+        } else {
+            self.glide = Glide::default();
+            slots
+        };
+        let before = self.start;
+        self.start = (before + by).clamp(0.0, last);
+        if self.start == 0.0 || self.start == last {
+            self.glide = Glide::default();
+        }
+        self.start != before
+    }
+
+    /// 键盘激活时只移动到刚好完整显示目标图标的位置。
+    pub fn reveal(&mut self, index: usize) -> bool {
+        if self.capacity == 0 || index >= self.count {
+            return false;
+        }
+        let before = self.start;
+        self.start = before.clamp((index + 1).saturating_sub(self.capacity) as f32, index as f32);
+        self.glide = Glide::default();
+        self.start != before
     }
 }
 
@@ -419,6 +485,86 @@ mod tests {
         assert_eq!(fit_apps(5, 40.0, 10.0, 210.0), 5);
         assert_eq!(fit_apps(6, 40.0, 10.0, 210.0), 4);
         assert_eq!(fit_apps(3, 40.0, 10.0, 0.0), 0);
+    }
+    #[test]
+    fn notches_move_one_app_and_never_scroll_past_the_ends() {
+        let (mut apps, now) = (AppViewport::default(), Instant::now());
+        apps.resize(7, 4);
+        for (delta, start) in [(120, 0.0), (-120, 1.0), (-240, 3.0), (-120, 3.0), (120, 2.0), (360, 0.0)] {
+            let moved = start != apps.start();
+            assert_eq!(apps.wheel(delta, false, now, true), moved);
+            assert_eq!(apps.start(), start);
+        }
+    }
+    #[test]
+    fn changes_to_the_list_or_screen_leave_no_empty_slots() {
+        let mut apps = AppViewport::default();
+        apps.resize(9, 3);
+        assert!(apps.reveal(8));
+        assert_eq!(apps.start(), 6.0);
+        apps.resize(9, 5);
+        assert_eq!(apps.start(), 4.0);
+        apps.resize(6, 5);
+        assert_eq!(apps.start(), 1.0);
+        for (count, capacity) in [(6, 0), (6, 6), (0, 6)] {
+            apps.resize(count, capacity);
+            assert!(!apps.wheel(-120, false, Instant::now(), true));
+            assert!(!apps.reveal(5));
+            assert_eq!(apps.start(), 0.0);
+        }
+    }
+    #[test]
+    fn keyboard_reveals_partial_slots_and_leaves_visible_apps_in_place() {
+        let (mut apps, now) = (AppViewport::default(), Instant::now());
+        apps.resize(8, 3);
+        assert!(apps.wheel(-30, true, now, true));
+        assert_eq!(apps.start(), 0.25);
+        assert!(!apps.reveal(2));
+        assert!(!apps.reveal(8));
+        assert_eq!(apps.start(), 0.25);
+        assert!(apps.reveal(3));
+        assert_eq!(apps.start(), 1.0);
+        apps.wheel(-30, true, now, true);
+        assert!(apps.reveal(1));
+        assert_eq!(apps.start(), 1.0);
+    }
+    #[test]
+    fn fine_reports_follow_the_swipe_with_one_bounded_glide() {
+        let (mut apps, now) = (AppViewport::default(), Instant::now());
+        apps.resize(20, 3);
+        let at = |i: u64| now + std::time::Duration::from_millis(i * 10);
+        for i in 0..32 {
+            apps.resize(20, 3);
+            let before = apps.start();
+            assert!(apps.wheel(-15, true, at(i), true));
+            assert!((0.0..0.5).contains(&(apps.start() - before)));
+        }
+        assert!(apps.start() > 4.0 && apps.start() <= 4.25);
+        // Windows 还会发送越来越小的惯性位移，列表不能倒退。
+        for (i, delta) in [(32, -8), (33, -4), (34, -1)] {
+            let before = apps.start();
+            apps.wheel(delta, true, at(i), true);
+            assert!(apps.start() > before);
+        }
+        let before = apps.start();
+        apps.wheel(15, true, at(35), true);
+        assert_eq!(apps.start(), before - 0.125);
+        let before = apps.start();
+        apps.wheel(15, true, at(60), true);
+        assert_eq!(apps.start(), before - 0.125);
+    }
+    #[test]
+    fn reduced_motion_and_coalesced_reports_keep_the_exact_distance() {
+        let (mut apps, now) = (AppViewport::default(), Instant::now());
+        apps.resize(8, 3);
+        for i in 0..4 {
+            apps.wheel(-30, true, now + std::time::Duration::from_millis(i * 10), false);
+        }
+        assert_eq!(apps.start(), 1.0);
+        let later = now + std::time::Duration::from_secs(1);
+        apps.wheel(-30, true, later, true);
+        apps.wheel(-30, true, later, true);
+        assert_eq!(apps.start(), 1.5);
     }
     #[test]
     fn neighbours_wait_for_the_pointer() {

@@ -2,7 +2,7 @@
 use std::time::{Duration, Instant};
 
 /// What Windows reports for one notch of an ordinary wheel.
-const NOTCH: i32 = 120;
+pub(crate) const NOTCH: i32 = 120;
 /// After this long without a word the fingers have left the touchpad.
 const REST: Duration = Duration::from_millis(150);
 
@@ -16,13 +16,17 @@ pub struct Steps {
 }
 
 impl Steps {
+    pub(crate) fn notches(delta: i32) -> i32 {
+        delta / NOTCH
+    }
+
     /// How many steps up, or down if less than 0. Every notch of a wheel is one. What comes in smaller parts (`fine`), as from a
     /// touchpad, goes on after the fingers have left it, so a whole swipe is only one.
     pub fn turn(&mut self, delta: i32, fine: bool, now: Instant) -> i32 {
         let rested = self.at.replace(now).is_none_or(|t| now.saturating_duration_since(t) >= REST);
         if !fine {
             (self.turned, self.done) = (0, 0);
-            return delta / NOTCH;
+            return Self::notches(delta);
         }
         if rested || self.done == -delta.signum() {
             self.done = 0;

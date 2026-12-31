@@ -9,8 +9,11 @@ use smooth_core::start::Tile;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
+const SEARCH: f32 = 48.0;
+const SEARCH_GAP: f32 = 12.0;
 const TILE: f32 = 92.0;
 const COLUMN: f32 = 604.0 / 6.0;
+const QUICK_COLUMN: f32 = 72.0;
 pub const ICON_SIZE: f32 = 40.0;
 pub const FOLDER_RADIUS: f32 = 11.5;
 const HEADER: f32 = 30.0;
@@ -115,16 +118,18 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (800.0f32.min(ctx.w - 24.0), PAD + SEARCH + SEARCH_GAP + list + 12.0 + 20.0 + PAD);
     }
     rest(st, ctx)
 }
 /// While nothing is looked for.
 fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
-    let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
+    // 小面板放满 12 项时也要给图标和名称留出间距，仍受屏幕宽度限制。
+    let quick_width = st.cfg.bar.quick_launch.ids().len() as f32 * QUICK_COLUMN;
+    let w = 2.0 * PAD + (shape(st).0 as f32 * COLUMN).max(quick_width);
     // In the middle of the screen it leaves the bar alone.
     let room = ctx.h - if st.cfg.search.start_at == StartAt::Middle { (2.0 * crate::layout::strip(st)).max(120.0) } else { 24.0 };
-    (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st) + 10.0 + 40.0 + PAD).min(room))
+    (w.min(ctx.w - 24.0), (PAD + SEARCH + SEARCH_GAP + quick_height(st) + shown_height(st) + 10.0 + 40.0 + PAD).min(room))
 }
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.
 pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
@@ -132,13 +137,104 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1)
 }
 
+fn quick_height(st: &State) -> f32 {
+    if st.cfg.bar.quick_launch.ids().is_empty() {
+        0.0
+    } else {
+        HEADER + TILE
+    }
+}
+
+/// 搜索框和快速启动栏固定在滚动区外，拖动时也用同一套坐标计算落点。
+fn header(st: &State, panel: Rect) -> (Rect, Rect, Rect) {
+    let mut a = panel.inset(PAD, PAD);
+    let field = a.cut_top(SEARCH);
+    a.cut_top(SEARCH_GAP);
+    let shelf = a.cut_top(if searching(st) { 0.0 } else { quick_height(st) });
+    (field, shelf, a)
+}
+
+fn quick_columns(st: &State) -> usize {
+    cols(st, false).max(st.cfg.bar.quick_launch.ids().len())
+}
+
+pub fn quick_target(st: &State, panel: Rect, x: f32, y: f32) -> Option<usize> {
+    let drag = st.quick_drag.as_ref()?;
+    if searching(st) {
+        return None;
+    }
+    let (field, shelf, _) = header(st, panel);
+    let count = st.cfg.bar.quick_launch.ids().len();
+    if count == 0 {
+        return (drag.source == QuickSource::AllApps && field.contains(x, y)).then_some(0);
+    }
+    if !shelf.contains(x, y) {
+        return None;
+    }
+    let offset = if st.rtl { shelf.right() - x } else { x - shelf.x };
+    let pos = offset * quick_columns(st) as f32 / shelf.w;
+    Some(match drag.source {
+        QuickSource::Shelf => (pos as usize).min(count - 1),
+        QuickSource::AllApps => (pos.round() as usize).min(count),
+    })
+}
+
+fn quick_launch(ui: &mut Ui, mut shelf: Rect) {
+    let st = ui.st;
+    let mut row = &st.cfg.bar.quick_launch;
+    let mut preview;
+    ui.text(tr("Quick Launch"), shelf.cut_top(HEADER).inset(6.0, 0.0), 13.0, 600, ui.c.dim);
+    let cells = shelf.columns(quick_columns(st), 0.0);
+    if let Some(drag) = &st.quick_drag {
+        ui.chosen(shelf, 16.0, 0.07);
+        if let Some(at) = drag.target {
+            match drag.source {
+                QuickSource::Shelf => {
+                    preview = row.clone();
+                    preview.move_to(&drag.id, at);
+                    row = &preview;
+                }
+                QuickSource::AllApps if !row.contains(&drag.id) => {
+                    let x = cells.get(at).map_or(shelf.right(), |r| r.x);
+                    ui.p.fill(rect(x - 1.5, shelf.y + 8.0, 3.0, shelf.h - 16.0), 1.5, ui.c.accent);
+                }
+                _ => {}
+            }
+        }
+    }
+    for (id, r) in row.ids().iter().zip(cells) {
+        let q = r.inset(((r.w - ICON_SIZE) / 2.0).clamp(0.0, 4.0), 3.0);
+        if let Some(drag) = st.quick_drag.as_ref().filter(|d| d.id == *id && d.target.is_some()) {
+            ui.chosen(q, 16.0, 0.15);
+            if drag.source == QuickSource::Shelf {
+                continue;
+            }
+        }
+        let name = st.app_name(id);
+        let spot = ui.spot(q, &name, 16.0, Act::Launch(id.clone()));
+        spot.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+        spot.tip = Some(name.clone());
+        spot.detail = tr("Quick Launch").into();
+        app_icon(ui, tile_icon(q), id);
+        tile_name(ui, r, &name);
+    }
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
-    ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
+    let (field, shelf, mut a) = header(st, ui.p.area());
+    // 空栏借用搜索框显示投放提示，避免拖动途中列表移位。
+    if let Some(d) = st.quick_drag.as_ref().filter(|d| d.source == QuickSource::AllApps && shelf.h == 0.0 && !searching(st)) {
+        ui.chosen(field, 16.0, if d.target.is_some() { 0.22 } else { 0.1 });
+        ui.center(tr("Add to Quick Launch"), field, 15.0, 600, c.text);
+    } else {
+        ui.field(field, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    }
     if searching(st) {
         return results(ui, a);
+    }
+    if shelf.h > 0.0 {
+        quick_launch(ui, shelf);
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
@@ -503,6 +599,55 @@ mod tests {
 
     fn state(cfg: Config) -> State {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+
+    #[test]
+    fn the_first_drop_uses_the_search_field_without_moving_the_list() {
+        let mut st = state(Config::default());
+        let panel = rect(120.0, 50.0, 640.0, 550.0);
+        let (field, shelf, list) = header(&st, panel);
+        assert_eq!(shelf.h, 0.0);
+        assert_eq!(quick_target(&st, panel, field.cx(), field.cy()), None);
+        st.quick_drag = Some(QuickDrag { id: "Mail".into(), source: QuickSource::AllApps, target: None });
+        assert_eq!(header(&st, panel).2, list);
+        assert_eq!(quick_target(&st, panel, field.cx(), field.cy()), Some(0));
+        assert_eq!(quick_target(&st, panel, list.cx(), list.cy()), None);
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
+        assert_eq!(quick_target(&st, panel, field.cx(), field.cy()), None);
+        st.cfg.bar.quick_launch.insert("Notes", 0).unwrap();
+        assert_eq!(header(&st, panel).1.h, 0.0);
+        st.drafts.clear();
+        let shelf = header(&st, panel).1;
+        assert_eq!(quick_target(&st, panel, field.cx(), field.cy()), None);
+        assert_eq!(quick_target(&st, panel, shelf.x + 5.0, shelf.cy()), Some(0));
+        assert_eq!(quick_target(&st, panel, shelf.right() - 5.0, shelf.cy()), Some(1));
+    }
+
+    #[test]
+    fn quick_launch_targets_match_the_visible_icons_in_both_reading_directions() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        let (easel, ctx) = (Easel::new(), screen(1080.0));
+        st.cfg.search.start_size = StartSize::Small;
+        for index in 0..smooth_core::start::QuickLaunch::LIMIT {
+            st.cfg.bar.quick_launch.insert(&index.to_string(), index).unwrap();
+        }
+        let (width, height) = size(&st, ctx);
+        let panel = rect(120.0, 50.0, width, height);
+        for rtl in [false, true] {
+            st.rtl = rtl;
+            st.quick_drag = None;
+            let out = easel.draw(&st, ctx, (width, height), draw);
+            let icons: Vec<_> = out.spots.iter().filter(|spot| matches!(spot.act, Act::Launch(_))).collect();
+            assert_eq!(icons.len(), st.cfg.bar.quick_launch.ids().len());
+            st.quick_drag = Some(QuickDrag { id: "0".into(), source: QuickSource::Shelf, target: None });
+            for (index, spot) in icons.iter().enumerate() {
+                assert!(matches!(&spot.alt, Act::Open(What::Menu(Menu::StartApp(id))) if *id == index.to_string()));
+                assert!(spot.r.bottom() <= out.body.unwrap().0.y && spot.r.w >= ICON_SIZE + 12.0);
+                assert_eq!(quick_target(&st, panel, panel.x + spot.r.cx(), panel.y + spot.r.cy()), Some(index));
+            }
+            assert_eq!(quick_target(&st, panel, panel.cx(), panel.bottom()), None);
+        }
     }
 
     #[test]

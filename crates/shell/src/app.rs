@@ -719,6 +719,11 @@ impl App {
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
+            if let Some(view) = self.st.app_views.get_mut(&s.m.id) {
+                if let Some(bar) = s.surface(Slot::Bar(Island::Apps)).filter(|b| b.what == What::Island(Island::Apps)) {
+                    view.resize(bar.page.out.app_strip.map_or(s.ctx.apps, |(_, count)| count), s.ctx.apps);
+                }
+            }
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
@@ -1357,7 +1362,7 @@ impl App {
             let full = wins::fullscreen(wins::foreground());
             for s in self.screens.iter().filter(|s| full != Some(s.m.id)) {
                 // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+                if self.tray_menu.as_ref().is_none_or(|menu| menu.input != s.input) {
                     s.raise();
                 }
             }
@@ -1793,18 +1798,8 @@ impl App {
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
-                let bar = st.pins().contains(&id).then(|| st.pins().to_vec());
-                if st.cfg.bar.start_pins.as_ref().is_some_and(|v| v.contains(&id)) || bar.is_some() {
-                    self.set(|c| {
-                        if let Some(start) = &mut c.bar.start_pins {
-                            start.set_pin(&id, false);
-                        }
-                        if let Some(mut pins) = bar {
-                            pins.retain(|p| *p != id);
-                            c.bar.pins = Some(pins);
-                        }
-                    });
-                }
+                let taskbar = st.taskbar_pins.clone();
+                self.set(|c| smooth_core::removal::uninstalled(&mut c.bar, &taskbar, &id));
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH | topic::ICONS;
@@ -2060,6 +2055,7 @@ impl App {
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
+        self.st.app_views.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
         for m in self.monitors() {
@@ -2117,6 +2113,7 @@ impl App {
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
+        self.st.quick_drag = None;
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
         self.st.tray_drag = None;
@@ -2333,12 +2330,14 @@ impl App {
         let shared = shared(&st.apps);
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
         let bar = st.cfg.bar.pins.as_deref().map(mend);
+        // 索引就绪后统一旧路径和应用 ID，避免同一程序从两个入口重复加入。
+        let quick_launch = mend(st.cfg.bar.quick_launch.ids()).into();
         let mut start = st.cfg.bar.start_pins.clone();
         if let Some(pins) = &mut start {
             pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
         }
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.quick_launch) = (bar, start, quick_launch));
     }
 
     /// Pin what was dropped between the apps to that place.

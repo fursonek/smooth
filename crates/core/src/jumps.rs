@@ -43,7 +43,7 @@ pub fn documents(files: Vec<String>) -> Vec<Jump> {
 pub fn fit(groups: &[Group], most: usize, known: &[&str]) -> Vec<Group> {
     let mut left = most;
     let mut take = |g: &Group| {
-        let fresh = g.jumps.iter().filter(|j| !j.label.is_empty() && !(g.title.is_empty() && known.iter().any(|k| k.to_lowercase() == j.label.to_lowercase())));
+        let fresh = g.jumps.iter().filter(|j| !(j.label.is_empty() || g.title.is_empty() && known.iter().any(|k| k.to_lowercase() == j.label.to_lowercase())));
         let jumps: Vec<_> = fresh.take(left).cloned().collect();
         left -= jumps.len();
         Group { title: g.title.clone(), jumps }

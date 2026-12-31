@@ -180,9 +180,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
 /// The apps there was no room for on the bar.
 fn more_apps(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let tasks = st.tasks_on(ui.ctx.monitor);
+    let mut tasks = st.tasks_on(ui.ctx.monitor);
+    let first = st.app_start(ui.ctx, tasks.len()).round() as usize;
+    tasks.drain(first..first + ui.ctx.apps.min(tasks.len()));
     let mut a = ui.p.area();
-    for row in tasks[ui.ctx.apps.min(tasks.len())..].chunks(5) {
+    for row in tasks.chunks(5) {
         let mut line = a.cut_top(86.0);
         for t in row {
             let r = line.cut_left(84.0).inset(2.0, 2.0);

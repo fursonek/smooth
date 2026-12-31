@@ -114,6 +114,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
+            v.push(if st.cfg.bar.quick_launch.contains(id) {
+                i(g::CLOSE, tr("Remove from Quick Launch"), Act::QuickLaunch(id.clone(), false))
+            } else {
+                i(g::ADD, tr("Add to Quick Launch"), Act::QuickLaunch(id.clone(), true))
+            });
             let start = st.start_pins();
             if let Some(f) = st.start_folder().filter(|f| f.apps.contains(id)) {
                 v.push(i(g::BACK, tr("Move out of folder"), Act::MoveOut(f.id, id.clone())));
@@ -492,6 +497,27 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_app_menu_offers_one_quick_launch_action_without_changing_pins() {
+        let mut st = crate::ui::tests::state();
+        st.taskbar_pins.push("Mail".into());
+        let actions = |st: &State| {
+            items(st, crate::ui::tests::screen(1080.0), &Menu::StartApp("Mail".into()))
+                .into_iter()
+                .flatten()
+                .filter_map(|item| match item.act {
+                    Act::QuickLaunch(id, add) if id == "Mail" => Some(add),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(actions(&st), [true]);
+        st.cfg.bar.quick_launch.insert("Mail", 0).unwrap();
+        assert_eq!(actions(&st), [false]);
+        assert!(st.start_pins().contains("Mail"));
+    }
+
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

@@ -802,9 +802,16 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         }
         // As on the screen, where a dot goes beneath those before it.
         for s in out.sprites.iter().rev() {
+            let clip = out.app_strip.filter(|_| s.key != views::bar::START);
+            if let Some((r, _)) = clip {
+                p.clip(r);
+            }
             draw_sprite(p, &st.pal, &s.draw, s.r);
             if let Some(b) = &s.badge {
                 b.draw(p, b.place(s.r));
+            }
+            if clip.is_some() {
+                p.unclip();
             }
         }
         if let Some((r, c)) = out.wave {

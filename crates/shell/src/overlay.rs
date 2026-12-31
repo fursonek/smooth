@@ -371,7 +371,11 @@ impl Overlay {
     /// Where the icon of an app rests, in pixels of the desktop.
     pub fn icon(&self, id: &str) -> Option<[i16; 4]> {
         let bar = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.side.shows(Island::Apps))?;
-        let r = bar.page.out.sprites.iter().find(|s| s.key == id)?.r.offset(bar.rect.x, bar.rect.y);
+        let r = bar.page.out.sprites.iter().find(|s| s.key == id)?.r;
+        if bar.page.out.app_strip.is_some_and(|(clip, _)| !clip.contains(r.cx(), r.cy())) {
+            return None;
+        }
+        let r = r.offset(bar.rect.x, bar.rect.y);
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
     /// How strong the shadows are, and how round.
@@ -649,7 +653,7 @@ impl Overlay {
                     shut |= !matches!(s.what, What::Island(_)) && matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen => None,
+                        _ if held || unseen || what == What::Island(Island::Apps) && st.saving() => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };

@@ -1,6 +1,61 @@
-//! The pinned grid in Start. Folder ids survive a rename, a move and changes to shortcuts.
+//! Start's quick launch row and pinned grid. Folder ids survive a rename, a move and changes to shortcuts.
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+
+/// 快速启动只存应用 ID，顺序即显示顺序。空列表不会继承任务栏固定项。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Vec<String>")]
+pub struct QuickLaunch(Vec<String>);
+
+#[derive(Debug, PartialEq)]
+pub struct QuickLaunchFull;
+
+impl QuickLaunch {
+    pub const LIMIT: usize = 12;
+
+    pub fn ids(&self) -> &[String] {
+        &self.0
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|app| app == id)
+    }
+
+    /// 重复添加不改变位置，满栏时也不弹出提示。
+    pub fn insert(&mut self, id: &str, at: usize) -> Result<bool, QuickLaunchFull> {
+        if id.trim().is_empty() || self.contains(id) {
+            return Ok(false);
+        }
+        if self.0.len() == Self::LIMIT {
+            return Err(QuickLaunchFull);
+        }
+        self.0.insert(at.min(self.0.len()), id.into());
+        Ok(true)
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.0.retain(|app| app != id);
+    }
+
+    /// 目标是松手后的位置，只有拖动栏内图标时才移动已有条目。
+    pub fn move_to(&mut self, id: &str, to: usize) {
+        if let Some(from) = self.0.iter().position(|app| app == id) {
+            crate::layout::move_item(&mut self.0, from, to);
+        }
+    }
+}
+
+impl From<Vec<String>> for QuickLaunch {
+    fn from(ids: Vec<String>) -> Self {
+        let mut row = Self::default();
+        for id in ids {
+            if row.insert(&id, row.0.len()).is_err() {
+                break;
+            }
+        }
+        row
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -350,6 +405,42 @@ mod tests {
 
     fn pins() -> StartPins {
         StartPins::from_bar(&["a".into(), "b".into(), "c".into()])
+    }
+
+    #[test]
+    fn quick_launch_is_an_independent_ordered_list_of_ids() {
+        let mut cfg = Config::parse("[bar]\npins = ['x']\nstart_pins = ['a', 'b', 'c']");
+        let row = &mut cfg.bar.quick_launch;
+        assert!(row.ids().is_empty());
+        assert_eq!(row.insert("a", 0), Ok(true));
+        assert_eq!(row.insert("c", 1), Ok(true));
+        assert_eq!(row.insert("b", 1), Ok(true));
+        assert_eq!(row.insert("c", 0), Ok(false));
+        assert_eq!(row.ids(), ["a", "b", "c"]);
+        row.move_to("a", 2);
+        assert_eq!(row.ids(), ["b", "c", "a"]);
+        row.move_to("c", 0);
+        row.move_to("missing", 0);
+        row.move_to("b", 3);
+        row.remove("b");
+        assert_eq!(row.ids(), ["c", "a"]);
+        assert_eq!(cfg.bar.start_pins, Some(pins()));
+        assert_eq!(cfg.bar.pins, Some(vec!["x".to_string()]));
+        let saved = toml::to_string_pretty(&cfg).unwrap();
+        assert_eq!(Config::parse(&saved), cfg);
+        assert_eq!(saved.parse::<toml::Table>().unwrap()["bar"]["quick_launch"][0].as_str(), Some("c"));
+    }
+
+    #[test]
+    fn quick_launch_rejects_only_new_apps_at_capacity_and_repairs_manual_edits() {
+        let mut cfg = Config::parse("[bar]\nquick_launch = ['a',' ','a','b','c','d','e','f','g','h','i','j','k','l','m']");
+        let row = &mut cfg.bar.quick_launch;
+        assert_eq!(row.ids(), ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]);
+        assert_eq!(row.insert("a", 1), Ok(false));
+        assert_eq!(row.insert("m", 0), Err(QuickLaunchFull));
+        row.remove("a");
+        assert_eq!(row.insert("m", 0), Ok(true));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
     }
 
     #[test]

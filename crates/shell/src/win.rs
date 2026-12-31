@@ -110,13 +110,15 @@ pub struct Wheel {
     pub delta: i32,
     /// Not in whole notches.
     pub fine: bool,
+    pub horizontal: bool,
 }
 impl Wheel {
-    fn new(delta: i32) -> Self {
+    fn new(delta: i32, horizontal: bool) -> Self {
         // Some touchpads pass for a mouse, but those do not keep to whole notches.
         let mut from = INPUT_MESSAGE_SOURCE::default();
         let touchpad = unsafe { GetCurrentInputMessageSource(&mut from).is_ok() } && from.deviceType == IMDT_TOUCHPAD;
-        Self { delta, fine: touchpad || delta % WHEEL_DELTA as i32 != 0 }
+        // Windows 横向向右为正，纵向向下为负。统一为向后浏览时为负。
+        Self { delta: if horizontal { -delta } else { delta }, fine: touchpad || delta % WHEEL_DELTA as i32 != 0, horizontal }
     }
     /// How far to scroll a list `h` high. `lines` for each notch, as set in Windows; there `u32::MAX` means a whole page.
     pub fn distance(self, lines: u32, h: f32) -> f32 {
@@ -159,8 +161,9 @@ fn queue(q: &mut VecDeque<Ev>, e: Ev) {
             q.pop_back();
         }
         // Painted once for all the small steps that have come together, but turning back is a step of its own.
-        (Ev::Wheel(a, new, x, y), Some(Ev::Wheel(b, was, u, v))) if (a, x, y) == (b, u, v) && was.delta.signum() == new.delta.signum() => {
-            *was = Wheel { delta: was.delta + new.delta, fine: was.fine || new.fine };
+        (Ev::Wheel(a, new, x, y), Some(Ev::Wheel(b, was, u, v))) if (a, x, y, new.horizontal) == (b, u, v, was.horizontal) && was.delta.signum() == new.delta.signum() => {
+            was.delta += new.delta;
+            was.fine |= new.fine;
             return;
         }
         _ => {}
@@ -254,8 +257,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Release(me, Button::Middle, sx, sy));
             }
             WM_CAPTURECHANGED => push(Ev::Lost),
-            WM_MOUSEWHEEL => {
-                push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32, m == WM_MOUSEHWHEEL), x, y));
             }
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
@@ -782,7 +785,7 @@ mod tests {
     #[test]
     fn small_steps_of_a_touchpad_add_up() {
         let mut q = VecDeque::new();
-        let step = |delta| Ev::Wheel(1, Wheel { delta, fine: true }, 20, 30);
+        let step = |delta| Ev::Wheel(1, Wheel { delta, fine: true, horizontal: false }, 20, 30);
         (0..120).for_each(|_| queue(&mut q, step(-1)));
         queue(&mut q, step(1));
         let all: Vec<_> = q.iter().map(|e| if let Ev::Wheel(_, w, ..) = e { w.delta } else { 0 }).collect();
@@ -790,7 +793,7 @@ mod tests {
     }
     #[test]
     fn a_notch_scrolls_as_far_as_windows_says() {
-        let notch = |lines| Wheel { delta: -120, fine: false }.distance(lines, 500.0);
+        let notch = |lines| Wheel { delta: -120, fine: false, horizontal: false }.distance(lines, 500.0);
         assert_eq!((notch(0), notch(3), notch(6), notch(u32::MAX)), (0.0, 92.0, 184.0, 500.0));
     }
 }
