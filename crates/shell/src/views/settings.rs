@@ -19,7 +19,7 @@ pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
-const ROW_RADIUS: f32 = 14.0;
+const ROW_RADIUS: f32 = super::PIECE;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -59,9 +59,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
         let on = x == p && !finding;
         let (gl, name) = page(x);
         if on {
-            ui.out.ring = Some((r, 12.0));
+            ui.out.ring = Some((r, super::FIT));
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        ui.spot(r, name, super::FIT, Act::Open(What::Settings(x))).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
@@ -153,7 +153,7 @@ impl List<'_, '_, '_> {
                 let (name, c) = (page(p).1, self.ui.c);
                 let w = self.ui.p.measure(name, 12.5, 600) + 30.0;
                 let r = rect(r.x - 4.0, r.y, w, r.h);
-                self.ui.spot(r, name, 9.0, Act::Open(What::Settings(p)));
+                self.ui.spot(r, name, super::FIT, Act::Open(What::Settings(p)));
                 self.ui.text(name, r.inset(8.0, 0.0), 12.5, 600, c.dim);
                 self.ui.p.icon(g::RIGHT, rect(r.right() - 20.0, r.y, 12.0, r.h), 9.0, c.dim);
             }
@@ -353,6 +353,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.tint",
             "look.shadows",
             "look.corners",
+            "look.continuous",
             "look.border",
             "look.accent",
             "look.font",
@@ -592,6 +593,9 @@ fn look(l: &mut List) {
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
     l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
+    if cfg.look.corners > 0.0 {
+        l.toggle(tr("Continuous corners"), "", cfg.look.continuous, |c| c.look.continuous ^= true);
+    }
     if own {
         l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
     }
@@ -1184,7 +1188,7 @@ fn keys(l: &mut List) {
         if let Some(q) = l.row(t, "", 190.0) {
             let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
             let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
-            l.ui.plate(r, 8.0, l.ui.c.track);
+            l.ui.plate(r, super::FIT, l.ui.c.track);
             l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
         }
     }

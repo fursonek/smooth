@@ -41,11 +41,11 @@ pub fn draw(ui: &mut Ui) {
         let b = top.cut_left(TOP);
         top.cut_left(10.0);
         // The shape of the field it stands next to.
-        ui.plate(b, 14.0, c.well);
+        ui.plate(b, super::FIT, c.well);
         ui.p.icon(g::DELETE, b, 16.0, c.dim);
         let clear = tr("Clear everything");
         // Without words on it, it says them when pointed at.
-        ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
+        ui.spot(b, clear, super::FIT, Act::StashClear).tip = Some(clear.to_string());
     }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
@@ -66,7 +66,7 @@ pub fn draw(ui: &mut Ui) {
             break;
         }
         let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
-        ui.plate(k, 6.0, c.track);
+        ui.plate(k, super::FIT, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
@@ -179,7 +179,7 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
         return;
     }
     let mut r = q.inset(5.0, 0.0);
-    tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 10.0);
+    tile(ui, i, r.cut_left(44.0).center(43.0, 43.0));
     r.cut_left(12.0);
     r.cut_right(5.0);
     if n == st.selected {
@@ -201,7 +201,7 @@ fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     }
     let mut a = q.inset(5.0, 5.0);
     let line = a.cut_bottom(20.0);
-    tile(ui, i, a, 11.0);
+    tile(ui, i, a);
     if i.pinned {
         let b = rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0);
         ui.p.fill(b, 10.0, c.accent);
@@ -250,7 +250,7 @@ pub fn about(i: &StashItem) -> String {
     }
 }
 /// The small picture of it: itself, its icon, its colour, or a sign.
-pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
+pub fn tile(ui: &Ui, i: &StashItem, r: Rect) {
     let c = ui.c;
     if !ui.p.sees(r) {
         return;
@@ -258,16 +258,16 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
     let sign = match &i.kind {
         _ if i.face().is_some() => match i.face().and_then(|p| ui.st.icon(&format!("preview:{p}"))) {
             Some(b) => {
-                ui.p.image(&b, r, radius, 1.0);
-                return ui.p.stroke(r, radius, 1.0, c.line);
+                ui.p.image(&b, r, super::FIT, 1.0);
+                return ui.p.stroke(r, super::FIT, 1.0, c.line);
             }
             None => g::PICTURE,
         },
         StashKind::Text(_) if i.link().is_some() => g::LINK,
         StashKind::Text(_) => match i.color() {
             Some(col) => {
-                ui.p.fill(r, radius, col);
-                return ui.p.stroke(r, radius, 1.0, c.line);
+                ui.p.fill(r, super::FIT, col);
+                return ui.p.stroke(r, super::FIT, 1.0, c.line);
             }
             None => g::TEXT,
         },
@@ -278,7 +278,7 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
         }
         StashKind::Image(_) => g::PICTURE,
     };
-    ui.plate(r, radius, c.track);
+    ui.plate(r, super::FIT, c.track);
     ui.p.icon(sign, r, (r.h * 0.4).min(22.0), c.dim);
 }
 
@@ -322,7 +322,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     }
     a.cut_bottom(8.0);
 
-    let s = ui.spot(a, if st.peek { tr("Back") } else { tr("Enlarge") }, 12.0, Act::Peek);
+    let s = ui.spot(a, if st.peek { tr("Back") } else { tr("Enlarge") }, super::FIT, Act::Peek);
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
     // Light over it would only dull the picture.
@@ -339,7 +339,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     match &i.kind {
         StashKind::Text(t) => match i.color() {
             Some(col) => {
-                ui.p.fill(a, 12.0, col);
+                ui.p.fill(a, super::FIT, col);
                 let ink = if col.luminance() > 0.4 { smooth_core::color::Color::BLACK } else { smooth_core::color::Color::WHITE };
                 ui.p.verbatim(|| ui.center(t.trim(), a, 22.0, 600, ink));
             }
@@ -353,7 +353,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
                 let at = a.cut_top(mark).center(mark, mark);
                 match code {
                     Some(q) => squares(ui, &q, at),
-                    None => tile(ui, i, at, 20.0),
+                    None => tile(ui, i, at),
                 }
                 a.cut_top(16.0);
                 let site = title(i);
@@ -388,7 +388,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
                 ui.p.verbatim(|| ui.text(base(f), r, 12.5, 400, c.text));
             }
         }
-        _ => tile(ui, i, a.center(96.0, 96.0), 22.0),
+        _ => tile(ui, i, a.center(96.0, 96.0)),
     }
 }
 /// A QR code, dark on light in every look: some cameras want it that way.
@@ -396,7 +396,7 @@ fn squares(ui: &Ui, q: &Code, a: Rect) {
     use smooth_core::color::Color;
     // With the empty edge that belongs to it.
     let k = a.w / (q.size + 8) as f32;
-    ui.p.fill(a, 14.0, Color::WHITE);
+    ui.p.fill(a, super::FIT, Color::WHITE);
     for y in 0..q.size {
         let mut x = 0;
         while x < q.size {
@@ -415,13 +415,13 @@ fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
     let (w, h) = (b.w as f32, b.h as f32);
     let k = (a.w / w).min(a.h / h).min(2.0);
     let r = a.center((w * k).round(), (h * k).round());
-    let q = 12.0f32.min(r.w.min(r.h) / 4.0);
-    ui.p.image(b, r, q, 1.0);
-    ui.p.stroke(r, q, 1.0, ui.c.line);
+    ui.p.image(b, r, super::FIT, 1.0);
+    ui.p.stroke(r, super::FIT, 1.0, ui.c.line);
 }
 
 const SHOT_W: f32 = 380.0;
 const SHOT_PAD: f32 = 10.0;
+const SHOT_ROUND: f32 = super::PANEL - SHOT_PAD;
 const SHOT_FOOT: f32 = 40.0;
 
 fn shot_item(st: &State) -> Option<&StashItem> {
@@ -439,14 +439,14 @@ pub fn shot(ui: &mut Ui) {
     let mut a = ui.p.area().inset(SHOT_PAD, SHOT_PAD);
     let mut foot = a.cut_bottom(SHOT_FOOT);
     a.cut_bottom(8.0);
-    ui.plate(a, 18.0, c.well);
+    ui.plate(a, SHOT_ROUND, c.well);
     if let Some(b) = st.icon(&format!("{BIG}{p}")) {
         let (w, h) = (b.w as f32, b.h as f32);
         let k = (a.w / w).min(a.h / h).min(2.0);
         let r = a.center(w * k, h * k);
-        ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 18.0 } else { 6.0 }, 1.0);
+        ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { SHOT_ROUND } else { super::FIT }, 1.0);
     }
-    let s = ui.spot(a, &pair(tr("Screenshot"), tr("Draw on it")), 18.0, Act::Edit(p.into()));
+    let s = ui.spot(a, &pair(tr("Screenshot"), tr("Draw on it")), SHOT_ROUND, Act::Edit(p.into()));
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
     // Light over it would only dull the picture.

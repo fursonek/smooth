@@ -1198,12 +1198,12 @@ impl Surface {
         Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, (r.w, r.h)) * cx.scale }
     }
     /// Find the icon on the current page, including its scroll offset and monitor scale.
-    pub fn folder_icon(&self, id: u32, scale: f32) -> Option<Shape> {
+    pub fn folder_icon(&self, st: &State, id: u32, scale: f32) -> Option<Shape> {
         let body = self.page.body.as_ref()?;
         let index = body.out.spots.iter().position(|s| matches!(s.act, Act::StartTile(Tile::Folder(f)) if f == id))?;
         let at = Place::Body(index);
         let icon = views::start::tile_icon(self.page.place(at)?);
-        self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * scale })
+        self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * st.cfg.look.round() * scale })
     }
     pub fn unfold(&self, cx: &Cx, icon: Option<Shape>) -> Result<()> {
         if self.glass.leaving() {

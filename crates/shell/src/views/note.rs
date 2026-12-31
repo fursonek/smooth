@@ -48,7 +48,7 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
     }
     match Color::parse(&n.body) {
         _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+        Some(picked) => ui.p.fill(r.center(30.0, 30.0), super::FIT, picked),
         None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
         None => ui.p.icon(g::BELL, r, 20.0, ui.c.dim),
     }
@@ -64,7 +64,7 @@ pub fn draw(ui: &mut Ui) {
     let Some(t) = &st.toast else { return };
     let n = &t.note;
     let (label, act) = whole(t);
-    let s = ui.spot(a, &label, super::radius(st, &What::Note, (a.w, a.h)), act);
+    let s = ui.spot(a, &label, super::PANEL, act);
     s.take = super::bar::offered(st);
     s.alt = about(st, n, t.to == To::Flash).unwrap_or(Act::None);
     face(ui, t, rect(16.0, 16.0, 36.0, 36.0));

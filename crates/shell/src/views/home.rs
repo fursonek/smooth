@@ -1,5 +1,6 @@
 //! The pill's main panel: music, timer, things kept, the day.
 use super::bar::{greeting, music_color};
+use super::{FIT, PIECE};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -260,18 +261,18 @@ fn media(ui: &mut Ui, r: Rect) {
         Act::App(id) => Act::Playing(id),
         other => other,
     });
-    ui.wash(r, 18.0, tint, 0.07);
+    ui.wash(r, FIT, tint, 0.07);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
     match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
+        Some(k) => ui.p.image(&k.1, cover, PIECE, 1.0),
         None => {
-            ui.plate(cover, 13.0, c.track);
+            ui.plate(cover, PIECE, c.track);
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
         }
     }
     if let Some(act) = &open {
-        let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
+        let s = ui.spot(cover, tr("Open"), PIECE, act.clone());
         s.detail = t.title.clone();
     }
     a.cut_left(14.0);
@@ -309,7 +310,7 @@ fn media(ui: &mut Ui, r: Rect) {
     if let Some(act) = open {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
-        let s = ui.spot(hit, tr("Open"), 8.0, act);
+        let s = ui.spot(hit, tr("Open"), FIT, act);
         s.detail = t.title.clone();
     }
     let mut keys = a.cut_bottom(32.0);
@@ -437,7 +438,7 @@ fn timer(ui: &mut Ui, r: Rect) {
             a.cut_right(6.0);
         }
     }
-    ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
+    ui.spot(a, tr("Set a timer"), FIT, Act::Field(Field::Timer)).role = Role::Field;
     ui.icon_button(a.cut_left(24.0).center(28.0, 28.0), g::TIMER, tr("Stopwatch"), Act::Stopwatch).tip = Some(tr("Stopwatch").into());
     a.cut_left(4.0);
     ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
@@ -481,11 +482,11 @@ pub fn body(ui: &mut Ui) {
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let title = super::clips::title(i);
                 let sub = if matches!(i.kind, StashKind::Code { .. }) { super::clips::about(i) } else { String::new() };
-                let s = ui.spot(hit, &pair(tr("Copy"), &title), 12.0, Act::StashCopy(i.id));
+                let s = ui.spot(hit, &pair(tr("Copy"), &title), FIT, Act::StashCopy(i.id));
                 s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
                 s.take = Some(i.id);
                 r.cut_left(6.0);
-                super::clips::tile(ui, i, r.cut_left(34.0).center(34.0, 34.0), 9.0);
+                super::clips::tile(ui, i, r.cut_left(34.0).center(34.0, 34.0));
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
                 if i.pinned {
@@ -508,15 +509,15 @@ pub fn body(ui: &mut Ui) {
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
+                let s = ui.spot(hit, &t.text, FIT, Act::TodoDone(i));
                 s.role = Role::Toggle(t.done);
                 r.cut_left(8.0);
                 let b = r.cut_left(20.0).center(18.0, 18.0);
                 if t.done {
-                    ui.p.fill(b, 6.0, c.accent);
+                    ui.p.fill(b, FIT, c.accent);
                     ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
                 } else {
-                    ui.p.stroke(b, 6.0, 1.6, c.faint);
+                    ui.p.stroke(b, FIT, 1.6, c.faint);
                 }
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
@@ -533,7 +534,7 @@ pub fn body(ui: &mut Ui) {
                     ui.out.centre = Some(r);
                 }
                 if seek {
-                    ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(l.at));
+                    ui.spot(r.inset(0.0, 1.0), words, FIT, Act::Seek(l.at));
                 }
                 let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
                 ui.text(words, r.inset(12.0, 0.0), size, weight, color);
@@ -543,13 +544,13 @@ pub fn body(ui: &mut Ui) {
             let rows = st.note_rows();
             if let Some(first) = rows.iter().position(|r| r.open) {
                 let n = rows.iter().filter(|r| r.open).count();
-                ui.plate(rect(a.x, a.y + first as f32 * h + 1.0, a.w, n as f32 * h - 2.0), 12.0, c.card);
+                ui.plate(rect(a.x, a.y + first as f32 * h + 1.0, a.w, n as f32 * h - 2.0), FIT, c.card);
             }
             for row in rows {
                 let n = &st.notes[row.i];
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &pair(n.whole_sender(), format!("{}. {}", n.title, n.body)), 12.0, Act::NoteOpen(n.id)).alt = super::note::about(st, n, false).unwrap_or(Act::None);
+                ui.spot(hit, &pair(n.whole_sender(), format!("{}. {}", n.title, n.body)), FIT, Act::NoteOpen(n.id)).alt = super::note::about(st, n, false).unwrap_or(Act::None);
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
@@ -567,10 +568,10 @@ pub fn body(ui: &mut Ui) {
                     let b = words.cut_right(60.0);
                     let b = rect(b.x + 4.0, b.y + 3.0, 54.0, 24.0);
                     let label = if row.open { tr("Only the newest") } else { tr("Show all of them") };
-                    ui.plate(b, 12.0, c.card);
+                    ui.plate(b, super::ENDS, c.card);
                     ui.p.icon(if row.open { g::UP } else { g::DOWN }, rect(b.right() - 24.0, b.y, 20.0, b.h), 10.0, c.dim);
                     ui.right(&format!("+{}", row.behind.len()), rect(b.x, b.y, b.w - 26.0, b.h), 11.5, 600, c.dim);
-                    ui.spot(b, label, 12.0, Act::Unfold(from)).detail = n.app.clone();
+                    ui.spot(b, label, super::ENDS, Act::Unfold(from)).detail = n.app.clone();
                 }
                 ui.p.text(&body, words, smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
@@ -595,7 +596,7 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
     if fixed.is_none() {
-        ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
+        ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), FIT, Act::Month).role = Role::Toggle(st.month);
         ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
         head.cut_left(8.0);
     }
@@ -617,9 +618,9 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
             if on {
-                ui.p.fill(q, 12.0, c.accent);
+                ui.p.fill(q, FIT, c.accent);
             } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
+                ui.p.stroke(q, FIT, 1.5, c.accent);
             }
             let col = if on {
                 c.on_accent
@@ -652,7 +653,7 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
             for k in 0..n {
                 ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
             }
-            let spot = ui.spot(q, &st.long_date(d), 12.0, Act::Day(d));
+            let spot = ui.spot(q, &st.long_date(d), FIT, Act::Day(d));
             spot.role = Role::Radio(on);
             spot.detail = detail;
         }
@@ -690,7 +691,7 @@ pub fn day(ui: &mut Ui) {
     let wide = times.iter().map(|t| ui.p.measure(&t.1, 12.5, 600) + 8.0).fold(62.0, f32::max);
     for (i, ((_, end, title, place, own, link), (all_day, when))) in list.iter().zip(&times).enumerate() {
         let mut r = day_row(w, i).inset(0.0, 2.0);
-        ui.plate(r, 11.0, c.card);
+        ui.plate(r, FIT, c.card);
         let past = st.day < st.today() || !all_day && *end < st.now;
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);

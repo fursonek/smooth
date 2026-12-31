@@ -2,6 +2,7 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
+use crate::corner::Sides;
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
@@ -105,6 +106,11 @@ pub struct Glass {
     veil: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
+    line: CompositionSpriteShape,
+    body: ContainerVisual,
+    round: CompositionGeometricClip,
+    /// Around the body where corners are soft. Each cuts off one, and the body the last.
+    nest: RefCell<Vec<ContainerVisual>>,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -149,7 +155,8 @@ impl Glass {
         let shadow = c.CreateSpriteVisual()?;
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
-        body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+        let round = c.CreateGeometricClipWithGeometry(&geo)?;
+        body.SetClip(&round)?;
         let (backdrop, tint, veil) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         veil.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 1, R: 255, G: 255, B: 255 })?)?;
         veil.SetOpacity(0.0)?;
@@ -187,6 +194,10 @@ impl Glass {
             veil,
             shadow,
             rim,
+            line: shape,
+            body,
+            round,
+            nest: RefCell::new(vec![]),
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
@@ -268,9 +279,17 @@ impl Glass {
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
-        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
-        line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        let wide = if p.edge.is_some() { 2.0 } else { 1.0 };
+        let soft = self.gfx.soft.get();
+        self.cut(soft)?;
+        self.rim.Shapes()?.Clear()?;
+        if soft {
+            self.edging(wide, p)?;
+        } else {
+            self.rim.Shapes()?.Append(&self.line)?;
+        }
+        self.line.SetStrokeBrush(&rim)?;
+        self.line.SetStrokeThickness(wide)?;
 
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
         self.shadow.SetBrush(shadow)?;
@@ -279,10 +298,62 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    fn sides(&self) -> Sides<'_> {
+        Sides { x: "(g.px - g.w * g.ax)", y: "(g.py - g.h * g.ay)", w: "g.w", h: "g.h", r: "g.r", of: &self.props }
+    }
+    fn cut(&self, soft: bool) -> Result<()> {
+        let mut nest = self.nest.borrow_mut();
+        if soft != nest.is_empty() {
+            return Ok(());
+        }
+        if let (Some(first), Some(last)) = (nest.first(), nest.last()) {
+            last.Children()?.Remove(&self.body)?;
+            self.root.Children()?.Remove(first)?;
+            self.root.Children()?.InsertAbove(&self.body, &self.shadow)?;
+            nest.clear();
+        }
+        if !soft {
+            return self.body.SetClip(&self.round);
+        }
+        let mut clips = self.sides().clips(&self.gfx)?;
+        let own = clips.pop();
+        self.root.Children()?.Remove(&self.body)?;
+        for clip in clips {
+            let v = self.gfx.compositor.CreateContainerVisual()?;
+            v.SetSize(self.rim.Size()?)?;
+            v.SetClip(&clip)?;
+            match nest.last() {
+                Some(outer) => outer.Children()?.InsertAtTop(&v)?,
+                None => self.root.Children()?.InsertAbove(&v, &self.shadow)?,
+            }
+            nest.push(v);
+        }
+        if let Some(last) = nest.last() {
+            last.Children()?.InsertAtTop(&self.body)?;
+        }
+        own.map_or(Ok(()), |clip| self.body.SetClip(&clip))
+    }
+    fn edging(&self, wide: f32, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let sides = self.sides();
+        let shade = |from: String, to: String| -> Result<CompositionBrush> {
+            let b = c.CreateLinearGradientBrush()?;
+            b.SetMappingMode(CompositionMappingMode::Absolute)?;
+            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
+            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+            b.StartAnimation(h!("StartPoint"), &sides.expr(&format!("Vector2(0, {from})"))?)?;
+            b.StartAnimation(h!("EndPoint"), &sides.expr(&format!("Vector2(0, {to})"))?)?;
+            b.cast()
+        };
+        let shapes = self.rim.Shapes()?;
+        sides.edging(&self.gfx, 0.5, wide, shade)?.iter().try_for_each(|s| shapes.Append(s))
+    }
+
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
-        self.content.Parent()?.cast::<Visual>()?.SetSize(s)
+        self.nest.borrow().iter().try_for_each(|v| v.SetSize(s))?;
+        self.body.SetSize(s)
     }
 
     /// Tie content of size `w`×`h` to the resting point: while the glass grows from its bottom

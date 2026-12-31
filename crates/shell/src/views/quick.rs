@@ -1,5 +1,6 @@
 //! Quick settings: what the status island grows into.
 use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::FIT;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
@@ -52,11 +53,11 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let (tip, key) = (tray_label(ui.st, i), ui.st.tray[i].pin_key.clone());
     if ui.st.tray_drag.as_ref().is_some_and(|d| d.key == key) {
         // It hangs on the pointer, and this is where it would go.
-        ui.p.fill(q.center(26.0, 26.0), 9.0, ui.c.track);
+        ui.p.fill(q.center(26.0, 26.0), FIT, ui.c.track);
     } else {
         ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
     }
-    let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
+    let s = ui.spot(q, &tip, FIT, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
     s.drag = Some(key);
@@ -285,7 +286,7 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
     h.cut_left(8.0);
     if let Some((on, act)) = switch {
-        ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);
+        ui.toggle(h.cut_right(46.0), 0.0, super::ENDS, on, title, act);
     }
     ui.text(title, h, 15.0, 600, ui.c.text);
 }
@@ -295,13 +296,13 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
     if on {
-        ui.chosen(r, 17.0, 0.24);
+        ui.chosen(r, FIT, 0.24);
     } else {
-        ui.plate(r, 17.0, c.card);
+        ui.plate(r, FIT, c.card);
     }
     // Some have nothing to switch and only lead further.
     let role = if matches!(act, Act::Open(_) | Act::Url(_)) { Role::Button } else { Role::Toggle(on) };
-    let s = ui.spot(r, &pair(title, sub), 17.0, act);
+    let s = ui.spot(r, &pair(title, sub), FIT, act);
     s.role = role;
     s.alt = page(t);
     let mut a = r.inset(11.0, 0.0);
@@ -312,7 +313,7 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
     if let Some(m) = more {
         let b = a.cut_right(22.0);
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &pair(title, tr("more")), 17.0, m);
+        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &pair(title, tr("more")), FIT, m);
     }
     ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
@@ -322,9 +323,9 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
     let c = ui.c;
     let lit = on == Some(true);
     if lit {
-        ui.p.fill(r, 15.0, c.accent);
+        ui.p.fill(r, FIT, c.accent);
     } else {
-        ui.plate(r, 15.0, c.card);
+        ui.plate(r, FIT, c.card);
     }
     ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
     let name = rect(r.x + 2.0, r.bottom() - 25.0, r.w - 4.0, 16.0);
@@ -333,7 +334,7 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
     // Some languages need a little more room. Smaller letters are a little wider in proportion.
     let size = (10.8 * (name.w - 1.0) / ui.p.measure(short, 10.8, 400)).clamp(9.6, 10.8);
     ui.center(short, name, size, 400, if lit { c.on_accent } else { c.dim });
-    let s = ui.spot(r, label, 15.0, act);
+    let s = ui.spot(r, label, FIT, act);
     s.alt = page(t);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
@@ -555,10 +556,10 @@ fn drive(ui: &mut Ui, r: Rect, d: &Drive) {
     ui.text(&name, if sub.is_empty() { q } else { rect(q.x, q.y + 5.0, q.w, 19.0) }, 13.0, 600, c.text);
     ui.text(&sub, rect(q.x, q.y + 23.0, q.w, 16.0), 11.5, 400, c.dim);
     if let Some(first) = d.disks.first().filter(|_| !going) {
-        ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", first.letter))).detail = sub;
-        ui.plate(b, 10.0, c.track);
+        ui.spot(r, &name, super::FIT, Act::Url(format!("{}:\\", first.letter))).detail = sub;
+        ui.plate(b, super::ENDS, c.track);
         ui.center(label, b, 12.0, 600, c.text);
-        ui.spot(b, &pair(label, name), 10.0, Act::Eject(d.number));
+        ui.spot(b, &pair(label, name), super::ENDS, Act::Eject(d.number));
     }
 }
 
@@ -687,16 +688,16 @@ fn power(ui: &mut Ui, mut a: Rect) {
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     if on {
-        ui.chosen(r, 12.0, 0.22);
+        ui.chosen(r, super::FIT, 0.22);
     } else {
-        ui.plate(r, 12.0, c.card);
+        ui.plate(r, super::FIT, c.card);
     }
     let mut a = r.inset(14.0, 0.0);
     if on {
         ui.p.icon(g::CHECK, a.cut_right(20.0), 13.0, c.accent);
     }
     ui.text(label, a, 13.0, if on { 600 } else { 400 }, c.text);
-    ui.spot(r, label, 12.0, act).role = Role::Radio(on);
+    ui.spot(r, label, super::FIT, act).role = Role::Radio(on);
 }
 
 pub fn body(ui: &mut Ui, q: Quick) {
@@ -710,7 +711,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let label = tray_label(st, i);
                 let on = st.cfg.bar.tray_pins.contains(&key);
                 let hidden = st.cfg.bar.tray_hidden.contains(&key);
-                ui.plate(r, 13.0, c.card);
+                ui.plate(r, super::FIT, c.card);
                 let mut row = r.inset(12.0, 0.0);
                 if hidden {
                     let label = tr("Show again");
@@ -718,7 +719,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     ui.button(row.cut_right(w).center(w, 28.0), None, label, Kind::Normal, toggle_hidden(key));
                     row.cut_right(8.0);
                 } else {
-                    ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key.clone()));
+                    ui.toggle(r, 12.0, super::FIT, on, &label, toggle_pin(key.clone()));
                     row.cut_right(50.0);
                     ui.icon_button(row.cut_right(28.0).center(28.0, 28.0), g::HIDE, tr("Hide this icon"), toggle_hidden(key)).tip = Some(tr("Hide this icon").into());
                     row.cut_right(6.0);
@@ -734,7 +735,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let act = click(st, w);
                 let joining = act.is_none();
                 if let Some(act) = act {
-                    ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
+                    ui.spot(r, &w.ssid, FIT, act).role = Role::Radio(w.connected);
                 }
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
@@ -856,7 +857,7 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
             let label = if *connect { tr("Connect") } else { tr("Disconnect") };
             let b = q.cut_right(ui.p.measure(label, 12.0, 600) + 22.0);
             let b = b.center(b.w, 28.0);
-            ui.plate(b, 10.0, c.track);
+            ui.plate(b, super::ENDS, c.track);
             ui.center(label, b, 12.0, 600, c.text);
         }
         Some(_) => ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.faint),
@@ -870,7 +871,7 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
     ui.text(name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);
     ui.text(sub, rect(q.x, q.y + 22.0, q.w, 16.0), 11.5, 400, col);
     if let Some(act) = act {
-        let s = ui.spot(r, name, 12.0, act);
+        let s = ui.spot(r, name, FIT, act);
         s.detail = sub.into();
         s.alt = page(t);
     }
@@ -894,7 +895,7 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         } else {
             ui.picture(&IconRef::App(s.exe.clone()), i);
         }
-        ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+        ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), FIT, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
         r.cut_left(12.0);
         let mut top = r.cut_top(24.0);
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);

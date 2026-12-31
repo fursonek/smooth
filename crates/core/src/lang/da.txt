@@ -441,6 +441,7 @@ Tint = Toning
 How strongly the glass is coloured = Hvor kraftigt glasset farves
 Shadows = Skygger
 Round corners = Runde hjørner
+Continuous corners = Bløde hjørner
 Border = Kant
 Clearer = Tydeligere
 Save power = Spar strøm

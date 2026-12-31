@@ -441,6 +441,7 @@ Tint = Tonalidade
 How strongly the glass is coloured = Quanto de cor o vidro recebe
 Shadows = Sombras
 Round corners = Cantos arredondados
+Continuous corners = Cantos contínuos
 Border = Borda
 Clearer = Mais visível
 Save power = Economizar energia

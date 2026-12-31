@@ -446,6 +446,7 @@ Tint = غلظت رنگ
 How strongly the glass is coloured = میزان رنگ‌گرفتگی شیشه
 Shadows = سایه‌ها
 Round corners = گوشه‌های گرد
+Continuous corners = گوشه‌های پیوسته
 Border = حاشیه
 Clearer = شفاف‌تر
 Save power = صرفه‌جویی در مصرف

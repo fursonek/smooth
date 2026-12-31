@@ -441,6 +441,7 @@ Tint = Ton
 How strongly the glass is coloured = Hur starkt glaset färgas
 Shadows = Skuggor
 Round corners = Runda hörn
+Continuous corners = Mjuka hörn
 Border = Kant
 Clearer = Tydligare
 Save power = Spara energi

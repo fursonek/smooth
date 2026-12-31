@@ -153,7 +153,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.text(&name, t, 13.0, 600, c.text);
                 let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
                 level(ui, b, 1.0 - part(d.free, d.total));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+                ui.spot(r, &name, super::FIT, Act::Url(format!("{}:\\", d.letter)));
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
@@ -187,7 +187,7 @@ fn more_apps(ui: &mut Ui) {
         for t in row {
             let r = line.cut_left(84.0).inset(2.0, 2.0);
             let AppButton { name, act, menu, .. } = button(st, t);
-            ui.spot(r, &name, 14.0, act).alt = menu;
+            ui.spot(r, &name, super::FIT, act).alt = menu;
             let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
             ui.picture(&IconRef::App(t.id.clone()), icon);
             if let Some(b) = st.badge(t) {
@@ -271,7 +271,7 @@ fn top(ui: &mut Ui, mut a: Rect, by: By) {
             By::Gpu => share(p.gpu),
         };
         if let Some(act) = act {
-            let s = ui.spot(all, &name, 11.0, act.clone());
+            let s = ui.spot(all, &name, super::FIT, act.clone());
             (s.alt, s.detail) = (act, says.clone());
         }
         ui.right(&says, r.cut_right(74.0), 12.5, 600, c.text);
@@ -343,9 +343,9 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.date.weekday())) };
         let row = rect(r.x - 8.0, r.y + 1.0, r.w + 16.0, r.h - 2.0);
         if n == st.forecast {
-            ui.plate(row, 9.0, c.card);
+            ui.plate(row, super::FIT, c.card);
         }
-        ui.spot(row, &name, 9.0, Act::Forecast(n)).role = Role::Radio(n == st.forecast);
+        ui.spot(row, &name, super::FIT, Act::Forecast(n)).role = Role::Radio(n == st.forecast);
         ui.text(&name, r.cut_left(106.0), 13.0, 400, c.text);
         ui.p.text(sky_glyph(d.sky, true), r.cut_left(28.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Center));
         ui.right(&chance(d.rain), r.cut_left(36.0), 11.5, 400, c.accent);
@@ -585,7 +585,7 @@ fn github(ui: &mut Ui, mut a: Rect) {
     if !user.is_empty() {
         // Also the way to see whether the name is right, as long as there is nothing else.
         let w = ui.p.measure(user, 12.5, 400) + 16.0;
-        ui.spot(rect(a.right() + 8.0 - w, a.y, w, 24.0), tr("Open profile"), 8.0, profile.clone());
+        ui.spot(rect(a.right() + 8.0 - w, a.y, w, 24.0), tr("Open profile"), super::FIT, profile.clone());
     }
     title(ui, &mut a, "GitHub", user);
     if user.is_empty() || st.github.is_empty() {
@@ -651,10 +651,10 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     for (d, r) in week.into_iter().zip(t.columns(7, 8.0)) {
         let v = st.screen.total(d) as f32 / max;
         let bar = rect(r.x + 4.0, r.y, r.w - 8.0, r.h - 24.0);
-        ui.plate(bar, 8.0, c.card);
+        ui.plate(bar, super::PIECE, c.card);
         let q = rect(bar.x, bar.bottom() - (bar.h * v).max(if v > 0.0 { 8.0 } else { 0.0 }), bar.w, (bar.h * v).max(8.0));
         if v > 0.0 {
-            ui.p.fill(q, 8.0, if d == day { c.accent } else { c.accent.alpha(0.38) });
+            ui.p.fill(q, super::PIECE, if d == day { c.accent } else { c.accent.alpha(0.38) });
         }
         ui.center(
             weekday_short(d.weekday()).trim_end_matches('.'),
@@ -664,7 +664,7 @@ fn screen(ui: &mut Ui, mut a: Rect) {
             if d == day { c.text } else { c.faint },
         );
         if d <= today {
-            ui.spot(r, &pair(weekday(d.weekday()), span(st.screen.total(d))), 9.0, Act::ScreenDay(d.days() - today.days())).role = Role::Radio(d == day);
+            ui.spot(r, &pair(weekday(d.weekday()), span(st.screen.total(d))), super::FIT, Act::ScreenDay(d.days() - today.days())).role = Role::Radio(d == day);
         }
     }
     let top = st.screen.top(day, 6);
@@ -710,9 +710,9 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let r = rect(13.0 + (n % most) as f32 * 236.0, 13.0 + (n / most) as f32 * step, PREVIEW.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
-            ui.chosen(r, 15.0, 0.18);
+            ui.chosen(r, super::FIT, 0.18);
         }
-        ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
+        ui.spot(r, &w.title, super::FIT, Act::Window(w.hwnd)).role = Role::Radio(on);
         preview(ui, w, r, true, player);
     }
 }
@@ -728,14 +728,15 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     if shot.h <= 0.0 {
         return;
     }
-    ui.plate(shot, 9.0, ui.c.card);
+    let inner = super::CARD - 8.0;
+    ui.plate(shot, inner, ui.c.card);
     if w.minimized {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
                 let side = (shot.h - 16.0).min(104.0);
                 let tint = music_color(ui.st);
-                ui.wash(shot, 9.0, tint, 0.08);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+                ui.wash(shot, inner, tint, 0.08);
+                ui.p.image(&cover.1, shot.center(side, side), super::PIECE, 1.0);
                 return;
             }
         }
@@ -778,11 +779,11 @@ pub fn body(ui: &mut Ui, w: &What) {
         for (p, r) in row.iter().zip(a.cut_top(88.0).columns(3, 8.0)) {
             let r = rect(r.x, r.y, r.w, r.h - 8.0);
             match st.icon(&format!("wall:{p}")) {
-                Some(b) => ui.p.image(&b, r, 12.0, 1.0),
-                None => ui.plate(r, 12.0, ui.c.card),
+                Some(b) => ui.p.image(&b, r, super::FIT, 1.0),
+                None => ui.plate(r, super::FIT, ui.c.card),
             }
             let name = smooth_platform::util::file_stem(p);
-            ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
+            ui.spot(r, &name, super::FIT, Act::Wallpaper(p.clone()));
         }
     }
 }

@@ -445,6 +445,7 @@ Tint = Tint
 How strongly the glass is coloured = Intensitat del tint del vidre
 Shadows = Ombres
 Round corners = Cantonades arrodonides
+Continuous corners = Cantonades contínues
 Border = Vora
 Clearer = Més nítid
 Save power = Estalvia energia

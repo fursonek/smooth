@@ -438,6 +438,7 @@ Tint = Árnyalat
 How strongly the glass is coloured = Milyen erősen színezett az üveg
 Shadows = Árnyékok
 Round corners = Lekerekített sarkok
+Continuous corners = Folytonos sarkok
 Border = Szegély
 Clearer = Erősebb
 Save power = Energiatakarékosság

@@ -1,5 +1,6 @@
 //! A small vocabulary for drawing interface: rounded boxes, text, icons, rings, charts.
 //! All coordinates are device-independent pixels.
+use crate::corner;
 use crate::gfx::Gfx;
 use crate::reading::{reads_rtl, shown};
 use smooth_shapes::color::Color;
@@ -321,12 +322,18 @@ impl Bitmap {
     }
 }
 
+/// A radius that depends on the size alone.
+pub const FIT: f32 = -1.0;
+/// Round ends.
+pub const ENDS: f32 = f32::INFINITY;
+
 pub struct Painter<'a> {
     dc: &'a ID2D1DeviceContext,
     gfx: &'a Gfx,
     base: Matrix3x2,
     pub scale: f32,
     pub size: (f32, f32),
+    pub round: f32,
     /// What can really be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
@@ -351,7 +358,7 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, verbatim: Cell::new(false) }
+        Self { dc, gfx, base, scale, size, round: 1.0, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, verbatim: Cell::new(false) }
     }
     /// Lay everything out from right to left. Who draws goes on counting from the left; only here it is turned around.
     /// Pictures, rings and the letters themselves stay as they are.
@@ -410,30 +417,58 @@ impl<'a> Painter<'a> {
             self.dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(a.0, a.1), endPoint: v2(b.0, b.1) }, None, &col).ok()
         }
     }
+    pub fn fit(&self, a: Rect, radius: f32) -> f32 {
+        let short = a.w.min(a.h);
+        match radius {
+            FIT => match short {
+                ..20.0 => short * 0.3,
+                ..23.0 => 6.0,
+                ..32.0 => 9.0,
+                ..60.0 => 12.0,
+                _ => 18.0,
+            },
+            r => r.min(short / 2.0),
+        }
+    }
+    /// With the setting applied. Exactly half the shorter side means a circle, which stays one.
+    pub fn radius(&self, a: Rect, radius: f32) -> f32 {
+        let q = self.fit(a, radius);
+        match radius {
+            // As round as a field next to it, until both are close to 100 %.
+            ENDS => q * self.round.powf(1.5),
+            _ if (radius - a.w.min(a.h) / 2.0).abs() < 0.01 => q,
+            _ => q * self.round,
+        }
+    }
+    fn fill_box(&self, a: Rect, radius: f32, b: &ID2D1Brush) {
+        let q = self.radius(a, radius);
+        match corner::outline(self.gfx, a, q) {
+            Some(g) => unsafe { self.dc.FillGeometry(&g, b, None) },
+            None => unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, b) },
+        }
+    }
     pub fn fill(&self, a: Rect, radius: f32, col: Color) {
         if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
             return;
         }
-        let a = self.at(a);
-        let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
-            unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
+            self.fill_box(self.at(a), radius, &b);
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
-        let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         let start = (self.at_x(a.x), a.y);
         let end = if horizontal { (self.at_x(a.right()), a.y) } else { (start.0, a.bottom()) };
-        let a = self.at(a);
         if let Some(b) = self.gradient(stops, start, end) {
-            unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
+            self.fill_box(self.at(a), radius, &b);
         }
     }
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
-        let a = self.at(a).inset(width / 2.0, width / 2.0);
-        let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
+        let (a, q) = (self.at(a).inset(width / 2.0, width / 2.0), (self.radius(a, radius) - width / 2.0).max(0.0));
         if let Some(b) = self.brush(col) {
-            unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) }
+            match corner::outline(self.gfx, a, q) {
+                Some(g) => unsafe { self.dc.DrawGeometry(&g, &b, width, None) },
+                None => unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) },
+            }
         }
     }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
@@ -653,7 +688,7 @@ impl<'a> Painter<'a> {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
             let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
             if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
-                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
+                self.fill_box(a, radius, &br);
             }
         }
     }
@@ -675,6 +710,7 @@ impl<'a> Painter<'a> {
         // Things may stick out of `r`, so only the outer limits count.
         p.seen = self.seen.offset(-r.x, -r.y);
         p.mirrored = self.mirrored;
+        p.round = self.round;
         draw(&mut p);
         drop(p);
         unsafe { self.dc.SetTransform(&self.base) }
