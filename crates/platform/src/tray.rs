@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -156,10 +157,11 @@ struct Located {
     uid: u32,
     guid: u128,
     place: RECT,
+    at: Instant,
 }
 impl Located {
     fn new(i: &Icon, place: RECT) -> Self {
-        Self { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place }
+        Self { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place, at: Instant::now() }
     }
 }
 /// The one under the pointer, and the one clicked last: its menu stays after the pointer has gone.
@@ -472,6 +474,33 @@ fn names(answer: LRESULT, bars: &[HWND]) -> bool {
     bars.iter().any(|b| id(*b) as u32 == answer.0 as u32)
 }
 
+/// Some programs do not look where their icon is and place their panel by the edge of the taskbar alone. Explorer's is still
+/// at the bottom, so the panel would open there, however far up the icon is. For an icon in the upper half, tell of a taskbar
+/// at the top that ends where the icon begins, or where the room for windows does (`room`) below a bar at the top.
+fn beside_icon(answer: &mut AppBarDataV2, icon: RECT, screen: RECT, room: i32) {
+    let (x, y) = ((icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2);
+    let on_screen = (screen.left..screen.right).contains(&x) && (screen.top..screen.bottom).contains(&y);
+    if on_screen && y < (screen.top + screen.bottom) / 2 {
+        answer.edge = ABE_TOP;
+        answer.rect = RECT { bottom: icon.top.max(room), ..screen };
+    }
+}
+/// The question does not say who asks: `source_pid` is our own. So go by the icon clicked last: it was only just clicked, or
+/// a window of its program is in front (`in_front`) that is no window to stay, as an open panel that changes size asks again.
+fn places_panel(since_click: Duration, in_front: bool, stays: bool) -> bool {
+    since_click < Duration::from_secs(2) || in_front && !stays
+}
+/// Explorer has icons, too, but also the desktop, which would be in front for hours.
+fn panel_in_front(owner: u32, front: u32, shell: bool) -> bool {
+    owner != 0 && front == owner && !shell
+}
+/// Where the icon is whose program is about to place its panel.
+fn panel_icon() -> Option<RECT> {
+    let (owner, place, at) = CLICKED.lock().unwrap().as_ref().map(|c| (c.hwnd, c.place, c.at))?;
+    let (front, pid) = (crate::wins::foreground(), window_pid(owner));
+    places_panel(at.elapsed(), panel_in_front(pid, window_pid(front), crate::wins::is_shell(pid)), crate::wins::stays(front)).then_some(place)
+}
+
 /// `SHAppBarMessage` allocates its shared `APPBARDATA` block for whichever process owns the
 /// topmost `Shell_TrayWnd` (us). Re-allocate it for Explorer's process before forwarding so
 /// in-process, elevated, and third-party AppBar calls (`ABM_QUERYPOS`, `ABM_SETPOS`, etc.) all
@@ -513,7 +542,14 @@ unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
         let back = unsafe { (sh.lock)(new_h, explorer_pid) };
         if !back.is_null() {
             unsafe {
-                std::ptr::copy_nonoverlapping(back as *const u8, old as *mut u8, size_of::<AppBarDataV2>());
+                let mut answer = std::ptr::read_unaligned(back as *const AppBarDataV2);
+                if msg.message == ABM_GETTASKBARPOS {
+                    if let (Some(icon), Some(m)) = (panel_icon(), crate::util::monitors().into_iter().find(|m| m.primary)) {
+                        let screen = RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h };
+                        beside_icon(&mut answer, icon, screen, crate::taskbar::work_area(m.id).map_or(m.y, |r| r.1));
+                    }
+                }
+                std::ptr::write_unaligned(old as *mut AppBarDataV2, answer);
                 let _ = (sh.unlock)(back);
             }
         }
@@ -1152,7 +1188,7 @@ mod tests {
             b
         };
         // On a screen to the left of the main one.
-        let mut i = Located { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
+        let mut i = Located { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 }, at: Instant::now() };
         let pair = |v: Option<isize>| v.map(|v| (v as i16, (v >> 16) as i16));
         assert_eq!(pair(whereabouts(&ask(1, 0xFFFF_FF00, 7, 0), &i)), Some((-300, 1030)));
         assert_eq!(pair(whereabouts(&ask(2, 0xFFFF_FF00, 7, 0), &i)), Some((32, 32)), "the size and not the other corner");
@@ -1248,6 +1284,36 @@ mod tests {
         assert!(names(LRESULT(0x8000_0100), &bars), "without the sign");
         assert!(!names(LRESULT(0x1_04D3), &bars), "the bar of another program");
         assert!(!names(LRESULT(0x1_04D2), &[]));
+    }
+    #[test]
+    fn a_panel_opens_beside_an_icon_in_the_upper_half() {
+        let screen = RECT { left: 0, top: 0, right: 3840, bottom: 2160 };
+        let below = RECT { top: 2112, ..screen };
+        let ask = |top: i32, left: i32, room: i32| {
+            let mut a = AppBarDataV2 { size: 40, hwnd: 1, callback: 0, edge: ABE_BOTTOM, rect: below, param: 0 };
+            beside_icon(&mut a, RECT { left, top, right: left + 48, bottom: top + 48 }, screen, room);
+            (a.edge, a.rect)
+        };
+        assert_eq!(ask(300, 3778, 0), (ABE_TOP, RECT { bottom: 300, ..screen }));
+        assert_eq!(ask(-4, 3778, 0), (ABE_TOP, RECT { bottom: 0, ..screen }), "never above the screen");
+        assert_eq!(ask(12, 1900, 81), (ABE_TOP, RECT { bottom: 81, ..screen }), "below a bar at the top, not over it");
+        assert_eq!(ask(1500, 3778, 0), (ABE_BOTTOM, below), "at the bottom Explorer's answer is right");
+        assert_eq!(ask(300, -500, 0), (ABE_BOTTOM, below), "an icon on another screen");
+    }
+    #[test]
+    fn only_who_opens_a_panel_is_told_about_the_icon() {
+        let (soon, later) = (Duration::from_millis(100), Duration::from_secs(60));
+        assert!(places_panel(soon, false, false), "just clicked, the panel is not in front yet");
+        assert!(places_panel(later, true, false), "the open panel changes size");
+        assert!(!places_panel(later, false, false), "somebody else asks later");
+        assert!(!places_panel(later, true, true), "a window that was opened from the icon is in use");
+    }
+    #[test]
+    fn a_program_that_ended_and_explorer_have_no_panel_in_front() {
+        assert!(panel_in_front(42, 42, false));
+        assert!(!panel_in_front(42, 43, false), "another program");
+        assert!(!panel_in_front(0, 0, false), "the program has ended, and nothing is in front");
+        assert!(!panel_in_front(42, 42, true), "Explorer's desktop is no panel");
     }
     #[test]
     fn appbar_wire_layout_matches_windows() {

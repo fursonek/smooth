@@ -294,6 +294,8 @@ reserved, so no line of the desktop shows between it and a maximised window. The
 there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
+Some programs ask where the taskbar is (`ABM_GETTASKBARPOS`) to place the panel of their tray icon. When that icon was clicked just now and is in
+the upper half of the screen, they are told of a taskbar at the top that ends at the icon, or the panel would open at the bottom.
 
 Windows asks every shell hook where a window goes when it is minimised (`HSHELL_GETMINRECT`) and waits only a moment for the answer. The
 main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar
