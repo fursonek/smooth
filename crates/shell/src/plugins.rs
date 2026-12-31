@@ -385,10 +385,28 @@ mod tests {
         let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../python");
         let dir = std::env::temp_dir().join(format!("smooth-group-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for file in ["main.py", "smooth_plugin.py"] {
-            std::fs::copy(src.join(file), dir.join(file)).unwrap();
-        }
+        // The editable tutorial may have a different set of islands on each machine.
+        std::fs::copy(src.join("smooth_plugin.py"), dir.join("smooth_plugin.py")).unwrap();
+        std::fs::write(
+            dir.join("main.py"),
+            r#"from smooth_plugin import Group, Island
+app = Group()
+count = 0
+@app.island("Clock", every=1)
+def clock(click):
+    return Island("12:00")
+@app.island("Counter")
+def counter(click):
+    global count
+    if click == "plus":
+        count += 1
+    return Island(str(count))
+app.run()
+"#,
+        )
+        .unwrap();
         let output = std::process::Command::new("python.exe").args(["-B", "-S", "main.py", "--manifest"]).current_dir(&dir).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let m = plugins::manifest(owner, &String::from_utf8(output.stdout).unwrap()).unwrap();
         let command = m.command.clone();
         let members: Vec<_> = m.expand(owner).into_iter().map(|(id, m)| (id, m.shared.unwrap().1)).collect();
@@ -404,7 +422,7 @@ mod tests {
         let now = Instant::now();
         assert_eq!(g.update(now, |_| false), None);
         assert_eq!(g.update(now, |_| true), Some(now + Duration::from_secs(1)));
-        assert_eq!(receive().len(), 2);
+        assert_eq!(receive().into_iter().map(|p| p.0).collect::<Vec<_>>(), [clock, counter]);
         g.click(counter, "plus");
         let reply = receive();
         assert_eq!((reply[0].0, reply[0].1.text.as_str()), (counter, "1"));

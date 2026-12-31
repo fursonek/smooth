@@ -55,7 +55,24 @@ def view(click):
         events = [{"update": ["counter", "clock"]}, {"island": "counter", "click": "plus"},
                   {"update": ["clock"]}, {"island": "counter", "click": "plus"},
                   {"island": "counter", "click": "zero"}]
-        result = subprocess.run([sys.executable, "-B", "-S", "main.py"], cwd=Path(__file__).parent,
+        code = """
+from smooth_plugin import Group, Island
+app = Group()
+count = 0
+@app.island("Counter")
+def counter(click):
+    global count
+    if click == "plus":
+        count += 1
+    if click == "zero":
+        count = 0
+    return Island(str(count))
+@app.island("Clock", every=1)
+def clock(click):
+    return Island("12:00")
+app.run()
+"""
+        result = subprocess.run([sys.executable, "-B", "-S", "-c", code], cwd=Path(__file__).parent,
                                 input="".join(json.dumps(e) + "\n" for e in events).encode(),
                                 capture_output=True, check=True, timeout=10)
         replies = [json.loads(line)["updates"] for line in result.stdout.splitlines()]

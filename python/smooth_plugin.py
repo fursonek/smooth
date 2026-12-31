@@ -98,7 +98,7 @@ class Group:
         return register
 
     def manifest(self):
-        """The workshop copies the chosen script as main.py next to this manifest."""
+        """Describe a group whose entry point is main.py next to plugin.toml."""
         lines = ['command = ["python.exe", "-B", "-S", "main.py"]']
         for key, (name, every, _) in self._views.items():
             lines.extend(["", "[[islands]]", f'id = "{key}"',
