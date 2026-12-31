@@ -663,6 +663,9 @@ pub mod tests {
             let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
             Self { gfx: smooth_compose::Gfx::new().unwrap(), _queue }
         }
+        pub fn pixels(&self, st: &State, view: impl FnOnce(&mut Ui)) -> Vec<u8> {
+            self.gfx.offscreen(19, 19, 1.0, |p| view(&mut Ui::new(p, st, screen(1080.0)))).unwrap()
+        }
         pub fn draw(&self, st: &State, ctx: Ctx, (w, h): (f32, f32), view: impl FnOnce(&mut Ui)) -> Out {
             let mut out = Out::default();
             let paint = |p: &mut Painter| {
