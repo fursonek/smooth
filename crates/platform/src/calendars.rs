@@ -1,5 +1,5 @@
 //! Days in other calendars than the Gregorian one. Windows has those in its ICU, which is only loaded once one is wanted.
-use smooth_core::calendars::{locale, vietnamese, Day};
+use smooth_core::calendars::{bikram, locale, vietnamese, Day};
 use smooth_core::config::Calendar;
 use smooth_core::date::Date;
 use smooth_core::i18n;
@@ -112,7 +112,14 @@ pub fn day(of: Calendar, day: Date) -> Option<Rc<Day>> {
         if known.days.len() > 200 {
             known.days.clear();
         }
-        let found = if of == Calendar::Vietnamese { Some(vietnamese(day)) } else { known.writer.as_ref().and_then(|w| w.day(day)) }.map(Rc::new);
+        let found = if of == Calendar::Vietnamese {
+            Some(vietnamese(day))
+        } else if of == Calendar::BikramSambat {
+            bikram(day)
+        } else {
+            known.writer.as_ref().and_then(|w| w.day(day))
+        }
+        .map(Rc::new);
         known.days.push((day, found.clone()));
         found
     })
@@ -137,6 +144,8 @@ mod tests {
         let of = on(Calendar::Chinese, 2026, 5, 17);
         assert_eq!((of.first(), of.title.as_str(), of.full.as_str()), (true, "四月", "四月初一"));
         assert_eq!(on(Calendar::Vietnamese, 2026, 5, 17).full, "1/4");
+        assert_eq!(on(Calendar::BikramSambat, 2026, 5, 14).full, "Baisakh 31");
+        assert_eq!(on(Calendar::BikramSambat, 2024, 4, 13).digits, "1/1/2081");
         assert_eq!(day(Calendar::Off, Date::new(2026, 5, 14)), None);
     }
 }
