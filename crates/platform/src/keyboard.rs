@@ -174,13 +174,16 @@ pub enum Ask {
 /// Tells what the keyboard types, whenever it is asked and something is new. Sleeps in between, and ends with the sender.
 pub fn start(post: Post<Now>) -> Sender<Ask> {
     // A change comes a moment after the keys for it, and with an input method a longer one.
-    const LOOKS: [u64; 2] = [60, 240];
+    const ARRIVED: &[u64] = &[60, 240];
+    // In the window that is known already, any change is news. Whoever goes through the languages quickly sees each of them:
+    // the next change must not put off the look at this one.
+    const CHANGED: &[u64] = &[0, 20, 40, 240];
     let (tx, rx) = channel();
     crate::util::thread("keyboard", move || {
         let mut now = Now::default();
-        let (mut window, mut looks) = (0, LOOKS.len());
+        let (mut window, mut looks) = (0, [].iter());
         loop {
-            let ask = match LOOKS.get(looks) {
+            let ask = match looks.next() {
                 Some(ms) => rx.recv_timeout(Duration::from_millis(*ms)),
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -193,13 +196,12 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                         Ask::Choose(h, id) => (h, Some(id)),
                         Ask::Next(h, by) => (h, layout(typed_into(hwnd(h)).1).and_then(|now| next(&ids(), now, by))),
                     };
-                    (window, looks) = (h, 0);
+                    (window, looks) = (h, if h == now.window { CHANGED } else { ARRIVED }.iter());
                     if let Some(id) = to {
                         new.refused = !choose(h, id);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    looks += 1;
                     new.refused = false;
                     let (part, thread) = typed_into(hwnd(window));
                     // Nothing for a window that is gone, so nobody is asked about it either.
