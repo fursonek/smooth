@@ -205,9 +205,11 @@ that has not come after five seconds, the list says that Windows may be waiting,
 things. It says "may", because bad reception can take as long. If it does not work, a new network is forgotten again, so a wrong password does not
 stay. A saved one stays, for it holds whom to trust. Only its name and password are replaced, and Smooth asks for them once they have failed.
 
-A new network that has Passpoint gets TTLS instead, which is what Passpoint has for names and passwords. The name goes out only once the connection is
-encrypted. Before that, everybody around can read along, and the network hears no more than `anonymous@example.com`, which is enough to find the
-provider.
+Windows also says which networks have Passpoint, and lists them once for each provider that gets somebody in. Smooth makes one of them. It takes the
+provider in use, or else one whose own network this is, before one that is only a guest there. They are joined by the name of the profile, because the
+profile of a provider does not know what the network is called. A new one gets a profile for itself, with TTLS, which is what Passpoint has for names
+and passwords. The name goes out only once the connection is encrypted. Before that, everybody around can read along, and the network hears no more
+than `anonymous@example.com`, which is enough to find the provider.
 
 ## Batteries of devices
 
@@ -653,7 +655,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `wifi-login`, `wifi-asks`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
+  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `wifi-login`, `wifi-asks`, `wifi-passpoint`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
