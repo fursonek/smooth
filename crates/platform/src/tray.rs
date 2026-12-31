@@ -151,6 +151,7 @@ fn parse(b: &[u8]) -> Option<Request> {
 }
 
 /// An icon and its place on screen.
+#[derive(Clone, Copy)]
 struct Located {
     hwnd: isize,
     uid: u32,
@@ -161,27 +162,55 @@ impl Located {
     fn new(i: &Icon, place: RECT) -> Self {
         Self { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place }
     }
+    /// Whether a request names this icon. A request by number still finds an icon that was registered by GUID.
+    fn answers(&self, guid: u128, hwnd: isize, uid: u32) -> bool {
+        if guid != 0 {
+            self.guid == guid
+        } else {
+            (self.hwnd, self.uid) == (hwnd, uid)
+        }
+    }
 }
-/// The one under the pointer, and the one clicked last: its menu stays after the pointer has gone.
-static HOVERED: Mutex<Option<Located>> = Mutex::new(None);
-static CLICKED: Mutex<Option<Located>> = Mutex::new(None);
+/// Icons whose place on screen is known, most recently seen last. A program may ask for an icon's
+/// rectangle without touching it, or after the pointer has left; Explorer answers for every icon it
+/// holds, so keeping only the hovered and clicked ones made such questions fail. Bounded so programs
+/// that come and go cannot grow it without end.
+const KNOWN_PLACES: usize = 64;
+static PLACES: Mutex<Vec<Located>> = Mutex::new(Vec::new());
 
-/// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there. It asks
-/// twice, for the corner and for the size. Explorer would name a place on its hidden taskbar.
-/// Questions about icons that nobody touches still go to Explorer.
-fn whereabouts(b: &[u8], icon: &Located) -> Option<isize> {
+/// Remember where an icon is. Moves it to the end, dropping the least recently seen beyond `KNOWN_PLACES`.
+fn remember_place(i: &Icon, place: RECT) {
+    let mut all = PLACES.lock().unwrap();
+    if let Some(at) = all.iter().position(|p| p.hwnd == i.hwnd && p.uid == i.uid) {
+        all.remove(at);
+    }
+    all.push(Located::new(i, place));
+    if all.len() > KNOWN_PLACES {
+        all.remove(0);
+    }
+}
+/// An icon that its program removed has no place anymore.
+fn forget_place(i: &Icon) {
+    PLACES.lock().unwrap().retain(|p| p.hwnd != i.hwnd || p.uid != i.uid);
+}
+
+/// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu or popup there.
+/// It asks twice, for the corner and for the size. Explorer would name a place on its hidden
+/// taskbar; here any icon whose place is known answers, not only the one just touched.
+fn whereabouts(b: &[u8]) -> Option<isize> {
     let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     if u(0)? != 0x3475_3423 {
         return None;
     }
-    let guid = u128::from_le_bytes(b.get(24..40)?.try_into().unwrap());
-    let same = if guid != 0 { guid == icon.guid } else { (u(16)? as i32 as isize, u(20)?) == (icon.hwnd, icon.uid) };
+    let (guid, hwnd, uid) = (u128::from_le_bytes(b.get(24..40)?.try_into().unwrap()), u(16)? as i32 as isize, u(20)?);
+    let all = PLACES.lock().unwrap();
+    let icon = all.iter().rev().find(|p| p.answers(guid, hwnd, uid))?;
     let (x, y) = match u(4)? {
         1 => (icon.place.left, icon.place.top),
         2 => (icon.place.right - icon.place.left, icon.place.bottom - icon.place.top),
         _ => return None,
     };
-    same.then_some(((y as i16 as i32) << 16 | x as u16 as i32) as isize)
+    Some(((y as i16 as i32) << 16 | x as u16 as i32) as isize)
 }
 
 const ADD: u32 = 0;
@@ -665,8 +694,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                    let look = |i: &Mutex<Option<Located>>| i.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i));
-                    if let Some(at) = look(&HOVERED).or_else(|| look(&CLICKED)) {
+                    if let Some(at) = whereabouts(bytes) {
                         return LRESULT(at);
                     }
                 }
@@ -682,7 +710,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
                     let image = |i| image::from_hicon(HICON(i as _));
-                    match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
+                    match apply(&mut host.icons, &r, image, |i| {
+                        host.restart.remember(&i, window_pid);
+                        forget_place(&i);
+                    }) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
@@ -756,7 +787,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
-                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    host.icons.retain(|i| {
+                        let alive = IsWindow(Some(hwnd(i.hwnd))).as_bool();
+                        if !alive {
+                            forget_place(i);
+                        }
+                        alive
+                    });
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
                     }
@@ -925,7 +962,7 @@ impl Hover {
         }
         let Some((_, at, _)) = &mut self.over else { return };
         // Known before the owner hears of the pointer, since it may ask at once.
-        *HOVERED.lock().unwrap() = Some(Located::new(i, place));
+        remember_place(i, place);
         if std::mem::replace(at, (x, y)) != (x, y) {
             tell(i, WM_MOUSEMOVE, x, y);
         }
@@ -942,7 +979,7 @@ impl Hover {
     }
     pub fn end(&mut self) {
         let Some((i, (x, y), rested)) = self.over.take() else { return };
-        *HOVERED.lock().unwrap() = None;
+        // The place stays known after the pointer leaves, as Explorer still knows its icons.
         tell(&i, WM_MOUSELEAVE, x, y);
         if rested && i.version >= 4 {
             tell(&i, NIN_POPUPCLOSE, x, y);
@@ -956,7 +993,7 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
         if !reachable(i) {
             return;
         }
-        *CLICKED.lock().unwrap() = Some(Located::new(i, place));
+        remember_place(i, place);
         let _ = AllowSetForegroundWindow(owner_pid(i));
         let send = |msg| tell(i, msg, x, y);
         send(WM_MOUSEMOVE);
@@ -999,6 +1036,13 @@ pub fn double_click_time() -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Tests below share the process-wide `PLACES` table.
+    static PLACES_TEST: Mutex<()> = Mutex::new(());
+    fn places_test() -> std::sync::MutexGuard<'static, ()> {
+        let guard = PLACES_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        PLACES.lock().unwrap().clear();
+        guard
+    }
     fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
         let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -1146,22 +1190,58 @@ mod tests {
     }
     #[test]
     fn a_program_learns_where_its_icon_was_clicked() {
+        let _places = places_test();
         let ask = |what: u32, window: u32, uid: u32, guid: u128| {
             let mut b: Vec<u8> = [0x3475_3423, what, 40, 0, window, uid].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
             b.extend(guid.to_le_bytes());
             b
         };
         // On a screen to the left of the main one.
-        let mut i = Located { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
+        let rect = RECT { left: -300, top: 1030, right: -268, bottom: 1062 };
+        let mut icon = Icon { hwnd: -256, uid: 7, ..Default::default() };
+        remember_place(&icon, rect);
         let pair = |v: Option<isize>| v.map(|v| (v as i16, (v >> 16) as i16));
-        assert_eq!(pair(whereabouts(&ask(1, 0xFFFF_FF00, 7, 0), &i)), Some((-300, 1030)));
-        assert_eq!(pair(whereabouts(&ask(2, 0xFFFF_FF00, 7, 0), &i)), Some((32, 32)), "the size and not the other corner");
-        assert_eq!(whereabouts(&ask(1, 0xFFFF_FF00, 8, 0), &i), None, "another icon");
-        assert_eq!(whereabouts(&ask(1, 0, 0, 5), &i), None);
-        i.guid = 5;
-        assert_eq!(pair(whereabouts(&ask(1, 0, 0, 5), &i)), Some((-300, 1030)));
-        assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
-        assert_eq!(whereabouts(&[], &i), None);
+        assert_eq!(pair(whereabouts(&ask(1, 0xFFFF_FF00, 7, 0))), Some((-300, 1030)));
+        assert_eq!(pair(whereabouts(&ask(2, 0xFFFF_FF00, 7, 0))), Some((32, 32)), "the size and not the other corner");
+        assert_eq!(whereabouts(&ask(1, 0xFFFF_FF00, 8, 0)), None, "another icon");
+        assert_eq!(whereabouts(&ask(1, 0, 0, 5)), None);
+        icon.guid = 5;
+        remember_place(&icon, rect);
+        assert_eq!(pair(whereabouts(&ask(1, 0, 0, 5))), Some((-300, 1030)));
+        assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30]), None);
+        assert_eq!(whereabouts(&[]), None);
+        forget_place(&icon);
+    }
+    #[test]
+    fn every_placed_icon_answers_not_only_the_one_just_touched() {
+        let _places = places_test();
+        let ask = |what: u32, window: u32, uid: u32| {
+            let mut b: Vec<u8> = [0x3475_3423, what, 40, 0, window, uid].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+            b.extend([0u8; 16]);
+            b
+        };
+        let pair = |v: Option<isize>| v.map(|v| (v as i16, (v >> 16) as i16));
+        let a = Icon { hwnd: 0x1111_2233, uid: 9, ..Default::default() };
+        let b = Icon { hwnd: 0x1111_2244, uid: 1, ..Default::default() };
+        remember_place(&a, RECT { left: 100, top: 200, right: 132, bottom: 232 });
+        remember_place(&b, RECT { left: 400, top: 500, right: 432, bottom: 532 });
+        // Asking about an icon after another took the pointer, as WeChat does for its unread popup.
+        assert_eq!(pair(whereabouts(&ask(1, 0x1111_2233, 9))), Some((100, 200)));
+        assert_eq!(pair(whereabouts(&ask(2, 0x1111_2233, 9))), Some((32, 32)));
+        // The same icon moved, as when a panel opens: its latest place is the answer.
+        remember_place(&a, RECT { left: 700, top: 800, right: 732, bottom: 832 });
+        assert_eq!(pair(whereabouts(&ask(1, 0x1111_2233, 9))), Some((700, 800)));
+        // Another icon stays known too.
+        assert_eq!(pair(whereabouts(&ask(1, 0x1111_2244, 1))), Some((400, 500)));
+        // No more than KNOWN_PLACES icons are kept; the oldest is dropped, the newest stays.
+        for n in 0..KNOWN_PLACES as u32 + 4 {
+            let icon = Icon { hwnd: 0x2222_0000 + n as isize, uid: n, ..Default::default() };
+            remember_place(&icon, RECT { left: n as i32, top: 0, right: n as i32 + 1, bottom: 1 });
+        }
+        assert_eq!(whereabouts(&ask(1, 0x1111_2233, 9)), None, "the oldest were dropped");
+        assert_eq!(pair(whereabouts(&ask(1, 0x2222_0000 + KNOWN_PLACES as u32 + 3, KNOWN_PLACES as u32 + 3))), Some((KNOWN_PLACES as i16 + 3, 0)));
+        forget_place(&b);
+        assert_eq!(whereabouts(&ask(1, 0x1111_2244, 1)), None, "removed icons are forgotten");
     }
     #[test]
     fn a_blinking_icon_keeps_its_place() {
@@ -1178,6 +1258,7 @@ mod tests {
     }
     #[test]
     fn an_icon_hears_of_the_pointer() {
+        let _places = places_test();
         const CALLBACK: u32 = WM_APP + 8;
         thread_local!(static GOT: RefCell<Vec<(usize, isize)>> = const { RefCell::new(vec![]) });
         unsafe extern "system" fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1195,18 +1276,24 @@ mod tests {
         let mut hover = Hover::default();
         let place = RECT { left: -40, ..Default::default() };
         hover.to(&i, -30, 20, place);
-        assert_eq!(HOVERED.lock().unwrap().as_ref().map(|l| l.place), Some(place));
+        let ask = |what: u32| {
+            let mut b: Vec<u8> = [0x3475_3423, what, 40, 0, id(h) as u32, 3].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+            b.extend([0u8; 16]);
+            b
+        };
+        assert_eq!(whereabouts(&ask(1)), Some((-40i16 as u16 as i32) as isize));
         i.tip = "new".into();
         hover.to(&i, -30, 20, place);
         hover.rest();
         hover.rest();
         hover.end();
         hover.end();
-        assert!(HOVERED.lock().unwrap().is_none());
+        assert!(whereabouts(&ask(1)).is_some(), "its place stays known after the pointer leaves");
         i.version = 0;
         hover.to(&i, 5, 6, place);
         hover.rest();
         hover.end();
+        forget_place(&i);
         let _ = unsafe { DestroyWindow(h) };
         let got = GOT.take();
         assert_eq!(got[0], (0x0014_FFE2, WM_MOUSEMOVE as isize));
