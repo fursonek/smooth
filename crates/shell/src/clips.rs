@@ -501,9 +501,9 @@ impl App {
                 None => {
                     let mut ui = Ui::new(p, st, crate::ui::Ctx { apps: 0, monitor, w, h });
                     let c = ui.c;
-                    ui.plate(a, 13.0, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
+                    ui.plate(a, crate::views::FIT, if c.dark { smooth_core::color::rgb(0x26262b) } else { smooth_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);
-                    clips::tile(&ui, &item, r.cut_left(30.0), 9.0);
+                    clips::tile(&ui, &item, r.cut_left(30.0));
                     r.cut_left(9.0);
                     ui.text(&clips::title(&item), rect(r.x, r.y, r.w, r.h), 13.0, 400, c.text);
                     ui.out = Default::default();

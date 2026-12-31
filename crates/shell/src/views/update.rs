@@ -98,11 +98,11 @@ pub fn draw(ui: &mut Ui) {
         let done = r.w * v;
         for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0, done, c.accent, c.on_accent)] {
             ui.p.clip(rect(r.x + x, r.y, w, r.h));
-            ui.p.fill(r, 14.0, back);
+            ui.p.fill(r, super::ENDS, back);
             ui.center(label, r, 13.0, 600, ink);
             ui.p.unclip();
         }
-        let s = ui.spot(r, label, 14.0, Act::None);
+        let s = ui.spot(r, label, super::ENDS, Act::None);
         (s.role, s.value, s.glow) = (Role::Progress, v, None);
         return;
     }

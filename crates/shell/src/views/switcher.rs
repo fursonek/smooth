@@ -5,6 +5,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 
 const PAD: f32 = 16.0;
+const ROUND: f32 = super::CARD;
 const HEAD: f32 = 32.0;
 
 /// Columns and tile size for `n` windows on this screen.
@@ -66,12 +67,12 @@ pub fn draw(ui: &mut Ui) {
         let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
-            ui.out.ring = Some((r, 16.0));
+            ui.out.ring = Some((r, ROUND));
         }
-        let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
+        let s = ui.spot(r, &win.title, ROUND, Act::Window(*hwnd));
         s.role = Role::Radio(on);
         // Where pointing does not choose, it still has to show what a click would hit.
-        s.glow = st.cfg.switcher.by_click.then_some(16.0);
+        s.glow = s.glow.filter(|_| st.cfg.switcher.by_click);
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
@@ -82,7 +83,7 @@ pub fn draw(ui: &mut Ui) {
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.plate(shot, 11.0, c.card);
+        ui.plate(shot, ROUND - 8.0, c.card);
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));

@@ -296,12 +296,16 @@ pub enum Kind {
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         p.mirror(st.rtl);
+        p.round = st.cfg.look.round();
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
     }
     /// What the view declared, where it really is on the page. Until then all places count from the side where one begins to
     /// read; whoever paints afterwards means the real ones too.
     pub fn done(self) -> Out {
         let mut out = self.out;
+        if let Some((r, q)) = &mut out.ring {
+            *q = self.p.radius(*r, *q);
+        }
         if self.p.mirrored() {
             out.mirror(self.p.size.0);
             self.p.mirror(false);
@@ -335,7 +339,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.plate(r, 16.0, self.c.card);
+        self.plate(r, crate::views::FIT, self.c.card);
     }
     /// A shape with a faint fill: a card, a field, a key.
     pub fn plate(&self, r: Rect, radius: f32, col: Color) {
@@ -344,7 +348,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// The same for the one that is on.
     pub fn chosen(&self, r: Rect, radius: f32, strength: f32) {
         match self.c.edge {
-            Some(_) => self.p.stroke(r.inset(1.0, 1.0), radius - 1.0, 2.0, self.c.accent),
+            Some(_) => self.p.stroke(r.inset(1.0, 1.0), self.p.fit(r, radius) - 1.0, 2.0, self.c.accent),
             None => self.p.fill(r, radius, self.c.accent.alpha(strength)),
         }
     }
@@ -364,7 +368,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             label: label.into(),
             detail: String::new(),
             role: Role::Button,
-            glow: Some(glow),
+            glow: Some(self.p.radius(r, glow)),
             value: 0.0,
             tip: None,
             drag: None,
@@ -386,7 +390,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
-        let q = (r.h / 2.0).min(14.0);
+        let q = crate::views::ENDS;
         if kind == Kind::Normal {
             self.plate(r, q, bg);
         } else {
@@ -423,7 +427,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
         let v = value.clamp(0.0, 1.0);
-        let q = r.h / 2.0;
+        let q = crate::views::ENDS;
         self.plate(r, q, self.c.track);
         let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
         self.p.fill(fill, q, self.c.accent);
@@ -437,7 +441,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         s
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.plate(r, 12.0, self.c.well);
+        let inner = self.p.fit(r, crate::views::FIT) - 3.0;
+        self.plate(r, crate::views::FIT, self.c.well);
         let (back, ink) = if self.c.edge.is_some() { (self.c.accent, self.c.on_accent) } else { (self.c.raised, self.c.text) };
         // Equal parts, unless one of the texts needs more. Then the others give of what they have to spare.
         let mut left = r.inset(3.0, 3.0);
@@ -450,16 +455,16 @@ impl<'a, 'p> Ui<'a, 'p> {
             let cell = left.cut_left(if fair { even } else { need + spare });
             left.cut_left(3.0);
             if *on {
-                self.p.fill(cell, 9.5, back);
+                self.p.fill(cell, inner, back);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { ink } else { self.c.dim });
-            let s = self.spot(cell, label, 9.5, act.clone());
+            let s = self.spot(cell, label, inner, act.clone());
             s.role = Role::Radio(*on);
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        let q = (r.h / 2.0).min(14.0);
+        let q = crate::views::FIT;
         self.plate(r, q, if on { self.c.raised } else { self.c.well });
         if on && self.c.edge.is_some() {
             self.chosen(r, q, 0.0);
@@ -469,7 +474,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
             a.cut_left(8.0);
         }
-        let s = self.spot(r, placeholder, 14.0, Act::Field(f));
+        let s = self.spot(r, placeholder, q, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
         // A plus adds what was typed, like Enter. An input method has to finish its word first.
@@ -756,5 +761,21 @@ pub mod tests {
         // A name in Latin letters is marked in a piece of its own.
         assert!(sh.pieces("هذا Smooth هنا", 13.0, 400, (2, 6), true).len() > 1);
         assert_eq!(sh.pieces("Smooth", 13.0, 400, (2, 2), false), []);
+    }
+
+    #[test]
+    fn corners_and_highlights_follow_the_setting() {
+        let easel = Easel::new();
+        let mut st = state();
+        let mut glows = |corners| {
+            st.cfg.look.corners = corners;
+            let out = easel.draw(&st, screen(1080.0), (200.0, 100.0), |ui| {
+                ui.spot(rect(0.0, 0.0, 100.0, 60.0), "card", 10.0, Act::Focus);
+                ui.button(rect(0.0, 60.0, 100.0, 30.0), None, "button", Kind::Normal, Act::Focus);
+                ui.icon_button(rect(150.0, 0.0, 24.0, 24.0), crate::ui::g::CLOSE, "close", Act::Focus);
+            });
+            out.spots.iter().map(|s| s.glow.unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!([glows(100.0), glows(50.0), glows(0.0)], [[10.0, 15.0, 12.0], [5.0, 15.0 * 0.5f32.powf(1.5), 12.0], [0.0, 0.0, 12.0]]);
     }
 }

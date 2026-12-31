@@ -29,6 +29,8 @@ const NOTE_H: f32 = 22.0;
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
 
+const ROUND: f32 = super::CARD - 7.0;
+
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
     let name = match st.app(id).map(|a| &a.remove) {
@@ -387,7 +389,7 @@ fn letters(ui: &mut Ui) {
         let mut line = a.cut_top(LETTER);
         for (l, _) in row {
             let (r, l) = (line.cut_left(LETTER), l.to_string());
-            ui.spot(r.inset(1.0, 1.0), &l, 11.0, Act::Letter(l.chars().next().unwrap_or_default()));
+            ui.spot(r.inset(1.0, 1.0), &l, ROUND, Act::Letter(l.chars().next().unwrap_or_default()));
             ui.center(&l, r, 14.0, 600, ui.c.text);
         }
     }
@@ -477,7 +479,7 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        ui.spot(r, &i.label, ROUND, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);

@@ -233,15 +233,21 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
+pub use smooth_compose::painter::{ENDS, FIT};
+/// 12 more than a card, which is how far one lies from the edge.
+pub const PANEL: f32 = 30.0;
+pub const CARD: f32 = 18.0;
+pub const PIECE: f32 = 12.0;
+pub fn thumb(st: &State) -> f32 {
+    (CARD - 8.0) * st.cfg.look.round()
+}
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
     let round = match what {
         What::Island(_) => (w.min(h) / 2.0).min(24.0),
-        What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
-        What::Carried(_) => 15.0,
-        What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
-        _ => 28.0,
+        What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) | What::Carried(_) => CARD,
+        What::Tip(_) => PIECE,
+        _ => PANEL.min(h / 2.0),
     };
     round * st.cfg.look.round()
 }
@@ -267,7 +273,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {
                 a.cut_left(9.0);
-                ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
+                ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), FIT, c);
             }
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
         }

@@ -240,6 +240,7 @@ pub struct Overlay {
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
+    thumb: f32,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_tries: u8,
@@ -334,6 +335,7 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
+            thumb: views::thumb(st),
             thumbs_for: vec![],
             strip: None,
             strip_tries: 0,
@@ -436,6 +438,7 @@ impl Overlay {
             None => Backdrop::Live,
         };
         self.gfx.soft.set(Self::soft(st));
+        self.thumb = views::thumb(st);
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
         self.feel(st)?;
         let mut done = Ok(());
@@ -747,7 +750,7 @@ impl Overlay {
             let change = sheet.as_ref().map(|p| &p.what).xor(self.sheet.as_ref().map(|s| &s.what));
             if let Some(What::StartFolder(id)) = change {
                 let parent = self.surface(grown.map_or(Slot::Pop, |(i, _)| Slot::Bar(i)));
-                folder_icon = parent.and_then(|s| s.folder_icon(*id, self.scale));
+                folder_icon = parent.and_then(|s| s.folder_icon(st, *id, self.scale));
             }
         }
         let popover = floating(&panel, false);
@@ -909,10 +912,11 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, self.thumb * self.scale);
         }
 
         let k = self.scale;
+        let round = k * st.cfg.look.round();
         let to = cargo.and_then(|c| c.to).filter(|l| l.monitor == self.m.id).map(|l| l.seen.offset(-self.m.x as f32, -self.m.y as f32).inset(3.0 * k, 3.0 * k));
         match (to, &self.target) {
             (Some(to), t) => {
@@ -927,9 +931,9 @@ impl Overlay {
                 for f in self.target.iter().flatten() {
                     // It opens out of the picture.
                     if let (None, Some((_, r))) = (f.at(), &card) {
-                        f.go(px(*r, k), 15.0 * k, None, motion.popover())?;
+                        f.go(px(*r, k), views::CARD * round, None, motion.popover())?;
                     }
-                    f.go(to, 11.0 * k, motion.follow(), motion.popover())?;
+                    f.go(to, views::PIECE * round, motion.follow(), motion.popover())?;
                 }
             }
             (None, Some(t)) => {
@@ -1476,7 +1480,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, self.thumb * self.scale);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;

@@ -64,6 +64,19 @@ In a contrast theme (`State::contrast`) every colour is one of the theme, the gl
 Corners can begin softly (`look.continuous`). `compose/corner.rs` has one corner of size 1 as a path, and the glass lies in four nested
 containers that are each clipped by it, stretched by expressions of the same numbers. The painter draws the same curve.
 
+Views do not choose radii. `FIT` takes one from the shorter side, and `ENDS` stands for buttons and sliders:
+
+| Shorter side | Radius |
+| --- | --- |
+| panels | 30 |
+| from 60 | 18 |
+| from 32 | 12 |
+| from 23 | 9 |
+| from 20 | 6, and less below |
+
+What fills something else but for a narrow gap has the radius around it less the gap. `Painter::radius` applies *Round corners* to
+all of them. Circles stay circles.
+
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
