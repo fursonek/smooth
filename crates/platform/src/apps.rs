@@ -349,6 +349,25 @@ fn unplated<'a>(names: impl Iterator<Item = &'a str>, stem: &str, px: u32, light
     // The next bigger one, or else the biggest there is.
     fits.min_by_key(|(size, _)| if *size >= px { (0, *size) } else { (1, u32::MAX - size) }).map(|f| f.1)
 }
+/// Whether default unplated art keeps its contrast on a pale bar: enough solid ink is dark or
+/// colourful rather than near-white. A white monochrome mark would vanish on light glass, so the
+/// fallback to that art is refused then.
+fn unplated_reads_on_light(p: &Pixels) -> bool {
+    let (mut ink, mut strong) = (0u64, 0u64);
+    for q in p.bgra.as_chunks::<4>().0 {
+        if q[3] < 200 {
+            continue;
+        }
+        ink += 1;
+        let (b, g, r) = (q[0] as u32, q[1] as u32, q[2] as u32);
+        let lum = (2126 * r + 7152 * g + 722 * b) / 10000;
+        let sat = r.max(g).max(b) - r.min(g).min(b);
+        if lum < 190 || sat > 40 {
+            strong += 1;
+        }
+    }
+    ink == 0 || strong * 100 >= ink * 35
+}
 /// The icon of a packaged app without the plate Windows puts behind it for the Start menu. Its own taskbar shows it like this.
 fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if !id.contains('!') || id.contains('\\') {
@@ -369,8 +388,19 @@ fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
         let stem = p.file_name()?.to_str()?.split('.').next()?.to_string();
         let dir = p.parent()?;
         let names: Vec<String> = std::fs::read_dir(dir).ok()?.flatten().filter_map(|f| f.file_name().into_string().ok()).collect();
-        let best = unplated(names.iter().map(String::as_str), &stem, px as u32, light)?;
-        image::load(&dir.join(best).to_string_lossy(), px as u32).ok()
+        // The light-specific art is preferred on a pale bar. When the app ships none, its default
+        // unplated picture may still be a dark or colourful mark (the Settings gear is grey), in
+        // which case it is better than the plate Windows hands back; only a white mark is refused.
+        let (best, themed) = match unplated(names.iter().map(String::as_str), &stem, px as u32, light) {
+            Some(f) => (f, true),
+            None if light => (unplated(names.iter().map(String::as_str), &stem, px as u32, false)?, false),
+            None => return None,
+        };
+        let pic = image::load(&dir.join(best).to_string_lossy(), px as u32).ok()?;
+        if light && !themed && !unplated_reads_on_light(&pic) {
+            return None;
+        }
+        Some(pic)
     })
 }
 
@@ -967,6 +997,17 @@ mod tests {
         assert!(s.news() && !s.news());
         drop(s);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn unplated_ink_that_reads_on_light_is_told_from_a_white_mark() {
+        let grey = [120u8, 120, 120, 255];
+        let blue = [200, 120, 20, 255];
+        let gear = Pixels { w: 2, h: 2, bgra: [grey, blue, grey, blue].concat() };
+        assert!(unplated_reads_on_light(&gear), "a grey and blue gear contrasts with white");
+        let white = Pixels { w: 2, h: 2, bgra: vec![255; 16] };
+        assert!(!unplated_reads_on_light(&white), "a white mark would vanish on a light bar");
+        let empty = Pixels { w: 1, h: 1, bgra: vec![0; 4] };
+        assert!(unplated_reads_on_light(&empty), "no ink is not a reason to refuse");
     }
     #[test]
     fn the_picture_without_a_plate() {
