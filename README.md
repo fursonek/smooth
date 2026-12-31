@@ -245,8 +245,8 @@ A program in the place of the taskbar sees more than most. None of this leaves y
 
 - **Keys.** To answer <kbd>Win</kbd>, <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Win</kbd>+<kbd>V</kbd> and the volume keys before Windows does, every key passes through
   [a hook](crates/platform/src/keys.rs), which some virus scanners warn about. It knows which keys are down, picks out its shortcuts and lets the rest through;
-  only while the window switcher is open it takes what you type there. It is gone once the Windows key, Alt+Tab, the volume keys, Win+V and *Small changes*
-  are switched off. The colour picker has one of its own while you choose.
+  only while the window switcher is open it takes what you type there. While Win is held it also notes mouse buttons, so that a drag with Win does not
+  open Start. It is gone once the Windows key, Alt+Tab, the volume keys, Win+V and *Small changes* are switched off. The colour picker has one of its own while you choose.
 - **Sound.** While the wave of the music is on the screen, Smooth measures what the speakers play. Nothing is kept but the height of five bars. It never
   records a microphone or a camera, and only asks Windows which programs do.
 - **Screen.** Windows draws the previews of windows itself, without giving Smooth the pictures. Only the colour picker looks at the screen, at the one point

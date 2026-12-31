@@ -2,11 +2,14 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use windows::core::w;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +90,8 @@ struct Machine {
     win_at: u32,
     /// Something else was pressed while Win was down, and Windows saw it.
     used: bool,
+    /// A mouse button went down while Win was held. Windows does not count that as a key, so Start still has to be kept back.
+    mouse: bool,
     /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
     kept: bool,
     /// Ctrl, Alt or Shift was held too, as at the beginning of a shortcut. Then letting go of Win does not mean Start.
@@ -115,6 +120,7 @@ impl Default for Machine {
             win_async: false,
             win_at: 0,
             used: false,
+            mouse: false,
             kept: false,
             with: false,
             alt: false,
@@ -241,7 +247,7 @@ impl Machine {
                 if down {
                     if !was && !self.win {
                         let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-                        (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
+                        (self.win, self.win_async, self.used, self.mouse, self.with, self.kept, self.win_at) = (true, false, false, false, with, false, now);
                         self.hidden = on.deaf && !on.their_start && (on.win || on.win_only);
                     }
                     if self.hidden {
@@ -254,12 +260,15 @@ impl Machine {
                     // Still holding an Alt that came after Win, even one whose press passed for a repeat above.
                     self.used |= self.held_alt && !self.with;
                     // In a game Ctrl or Shift is often held for the game itself.
-                    if active && !self.used && (self.kept || !on.their_start && (on.win_only || on.win && !self.with)) {
+                    if active && !self.used && !self.mouse && (self.kept || !on.their_start && (on.win_only || on.win && !self.with)) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
                         if !self.kept && !self.with {
                             out.key = Some(Key::Win);
                         }
+                    } else if active && self.mouse && !self.used && !on.their_start && (on.win_only || on.win && !self.with) {
+                        // Windows opens Start after a click as well, because a click is not a key.
+                        out.mask = true;
                     }
                 }
                 return out;
@@ -374,6 +383,12 @@ impl Machine {
         }
         out
     }
+    /// A mouse button while Win is held means the key was used, as with a drag in another program.
+    fn mouse(&mut self) {
+        if self.win {
+            self.mouse = true;
+        }
+    }
 }
 
 /// Whether Windows may type differently after this key. `h` is from before it. Nobody has to be right here: whoever is told
@@ -406,6 +421,84 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
 
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
+}
+
+/// Message-only window that receives raw mouse buttons while Win is held.
+static MOUSE_WND: AtomicIsize = AtomicIsize::new(0);
+static MOUSE_ON: AtomicBool = AtomicBool::new(false);
+
+const MOUSE_BUTTONS: u16 = (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN) as u16;
+
+fn mouse_rid(hwnd: HWND, flags: RAWINPUTDEVICE_FLAGS) -> RAWINPUTDEVICE {
+    RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x02, dwFlags: flags, hwndTarget: hwnd }
+}
+
+/// Raw input still arrives when another program swallows the click, as a window-drag tool does.
+fn listen_mouse(on: bool) {
+    if MOUSE_ON.swap(on, Relaxed) == on {
+        return;
+    }
+    let hwnd = HWND(MOUSE_WND.load(Relaxed) as _);
+    if hwnd.0.is_null() {
+        MOUSE_ON.store(false, Relaxed);
+        return;
+    }
+    unsafe {
+        if on {
+            let _ = RegisterRawInputDevices(&[mouse_rid(hwnd, RIDEV_INPUTSINK)], size_of::<RAWINPUTDEVICE>() as u32);
+        } else {
+            let _ = RegisterRawInputDevices(&[mouse_rid(HWND::default(), RIDEV_REMOVE)], size_of::<RAWINPUTDEVICE>() as u32);
+        }
+    }
+}
+
+fn drain_mouse() {
+    let hwnd = HWND(MOUSE_WND.load(Relaxed) as _);
+    if hwnd.0.is_null() {
+        return;
+    }
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, Some(hwnd), WM_INPUT, WM_INPUT, PM_REMOVE).as_bool() {
+            let _ = DispatchMessageW(&msg);
+        }
+    }
+}
+
+fn note_mouse(raw: &RAWINPUT) {
+    if raw.header.dwType != RIM_TYPEMOUSE.0 {
+        return;
+    }
+    let flags = unsafe { raw.data.mouse.Anonymous.Anonymous.usButtonFlags };
+    if flags & MOUSE_BUTTONS != 0 {
+        STATE.with_borrow_mut(|(m, _)| m.mouse());
+    }
+}
+
+unsafe extern "system" fn mouse_wnd(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if msg == WM_INPUT {
+            let mut size = 0u32;
+            let header = size_of::<RAWINPUTHEADER>() as u32;
+            let handle = HRAWINPUT(l.0 as _);
+            if GetRawInputData(handle, RID_INPUT, None, &mut size, header) != u32::MAX && size as usize >= size_of::<RAWINPUT>() && size as usize <= 256 {
+                let mut buf = [0u8; 256];
+                if GetRawInputData(handle, RID_INPUT, Some(buf.as_mut_ptr() as _), &mut size, header) != u32::MAX {
+                    note_mouse(&*(buf.as_ptr() as *const RAWINPUT));
+                }
+            }
+        }
+        DefWindowProcW(hwnd, msg, w, l)
+    }
+}
+
+fn mouse_window() -> HWND {
+    unsafe {
+        let hi = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW { lpfnWndProc: Some(mouse_wnd), hInstance: hi.into(), lpszClassName: w!("Smooth.Keys"), ..Default::default() };
+        let _ = RegisterClassW(&class);
+        CreateWindowExW(WINDOW_EX_STYLE::default(), w!("Smooth.Keys"), w!(""), WINDOW_STYLE::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi.into()), None).unwrap_or_default()
+    }
 }
 
 const OURS: usize = 0x534d_4f4f;
@@ -526,6 +619,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                 let vk = k.vkCode as u16;
                 let v = VIRTUAL_KEY(vk);
+                // A click may still be waiting as raw input when Win comes up.
+                if !down && matches!(v, VK_LWIN | VK_RWIN) {
+                    drain_mouse();
+                }
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
@@ -578,8 +675,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     });
                 }
                 if v.swallow {
+                    listen_mouse(STATE.with_borrow(|(m, _)| m.win));
                     return LRESULT(1);
                 }
+                listen_mouse(STATE.with_borrow(|(m, _)| m.win));
             }
         }
         CallNextHookEx(None, code, w, l)
@@ -595,11 +694,27 @@ pub fn start(post: Post<Key>) {
     crate::util::thread("keys", move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
-        let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else { return };
+        let mouse = mouse_window();
+        MOUSE_WND.store(mouse.0 as isize, Relaxed);
+        let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else {
+            if !mouse.0.is_null() {
+                let _ = DestroyWindow(mouse);
+            }
+            MOUSE_WND.store(0, Relaxed);
+            return;
+        };
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        listen_mouse(false);
+        if !mouse.0.is_null() {
+            let _ = DestroyWindow(mouse);
+        }
+        MOUSE_WND.store(0, Relaxed);
         let _ = UnhookWindowsHookEx(h);
         THREAD.store(0, Relaxed);
     });
@@ -662,6 +777,26 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
         assert!(v.iter().all(|v| !v.swallow));
+    }
+    #[test]
+    fn a_mouse_button_while_win_is_held_does_not_open_start() {
+        let mut m = Machine::default();
+        m.mouse();
+        assert_eq!(run(&mut m, &ALL, &[(LWIN, true), (LWIN, false)])[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) }, "a click before Win is only a click");
+        assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
+        m.mouse();
+        assert_eq!(m.step(LWIN, false, &ALL, 0, false), Verdict { swallow: false, mask: true, key: None });
+        assert_eq!(run(&mut m, &ALL, &[(LWIN, true), (LWIN, false)])[1].key, Some(Key::Win), "the next tap still opens Start");
+        let mut m = Machine::default();
+        let theirs = On { their_start: true, ..ALL };
+        assert_eq!(m.step(LWIN, true, &theirs, 0, false), Verdict::default());
+        m.mouse();
+        assert_eq!(m.step(LWIN, false, &theirs, 0, false), Verdict::default(), "Windows keeps its own Start");
+        let mut m = Machine::default();
+        let game = On { win_only: true, win: false, ..ALL };
+        assert_eq!(m.step(LWIN, true, &game, 0, false), Verdict::default());
+        m.mouse();
+        assert_eq!(m.step(LWIN, false, &game, 0, false), Verdict { swallow: false, mask: true, key: None });
     }
     #[test]
     fn only_some_keys_change_the_language() {
