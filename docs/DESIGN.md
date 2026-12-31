@@ -55,6 +55,11 @@ cheapest that still looks like glass) and *solid* (also used when Windows is tol
 Windows 10 there is no *live*, and the wallpaper stands in. From there to Windows 11 it needs a call without documentation
 (`util::see_behind`).
 
+ClearType has to know what is behind a letter, and a painted surface does not. So if Windows uses ClearType, text is drawn elsewhere on the colour
+the glass will have (`Palette::ground`), and lifted off it again (`Painter::cleartype`). The surface stays as transparent as before, and what lights
+up below the text still shows. Solid glass has one colour, so there the result is exact. Behind other glass a middle grey is assumed: the tint
+hides most of what is there, and only the edges of letters are a little off. When the tint is too weak for that, text is smoothed in greys.
+
 While power is saved (`State::saving`, by default while Windows saves energy), the wallpaper takes the place of live glass, the springs are
 the calm ones, and nothing moves without end: no sound wave, no title that scrolls by. Windows says when that begins and ends; nobody asks it.
 
@@ -621,7 +626,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [cleartype=on|off]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.

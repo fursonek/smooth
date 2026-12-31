@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Glass, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -606,6 +606,8 @@ pub struct State {
     pub week: usize,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
+    /// Windows smooths text with the colours of the pixels.
+    pub cleartype: bool,
     pub pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
@@ -848,6 +850,7 @@ impl State {
             rtl: false,
             week: 0,
             contrast: None,
+            cleartype: false,
             accent,
             now,
             user: String::new(),
@@ -989,6 +992,14 @@ impl State {
             Saving::Always => true,
             Saving::Never => false,
         }
+    }
+    /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
+    pub fn solid_glass(&self) -> bool {
+        !self.look.transparency || self.contrast.is_some() || self.cfg.look.glass == Glass::Solid
+    }
+    /// What text is drawn on with ClearType, if Windows uses it. See `Palette::ground`.
+    pub fn ground(&self) -> Option<Color> {
+        self.pal.ground(self.solid_glass()).filter(|_| self.cleartype)
     }
     /// The colours for everything.
     pub fn colour(&mut self, dark: bool, accent: Color) {

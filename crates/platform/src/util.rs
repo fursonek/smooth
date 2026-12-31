@@ -312,6 +312,16 @@ pub fn system_look() -> SystemLook {
     }
 }
 
+/// Whether Windows smooths text with the colours of the pixels, not in greys.
+pub fn cleartype() -> bool {
+    unsafe {
+        let (mut on, mut kind) = (BOOL(0), 0u32);
+        let _ = SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, Some(&mut on as *mut _ as _), Default::default());
+        let _ = SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, Some(&mut kind as *mut _ as _), Default::default());
+        on.as_bool() && kind == FE_FONTSMOOTHINGCLEARTYPE
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     pub id: isize,

@@ -684,6 +684,34 @@ pub mod tests {
     }
 
     #[test]
+    fn text_has_coloured_edges_only_on_a_known_ground() {
+        let easel = Easel::new();
+        let pal = state().pal;
+        let ground = pal.ground(true).unwrap();
+        let paint = |under: Option<Color>, col| {
+            let view = |p: &mut Painter| {
+                p.ground(under);
+                p.text("Willow", p.area(), Ui::style(13.0, 400, col, Align::Left));
+            };
+            easel.gfx.offscreen(80, 24, 1.25, view).unwrap()
+        };
+        // On the ground it is meant for: whether any pixel has another colour than the text and the ground mixed evenly.
+        let coloured = |px: &[u8]| {
+            px.as_chunks::<4>().0.iter().any(|p| {
+                let part = |v: u8, g: f32, t: f32| (v as f32 / 255.0 - g * p[3] as f32 / 255.0) / (t - g);
+                let (b, r) = (part(p[0], ground.b, pal.text.b), part(p[2], ground.r, pal.text.r));
+                (b - r).abs() > 0.1
+            })
+        };
+        let (grey, fine) = (paint(None, pal.text), paint(Some(ground), pal.text));
+        assert!(!coloured(&grey) && coloured(&fine));
+        // Between and around the letters the glass still shows, and what lights up below them.
+        assert!(fine.as_chunks::<4>().0.iter().filter(|p| p[3] == 0).count() > 80 * 24 / 2);
+        assert!(fine.as_chunks::<4>().0.iter().all(|p| p[..3].iter().all(|v| *v <= p[3])));
+        // Dark words on a bright button do not lie on the ground.
+        assert_eq!(paint(Some(ground), pal.on_accent), paint(None, pal.on_accent));
+    }
+    #[test]
     fn the_plus_adds_what_was_typed() {
         let easel = Easel::new();
         let mut st = state();

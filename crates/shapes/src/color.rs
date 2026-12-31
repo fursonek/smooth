@@ -139,6 +139,35 @@ pub struct Contrast {
     pub link: Color,
 }
 
+/// The pixel that looks like `seen` when it lies on `ground`: three premultiplied channels and the alpha. ClearType covers each channel of a
+/// pixel differently, while a surface has one alpha for all three, so what the ground adds too much or too little is put into the channels.
+/// `full` is how the letter looks where it covers the ground, and `most` the alpha it has there.
+pub fn lift(seen: [u8; 3], ground: [u8; 3], full: [u8; 3], most: f32) -> [u8; 4] {
+    // The edge of a clip is mixed with the ground and may be off by one. On a dark ground that would become a shadow.
+    if (0..3).all(|i| seen[i].abs_diff(ground[i]) <= 1) {
+        return [0; 4];
+    }
+    let mut a = 0f32;
+    for i in 0..3 {
+        let (s, g, f) = (seen[i] as f32, ground[i] as f32, full[i] as f32);
+        // Where the colours are nearly the same, a rounding would count as a lot.
+        if (f - g).abs() >= 24.0 {
+            a = a.max(((s - g) / (f - g)).min(1.0) * most);
+        }
+        // With less than this no colour gets there. It matters for signs with colours of their own.
+        a = a.max(if s > g {
+            (s - g) / (255.0 - g)
+        } else if s < g {
+            (g - s) / g
+        } else {
+            0.0
+        });
+    }
+    let a = (a * 255.0).ceil().min(255.0);
+    let on = |i: usize| (seen[i] as f32 - ground[i] as f32 * (1.0 - a / 255.0)).round().clamp(0.0, a) as u8;
+    [on(0), on(1), on(2), a as u8]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -228,6 +257,16 @@ impl Palette {
                 bad: rgb(0xdc2626),
             }
         }
+    }
+    /// The colour behind the text, which ClearType has to know. Solid glass has only one, halfway down here. What shines through other glass
+    /// nobody tells us, but the tint covers most of it, so with a middle grey behind it the guess is never far off. `None` when too much shines through.
+    pub fn ground(&self, solid: bool) -> Option<Color> {
+        if !solid && self.tint.0.a < 0.55 {
+            return None;
+        }
+        let behind = if solid { self.solid } else { rgb(0x808080) };
+        let on = |t: Color| behind.mix(t.alpha(1.0), t.a);
+        Some(on(self.tint.0).mix(on(self.tint.1), 0.5).alpha(1.0))
     }
     /// Only the colours of the theme, and nothing that lets the desktop shine through.
     pub fn contrast(c: Contrast) -> Self {
@@ -344,6 +383,65 @@ mod tests {
                 assert!(p.text.contrast(p.solid) > 7.0);
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
+        }
+    }
+    /// What the compositor makes of a pixel.
+    fn over(p: [u8; 4], ground: [u8; 3]) -> [f32; 3] {
+        std::array::from_fn(|i| p[i] as f32 + ground[i] as f32 * (1.0 - p[3] as f32 / 255.0))
+    }
+    #[test]
+    fn letters_look_the_same_when_they_are_lifted_off_their_ground() {
+        // How much of each channel is covered: the edges of ClearType, and all or nothing.
+        let edges = [[0.0, 0.0, 0.0], [0.0, 0.2, 0.7], [0.9, 0.5, 0.1], [0.3, 1.0, 0.3], [1.0, 1.0, 1.0]];
+        for dark in [true, false] {
+            let p = Palette::new(dark, rgb(0x4c8dff), 0.62);
+            let g = p.ground(true).unwrap();
+            let bytes = |c: Color| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
+            for col in [p.text, p.dim, p.faint, p.accent, p.bad] {
+                let full = bytes(g.mix(col.alpha(1.0), col.a));
+                for e in edges {
+                    let seen: [u8; 3] = std::array::from_fn(|i| (bytes(g)[i] as f32 + (full[i] as f32 - bytes(g)[i] as f32) * e[i]).round() as u8);
+                    let out = lift(seen, bytes(g), full, col.a);
+                    assert!(out[..3].iter().all(|v| *v <= out[3]), "not premultiplied: {out:?}");
+                    for (a, b) in over(out, bytes(g)).into_iter().zip(seen) {
+                        assert!((a - b as f32).abs() <= 1.0, "dark {dark} {e:?}: {a} is not {b}");
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn solid_glass_is_known_and_other_glass_is_guessed() {
+        let bytes = |c: Color| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
+        for (dark, strength) in [true, false].into_iter().flat_map(|d| [0.3, 0.55, 0.62, 0.95].map(|s| (d, s))) {
+            let p = Palette::new(dark, rgb(0x4c8dff), strength);
+            // From top to bottom solid glass is what was counted on, but for what no eye sees.
+            let g = bytes(p.ground(true).unwrap());
+            for t in [p.tint.0, p.tint.1] {
+                let real = bytes(p.solid.mix(t.alpha(1.0), t.a));
+                assert!((0..3).all(|i| real[i].abs_diff(g[i]) <= 8), "dark {dark} {strength}: {real:?} is not {g:?}");
+            }
+            // Text stands out from the guess as it does from the glass.
+            if let Some(g) = p.ground(false) {
+                assert!(p.text.contrast(g) > 7.0 && p.on_accent.contrast(g) < 2.0, "dark {dark} {strength}");
+            }
+        }
+        assert_eq!(Palette::new(true, rgb(0x4c8dff), 0.4).ground(false), None);
+        let c = Palette::contrast(Contrast { window: Color::BLACK, text: Color::WHITE, highlight: Color::WHITE, highlight_text: Color::BLACK, link: Color::WHITE });
+        assert_eq!(c.ground(true), Some(Color::BLACK));
+    }
+    #[test]
+    fn nothing_is_lifted_where_no_letter_is() {
+        assert_eq!(lift([20, 21, 22], [20, 21, 22], [255; 3], 1.0), [0; 4]);
+        assert_eq!(lift([9, 11, 10], [10; 3], [255; 3], 1.0), [0; 4]);
+        assert_eq!(lift([255; 3], [20, 21, 22], [255; 3], 1.0), [255; 4]);
+    }
+    #[test]
+    fn signs_with_colours_of_their_own_stay_as_they_are() {
+        let (g, white) = ([20, 21, 22], [246, 246, 248]);
+        for seen in [[250, 200, 10], [0, 0, 0], [3, 90, 255]] {
+            let out = lift(seen, g, white, 0.5);
+            assert!(over(out, g).into_iter().zip(seen).all(|(a, b)| (a - b as f32).abs() <= 1.0), "{seen:?}: {out:?}");
         }
     }
 }
