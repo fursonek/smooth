@@ -1,5 +1,61 @@
-//! Which programs take the most: helpers are counted to the app they work for.
+//! Drive temperatures and which programs take the most, counting helpers with the app they work for.
+use crate::config::Bar;
 use std::collections::{HashMap, HashSet};
+
+/// One physical drive may have several letters. Temperatures are in degrees Celsius.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DriveTemperature {
+    pub letters: String,
+    pub composite: Option<i16>,
+    pub sensors: Vec<(u16, i16)>,
+    pub warning: Option<i16>,
+    pub critical: Option<i16>,
+}
+
+impl DriveTemperature {
+    /// STORAGE_TEMPERATURE_DATA_DESCRIPTOR. Some drivers leave Size at 40 even with
+    /// several records, so bound InfoCount by the bytes actually returned.
+    pub fn from_descriptor(bytes: &[u8]) -> Option<Self> {
+        let (header, records) = bytes.split_at_checked(24)?;
+        let count = u16::from_le_bytes([header[12], header[13]]) as usize;
+        let threshold = |at: usize| {
+            let t = i16::from_le_bytes([header[at], header[at + 1]]);
+            (t > 0).then_some(t)
+        };
+        let mut drive = Self { warning: threshold(10), critical: threshold(8), ..Default::default() };
+        for record in records.get(..count * 16)?.chunks_exact(16) {
+            let index = u16::from_le_bytes([record[0], record[1]]);
+            let value = i16::from_le_bytes([record[2], record[3]]);
+            // STORAGE_TEMPERATURE_VALUE_NOT_REPORTED
+            if value == i16::MIN {
+                continue;
+            }
+            if index == 0 {
+                drive.composite = Some(value);
+            } else {
+                drive.sensors.push((index, value));
+            }
+        }
+        Some(drive)
+    }
+
+    /// Prefer the device's composite reading. Without one, use the hottest sensor.
+    pub fn celsius(&self) -> Option<i16> {
+        self.composite.or_else(|| self.sensors.iter().map(|s| s.1).max())
+    }
+
+    pub fn shown<'a>(drives: &'a [Self], choice: &str) -> &'a [Self] {
+        if choice == Bar::ALL_DRIVES {
+            return drives;
+        }
+        if !choice.is_empty() {
+            return drives.iter().find(|d| d.letters.contains(choice)).map_or(&[], std::slice::from_ref);
+        }
+        // Keep the first drive on a tie. An unavailable reading cannot win.
+        let hottest = drives.iter().rev().max_by_key(|d| d.celsius()).filter(|d| d.celsius().is_some());
+        hottest.map_or(&[], std::slice::from_ref)
+    }
+}
 
 /// A process. Its number alone may soon belong to another one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -156,6 +212,40 @@ pub fn may_end(p: &Process, windows: &str, own: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_temperature_descriptor_can_have_several_sensors_or_be_cut_short() {
+        let mut data = [0u8; 72];
+        data[4] = 40;
+        data[8] = 90;
+        data[10] = 72;
+        data[12] = 3;
+        data[26] = 63;
+        data[40] = 1;
+        data[43] = 128;
+        data[56] = 2;
+        data[58] = 57;
+        let t = DriveTemperature::from_descriptor(&data).unwrap();
+        assert_eq!(t.composite, Some(63));
+        assert_eq!(t.sensors, [(2, 57)]);
+        assert_eq!((t.warning, t.critical), (Some(72), Some(90)));
+        assert!(DriveTemperature::from_descriptor(&data[..71]).is_none());
+        assert!(DriveTemperature::from_descriptor(&[]).is_none());
+    }
+
+    #[test]
+    fn temperatures_choose_physical_drives_and_prefer_the_composite() {
+        let drive = |letters: &str, composite, sensors| DriveTemperature { letters: letters.into(), composite, sensors, ..Default::default() };
+        let drives = [drive("CE", Some(61), vec![(1, 85)]), drive("D", None, vec![(1, 55), (2, 67)]), drive("F", None, vec![])];
+        let shown = |choice| DriveTemperature::shown(&drives, choice);
+        assert_eq!(shown("E")[0].celsius(), Some(61));
+        assert_eq!(shown("")[0].letters, "D");
+        assert_eq!(shown("")[0].celsius(), Some(67));
+        assert_eq!(shown("all"), drives);
+        assert!(shown("X").is_empty());
+        assert_eq!(shown("F")[0].celsius(), None);
+        assert!(DriveTemperature::shown(&drives[2..], "").is_empty());
+    }
+
     fn sample(pid: u32, parent: u32, exe: &str, cpu: f32, memory: u64) -> Sample {
         Sample { id: Instance { pid, started: pid as u64 }, parent, exe: exe.into(), cpu, memory }
     }

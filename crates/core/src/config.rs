@@ -92,8 +92,8 @@ choice!(
     Showing { Bar, Panel, Hidden }
 );
 choice!(
-    /// What the disk island tells: the space that is left, or how busy the drive is.
-    DiskShows { Free, Activity }
+    /// What the disk island tells.
+    DiskShows { Free, Activity, Temperature }
 );
 choice!(
     /// What the island of the graphics card tells.
@@ -527,6 +527,8 @@ pub struct Bar {
     pub disk: DiskShows,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
+    /// Empty selects the hottest physical drive, `all` shows each one separately.
+    pub temperature_drive: String,
     /// The id of the network adapter to measure. Empty is the one that leads to the internet.
     pub adapter: String,
     /// Speeds as those who sell connections tell them, in bits.
@@ -742,6 +744,9 @@ impl Bar {
         }
     }
     fn repair(&mut self) {
+        if self.temperature_drive != Self::ALL_DRIVES && !matches!(self.temperature_drive.as_bytes(), [b'A'..=b'Z']) {
+            self.temperature_drive.clear();
+        }
         let mut seen = std::collections::HashSet::new();
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
@@ -1166,6 +1171,7 @@ impl Default for Bar {
             meters: Meters::Full,
             disk: DiskShows::Free,
             drive: String::new(),
+            temperature_drive: String::new(),
             adapter: String::new(),
             bits: false,
             desktops: Desks::Dots,
@@ -1532,6 +1538,16 @@ mod tests {
         q.toggle(Focus);
         q.toggle(Cast);
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
+    }
+    #[test]
+    fn temperature_selection_is_independent_of_the_old_drive_setting() {
+        let c = Config::parse("[bar]\ndisk = 'temperature'\ndrive = 'all'");
+        assert_eq!(c.bar.disk, DiskShows::Temperature);
+        assert_eq!(c.bar.temperature_drive, "");
+        let c = c.with("bar.temperature_drive='D'").unwrap();
+        let c = c.with("bar.disk='free'").unwrap();
+        assert_eq!(c.bar.drive, "all");
+        assert_eq!(c.with("bar.disk='temperature'").unwrap().bar.temperature_drive, "D");
     }
     #[test]
     fn a_drive_that_is_gone_can_come_back() {

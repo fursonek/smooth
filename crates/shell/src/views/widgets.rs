@@ -9,7 +9,7 @@ use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short}
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
-use smooth_platform::stats::{By, Gpu};
+use smooth_platform::stats::{By, Disk, DriveTemperature, Gpu};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
@@ -41,7 +41,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Disk => (330.0, (PAD * 2.0 + 34.0 + disks_height(st) + 40.0).min(max)),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -143,20 +143,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Disk => {
             meter_title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
-            for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = d.name();
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                level(ui, b, 1.0 - part(d.free, d.total));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
-            }
-            a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            let mut foot = a.cut_bottom(40.0);
+            ui.out.body = Some((a, disks_height(st)));
+            ui.button(foot.cut_bottom(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -218,6 +207,45 @@ fn card(ui: &mut Ui, r: Rect, g: &Gpu) {
     ui.text(tr("Video memory"), t, 12.0, 400, c.dim);
     level(ui, rect(q.x, q.y + 5.0, q.w, 7.0), part(g.used, g.total));
 }
+fn disk_rows(st: &State) -> impl Iterator<Item = (&Disk, Option<&DriveTemperature>, f32)> {
+    st.stats.disks.iter().map(|disk| {
+        let drive = st.stats.temperatures.iter().find(|t| t.letters.contains(disk.letter));
+        let sensors = drive.map_or(0, |t| t.sensors.len());
+        (disk, drive, 90.0 + 20.0 * sensors.div_ceil(2) as f32)
+    })
+}
+
+fn disks_height(st: &State) -> f32 {
+    disk_rows(st).map(|(_, _, height)| height).sum::<f32>().max(90.0)
+}
+
+fn disk_cards(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for (disk, drive, height) in disk_rows(st) {
+        let r = a.cut_top(height).inset(0.0, 4.0);
+        ui.card(r);
+        let mut q = r.inset(14.0, 11.0);
+        let name = disk.name();
+        let mut title = q.cut_top(20.0);
+        let (reading, color) = drive.map_or_else(|| ("—".into(), c.dim), |t| drive_reading(st, t));
+        ui.right(&reading, title.cut_right(68.0), 13.0, 600, color);
+        ui.text(&name, title, 13.0, 600, c.text);
+        if let Some(t) = drive {
+            for row in t.sensors.chunks(2) {
+                for ((id, value), cell) in row.iter().zip(q.cut_top(20.0).columns(2, 12.0)) {
+                    let label = tr("Sensor {}").replace("{}", &id.to_string());
+                    ui.text(&pair(label, temperature(st, (*value).into())), cell, 12.0, 400, c.dim);
+                }
+            }
+        }
+        let active = tr("{} active").replace("{}", &percent(disk.busy));
+        let free = tr("{} free").replace("{}", &bytes(disk.free));
+        ui.text(&format!("{active} · {free}"), q.cut_top(20.0), 12.0, 400, c.dim);
+        level(ui, rect(q.x, q.bottom() - 10.0, q.w, 7.0), 1.0 - part(disk.free, disk.total));
+        ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", disk.letter))).detail = reading;
+    }
+}
+
 fn level(ui: &Ui, r: Rect, v: f32) {
     ui.p.fill(r, r.h / 2.0, ui.c.track);
     ui.p.fill(rect(r.x, r.y, (r.w * v.min(1.0)).max(r.h), r.h), r.h / 2.0, load_color(&ui.c, v));
@@ -750,6 +778,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Disk) {
+        return disk_cards(ui, a);
+    }
     if *w == What::Widget(Island::Ai) {
         if st.cfg.ai.grouped {
             for g in groups(st) {

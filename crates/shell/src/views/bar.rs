@@ -14,7 +14,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
-use smooth_platform::stats::{Disk, Gpu};
+use smooth_platform::stats::{Disk, DriveTemperature, Gpu};
 use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
@@ -206,14 +206,14 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             (Some(g), GpuShows::Memory) => percent(part(g.used, g.total)) + comma() + &bytes(g.used),
             (Some(g), GpuShows::Temperature) => g.celsius.map(|t| temperature(st, t)).unwrap_or_default(),
         },
-        Island::Disk => disk(st).map_or(String::new(), |d| {
-            let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
-            which
-                + &match st.cfg.bar.disk {
-                    DiskShows::Free => tr("{} free").replace("{}", &bytes(d.free)),
-                    DiskShows::Activity => tr("{} active").replace("{}", &percent(d.busy)),
-                }
-        }),
+        Island::Disk => match st.cfg.bar.disk {
+            DiskShows::Temperature => disk_readings(st).into_iter().map(|(name, t, _)| name + &t).collect::<Vec<_>>().join(comma()),
+            shows => disk(st).map_or(String::new(), |d| {
+                let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
+                let value = if shows == DiskShows::Free { tr("{} free").replace("{}", &bytes(d.free)) } else { tr("{} active").replace("{}", &percent(d.busy)) };
+                which + &value
+            }),
+        },
         Island::Network => format!("{} {}{}{} {}", tr("Download"), speed(&st.cfg.bar, s.down), comma(), tr("Upload"), speed(&st.cfg.bar, s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st)
@@ -383,6 +383,34 @@ pub fn degrees(st: &State, t: f32) -> String {
 pub fn temperature(st: &State, t: f32) -> String {
     let (t, unit) = in_units(st, t);
     format!("{t} {unit}")
+}
+pub(super) fn drive_reading(st: &State, drive: &DriveTemperature) -> (String, Color) {
+    let Some(t) = drive.celsius() else { return ("—".into(), st.pal.dim) };
+    let color = if drive.critical.is_some_and(|limit| t >= limit) {
+        st.pal.bad
+    } else if drive.warning.is_some_and(|limit| t >= limit) {
+        st.pal.warn
+    } else {
+        st.pal.text
+    };
+    (temperature(st, t.into()), color)
+}
+
+fn disk_readings(st: &State) -> Vec<(String, String, Color)> {
+    let choice = &st.cfg.bar.temperature_drive;
+    let drives = DriveTemperature::shown(&st.stats.temperatures, choice);
+    if drives.is_empty() {
+        let name = if choice.len() == 1 { format!("{choice}: ") } else { String::new() };
+        return vec![(name, "—".into(), st.pal.dim)];
+    }
+    drives
+        .iter()
+        .map(|drive| {
+            let letter = if choice.len() == 1 { choice.chars().next() } else { drive.letters.chars().next() };
+            let (t, color) = drive_reading(st, drive);
+            (letter.map_or_else(String::new, |l| format!("{l}: ")), t, color)
+        })
+        .collect()
 }
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
@@ -771,26 +799,46 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             (g, _) => busy(f, form, CARD, g.map(|g| g.load), st.gpu.of(g.map_or(0, |g| g.id))),
         },
-        Island::Disk => {
-            let d = disk(st).unwrap_or_default();
-            let v = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
-            match st.cfg.bar.disk {
-                DiskShows::Free if form != Meters::Full => short(f, form, g::DISK, v, &bytes(d.free), ""),
-                DiskShows::Activity if form != Meters::Full => short(f, form, g::DISK, d.busy, &percent(d.busy), &percent(1.0)),
-                DiskShows::Free => {
+        Island::Disk => match st.cfg.bar.disk {
+            DiskShows::Temperature => {
+                if form != Meters::Number {
+                    f.add(17.0, |ui, r| sign(ui, g::DISK, r, 15.0, c.dim));
+                    f.step(7.0);
+                }
+                for (i, (name, t, color)) in disk_readings(st).into_iter().enumerate() {
+                    if i > 0 {
+                        f.gap(if f.down { 5.0 } else { 10.0 });
+                    }
+                    if !name.is_empty() {
+                        f.sized(name.trim_end(), "W:", 12.0, 600, c.dim);
+                    }
+                    f.sized(&t, &temperature(st, 88.0), 13.0, 600, color);
+                }
+            }
+            DiskShows::Free => {
+                let d = disk(st).unwrap_or_default();
+                let v = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
+                if form != Meters::Full {
+                    short(f, form, g::DISK, v, &bytes(d.free), "");
+                } else {
                     gauge(f, v, g::DISK);
                     f.gap(8.0);
                     f.text(&bytes(d.free), 13.0, 600, c.text);
                     f.gap(5.0);
                     f.text(tr("free"), 12.5, 400, c.dim);
                 }
-                DiskShows::Activity => {
-                    gauge(f, d.busy, g::DISK);
+            }
+            DiskShows::Activity => {
+                let busy = disk(st).unwrap_or_default().busy;
+                if form != Meters::Full {
+                    short(f, form, g::DISK, busy, &percent(busy), &percent(1.0));
+                } else {
+                    gauge(f, busy, g::DISK);
                     f.gap(8.0);
-                    f.sized(&percent(d.busy), &percent(1.0), 13.0, 600, c.text);
+                    f.sized(&percent(busy), &percent(1.0), 13.0, 600, c.text);
                 }
             }
-        }
+        },
         // The unit has a line of its own.
         Island::Network if f.down => {
             for (way, v) in [('↑', st.stats.up), ('↓', st.stats.down)] {
@@ -1782,9 +1830,29 @@ mod tests {
             st.cfg.bar.drive = drive.into();
             DiskShows::ALL.iter().map(|shows| (st.cfg.bar.disk = *shows, detail(&st, Island::Disk, 0)).1).collect::<Vec<_>>()
         };
-        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active"]);
-        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active"]);
-        assert_eq!(says("all"), ["64 GB free", "50% active"]);
+        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active", "—"]);
+        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active", "—"]);
+        assert_eq!(says("all"), ["64 GB free", "50% active", "—"]);
+    }
+
+    #[test]
+    fn disk_temperature_uses_its_own_choice_and_device_thresholds() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.disk = DiskShows::Temperature;
+        st.cfg.bar.drive = "D".into();
+        st.stats.temperatures = vec![
+            DriveTemperature { letters: "C".into(), composite: Some(76), sensors: vec![], warning: Some(72), critical: Some(90) },
+            DriveTemperature { letters: "D".into(), sensors: vec![(1, 63), (2, 58)], ..Default::default() },
+        ];
+        assert_eq!(detail(&st, Island::Disk, 0), "C: 76 °C");
+        assert_eq!(disk_readings(&st)[0].2, st.pal.warn);
+        st.cfg.bar.temperature_drive = "all".into();
+        assert_eq!(detail(&st, Island::Disk, 0), "C: 76 °C, D: 63 °C");
+        st.cfg.bar.temperature_drive = "D".into();
+        assert_eq!(detail(&st, Island::Disk, 0), "D: 63 °C");
+        st.stats.temperatures.pop();
+        assert_eq!(detail(&st, Island::Disk, 0), "D: —");
     }
 
     #[test]
