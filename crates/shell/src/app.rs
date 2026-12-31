@@ -377,6 +377,8 @@ pub struct App {
     pub before: isize,
     /// When a panel took the keyboard from a game, until it is lost again.
     took_from_game: Option<Instant>,
+    /// Whether Start has already asked Windows for what it keeps there, so that it does not ask again.
+    pins_asked: bool,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -587,6 +589,7 @@ impl App {
             soft: false,
             before: 0,
             took_from_game: None,
+            pins_asked: false,
             passing: None,
             active: false,
             tray_menu: None,
@@ -1927,10 +1930,13 @@ impl App {
                 }
                 self.schedule_icon_retry();
             }
-            Msg::StartPins(v) => {
+            Msg::StartPins(v, quiet) => {
                 let v = v.unwrap_or_default();
                 if v.is_empty() {
-                    return self.say(tr("That did not work"), tr("Windows does not tell what is pinned there"));
+                    if !quiet {
+                        self.say(tr("That did not work"), tr("Windows does not tell what is pinned there"));
+                    }
+                    return;
                 }
                 let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
                 let shared = shared(&st.apps);
@@ -1940,7 +1946,9 @@ impl App {
                     let pins = c.bar.start_pins.get_or_insert_default();
                     ids.iter().for_each(|id| pins.set_pin(id, true));
                 });
-                self.say(tr("The pins are in Start now"), "");
+                if !quiet {
+                    self.say(tr("The pins are in Start now"), "");
+                }
             }
             Msg::Apps(v) => {
                 if st.apps == v {
@@ -2931,6 +2939,12 @@ impl App {
         if fresh {
             if what == What::Start {
                 self.theirs.opened();
+                // Start shows the pins of the bar until it has its own. Nobody has taken those of Windows over yet,
+                // so ask for them once, and say nothing however it goes.
+                if self.st.cfg.bar.start_pins.is_none() && !self.pins_asked {
+                    self.pins_asked = true;
+                    jobs::start_pins(&self.link, true);
+                }
             }
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
