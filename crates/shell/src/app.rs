@@ -13,6 +13,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
+use smooth_core::charge::{self, Charge};
 use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
@@ -29,7 +30,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
+use smooth_platform::{audio, badges, chargesound, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -59,6 +60,10 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 pub enum Tick {
     Minute,
     Second,
+    /// The next picture of the charging pill and battery, and another look at the battery.
+    Charge,
+    /// Has Windows put in or taken out the service for the charging sound?
+    ChargeService,
     /// The next second on the clock of the bar.
     Clock,
     Stats,
@@ -348,6 +353,14 @@ pub struct App {
     explorer: isize,
     rooms: taskbar::Rooms,
     visible: bool,
+    /// When the screen last came on or the computer woke up. What the charger did while nobody saw is no news.
+    woke: Instant,
+    /// When the battery was last read while the charging pill is shown.
+    charge_read: Instant,
+    /// How many more times to look whether Windows has put in or taken out the service for the charging sound.
+    charge_service_looks: u32,
+    /// What the bar has told of the charger since it last went in or out.
+    charge_told: charge::Told,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
@@ -451,6 +464,13 @@ impl App {
         st.habits = store::load(&file(HABITS));
         st.contrast = util::contrast();
         st.battery = power::battery();
+        // Only a computer with a battery has a charger to hear.
+        if st.battery.is_some() {
+            st.charge_service = chargesound::service_state();
+            if st.charge_service.0 {
+                chargesound::tell_service(&st.cfg.charging.sound);
+            }
+        }
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         st.installed = crate::install::installed();
@@ -532,6 +552,10 @@ impl App {
             explorer: taskbar::main_bar(),
             rooms: taskbar::Rooms::now(),
             visible: true,
+            woke: Instant::now(),
+            charge_read: Instant::now(),
+            charge_service_looks: 0,
+            charge_told: charge::Told::default(),
             looks: 0,
             listening: None,
             mixing: false,
@@ -912,6 +936,8 @@ impl App {
                 self.expire_clips();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
+            Tick::Charge => self.charge_tick(),
+            Tick::ChargeService => self.charge_service_look(),
             Tick::Clock => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::SECOND;
@@ -1243,6 +1269,7 @@ impl App {
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Resumed => {
+                self.woke = Instant::now();
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -1256,6 +1283,9 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                if on {
+                    self.woke = Instant::now();
+                }
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
@@ -2591,10 +2621,11 @@ impl App {
         let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
+        let charge = st.charging().is_some() && st.cfg.charging.pill;
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
-        level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
+        level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing || charge)
     }
     /// Where the pointer is on the desktop, or where a finger was a moment ago. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2630,7 +2661,102 @@ impl App {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
+        let level = |b: Option<power::Battery>| b.map(|b| charge::Level { percent: b.percent, plugged: b.plugged });
+        if let Some(what) = self.charge_told.see(level(before), level(b), smooth_core::config::Status::LOW) {
+            self.charge_news(what);
+        }
         power_source_changed(before, b)
+    }
+
+    // The charger.
+
+    /// The pill and the battery on the bar tell for a moment what the charger has done, and a sound may say that it went in. Not
+    /// while the screen is off or has just come back: that is old news, and the service plays the sound then.
+    fn charge_news(&mut self, what: Charge) {
+        if !self.visible || self.woke.elapsed() < Duration::from_secs(4) {
+            return;
+        }
+        if what == Charge::Plugged && self.quiet() {
+            return;
+        }
+        if what == Charge::Plugged {
+            self.charge_sound(false);
+        }
+        self.charge_start(what);
+    }
+    /// The sound for the charger, unless the service runs: that one plays it, asleep or awake.
+    fn charge_sound(&mut self, always: bool) {
+        let sound = self.st.cfg.charging.sound.clone();
+        if sound.is_empty() {
+            return;
+        }
+        self.st.charge_service = chargesound::service_state();
+        if always || !self.st.charge_service.1 {
+            chargesound::play(&sound);
+        }
+    }
+    /// After Windows was asked to put the service in or take it out, look until that has happened, or for half a minute.
+    fn charge_service_look(&mut self) {
+        let was = self.st.charge_service;
+        self.st.charge_service = chargesound::service_state();
+        if self.st.charge_service != was {
+            self.dirty |= topic::VIEW;
+            if self.st.charge_service.0 {
+                chargesound::tell_service(&self.st.cfg.charging.sound);
+            }
+            self.charge_service_looks = 0;
+        }
+        if self.charge_service_looks > 0 {
+            self.charge_service_looks -= 1;
+            self.later(Tick::ChargeService, 1000);
+        }
+    }
+    /// From the settings: as if the charger had just gone in, with the sound.
+    pub fn charge_try(&mut self) {
+        if self.st.battery.is_some() {
+            self.charge_sound(true);
+            self.charge_start(Charge::Plugged);
+        }
+    }
+    /// Let the service play the sound while the computer sleeps, or no longer. Windows asks the user, and the answer takes a moment.
+    pub fn charge_sleep(&mut self, on: bool) {
+        // One question at a time: another click while Windows asks, or while the answer is carried out, would undo it.
+        if self.charge_service_looks > 0 {
+            return;
+        }
+        if chargesound::ask_to_install(on, &self.st.cfg.charging.sound, false) {
+            self.charge_service_looks = 30;
+            self.later(Tick::ChargeService, 1000);
+        }
+    }
+    fn charge_start(&mut self, what: Charge) {
+        let now = Instant::now();
+        let until = now + Duration::from_secs(charge::seconds(self.st.cfg.charging.seconds, what));
+        self.st.charge = Some(Charging { what, since: now, until });
+        self.charge_read = now;
+        self.dirty |= topic::PILL | topic::POWER;
+        self.later(Tick::Charge, 0);
+    }
+    /// While it is told, it moves, and the battery is read again now and then so that its number goes up. It moves only for those
+    /// few seconds, and not at all while power is saved, with fewer animations, or behind a game.
+    fn charge_tick(&mut self) {
+        let Some(c) = self.st.charge else { return };
+        let now = Instant::now();
+        if c.until <= now {
+            self.st.charge = None;
+            self.dirty |= topic::PILL | topic::POWER;
+            return;
+        }
+        if now.duration_since(self.charge_read) >= Duration::from_millis(1500) {
+            self.charge_read = now;
+            self.power();
+        }
+        let moving = self.st.moves() && !self.st.saving() && self.visible && !self.game;
+        if moving {
+            self.dirty |= topic::PILL | topic::POWER;
+        }
+        let next = if moving { 33 } else { 1000 };
+        self.later(Tick::Charge, next.min((c.until - now).as_millis() as u64 + 1));
     }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);

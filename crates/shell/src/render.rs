@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, ChargeDesign, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -183,6 +183,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "bar-saver" => (b.percent, b.saver) = (18, true),
                 _ => b.percent = 8,
             }
+            return Some(vec![]);
+        }
+        // A moment after the charger went in or out, or the battery became full or low.
+        "bar-charge" | "bar-charge-segments" | "bar-charge-ripple" | "bar-charge-full" | "bar-charge-out" | "bar-charge-low" => {
+            use smooth_core::charge::Charge;
+            let b = st.battery.as_mut()?;
+            let what = match name {
+                "bar-charge-full" => Charge::Full,
+                "bar-charge-out" => Charge::Unplugged,
+                "bar-charge-low" => Charge::Low,
+                _ => Charge::Plugged,
+            };
+            (b.percent, b.plugged, b.charging) = match what {
+                Charge::Full => (100, true, false),
+                Charge::Low => (20, false, false),
+                Charge::Unplugged => (78, false, false),
+                Charge::Plugged => (64, true, true),
+            };
+            st.cfg.charging.design = match name {
+                "bar-charge-segments" => ChargeDesign::Segments,
+                "bar-charge-ripple" => ChargeDesign::Ripple,
+                _ => ChargeDesign::Liquid,
+            };
+            let now = Instant::now();
+            st.charge = Some(Charging { what, since: now - Duration::from_millis(1200), until: now + Duration::from_secs(60) });
             return Some(vec![]);
         }
         "bar-windows" => {

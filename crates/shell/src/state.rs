@@ -3,6 +3,7 @@ use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
+use smooth_core::charge::Charge;
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
@@ -90,6 +91,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The sounds for the charger.
+    ChargeSound,
     /// The calendars to choose from, for the months and as the second one.
     Calendar,
     SecondCalendar,
@@ -135,6 +138,8 @@ pub enum Page {
     Bar,
     /// What the islands are and show.
     Islands,
+    /// What the bar tells of the charger and the battery. Only where there is a battery.
+    Charging,
     /// Their icons on the bar, their windows and the switching between them.
     Apps,
     Home,
@@ -148,8 +153,27 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// Whether it is in the list: what the bar tells of the charger only where there is a battery.
+    pub fn shown(self, st: &State) -> bool {
+        self != Page::Charging || st.battery.is_some()
+    }
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Charging,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -386,6 +410,12 @@ pub enum Act {
     Here,
     Set(Change),
     Autostart(bool),
+    /// The charging pill and battery once, as if the charger had just gone in, with the sound.
+    ChargeTry,
+    /// The sound when the charger goes in, by its name, empty for none. It plays once to be heard.
+    ChargeSound(String),
+    /// Let a service play it while the computer sleeps, or no longer. Windows asks first.
+    ChargeSleep(bool),
     /// Copy this program to the user's programs and go on from there.
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
@@ -555,6 +585,20 @@ pub struct Hint {
     pub until: Instant,
 }
 
+/// The charger has just gone in or out, or the battery has just become full or low: the bar tells of it until `until`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Charging {
+    pub what: Charge,
+    pub since: Instant,
+    pub until: Instant,
+}
+impl Charging {
+    /// Seconds since it began, for what moves.
+    pub fn age(&self) -> f32 {
+        self.since.elapsed().as_secs_f32()
+    }
+}
+
 /// How long paused music stays in the pill, where one can go on with it.
 const SILENCE: Duration = Duration::from_secs(300);
 
@@ -569,6 +613,8 @@ pub enum Pill {
     Light,
     /// Something small that has just changed.
     Hint,
+    /// The charger has just gone in or out, or the battery has become full or low.
+    Charge,
     Toast,
     Shot,
     Code,
@@ -714,6 +760,9 @@ pub struct State {
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
     pub light: Option<(f32, Instant)>,
     pub hint: Option<Hint>,
+    pub charge: Option<Charging>,
+    /// Is the service that plays the charging sound while the computer sleeps there, and does it run?
+    pub charge_service: (bool, bool),
     pub keys: Option<Keys>,
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
@@ -918,6 +967,8 @@ impl State {
             lyrics: None,
             light: None,
             hint: None,
+            charge: None,
+            charge_service: (false, false),
             keys: None,
             bright: None,
             tray: vec![],
@@ -1318,9 +1369,15 @@ impl State {
             Pill::Keyboard
         } else if self.hint.as_ref().is_some_and(|h| h.until > now) {
             Pill::Hint
+        } else if self.charging().is_some() && self.cfg.charging.pill {
+            Pill::Charge
         } else {
             self.pill_below(monitor)
         }
+    }
+    /// What the charger has just done, while the bar tells of it. Never without a battery.
+    pub fn charging(&self) -> Option<Charging> {
+        self.charge.filter(|c| c.until > Instant::now() && self.battery.is_some())
     }
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {

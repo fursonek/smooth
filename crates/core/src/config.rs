@@ -104,6 +104,11 @@ choice!(
     Meters { Full, Compact, Number }
 );
 choice!(
+    /// How the battery on the bar looks while it charges: filling up with a light running through it, bars that light up one after
+    /// the other, or rings going out from it.
+    ChargeDesign { Liquid, Segments, Ripple }
+);
+choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
     /// the bar until there is something to say.
     AtRest { Greeting, Date, Weather, Words, Dot, Nothing }
@@ -333,6 +338,7 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub tools: Tools,
+    pub charging: Charging,
 }
 
 /// Something of Windows another program can stand in for.
@@ -904,6 +910,30 @@ pub struct PillCfg {
     pub lyrics: bool,
 }
 
+/// What the bar tells when the charger goes in or out, the battery is full or runs low. Only where there is a battery.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Charging {
+    /// The pill grows and says so, with the level.
+    pub pill: bool,
+    /// The battery icon grows and moves for a moment.
+    pub battery: bool,
+    pub design: ChargeDesign,
+    /// How long it stays. Unplugging stays for half as long.
+    pub seconds: u32,
+    /// The sound when the charger goes in, by its name; empty for none.
+    pub sound: String,
+}
+impl Charging {
+    pub const SECONDS_MIN: u32 = 2;
+    pub const SECONDS_MAX: u32 = 60;
+}
+impl Default for Charging {
+    fn default() -> Self {
+        Self { pill: true, battery: true, design: ChargeDesign::Liquid, seconds: 6, sound: String::new() }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickCfg {
@@ -1383,6 +1413,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
+            charging: section(&t, "charging"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1404,6 +1435,11 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        self.charging.seconds = self.charging.seconds.clamp(Charging::SECONDS_MIN, Charging::SECONDS_MAX);
+        // A sound this version does not have plays nothing, and says so in the settings.
+        if !crate::charge::SOUNDS.contains(&self.charging.sound.as_str()) {
+            self.charging.sound.clear();
+        }
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
@@ -1506,6 +1542,15 @@ mod tests {
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
         assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
+    }
+    #[test]
+    fn charging_stays_sensible_and_plays_only_its_own_sounds() {
+        let c = Config::parse("[charging]\nseconds = 999\nsound = \"../../windows/media/tada\"\ndesign = \"segments\"\n");
+        assert_eq!((c.charging.seconds, c.charging.sound.as_str(), c.charging.design), (Charging::SECONDS_MAX, "", ChargeDesign::Segments));
+        let c = Config::parse("[charging]\nseconds = 0\nsound = \"halo\"\n");
+        assert_eq!((c.charging.seconds, c.charging.sound.as_str()), (Charging::SECONDS_MIN, "halo"));
+        let d = Config::default();
+        assert!(d.charging.pill && d.charging.battery && d.charging.sound.is_empty(), "no sound until one is chosen");
     }
     #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {

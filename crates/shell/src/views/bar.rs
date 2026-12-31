@@ -5,8 +5,11 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::charge::{ease, Charge};
+use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::config::{
+    Ai, AtRest, Bar, ChargeDesign, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol,
+};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -245,6 +248,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
+            Pill::Charge => (charge_words(st).map(|(title, line)| pair(&title, &line))?, Act::Toggle(What::Quick(Quick::Main))),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
@@ -690,6 +694,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
+                                if let Some(ch) = st.charging().filter(|ch| ch.what.grows() && st.cfg.charging.battery) {
+                                    // The charger is in: the battery grows and fills for a moment, and says how full it is.
+                                    let (age, moving) = (ch.age(), st.moves() && !st.saving());
+                                    let tone = charge_tone(&c, ch.what, b.percent);
+                                    let design = st.cfg.charging.design;
+                                    f.add(38.0, |ui, r| charging_battery(ui, r.center(38.0, 18.0), b.percent, age, moving, tone, design));
+                                    f.step(5.0);
+                                    f.sized(&smooth_core::i18n::percent(shown_percent(b.percent, age, moving)), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 600, tone);
+                                    continue;
+                                }
                                 f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
                                 let low = b.percent <= Status::LOW && !b.plugged;
                                 let number = match st.cfg.status.battery_percent {
@@ -1215,6 +1229,134 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
     ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
 }
+/// How long the battery takes to fill up to its level when it is first shown.
+const FILL_SECS: f32 = 0.9;
+/// The number counts up with the filling.
+fn shown_percent(p: u8, age: f32, moving: bool) -> u8 {
+    if moving {
+        (p as f32 * ease(age, FILL_SECS)).round() as u8
+    } else {
+        p
+    }
+}
+/// What the charging pill says: its title and the line below.
+fn charge_words(st: &State) -> Option<(String, String)> {
+    let (ch, b) = (st.charging()?, st.battery?);
+    let left = |or: &str| b.minutes.map_or_else(|| or.to_string(), |m| tr("{} left").replace("{}", &span(m as i64 * 60)));
+    Some(match ch.what {
+        Charge::Full => (tr("Fully charged").into(), tr("Plugged in").into()),
+        Charge::Plugged if b.percent >= 100 => (tr("Fully charged").into(), tr("Plugged in").into()),
+        Charge::Plugged => (tr("Charging").into(), tr("Plugged in").into()),
+        Charge::Unplugged => (tr("On battery").into(), left(tr("Battery"))),
+        Charge::Low => (tr("Battery low").into(), left(tr("Plug it in soon"))),
+    })
+}
+/// The colour of the charging pill and battery: that of good news with the charger, a warning when it runs low.
+fn charge_tone(c: &Palette, what: Charge, p: u8) -> Color {
+    match what {
+        Charge::Unplugged | Charge::Low if p <= 10 => c.bad,
+        Charge::Low => c.warn,
+        Charge::Unplugged if p <= Status::LOW => c.warn,
+        Charge::Unplugged => c.text,
+        Charge::Plugged | Charge::Full => c.good,
+    }
+}
+/// A battery drawn whole, in the design that was chosen: it fills up to its level with a light running through it (liquid), with
+/// bars that light up one after the other (segments), or with rings going out from it (ripple), and a bolt on top. Standing
+/// still, it simply shows how full it is.
+fn charging_battery(ui: &mut Ui, r: Rect, p: u8, age: f32, moving: bool, tone: Color, design: ChargeDesign) {
+    let c = ui.c;
+    let deep = tone.mix(Color::BLACK, 0.28);
+    let breath = if moving { 0.5 + 0.5 * (age * std::f32::consts::TAU / 1.6).sin() } else { 0.5 };
+    let body = rect(r.x, r.y, r.w - 4.0, r.h);
+    if design == ChargeDesign::Ripple {
+        // Two rings at a time leave the battery and fade on their way out.
+        let run = 1.4;
+        for k in 0..2 {
+            let t = if moving { ((age + k as f32 * run / 2.0) % run) / run } else { 0.5 * k as f32 + 0.25 };
+            let grow = 6.0 * ease(t, 1.0);
+            ui.p.stroke(body.inset(-grow, -grow), 5.5 + grow, 1.4, tone.alpha(0.55 * (1.0 - t)));
+        }
+    } else {
+        // A soft glow around it that breathes.
+        ui.p.fill(body.inset(-2.5, -2.5), 8.0, tone.alpha(0.07 + 0.10 * breath));
+    }
+    ui.p.stroke(body, 5.5, 1.3, c.text.alpha(0.55));
+    ui.p.fill(rect(body.right() + 1.2, r.cy() - 3.5, 2.6, 7.0), 1.3, c.text.alpha(0.55));
+    let inner = body.inset(2.7, 2.7);
+    // Dark on the colour, and the colour where the battery is still empty.
+    let bolt = |on_colour: bool| if on_colour { rgb(0x0b2e17).alpha(0.85 + 0.15 * breath) } else { tone.alpha(0.8 + 0.2 * breath) };
+    if design == ChargeDesign::Segments {
+        // Five bars. Those of the charge come on one after the other, the last one blinks, and a light steps over them.
+        const N: usize = 5;
+        let gap = 1.6;
+        let sw = (inner.w - gap * (N - 1) as f32) / N as f32;
+        let lit = ((p as f32 / 100.0 * N as f32).ceil() as usize).clamp(1, N);
+        let shown = if moving { ((age / 0.12) as usize + 1).min(lit) } else { lit };
+        let step = (moving && age > 0.12 * lit as f32).then(|| ((age / 0.28) as usize) % (lit + 2));
+        for i in 0..N {
+            let s = rect(inner.x + i as f32 * (sw + gap), inner.y, sw, inner.h);
+            if i >= shown {
+                ui.p.fill(s, 1.8, tone.alpha(0.10));
+                continue;
+            }
+            let a = if i + 1 == lit && moving { 0.45 + 0.55 * breath } else { 1.0 };
+            ui.p.fill_gradient(s, 1.8, &[(0.0, deep.alpha(a)), (1.0, tone.alpha(a))], false);
+            if step == Some(i) {
+                ui.p.fill(s, 1.8, Color::WHITE.alpha(0.45));
+            }
+        }
+        ui.p.icon(g::BOLT, body, 11.5, bolt(lit >= 3));
+        return;
+    }
+    let level = p as f32 / 100.0 * if moving { ease(age, FILL_SECS) } else { 1.0 };
+    let w = (inner.w * level).max(inner.h * 0.5).min(inner.w);
+    let fill = rect(inner.x, inner.y, w, inner.h);
+    ui.p.fill_gradient(fill, 3.0, &[(0.0, deep), (1.0, tone)], true);
+    if moving && design == ChargeDesign::Liquid {
+        // A light that runs from the left to the edge of the charge, again and again.
+        let run = 1.7;
+        let sw = 14.0;
+        let x = fill.x - sw + (fill.w + sw) * ease((age % run) / run, 1.0);
+        let white = Color::WHITE;
+        ui.p.clip(fill);
+        ui.p.fill_gradient(rect(x, fill.y, sw, fill.h), 0.0, &[(0.0, white.alpha(0.0)), (0.5, white.alpha(0.55)), (1.0, white.alpha(0.0))], true);
+        ui.p.unclip();
+    }
+    ui.p.icon(g::BOLT, body, 11.5, bolt(w > inner.w * 0.55));
+}
+/// The pill while the charger goes in or out, or the battery becomes full or low: a sign that pops in, what happened, and a ring
+/// with the level.
+fn charge_pill(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let (Some(ch), Some(b), Some((title, line))) = (st.charging(), st.battery, charge_words(st)) else { return };
+    let (age, moving) = (ch.age(), st.moves() && !st.saving());
+    let tone = charge_tone(&c, ch.what, b.percent);
+    f.gap(9.0);
+    f.add(30.0, |ui, r| {
+        let q = r.center(30.0, 30.0);
+        let breath = if moving { 0.5 + 0.5 * (age * std::f32::consts::TAU / 1.6).sin() } else { 0.5 };
+        let pop = if moving { 0.82 + 0.18 * ease(age, 0.45) } else { 1.0 };
+        ui.p.circle(q.cx(), q.cy(), 15.0 * pop, tone.alpha(0.13 + 0.09 * breath));
+        let glyph = if ch.what.grows() { g::BOLT } else { battery_glyph(&b) };
+        ui.p.icon(glyph, q, 15.0 * pop, tone);
+    });
+    f.gap(11.0);
+    let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(&line, 11.5, 400, None).0).ceil() + 2.0;
+    f.add(w.clamp(60.0, 200.0), |ui, r| {
+        ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+        ui.text(&line, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+    });
+    f.gap(12.0);
+    f.add(30.0, |ui, r| {
+        let v = b.percent as f32 / 100.0 * if moving { ease(age, FILL_SECS) } else { 1.0 };
+        ui.p.ring(r.cx(), r.cy(), 13.0, 3.0, v, tone, tone.alpha(0.2));
+        let n = shown_percent(b.percent, age, moving);
+        ui.center(&n.to_string(), r.inset(-4.0, 0.0), if n > 99 { 9.0 } else { 10.5 }, 600, c.text);
+    });
+    f.gap(12.0);
+}
+
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
@@ -1471,6 +1613,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let Some(l) = st.keyboard.layout() else { return };
             hint(f, g::KEYBOARD, &l.name, "", wide);
         }
+        Pill::Charge => charge_pill(f, st),
         Pill::Hint => {
             let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
             hint(f, *glyph, what, how, wide);
@@ -1598,6 +1741,17 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             f.add(PILL_H, |ui, r| super::note::face(ui, t, r));
         }
         Pill::Volume => level(f, volume_glyph(st), st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| l.1)),
+        Pill::Charge => {
+            let (Some(ch), Some(b)) = (st.charging(), st.battery) else { return };
+            let (age, moving) = (ch.age(), st.moves() && !st.saving());
+            let tone = charge_tone(&c, ch.what, b.percent);
+            let v = b.percent as f32 / 100.0 * if moving { ease(age, FILL_SECS) } else { 1.0 };
+            let glyph = if ch.what.grows() { g::BOLT } else { battery_glyph(&b) };
+            f.add(PILL_H, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 16.0, 2.6, v, tone, c.track);
+                ui.p.icon(glyph, r, 15.0, tone);
+            });
+        }
         Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.0)),
         Pill::Keyboard => {
             let l = st.keyboard.layout().map_or("", |l| &l.short);
@@ -1859,6 +2013,47 @@ mod tests {
             let told = size(&st, &sh, ctx, Island::Pill);
             st.cfg.bar.edge = Edge::Bottom;
             assert_eq!(told, size(&st, &sh, ctx, Island::Pill));
+        }
+    }
+
+    #[test]
+    fn the_charger_is_told_only_where_there_is_a_battery_and_where_it_is_wanted() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let mut st = State::new(Default::default(), plain());
+        let now = Instant::now();
+        st.charge = Some(Charging { what: Charge::Plugged, since: now, until: now + Duration::from_secs(5) });
+        st.battery = None;
+        assert!(st.charging().is_none() && st.pill(0) != Pill::Charge);
+        assert!(!Page::Charging.shown(&st));
+        st.battery = Some(smooth_platform::power::Battery { percent: 64, charging: true, plugged: true, saver: false, minutes: None });
+        assert_eq!(st.pill(0), Pill::Charge);
+        assert!(Page::Charging.shown(&st));
+        assert_eq!(charge_words(&st), Some((tr("Charging").into(), tr("Plugged in").into())));
+        st.cfg.charging.pill = false;
+        assert_ne!(st.pill(0), Pill::Charge);
+        // Once its time is over, it is gone.
+        st.cfg.charging.pill = true;
+        st.charge = Some(Charging { what: Charge::Plugged, since: now - Duration::from_secs(9), until: now - Duration::from_secs(1) });
+        assert!(st.charging().is_none() && st.pill(0) != Pill::Charge);
+    }
+
+    #[test]
+    fn the_charging_pill_fits_on_every_bar() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        let now = Instant::now();
+        for what in [Charge::Plugged, Charge::Unplugged, Charge::Full, Charge::Low] {
+            st.battery = Some(smooth_platform::power::Battery { percent: 20, charging: false, plugged: what.grows(), saver: false, minutes: Some(95) });
+            st.charge = Some(Charging { what, since: now, until: now + Duration::from_secs(5) });
+            for edge in [Edge::Bottom, Edge::Left] {
+                st.cfg.bar.edge = edge;
+                let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+                let (w, h) = size(&st, &sh, ctx, Island::Pill);
+                assert!(w > 0.0 && h > 0.0 && w < 420.0, "{what:?} {edge:?} {w}");
+            }
         }
     }
 

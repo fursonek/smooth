@@ -197,6 +197,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
+        Menu::ChargeSound => {
+            let now = st.cfg.charging.sound.as_str();
+            let line = |name: &str| i(if now == name { g::CHECK } else { NONE }, &super::settings::sound_name(name), Act::ChargeSound(name.into()));
+            let mut v = vec![line("")];
+            v.extend(smooth_core::charge::SOUNDS.iter().map(|n| line(n)));
+            v
+        }
         Menu::Calendar => {
             let line = |of: Calendar| {
                 i(if st.cfg.general.calendar == of { g::CHECK } else { NONE }, super::settings::calendar_name(of), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.general.calendar = of)))

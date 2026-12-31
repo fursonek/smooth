@@ -153,6 +153,10 @@ pub fn uninstall() -> Done {
         }
     }
     set_autostart(false)?;
+    // The service for the charging sound needs an administrator to go, and this copy until it is gone.
+    if smooth_platform::chargesound::service_state().0 {
+        smooth_platform::chargesound::ask_to_install(false, "", true);
+    }
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
