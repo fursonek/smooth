@@ -907,8 +907,8 @@ fn pill(l: &mut List) {
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
     }
-    if st.bright.is_some() {
-        l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
+    if st.indicates() {
+        l.toggle(tr("Brightness and airplane mode"), tr("In the pill instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
     l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
 }

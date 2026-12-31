@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 const TOGETHER: Duration = Duration::from_millis(400);
 /// A gesture goes on for a while, and at its end, all the way up or down, nothing changes any more.
 pub const GOES_ON: Duration = Duration::from_millis(1500);
+/// How long the radios may take. The window for airplane mode can come that much later than the switch.
+pub const RADIOS: Duration = Duration::from_secs(3);
 
 /// Which of the two comes first is up to chance, so both are remembered.
 #[derive(Debug, Default)]
@@ -41,9 +43,17 @@ impl Bubble {
 /// said so, `ends`: it can go no further. `size` is that of the window at 100 % scaling.
 pub fn brightness(told: Option<Duration>, taken: Option<Duration>, ends: bool, size: (f32, f32)) -> bool {
     let within = |t: Option<Duration>, d| t.is_some_and(|t| t <= d);
-    // With a slider and nothing else. Of a key at one of the two ends nothing is heard, but the window is there.
-    let slider = (160.0..=220.0).contains(&size.0) && (55.0..=67.0).contains(&size.1);
-    within(told, TOGETHER) || slider && (ends || within(taken, GOES_ON))
+    // Of a key at one of the two ends nothing is heard, but the window is there.
+    within(told, TOGETHER) || slider(size) && (ends || within(taken, GOES_ON))
+}
+/// The same for airplane mode. `flew`: how long ago that was switched, which only happens when somebody wants it to.
+pub fn airplane(flew: Duration, size: (f32, f32)) -> bool {
+    // It is as wide as its words, and in some languages that is no wider than a slider.
+    flew <= if slider(size) { TOGETHER } else { RADIOS }
+}
+/// A window with a slider and nothing else.
+fn slider(size: (f32, f32)) -> bool {
+    (160.0..=220.0).contains(&size.0) && (55.0..=67.0).contains(&size.1)
 }
 
 #[cfg(test)]
@@ -60,6 +70,15 @@ mod tests {
         for ends in [true, false] {
             assert!(!brightness(None, None, ends, other), "flight mode");
         }
+    }
+    #[test]
+    fn airplane_mode_is_told_from_the_volume() {
+        let (slider, words) = ((192.0, 61.0), (260.0, 61.0));
+        let ago = Duration::from_millis;
+        assert!(airplane(ago(20), words) && airplane(ago(2000), words), "the radios take a moment");
+        assert!(airplane(ago(20), slider), "few words");
+        assert!(!airplane(ago(2000), slider), "the volume, a little later");
+        assert!(!airplane(ago(5000), words), "the camera");
     }
     fn at(start: Instant, ms: u64) -> Instant {
         start + Duration::from_millis(ms)
