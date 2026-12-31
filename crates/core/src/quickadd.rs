@@ -838,6 +838,8 @@ mod tests {
             ("vi", "Ăn trưa thứ bảy 12 giờ", "Ăn trưa", 2, Some(720)),
             ("vi", "Phim tối nay lúc 8:30", "Phim", 0, Some(1230)),
             ("vi", "Họp 3 giờ chiều", "Họp", 0, Some(900)),
+            ("vi", "Họp 3 giờ rưỡi chiều", "Họp", 0, Some(930)),
+            ("vi", "Phim đêm nay lúc 9", "Phim", 0, Some(1260)),
             ("ko", "내일 오후 3시 치과", "치과", 1, Some(900)),
             ("ko", "토요일 12시 30분 점심", "점심", 2, Some(750)),
             ("ko", "영화 오늘 밤 8시", "영화", 0, Some(1200)),
