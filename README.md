@@ -294,6 +294,13 @@ that one, because Google does not want other programs to.
 
 ## Known limits
 
+- Programs that draw their own widgets inside the native Windows taskbar cannot show those widgets in Smooth while it replaces the taskbar.
+  This is different from ordinary notification-area icons, which Smooth can show and pin. To use such a widget, keep the Windows taskbar
+  enabled. Quit Smooth, then start it with `smooth --keep-taskbar` to keep the native host and the Smooth keyboard shortcuts,
+  without changing your saved settings. This overrides taskbar replacement only for that session (including recovery and updates).
+  Choose a different edge for Smooth's bar if it overlaps the Windows taskbar. For a permanent choice, turn off taskbar replacement
+  in Settings. Unlike `--keep-taskbar`, `--try` also leaves the keyboard shortcuts alone. Native widgets remain on the Windows
+  taskbar; they are not embedded in Smooth.
 - Virtual desktops and Win+Tab stay with Windows. The island for them presses its shortcuts, which does nothing while a program that runs as
   administrator is in front.
 - Night light has no public interface. Its tile switches it as long as Windows writes it down the way it does today, and

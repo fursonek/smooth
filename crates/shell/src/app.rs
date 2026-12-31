@@ -252,10 +252,34 @@ impl Services {
 pub struct Run {
     /// Beside the Windows taskbar: no keys taken, nothing hidden.
     pub trial: bool,
+    /// Leave native taskbar widgets with Explorer, but keep the usual keyboard shortcuts.
+    pub keep_taskbar: bool,
     /// Never take the keyboard; for automatic checks.
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
+}
+
+impl Run {
+    fn replaces_taskbar(self, setting: bool) -> bool {
+        setting && !self.trial && !self.keep_taskbar
+    }
+}
+
+#[cfg(test)]
+mod taskbar_mode_tests {
+    use super::Run;
+
+    #[test]
+    fn taskbar_replacement_respects_both_settings_and_session_modes() {
+        for trial in [false, true] {
+            for keep_taskbar in [false, true] {
+                let run = Run { trial, keep_taskbar, ..Run::default() };
+                assert!(!run.replaces_taskbar(false));
+                assert_eq!(run.replaces_taskbar(true), !trial && !keep_taskbar);
+            }
+        }
+    }
 }
 
 pub struct App {
@@ -1012,7 +1036,11 @@ impl App {
                 }
                 self.after(Tick::Look, self.pause());
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => {
+                if self.run.replaces_taskbar(self.st.cfg.general.replace_taskbar) {
+                    taskbar::cover_again();
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
@@ -1301,7 +1329,7 @@ impl App {
                 if now != 0 && std::mem::replace(&mut self.explorer, now) != now {
                     smooth_platform::indicator::wake();
                     // A new taskbar knows nothing about the old one, nor about our strips.
-                    if !self.run.trial {
+                    if self.run.replaces_taskbar(self.st.cfg.general.replace_taskbar) {
                         taskbar::cover_again();
                     }
                     for s in &mut self.screens {
@@ -1309,7 +1337,9 @@ impl App {
                     }
                     self.reserve();
                 }
-                self.after(Tick::Cover, 1500);
+                if self.run.replaces_taskbar(self.st.cfg.general.replace_taskbar) {
+                    self.after(Tick::Cover, 1500);
+                }
             }
             Ev::Strip => {
                 for s in &mut self.screens {
@@ -1470,7 +1500,7 @@ impl App {
     }
     /// Tell Windows where the icons of the windows are, so that they go there when they are minimised.
     fn aim(&self) {
-        let ours = self.st.cfg.general.replace_taskbar && !self.run.trial && self.visible && !self.game;
+        let ours = self.run.replaces_taskbar(self.st.cfg.general.replace_taskbar) && self.visible && !self.game;
         let at = |w: &wins::Win| {
             let monitor = if self.st.cfg.bar.all_screens { w.monitor } else { self.st.main };
             let icon = self.screens.iter().find(|s| s.m.id == monitor)?.icon(self.st.owner.get(&w.hwnd)?)?;
@@ -1702,7 +1732,7 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
-                if !self.run.trial {
+                if self.run.replaces_taskbar(st.cfg.general.replace_taskbar) {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
                 }
@@ -2271,7 +2301,7 @@ impl App {
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
-        if on && g.replace_taskbar {
+        if self.run.replaces_taskbar(g.replace_taskbar) {
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -2294,7 +2324,7 @@ impl App {
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
         wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
-        let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
+        let on = c.bar.reserve_space && self.run.replaces_taskbar(c.general.replace_taskbar) && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
         }
