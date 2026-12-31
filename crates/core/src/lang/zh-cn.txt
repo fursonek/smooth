@@ -440,6 +440,7 @@ Tint = 着色强度
 How strongly the glass is coloured = 调整玻璃的颜色浓度
 Shadows = 阴影
 Round corners = 圆角
+Continuous corners = 连续圆角
 Border = 边框
 Clearer = 更明显
 Save power = 节省电量

@@ -444,6 +444,7 @@ Tint = Nijansa
 How strongly the glass is coloured = Koliko je jako staklo obojeno
 Shadows = Senke
 Round corners = Zaobljeni uglovi
+Continuous corners = Непрекидни углови
 Border = Ivica
 Clearer = Jasnija
 Save power = Štednja energije

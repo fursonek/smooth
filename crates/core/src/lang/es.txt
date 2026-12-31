@@ -444,6 +444,7 @@ Tint = Tinte
 How strongly the glass is coloured = Intensidad del color del cristal
 Shadows = Sombras
 Round corners = Esquinas redondeadas
+Continuous corners = Esquinas continuas
 Border = Borde
 Clearer = Más marcado
 Save power = Ahorrar energía

@@ -243,7 +243,7 @@ pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
         What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
         _ => 28.0,
     };
-    round * st.cfg.look.corners / 100.0
+    round * st.cfg.look.round()
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {

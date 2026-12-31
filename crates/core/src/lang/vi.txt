@@ -442,6 +442,7 @@ Tint = Sắc độ
 How strongly the glass is coloured = Độ đậm của màu kính
 Shadows = Bóng đổ
 Round corners = Bo góc
+Continuous corners = Góc bo liên tục
 Border = Viền
 Clearer = Rõ hơn
 Save power = Tiết kiệm pin
