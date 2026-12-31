@@ -25,6 +25,7 @@ mod views;
 mod win;
 
 use smooth_platform::{taskbar, util};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -107,12 +108,27 @@ fn run(trial: bool) {
             install::mend_autostart();
         }
     }
+    static PANICKING: AtomicBool = AtomicBool::new(false);
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
-        let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
-        let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
+        let current = std::thread::current();
+        let name = current.name();
+        let fatal = is_fatal_thread(name);
+        if fatal && PANICKING.swap(true, Ordering::SeqCst) {
+            // A second fatal panic (e.g. inside `taskbar-restore`) exits at once so `guard.exe` takes over
+            // without overwriting the first `crash.txt` or waiting out `PATIENCE`.
+            util::end_process(guard::PANIC);
+        }
+        if fatal || !PANICKING.load(Ordering::SeqCst) {
+            let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+            let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
+        }
         before(p);
-        panicked()
+        if !fatal {
+            // Our own worker threads have names and each does one job; that one stops, the shell keeps running.
+            util::end_thread();
+        }
+        panicked(name)
     }));
     if let Err(e) = app::start(how) {
         taskbar::give_back(PATIENCE);
@@ -121,13 +137,44 @@ fn run(trial: bool) {
     }
 }
 
+/// Whether a panic on this thread must terminate the process so the guard restores the taskbar.
+fn is_fatal_thread(name: Option<&str>) -> bool {
+    matches!(name, None | Some("main" | "taskbar" | "taskbar-restore" | "writer"))
+}
+
+/// Whether fatal panic cleanup should flush pending writes to the `"writer"` thread.
+/// If `"writer"` itself panicked, sending `Job::Done` to itself would block for the full 10s timeout.
+fn should_finish_writing(name: Option<&str>) -> bool {
+    name != Some("writer")
+}
+
 /// Ends what cannot go on, without going back up the stack: the code for that would be a third of the program.
-fn panicked() -> ! {
-    // Our own threads have names, and each does one thing. That one stops then, the rest goes on.
-    if std::thread::current().name().is_some_and(|n| n != "main") {
-        util::end_thread();
+fn panicked(name: Option<&str>) -> ! {
+    taskbar::give_back_now(PATIENCE);
+    if should_finish_writing(name) {
+        smooth_core::store::finish_writing();
     }
-    smooth_core::store::finish_writing();
-    taskbar::give_back(PATIENCE);
     util::end_process(guard::PANIC)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_fatal_thread, should_finish_writing};
+
+    #[test]
+    fn fatal_threads_include_critical_workers_and_skip_writer_self_flush() {
+        assert!(is_fatal_thread(None));
+        assert!(is_fatal_thread(Some("main")));
+        assert!(is_fatal_thread(Some("taskbar")));
+        assert!(is_fatal_thread(Some("taskbar-restore")));
+        assert!(is_fatal_thread(Some("writer")));
+        assert!(!is_fatal_thread(Some("weather")));
+        assert!(!is_fatal_thread(Some("icons")));
+
+        assert!(!should_finish_writing(Some("writer")));
+        assert!(should_finish_writing(None));
+        assert!(should_finish_writing(Some("main")));
+        assert!(should_finish_writing(Some("taskbar")));
+        assert!(should_finish_writing(Some("taskbar-restore")));
+    }
 }
