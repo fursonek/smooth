@@ -9,6 +9,8 @@ use std::time::Duration;
 use windows::core::{Interface, Result, BOOL, HSTRING, PCWSTR};
 use windows::Networking::Vpn::*;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::NetworkManagement::IpHelper::*;
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::NetworkManagement::Rras::*;
 
 pub const PAGE: &str = "ms-settings:network-vpn";
@@ -17,6 +19,8 @@ pub const PAGE: &str = "ms-settings:network-vpn";
 pub struct Vpn {
     pub name: String,
     pub connected: bool,
+    /// Windows keeps it, and we may connect it and let it go. The VPN of a program of its own is only looked at.
+    pub managed: bool,
 }
 
 fn profiles() -> Result<(VpnManagementAgent, Vec<IVpnProfile>)> {
@@ -24,15 +28,17 @@ fn profiles() -> Result<(VpnManagementAgent, Vec<IVpnProfile>)> {
     let all = a.GetProfilesAsync()?.join()?.into_iter().collect();
     Ok((a, all))
 }
+
+/// The ones Windows keeps, which we may connect and may let go.
 pub fn list() -> Vec<Vpn> {
     let one = |p: &IVpnProfile| {
         // Those of apps from the Store have a type of their own.
         let state = p.cast::<VpnNativeProfile>().and_then(|p| p.ConnectionStatus()).or_else(|_| p.cast::<VpnPlugInProfile>()?.ConnectionStatus());
-        Some(Vpn { name: p.ProfileName().ok()?.to_string(), connected: state == Ok(VpnManagementConnectionStatus::Connected) })
+        Some(Vpn { name: p.ProfileName().ok()?.to_string(), connected: state == Ok(VpnManagementConnectionStatus::Connected), managed: true })
     };
     let known = profiles().map_or(vec![], |(_, all)| all.iter().filter_map(one).collect());
     let up: Vec<String> = connections().iter().filter(|c| connected(c.hrasconn)).map(|c| text(&c.szEntryName)).collect();
-    let book = entries().into_iter().map(|e| text(&e.szEntryName)).map(|name| Vpn { connected: up.contains(&name), name });
+    let book = entries().into_iter().map(|e| text(&e.szEntryName)).map(|name| Vpn { connected: up.contains(&name), name, managed: true });
     join(known, book)
 }
 /// Each name once: a VPN for all users can be called like one of this user.
@@ -44,6 +50,41 @@ fn join(mut known: Vec<Vpn>, book: impl Iterator<Item = Vpn>) -> Vec<Vpn> {
     }
     known
 }
+
+/// Those of programs of their own, which Windows does not keep. Their tunnel adapter is up while they are connected, and
+/// their own program says whether they are: of us they ask nothing.
+fn tunnels() -> Vec<Vpn> {
+    let mut table = std::ptr::null_mut();
+    let mut all = vec![];
+    unsafe {
+        if GetIfTable2(&mut table).is_err() || table.is_null() {
+            return all;
+        }
+        for row in std::slice::from_raw_parts((&raw const (*table).Table).cast::<MIB_IF_ROW2>(), (*table).NumEntries as usize) {
+            // The WAN Miniports belong to the connections of Windows, whatever their profile is called.
+            let name = text(&row.Alias);
+            if row.Type == IF_TYPE_TUNNEL && row.OperStatus == IfOperStatusUp && !name.is_empty() && !name.starts_with("WAN Miniport") {
+                all.push(Vpn { name, connected: true, managed: false });
+            }
+        }
+        FreeMibTable(table.cast());
+    }
+    all
+}
+
+/// All of them: those of Windows, and those of programs of their own that Windows does not know of.
+pub fn all() -> Vec<Vpn> {
+    merge(list(), tunnels())
+}
+
+/// What Windows keeps comes first, and a tunnel is only added when none of them says the same name.
+fn merge(kept: Vec<Vpn>, tunnels: Vec<Vpn>) -> Vec<Vpn> {
+    let names: Vec<String> = kept.iter().map(|v| v.name.clone()).collect();
+    let mut all = kept;
+    all.extend(tunnels.into_iter().filter(|t| !names.contains(&t.name)));
+    all
+}
+
 /// Whether that worked. It can take long, and somebody may have to approve it on a phone.
 pub fn switch(name: &str, on: bool) -> bool {
     let known = profiles().ok().and_then(|(a, all)| {
@@ -159,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_vpn_both_know_is_listed_once() {
-        let v = |name: &str, connected| Vpn { name: name.into(), connected };
+        let v = |name: &str, connected| Vpn { name: name.into(), connected, managed: true };
         let all = join(vec![v("Store", true)], [v("Store", false), v("Office", true), v("Office", false), v("Home", false)].into_iter());
         assert_eq!(all, [v("Store", true), v("Office", true), v("Home", false)]);
     }
@@ -180,5 +221,11 @@ mod tests {
         assert!(rows(9, read(0)).is_empty());
         assert!(rows(9, |_, _, _| 5).is_empty());
         assert!(rows(9, |_, _, _| ERROR_BUFFER_TOO_SMALL).is_empty());
+    }
+    #[test]
+    fn a_tunnel_is_not_said_twice() {
+        let vpn = |name: &str, connected, managed| Vpn { name: name.into(), connected, managed };
+        assert_eq!(merge(vec![vpn("Office", true, true)], vec![vpn("Wintun", true, false)]).len(), 2, "one of Windows, one of a program of its own");
+        assert_eq!(merge(vec![vpn("Office", true, true)], vec![vpn("Office", true, false)]), vec![vpn("Office", true, true)], "the one of Windows stays, and is not doubled");
     }
 }

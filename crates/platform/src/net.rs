@@ -739,7 +739,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 net.hotspot = hotspot::get();
             }
             if watch.vpn {
-                net.vpns = vpn::list();
+                net.vpns = vpn::all();
             }
             if net.wifi != Some(true) {
                 pending = None;

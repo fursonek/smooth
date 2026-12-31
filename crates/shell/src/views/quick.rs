@@ -643,10 +643,10 @@ fn click(st: &State, w: &Wifi) -> Option<Act> {
 /// What a click on the tile does: with a single VPN there is nothing to choose.
 fn dial(st: &State) -> Act {
     let all = &st.net.vpns;
-    match (all.iter().find(|v| v.connected), all.as_slice()) {
+    match (all.iter().find(|v| v.connected && v.managed), all.as_slice()) {
         _ if st.net.dialing.is_some() => Act::Open(What::Quick(Quick::Vpn)),
         (Some(v), _) => Act::Vpn(v.name.clone(), false),
-        (_, [v]) => Act::Vpn(v.name.clone(), true),
+        (_, [v]) if v.managed => Act::Vpn(v.name.clone(), true),
         (_, []) => page(Tile::Vpn),
         _ => Act::Open(What::Quick(Quick::Vpn)),
     }
@@ -812,7 +812,8 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let (sub, act) = match &st.net.dialing {
                     Some((name, connect)) if *name == v.name => (under_way(*connect), None),
-                    _ => (if v.connected { tr("Connected") } else { tr("Not connected") }, Some(Act::Vpn(v.name.clone(), !v.connected))),
+                    // One of a program of its own is only said of: its own program connects it, and lets it go.
+                    _ => (if v.connected { tr("Connected") } else { tr("Not connected") }, v.managed.then(|| Act::Vpn(v.name.clone(), !v.connected))),
                 };
                 line(ui, r, (Tile::Vpn, g::VPN), &v.name, (sub, c.dim), v.connected, None, act);
             }
