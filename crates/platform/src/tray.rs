@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -310,27 +311,42 @@ impl Restart {
 /// While Explorer's window is in front, icons go there and never reach us. Afterwards the programs without an
 /// icon here are asked again. Those that have one are left alone: they would take it away and add it again.
 fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
-    let known: Vec<u32> = icons.iter().map(|i| pid(i.hwnd)).chain([std::process::id()]).collect();
+    let known: Vec<u32> = icons.iter().filter(|i| i.available()).map(|i| pid(i.hwnd)).chain([std::process::id()]).collect();
     windows.into_iter().filter(|w| !known.contains(&pid(*w))).collect()
 }
 
 /// How often each window was asked for its icon. Most programs never had one, so there has to be an end to it. What is new
 /// since is asked like any other.
 #[derive(Default)]
-struct Asked(HashMap<isize, u8>);
+struct Asked {
+    blind: HashMap<isize, u8>,
+    /// Last time a window confirmed by Explorer (`NIM_MODIFY`) was asked again, regardless of blind tries.
+    confirmed: HashMap<isize, Instant>,
+}
 const TRIES: u8 = 8;
+const CONFIRMED_COOLDOWN: Duration = Duration::from_secs(2);
 impl Asked {
     /// May this one be asked once more?
     fn again(&mut self, w: isize) -> bool {
-        let n = self.0.entry(w).or_default();
+        let n = self.blind.entry(w).or_default();
         let more = *n < TRIES;
         *n += more as u8;
         more
     }
+    /// Explorer just confirmed `w` owns a real icon we missed. Bypass the blind cap (rate-limited so
+    /// animated icons are not spammed).
+    fn confirmed_missing(&mut self, w: isize, now: Instant) -> bool {
+        if self.confirmed.get(&w).is_some_and(|t| now.duration_since(*t) < CONFIRMED_COOLDOWN) {
+            return false;
+        }
+        self.confirmed.insert(w, now);
+        true
+    }
     /// `windows` are all there are; the others are forgotten.
     fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
         let there: HashSet<isize> = windows.iter().copied().collect();
-        self.0.retain(|w, _| there.contains(w));
+        self.blind.retain(|w, _| there.contains(w));
+        self.confirmed.retain(|w, _| there.contains(w));
         without_icon(windows, icons, pid).into_iter().filter(|w| self.again(*w)).collect()
     }
 }
@@ -696,7 +712,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             if adopt(&mut host.icons, &r, image) {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
-                            if host.asked.again(r.hwnd) {
+                            if r.hwnd != 0 && host.asked.confirmed_missing(r.hwnd, Instant::now()) {
                                 ask.push(r.hwnd);
                             }
                         }
@@ -1113,8 +1129,14 @@ mod tests {
             3 | 4 => 8,
             _ => std::process::id(),
         };
-        let icon = Icon { hwnd: 2, ..Default::default() };
+        let img = Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        let icon = Icon { hwnd: 2, image: img.clone(), ..Default::default() };
         assert_eq!(without_icon(1..=5, &[icon], owner), [3, 4]);
+        // A hidden or image-less placeholder icon must not silence re-asking its process.
+        let hidden = Icon { hwnd: 2, image: img, hidden: true, ..Default::default() };
+        assert_eq!(without_icon(1..=5, &[hidden], owner), [1, 2, 3, 4]);
+        let blank = Icon { hwnd: 2, ..Default::default() };
+        assert_eq!(without_icon(1..=5, &[blank], owner), [1, 2, 3, 4]);
         assert_eq!(without_icon(1..=5, &[], owner), [1, 2, 3, 4]);
     }
     #[test]
@@ -1125,6 +1147,11 @@ mod tests {
             assert_eq!(asked.missing(vec![1, 2], &[], owner), [1, 2]);
         }
         assert!(asked.missing(vec![1, 2], &[], owner).is_empty());
+        // Once Explorer proves window 1 actually owns a tray icon, we still ask it (rate-limited).
+        let now = Instant::now();
+        assert!(asked.confirmed_missing(1, now));
+        assert!(!asked.confirmed_missing(1, now + Duration::from_secs(1)));
+        assert!(asked.confirmed_missing(1, now + Duration::from_secs(3)));
         assert_eq!(asked.missing(vec![2, 3], &[], owner), [3], "a program that has just started");
         assert_eq!(asked.missing(vec![1, 2], &[], owner), [1], "another window by the same name");
     }
