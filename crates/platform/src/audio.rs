@@ -3,15 +3,17 @@
 use crate::util::{process_path, take};
 use crate::Post;
 use smooth_core::hush::{out, Hush};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{E_ACCESSDENIED, PROPERTYKEY};
+use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL, PROPERTYKEY};
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Variant::VT_BLOB;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Device {
@@ -510,16 +512,20 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
 pub const BANDS: usize = 5;
 static LISTENING: AtomicU32 = AtomicU32::new(0);
 
+/// Picks the player from these program files.
+pub type Which = Box<dyn Fn(&[&str]) -> Option<String> + Send>;
+
 /// Listen to what `app` plays and report how much each band moves, about 30 times a second. `app` is the name the
-/// player has in the media controls.
+/// player has in the media controls, `which` tells its program from others that make a sound. If it is among them,
+/// nothing else is heard, such as a call.
 /// Only the levels leave this function; the sound itself is thrown away.
-pub fn listen(app: String, post: Post<[f32; BANDS]>) {
+pub fn listen(app: String, which: Which, post: Post<[f32; BANDS]>) {
     let me = LISTENING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("levels", move || {
         let mut flat = true;
         while LISTENING.load(Relaxed) == me {
             // The output may change or vanish; start over with whatever is there.
-            let _ = capture(me, &app, &post, &mut flat);
+            let _ = capture(me, &app, &which, &post, &mut flat);
             if LISTENING.load(Relaxed) != me {
                 break;
             }
@@ -574,12 +580,87 @@ fn together(frame: &[f32]) -> f32 {
     sum / loud.max(frame.len().min(2)) as f32
 }
 
+/// Where the sound is taken from.
+#[derive(Debug, PartialEq)]
+enum Source {
+    /// One program and those it has started, by process id.
+    Program(u32),
+    /// Everything on an output, by its id.
+    Output(String),
+}
+/// Set once Windows has refused to give the sound of a single program, which it only can since version 2004.
+static NO_PROGRAMS: AtomicBool = AtomicBool::new(false);
+
+fn source(e: &IMMDeviceEnumerator, app: &str, which: &Which) -> Result<Source> {
+    if let Some(p) = program(e, which) {
+        return Ok(Source::Program(p));
+    }
+    Ok(Source::Output(take(unsafe { output_of(e, app)?.GetId()? })))
+}
+/// The process of the player, one that plays if there are several.
+fn program(e: &IMMDeviceEnumerator, which: &Which) -> Option<u32> {
+    if NO_PROGRAMS.load(Relaxed) {
+        return None;
+    }
+    unsafe {
+        let all = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).ok()?;
+        let all: Vec<Control> = (0..all.GetCount().ok()?).filter_map(|i| all.Item(i).ok()).flat_map(|d| controls(&d).unwrap_or_default()).collect();
+        let file = which(&all.iter().map(|c| c.2.as_str()).collect::<Vec<_>>())?;
+        let its = all.iter().filter(|c| c.2 == file).filter_map(|c| Some((c.0.GetState().is_ok_and(|s| s == AudioSessionStateActive), c.0.GetProcessId().ok().filter(|p| *p != 0)?)));
+        its.max().map(|c| c.1)
+    }
+}
+
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Ready(Sender<()>);
+impl IActivateAudioInterfaceCompletionHandler_Impl for Ready_Impl {
+    fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+/// Only what this process and those it has started play. There is no format to ask for, any that is given will do.
+fn of_program(pid: u32) -> Result<(IAudioClient, WAVEFORMATEX)> {
+    unsafe {
+        let mut ask = AUDIOCLIENT_ACTIVATION_PARAMS {
+            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE },
+            },
+        };
+        // Dropping it would free what it points to, and that is on the stack.
+        let mut v = std::mem::ManuallyDrop::new(PROPVARIANT::default());
+        let inner = &mut *v.Anonymous.Anonymous;
+        inner.vt = VT_BLOB;
+        inner.Anonymous.blob = BLOB { cbSize: size_of_val(&ask) as u32, pBlobData: &mut ask as *mut _ as *mut u8 };
+        let (tx, rx) = channel();
+        let ready: IActivateAudioInterfaceCompletionHandler = Ready(tx).into();
+        let asked = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*v), &ready)?;
+        rx.recv_timeout(Duration::from_secs(3)).map_err(|_| Error::from_hresult(E_FAIL))?;
+        let (mut done, mut client) = (E_FAIL, None);
+        asked.GetActivateResult(&mut done, &mut client)?;
+        done.ok()?;
+        let c: IAudioClient = client.ok_or_else(|| Error::from_hresult(E_FAIL))?.cast()?;
+        let f = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: 48000, nAvgBytesPerSec: 48000 * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, &f, None)?;
+        Ok((c, f))
+    }
+}
+
 const N: usize = 1024;
-fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
+fn capture(me: u32, app: &str, which: &Which, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {
         let e = enumerator()?;
+        let here = source(&e, app, which)?;
+        if let Source::Program(p) = here {
+            let Ok((c, f)) = of_program(p) else {
+                // It may just have ended. If not, there is no use in trying again.
+                NO_PROGRAMS.store(source(&e, app, which)? == here, Relaxed);
+                return Ok(());
+            };
+            return hear(me, (&c, f.nChannels as usize, f.nSamplesPerSec as f32), |quiet| !quiet || source(&e, app, which).is_ok_and(|s| s == here), post, flat);
+        }
         let d = output_of(&e, app)?;
-        let here = take(d.GetId()?);
         let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
         let f = c.GetMixFormat()?;
         let (channels, rate, bits) = ((*f).nChannels as usize, (*f).nSamplesPerSec as f32, (*f).wBitsPerSample);
@@ -590,11 +671,19 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         if bits != 32 || channels == 0 {
             return Ok(());
         }
+        hear(me, (&c, channels, rate), |quiet| if quiet { source(&e, app, which).is_ok_and(|s| s == here) } else { program(&e, which).is_none() }, post, flat)
+    }
+}
+/// Listen until somebody else does, or until it is no longer `the_place` to listen at. That is asked every few seconds,
+/// along with whether there was nothing to hear.
+fn hear(me: u32, (c, channels, rate): (&IAudioClient, usize, f32), the_place: impl Fn(bool) -> bool, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
+    unsafe {
         let cap: IAudioCaptureClient = c.GetService()?;
         c.Start()?;
         let mut ring = vec![0f32; N];
         let mut at = 0;
         let mut dance = Dance::default();
+        let mut looked = Instant::now();
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
             if LISTENING.load(Relaxed) != me {
@@ -620,8 +709,14 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 }
             }
             // Nothing to hear for two seconds: is it playing somewhere else by now?
-            if dance.quiet > 0 && dance.quiet % 60 == 0 && take(output_of(&e, app)?.GetId()?) != here {
+            if dance.quiet > 0 && dance.quiet % 60 == 0 && !the_place(true) {
                 break;
+            }
+            if looked.elapsed() > Duration::from_secs(5) {
+                if !the_place(false) {
+                    break;
+                }
+                looked = Instant::now();
             }
         }
         c.Stop()

@@ -396,7 +396,7 @@ pub struct App {
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
-    listening: Option<String>,
+    listening: Option<(String, bool)>,
     /// Whether the volume of single programs can be seen.
     mixing: bool,
     /// Songs whose words were asked for, `None` until there is an answer.
@@ -963,11 +963,13 @@ impl App {
         // the music are there, the wave is only away for a moment.
         let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
         let dance = self.visible && playing && !self.motion.reduced && !self.st.saving() && wave;
-        let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
+        // Which program it is can only be told once the apps are known.
+        let player = self.st.track.as_ref().filter(|_| dance).map(|t| (t.app.clone(), self.st.apps.is_empty()));
         if player != self.listening {
             self.listening = player.clone();
-            if let Some(app) = player {
-                audio::listen(app, self.link.post(Msg::Levels));
+            if let Some((app, _)) = player {
+                let which = self.st.which_plays(&app);
+                audio::listen(app, which, self.link.post(Msg::Levels));
             } else {
                 audio::stop_listening();
                 self.st.levels = [0.0; os::audio::BANDS];

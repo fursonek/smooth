@@ -355,12 +355,7 @@ fn media(ui: &mut Ui, r: Rect) {
 /// The volume of the program that plays, not of the computer.
 fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     let (st, c) = (ui.st, ui.c);
-    let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
-    let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
-    let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
-    let mixer = &st.sound.sessions;
-    let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
-    let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
+    let Some(s) = st.session_of(source) else { return };
     let (name, v) = (player_name(st, source), if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) });
     let icon = ui.icon_button(
         r.cut_left(28.0).center(28.0, 28.0),

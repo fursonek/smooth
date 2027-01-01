@@ -1301,6 +1301,33 @@ impl State {
             own
         }
     }
+    /// What may be the program of a player, by the names it goes by, and the folder of its package.
+    fn programs_of(&self, source: &str) -> (Vec<(&str, &str)>, &str) {
+        let app = self.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
+        let windows = self.wins.iter().flat_map(|w| [w.aumid.as_str(), self.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
+        (windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str()))).collect(), app.map_or("", |a| a.place.trim_end_matches('\\')))
+    }
+    /// The one in the mixer that is this player, if it is certain.
+    pub fn session_of(&self, source: &str) -> Option<&os::audio::Session> {
+        let (programs, place) = self.programs_of(source);
+        let mixer = &self.sound.sessions;
+        let exe = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs.into_iter(), place)?;
+        mixer.iter().find(|s| s.exe == exe)
+    }
+    /// Tells the program of this player from others that make a sound, as things are now.
+    pub fn which_plays(&self, source: &str) -> os::audio::Which {
+        let (programs, place) = self.programs_of(source);
+        let programs: Vec<_> = programs.into_iter().map(|(id, exe)| (id.to_string(), exe.to_string())).collect();
+        let (source, place) = (source.to_string(), place.to_string());
+        Box::new(move |files| {
+            // A program can be in there more than once.
+            let mut files = files.to_vec();
+            files.sort_unstable();
+            files.dedup();
+            let programs = programs.iter().map(|(id, exe)| (id.as_str(), exe.as_str()));
+            smooth_core::tasks::media_audio(&source, files.into_iter(), programs, &place).map(str::to_string)
+        })
+    }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
@@ -1871,6 +1898,18 @@ pub mod tests {
         st.profiles.insert("B.2".into(), p("Renamed", ""));
         assert_eq!(st.app_name("B.2"), "Renamed");
         assert!(st.icon("B.2").is_none() && st.wanted.borrow().contains("B"));
+    }
+    #[test]
+    fn the_player_is_told_from_a_call() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let (player, call) = (r"C:\Apps\Player.exe", r"C:\Apps\Call.exe");
+        let win = |hwnd, aumid: &str, exe: &str| os::wins::Win { hwnd, title: String::new(), aumid: aumid.into(), exe: exe.into(), pid: 1, minimized: false, monitor: 1 };
+        st.wins = vec![win(1, "Music.App", player), win(2, "Call.App", call)];
+        let which = st.which_plays("Music.App");
+        assert_eq!(which(&["", call, player, player]).as_deref(), Some(player), "several sounds of one program");
+        assert_eq!(which(&[call]), None, "not a call when the player is not there");
+        assert_eq!(st.which_plays("Unknown")(&[call, player]), None);
     }
     #[test]
     fn a_holiday_lasts_all_day() {
