@@ -1205,7 +1205,7 @@ impl State {
         self.choice().iter().find(|d| Some(&d.key) == self.only.as_ref())
     }
     /// What the settings call a screen.
-    fn key(&self, monitor: isize) -> &str {
+    pub fn key(&self, monitor: isize) -> &str {
         self.choice().iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
