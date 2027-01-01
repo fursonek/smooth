@@ -2,7 +2,6 @@
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
-> **This fork:** Smooth with the Nepali **Bikram Sambat calendar** added (BS 1975–2100), selectable under *Settings → General → Calendar* or as the second calendar. Everything else is unchanged from upstream [fursonek/smooth](https://github.com/fursonek/smooth). Releases including the calendar are published here automatically after each upstream release.
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
