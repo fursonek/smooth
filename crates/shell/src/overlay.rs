@@ -1127,8 +1127,15 @@ impl Overlay {
         // Open panels are not the bar, even where they lie on it.
         let panels = [&self.menu, &self.sheet, &self.pop].into_iter().flatten().chain(self.bar.iter().map(|b| &b.1).filter(|s| !matches!(s.what, What::Island(_))));
         if let Some(s) = panels.into_iter().find(|s| s.rect.contains(x, y)) {
+            let is_pinned = |k: &str| st.cfg.bar.tray_pins.iter().any(|p| p == k);
             let over = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).offset(s.rect.x, s.rect.y).contains(x, y));
-            return over.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
+            if let Some(other) = over.and_then(|p| p.drag.as_ref()) {
+                if other.as_str() == key {
+                    return TrayDrop::Keep;
+                }
+                return if is_pinned(key) != is_pinned(other) { TrayDrop::Swap(other.clone()) } else { TrayDrop::Among(other.clone()) };
+            }
+            return TrayDrop::Keep;
         }
         let islands = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect);
         let Some(all) = islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y))) else { return TrayDrop::Keep };
@@ -1141,6 +1148,13 @@ impl Overlay {
             return if pinned { TrayDrop::Keep } else { TrayDrop::Pin(None) };
         }
         let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
+        let is_pinned = |k: &str| st.cfg.bar.tray_pins.iter().any(|p| p == k);
+        let over = tray.page.out.spots.iter().find(|p| p.drag.as_ref().is_some_and(|k| k != key) && p.r.inset(-2.0, -2.0).offset(tray.rect.x, tray.rect.y).contains(x, y));
+        if let Some(other) = over.and_then(|p| p.drag.as_ref()) {
+            if is_pinned(other) != is_pinned(key) {
+                return TrayDrop::Swap(other.clone());
+            }
+        }
         // The gap for the one on the pointer does not count.
         let along = |p: (f32, f32)| self.edge.turn(p).0 * if layout::mirrored(st) { -1.0 } else { 1.0 };
         let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, along(p.r.offset(tray.rect.x, tray.rect.y).center_point())))).filter(|p| p.0 != key);

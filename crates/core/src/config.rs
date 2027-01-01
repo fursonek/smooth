@@ -731,6 +731,17 @@ impl Bar {
     }
     /// What letting go of a dragged tray icon does to the pins. The order in the panels is up to `tray_order`.
     pub fn drop_tray(&mut self, key: &str, to: &TrayDrop) {
+        if let TrayDrop::Swap(other) = to {
+            let (mine, theirs) = (self.tray_pins.iter().position(|k| k == key), self.tray_pins.iter().position(|k| k == other));
+            match (mine, theirs) {
+                (Some(at), None) => self.tray_pins[at] = other.clone(),
+                (None, Some(at)) => self.tray_pins[at] = key.to_owned(),
+                _ => return,
+            }
+            self.tray_hidden.retain(|k| k != key && k != other);
+            self.place_tray();
+            return;
+        }
         match to {
             TrayDrop::Keep | TrayDrop::Among(_) => return,
             TrayDrop::Pin(Some(before)) if before == key => return,
@@ -805,6 +816,8 @@ pub enum TrayDrop {
     Out,
     /// In a panel, to the place of that one.
     Among(String),
+    /// Exchange a visible icon on the bar with one that is only in a panel.
+    Swap(String),
 }
 
 /// A browser as one of its profiles, in the words of the windows of that profile.
@@ -1681,6 +1694,20 @@ mod tests {
         assert_eq!(b.tray_pins, ["a", "b", "c"]);
         b.drop_tray("a", &TrayDrop::Out);
         assert_eq!(b.tray_pins, ["b", "c"]);
+    }
+    #[test]
+    fn a_tray_icon_can_swap_from_the_bar_with_one_in_a_panel() {
+        let mut b = Config::default().bar;
+        b.drop_tray("a", &TrayDrop::Pin(None));
+        b.drop_tray("b", &TrayDrop::Pin(None));
+        b.drop_tray("c", &TrayDrop::Swap("b".into()));
+        assert_eq!(b.tray_pins, ["a", "c"], "the hidden one takes the place of the pinned one");
+        b.drop_tray("a", &TrayDrop::Swap("b".into()));
+        assert_eq!(b.tray_pins, ["b", "c"], "a pinned one leaves its place to the one it was dropped on");
+        b.drop_tray("b", &TrayDrop::Swap("c".into()));
+        assert_eq!(b.tray_pins, ["b", "c"], "two pinned ones do not swap");
+        b.drop_tray("x", &TrayDrop::Swap("y".into()));
+        assert_eq!(b.tray_pins, ["b", "c"], "two hidden ones do not swap");
     }
     #[test]
     fn a_tray_icon_is_pinned_or_hidden() {
