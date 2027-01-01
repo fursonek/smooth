@@ -48,6 +48,8 @@ pub enum Key {
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
+/// A window covers a screen, even when `games.step_aside` is off.
+pub static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 /// Win alone and Ctrl+Esc open the Start menu of Windows, so they are left to it.
 pub static THEIR_START: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
@@ -150,6 +152,7 @@ struct Verdict {
 struct On {
     win_only: bool,
     win: bool,
+    fullscreen: bool,
     their_start: bool,
     alt_tab: bool,
     volume: bool,
@@ -449,7 +452,7 @@ static REFUSED: AtomicBool = AtomicBool::new(false);
 /// Whether to try out if Windows takes our keys before it sees Win. Other programs see that key too, and some lose the next
 /// letter over it. So only in a game, and outside of one after Windows has refused a key.
 fn should_probe_deaf(vk: u16, down: bool, win_held: bool, other_mod_held: bool, on: &On, refused: bool) -> bool {
-    down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !win_held && !on.their_start && (on.win_only || on.win && refused && !other_mod_held)
+    down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !win_held && !on.their_start && (on.win_only || on.win && (on.fullscreen || refused) && !other_mod_held)
 }
 
 /// False if Windows did not take it.
@@ -545,6 +548,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let mut on = On {
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
+                    fullscreen: FULLSCREEN.load(Relaxed),
                     their_start: THEIR_START.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
@@ -679,8 +683,21 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        fullscreen: false,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        switching: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -1171,6 +1188,7 @@ mod tests {
     #[test]
     fn no_key_is_tried_out_where_windows_takes_them() {
         let game = On { win_only: true, win: false, ..ALL };
+        let full = On { fullscreen: true, ..ALL };
         let off = On { win: false, ..ALL };
         for win in [LWIN, VK_RWIN.0] {
             // Win+Space on the desktop: nothing extra for the program that is typed into.
@@ -1178,11 +1196,14 @@ mod tests {
             // After a game that is still running refused one.
             assert!(should_probe_deaf(win, true, false, false, &ALL, true));
             assert!(!should_probe_deaf(win, true, false, true, &ALL, true), "Ctrl+Win belongs to others");
+            // Fullscreen without games.step_aside still probes before Windows sees Win down.
+            assert!(should_probe_deaf(win, true, false, false, &full, false));
+            assert!(!should_probe_deaf(win, true, false, true, &full, false), "Ctrl+Win belongs to others");
             for refused in [false, true] {
                 assert!(should_probe_deaf(win, true, false, false, &game, refused));
                 assert!(should_probe_deaf(win, true, false, true, &game, refused), "Ctrl held for the game");
                 assert!(!should_probe_deaf(win, true, false, false, &off, refused));
-                for on in [&ALL, &game] {
+                for on in [&ALL, &game, &full] {
                     assert!(!should_probe_deaf(win, true, true, false, on, refused), "held");
                     assert!(!should_probe_deaf(win, false, false, false, on, refused), "let go");
                 }
