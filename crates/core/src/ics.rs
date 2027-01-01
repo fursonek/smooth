@@ -94,6 +94,9 @@ impl Raw<'_> {
 }
 
 fn unescape(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.trim().to_string();
+    }
     let mut out = String::with_capacity(s.len());
     let mut rest = s.chars();
     while let Some(c) = rest.next() {
@@ -690,6 +693,7 @@ mod tests {
     #[test]
     fn signs_with_a_backslash() {
         for (written, meant) in [
+            ("  Café\u{2003}", "Café"),
             (r"\\\\srv\\new\\notes", r"\\srv\new\notes"),
             (r"Room 1\, left\; up\nBring tea\NThanks", "Room 1, left; up Bring tea Thanks"),
             (r"a\\, b", r"a\, b"),
