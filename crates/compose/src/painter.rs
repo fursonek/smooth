@@ -661,6 +661,25 @@ impl<'a> Painter<'a> {
             }
         }
     }
+    /// Crops `b` to the normalized region `(x0, y0, x1, y1)` so padded icons fill `a` cleanly with rounded corners.
+    pub fn image_crop(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32, (x0, y0, x1, y1): (f32, f32, f32, f32)) {
+        if !self.sees(a) {
+            return;
+        }
+        let Some(img) = self.upload(b) else { return };
+        let a = self.at(a);
+        let (sw, sh) = (((x1 - x0) * b.w as f32).max(1.0), ((y1 - y0) * b.h as f32).max(1.0));
+        let k = (a.w / sw).max(a.h / sh);
+        let (sx, sy) = ((x0 + x1) * 0.5 * b.w as f32, (y0 + y1) * 0.5 * b.h as f32);
+        let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - sx * k, M32: a.cy() - sy * k };
+        unsafe {
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+            let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
+            if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
+            }
+        }
+    }
     /// The whole image inside `a`, keeping its shape.
     pub fn image_fit(&self, b: &Bitmap, a: Rect, opacity: f32) {
         if !self.sees(a) {

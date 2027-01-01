@@ -167,7 +167,8 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from_top = at.slot == Slot::TopBar && self.st.cfg.bar.top_bar_panels_from_top && w != What::Start;
+                    let from = (floats(&self.st, &w) || from_top || matches!(w, What::Widget(smooth_core::config::Island::Apps) | What::StartFolder(_))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -486,6 +487,16 @@ impl App {
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
+            Act::TodoClear => {
+                self.st.todos.clear();
+                self.todos_changed();
+            }
+            Act::ClearRecent => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                self.st.recent.clear();
+                self.set(|c| c.search.recent_since = Some(now));
+                self.dirty |= topic::VIEW;
+            }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
                     if self.copy_code(&c.digits) {
@@ -696,7 +707,7 @@ impl App {
             Act::Unlist(p) => {
                 self.st.recent.retain(|r| !r.1.eq_ignore_ascii_case(&p));
                 self.dirty |= topic::SEARCH;
-                jobs::forget_recent(&self.link, p);
+                jobs::forget_recent(&self.link, p, self.st.cfg.search.recent_since);
             }
             Act::Reveal(p) => {
                 self.expect();
@@ -998,12 +1009,20 @@ impl App {
     pub fn arrange(&mut self, f: impl FnOnce(&mut StartPins)) {
         let mut pins = self.st.start_pins();
         f(&mut pins);
-        self.set(|c| c.bar.start_pins = Some(pins));
+        self.set(|c| {
+            if let Some(bar) = c.bar.pins.as_mut() {
+                bar.retain(|k| smooth_core::start::parse_bar_id(k).is_none_or(|id| pins.folder(id).is_some()));
+            }
+            c.bar.start_pins = Some(pins);
+        });
         if self.st.start_folder.is_some() && self.st.start_folder().is_none() {
             self.show_folder(None);
         }
     }
     pub fn show_folder(&mut self, id: Option<u32>) {
+        if id.is_none() && matches!(self.panel(), Some(What::StartFolder(_))) {
+            return self.close(true);
+        }
         self.show_focus(None);
         self.set_field(id.is_none().then_some(Field::Search));
         self.st.start_folder = id;

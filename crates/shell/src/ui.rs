@@ -176,20 +176,20 @@ impl Badge {
     /// Where it goes on an icon: over the upper right corner and a little beyond, large enough to read a number, small
     /// enough to leave the icon recognisable.
     pub fn place(&self, icon: Rect) -> Rect {
-        let n = (icon.w * 0.62).round();
+        let n = (icon.w * 0.48).round().max(13.0);
         let (w, h) = match self {
-            Badge::Number(t) if t.is_empty() => (n * 0.65, n * 0.65),
+            Badge::Number(t) if t.is_empty() => (n * 0.62, n * 0.62),
             Badge::Number(t) => (n * [1.0, 1.0, 1.25, 1.6][t.len().min(3)], n),
             Badge::Picture(_) => (n, n),
         };
-        rect((icon.right() + icon.w * 0.2 - w).round(), (icon.y - icon.w * 0.16).round(), w.round(), h.round())
+        rect((icon.right() + icon.w * 0.14 - w).round(), (icon.y - icon.w * 0.12).round(), w.round(), h.round())
     }
     pub fn draw(&self, p: &Painter, r: Rect) {
         match self {
             Badge::Picture(b) => p.image_fit(b, r, 1.0),
             Badge::Number(t) => {
                 p.fill(r, r.h / 2.0, BADGE);
-                p.text(t, r, Ui::style(r.h * 0.68, 700, Color::WHITE, Align::Center));
+                p.text(t, r, Ui::style(r.h * 0.66, 700, Color::WHITE, Align::Center));
             }
         }
     }
@@ -209,6 +209,10 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// Framed inside a 3D Liquid Glass squircle tile (top, bottom, padding ratio).
+    Tile(Box<Drawn>, Color, Color, f32),
+    /// A miniature 2x2 grid of app icons inside a rounded folder plate.
+    Folder(Vec<Option<Rc<Bitmap>>>),
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
@@ -224,6 +228,8 @@ impl PartialEq for Drawn {
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Label(a, aw, ac), Drawn::Label(b, bw, bc)) => a == b && aw == bw && ac == bc,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
+            (Drawn::Tile(a, t1, b1, p1), Drawn::Tile(b, t2, b2, p2)) => a == b && t1 == t2 && b1 == b2 && p1 == p2,
+            (Drawn::Folder(a), Drawn::Folder(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.as_ref().zip(y.as_ref()).map_or(x.is_none() && y.is_none(), |(x, y)| Rc::ptr_eq(x, y))),
             _ => false,
         }
     }
@@ -614,10 +620,269 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// Samples the outer opaque edge of a smooth circular/rounded icon (such as
+/// Discord, Spotify, Slack, etc.) so unknown icons fill the squircle cleanly.
+/// Returns `None` for irregular shapes (gears, stars, triangles, diamonds) so
+/// their silhouettes never disappear into the tile background.
+pub fn icon_tile(img: &Bitmap) -> Option<(Color, Color, f32)> {
+    let (w, h) = (img.w, img.h);
+    if w < 8 || h < 8 || img.bgra.len() != (w * h * 4) as usize {
+        return None;
+    }
+    let (cx, cy) = ((w - 1) as f32 * 0.5, (h - 1) as f32 * 0.5);
+    let mut top_samples: Vec<(u8, u8, u8)> = Vec::with_capacity(16);
+    let mut bot_samples: Vec<(u8, u8, u8)> = Vec::with_capacity(16);
+    let mut all_samples: Vec<(u8, u8, u8)> = Vec::with_capacity(32);
+    let (mut t_min, mut t_max) = (1.0_f32, 0.0_f32);
+    for i in 0..32 {
+        let ang = i as f32 * std::f32::consts::TAU / 32.0;
+        let (dx, dy) = (ang.cos() * cx, ang.sin() * cy);
+        for step in 0..=24 {
+            let t = 0.98 - step as f32 * 0.02;
+            let x = (cx + dx * t).round().clamp(0.0, (w - 1) as f32) as u32;
+            let y = (cy + dy * t).round().clamp(0.0, (h - 1) as f32) as u32;
+            let idx = ((y * w + x) * 4) as usize;
+            let a = img.bgra[idx + 3];
+            if a >= 210 {
+                let af = a as f32 / 255.0;
+                let col = (
+                    (img.bgra[idx + 2] as f32 / af).clamp(0.0, 255.0).round() as u8,
+                    (img.bgra[idx + 1] as f32 / af).clamp(0.0, 255.0).round() as u8,
+                    (img.bgra[idx] as f32 / af).clamp(0.0, 255.0).round() as u8,
+                );
+                t_min = t_min.min(t);
+                t_max = t_max.max(t);
+                all_samples.push(col);
+                if ang.sin() < 0.0 {
+                    top_samples.push(col);
+                } else {
+                    bot_samples.push(col);
+                }
+                break;
+            }
+        }
+    }
+    // Reject icons that don't fill a smooth, consistent circular/rounded outline (e.g. gears, triangles, logos).
+    if all_samples.len() < 28 || (t_max - t_min) > 0.12 {
+        return None;
+    }
+    let dominant = |samples: &[(u8, u8, u8)], min_num: u32, min_den: u32| -> Option<Color> {
+        let mut clusters: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for (r, g, b) in samples {
+            let mut matched = false;
+            for c in &mut clusters {
+                let (mr, mg, mb) = (c.0 / c.3, c.1 / c.3, c.2 / c.3);
+                if mr.abs_diff(*r as u32).max(mg.abs_diff(*g as u32)).max(mb.abs_diff(*b as u32)) <= 36 {
+                    c.0 += *r as u32;
+                    c.1 += *g as u32;
+                    c.2 += *b as u32;
+                    c.3 += 1;
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                clusters.push((*r as u32, *g as u32, *b as u32, 1));
+            }
+        }
+        let best = clusters.into_iter().max_by_key(|c| c.3)?;
+        if best.3 * min_den < samples.len() as u32 * min_num {
+            return None;
+        }
+        Some(Color { r: (best.0 / best.3) as f32 / 255.0, g: (best.1 / best.3) as f32 / 255.0, b: (best.2 / best.3) as f32 / 255.0, a: 1.0 })
+    };
+    if let Some(c) = dominant(&all_samples, 3, 4) {
+        return Some((c, c, 0.0));
+    }
+    let (top, bot) = (dominant(&top_samples, 3, 4)?, dominant(&bot_samples, 3, 4)?);
+    Some((top, bot, 0.0))
+}
+
+/// Curated tile background colours for well-known apps.
+pub fn known_tile(id: &str, name: &str) -> Option<(Color, Color, f32)> {
+    use smooth_core::color::rgb;
+    let key = format!("{id} {name}").to_ascii_lowercase();
+    if key.contains("claude") {
+        Some((rgb(0xd97757), rgb(0xc86443), 0.0))
+    } else if key.contains("whatsapp") {
+        Some((rgb(0x25d366), rgb(0x17a84e), 0.0))
+    } else if key.contains("illustrator") {
+        Some((rgb(0x330000), rgb(0x1a0000), 0.0))
+    } else if key.contains("photoshop") {
+        Some((rgb(0x001e36), rgb(0x001020), 0.0))
+    } else if key.contains("premiere") || key.contains("after effects") || key.contains("aftereffects") || key.contains("media encoder") {
+        Some((rgb(0x00005b), rgb(0x000038), 0.0))
+    } else if key.contains("creative cloud") {
+        Some((rgb(0xff2b6a), rgb(0x7a3eff), 0.0))
+    } else if key.contains("spotify") {
+        Some((rgb(0x1ed760), rgb(0x1ed760), 0.0))
+    } else if key.contains("discord") {
+        Some((rgb(0x5865f2), rgb(0x5865f2), 0.0))
+    } else if key.contains("slack") {
+        Some((rgb(0xffffff), rgb(0xffffff), 0.0))
+    } else if key.contains("skype") {
+        Some((rgb(0x00aff0), rgb(0x0093d5), 0.0))
+    } else if key.contains("telegram") {
+        Some((rgb(0x29a9eb), rgb(0x1b8ec9), 0.0))
+    } else if key.contains("steam") {
+        // Matches Steam's vertical gradient: deep navy on top, bright teal-blue on bottom.
+        Some((rgb(0x0b1628), rgb(0x137bb5), 0.0))
+    } else if key.contains("xbox") {
+        Some((rgb(0x1ee61e), rgb(0x10a810), 0.0))
+    } else if key.contains("notion") {
+        Some((rgb(0xffffff), rgb(0xf4f4f4), 0.04))
+    } else if key.contains("chatgpt") || key.contains("codex") || key.contains("openai") {
+        Some((rgb(0x080808), rgb(0x000000), 0.12))
+    } else if key.contains("antigravity") {
+        Some((rgb(0x1d2233), rgb(0x10131d), 0.15))
+    } else if key.contains("edge") || key.contains("msedge") || key.contains("chrome") || key.contains("google drive") || key.contains("copilot") {
+        Some((rgb(0xffffff), rgb(0xf0f4f8), 0.14))
+    } else if key.contains("diagnóstico") || key.contains("memory diagnostic") {
+        Some((rgb(0xf4f6f9), rgb(0xe2e7ee), 0.12))
+    } else if key.contains("microsoft store") || key.contains("icloud") && !key.contains("password") && !key.contains("senha") {
+        Some((rgb(0xffffff), rgb(0xf2f4f8), 0.0))
+    } else if key.contains("icloud") {
+        Some((rgb(0x1a1a1d), rgb(0x0c0c0e), 0.0))
+    } else if key.contains("bitwarden") {
+        Some((rgb(0x175ddc), rgb(0x1149b5), 0.06))
+    } else if key.contains("blip") {
+        Some((rgb(0x6814ff), rgb(0x5200e0), 0.0))
+    } else if key.contains("click to do") {
+        Some((rgb(0x0e86e8), rgb(0x0762ba), 0.0))
+    } else if key.contains("counter-strike") {
+        Some((rgb(0xe38717), rgb(0xc46d0c), 0.0))
+    } else if key.contains("curseforge") || key.contains("yourbrain") || key.contains("slick") || key.contains("perssua") || key.contains("among us") {
+        Some((rgb(0x0a0a0a), rgb(0x040404), 0.0))
+    } else if key.contains("epic games") || key.contains("medal") || key.contains("tailscale") || key.contains("artlist") {
+        Some((rgb(0x1a1a1c), rgb(0x0f0f11), 0.0))
+    } else if key.contains("obs studio") || key.contains("droidcam") {
+        Some((rgb(0x161618), rgb(0x0a0a0c), 0.0))
+    } else if key.contains("teamspeak") || key.contains("dead by daylight") {
+        Some((rgb(0x162030), rgb(0x0c121c), 0.0))
+    } else if key.contains("disney") {
+        Some((rgb(0x041226), rgb(0x086070), 0.0))
+    } else if key.contains("flow download") {
+        Some((rgb(0x5345a8), rgb(0x3b2f80), 0.0))
+    } else if key.contains("malwarebytes") {
+        Some((rgb(0x0a53f2), rgb(0x0638c7), 0.0))
+    } else if key.contains("minecraft") {
+        Some((rgb(0x56a82d), rgb(0x418820), 0.0))
+    } else if key.contains("op.gg") {
+        Some((rgb(0x6b2cf5), rgb(0x5018cf), 0.0))
+    } else if key.contains("streamlabs") {
+        Some((rgb(0x80f5d2), rgb(0x5ee0ba), 0.0))
+    } else if key.contains("sticky notes") || key.contains("notas autoadesivas") {
+        Some((rgb(0xf5d400), rgb(0xe0bc00), 0.0))
+    } else if key.contains("powershell") || key.contains("debuggable") {
+        Some((rgb(0x2472e6), rgb(0x0d3c88), 0.14))
+    } else if key.contains("terminal") {
+        Some((rgb(0x2d2d2d), rgb(0x1e1e1e), 0.0))
+    } else if key.contains("explorer") || key.contains("explorador") {
+        Some((rgb(0xf6f8fb), rgb(0xe1e7ef), 0.14))
+    } else if key.contains("settings") || key.contains("immersivecontrolpanel") || key.contains("configurações") {
+        Some((rgb(0x555a66), rgb(0x2e323b), 0.14))
+    } else {
+        None
+    }
+}
+
+/// Finds the normalized bounding box `(x0, y0, x1, y1)` of opaque pixels so
+/// full-bleed Windows icons (like Creative Cloud, CS2, Adobe, etc.) can be
+/// trimmed of transparent margins and fill the squircle without double borders.
+fn opaque_bounds(img: &Bitmap) -> Option<(f32, f32, f32, f32)> {
+    let (w, h) = (img.w, img.h);
+    if w < 8 || h < 8 || img.bgra.len() != (w * h * 4) as usize {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0u32, 0u32);
+    for y in 0..h {
+        let row = (y * w * 4) as usize;
+        for x in 0..w {
+            if img.bgra[row + (x * 4) as usize + 3] >= 128 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (fx0, fy0) = (x0 as f32 / w as f32, y0 as f32 / h as f32);
+    let (fx1, fy1) = ((x1 + 1) as f32 / w as f32, (y1 + 1) as f32 / h as f32);
+    // Only trim when there is genuine transparent margin and the shape is roughly square.
+    if (fx1 - fx0) < 0.65 || (fy1 - fy0) < 0.65 {
+        return None;
+    }
+    Some((fx0, fy0, fx1, fy1))
+}
+
+/// Shared tile resolver used by both the taskbar and Start menu.
+pub fn tile_for(id: &str, name: &str, draw: &Drawn, dark: bool) -> (Color, Color, f32) {
+    known_tile(id, name)
+        .or_else(|| match draw {
+            Drawn::Icon(b, _) => icon_tile(b),
+            _ => None,
+        })
+        .unwrap_or_else(|| app_tile(id, name, dark))
+}
+
+pub fn app_tile(id: &str, name: &str, _dark: bool) -> (Color, Color, f32) {
+    use smooth_core::color::rgb;
+    if let Some(t) = known_tile(id, name) {
+        return t;
+    }
+    // Clean macOS-style light glass squircle for transparent icons instead of a heavy dark box.
+    (rgb(0xf8fafc), rgb(0xe4e9f0), 0.14)
+}
+
+/// Draws a smooth 3D Liquid-Glass-inspired squircle tile matching modern macOS HIG app icons.
+pub fn draw_tile(p: &Painter, r: Rect, top: Color, bot: Color, pad: f32, draw_inner: impl FnOnce(Rect, f32)) {
+    let rad = (r.h * 0.24).max(4.0);
+    p.fill(r.offset(0.0, 0.5), rad, Color::BLACK.alpha(0.08));
+    p.fill_gradient(r, rad, &[(0.0, top), (0.5, top.mix(bot, 0.5)), (1.0, bot)], false);
+    let inset = r.h * pad;
+    let inside = if inset > 0.0 { r.inset(inset, inset) } else { r };
+    draw_inner(inside, rad);
+    p.fill_gradient(r, rad, &[(0.0, Color::WHITE.alpha(0.10)), (0.36, Color::WHITE.alpha(0.01)), (0.68, Color::BLACK.alpha(0.0)), (1.0, Color::BLACK.alpha(0.10))], false);
+    p.stroke(r, rad, 1.0, Color::WHITE.alpha(0.18));
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
+        Drawn::Tile(inner, top, bot, pad) => {
+            draw_tile(p, r, *top, *bot, *pad, |inside, rad| match inner.as_ref() {
+                Drawn::Icon(b, o) if *pad == 0.0 => match opaque_bounds(b) {
+                    Some(bounds) => p.image_crop(b, inside, rad, *o, bounds),
+                    None => p.image(b, inside, rad, *o),
+                },
+                Drawn::Letter(n) => {
+                    use smooth_core::color::rgb;
+                    let l: String = n.chars().next().unwrap_or('?').to_uppercase().collect();
+                    let col = if top.luminance() > 0.45 { rgb(0x181a20) } else { rgb(0xf5f7fa) };
+                    p.text(&l, r, Ui::style(r.h * 0.48, 600, col, Align::Center));
+                }
+                _ => draw_sprite(p, c, inner, inside),
+            });
+        }
         Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Folder(icons) => {
+            let rad = (r.h * 0.24).max(4.0);
+            plate(p, c, r, rad, c.card.mix(c.track, 0.35));
+            let s = r.h * 0.34;
+            let gap = r.h * 0.08;
+            let off = (s + gap) * 0.5;
+            let slots = [(-off, -off), (off, -off), (-off, off), (off, off)];
+            for (icon, (dx, dy)) in icons.iter().take(4).zip(slots) {
+                let q = r.center(s, s).offset(dx, dy);
+                match icon {
+                    Some(b) => p.image_fit(b, q, 1.0),
+                    None => p.fill(q, s * 0.25, c.track),
+                }
+            }
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Label(text, weight, color) => p.text(text, r, Ui::style(12.5, *weight, *color, Align::Left)),
         // Four drops around a point, or four squares; the same in every language.

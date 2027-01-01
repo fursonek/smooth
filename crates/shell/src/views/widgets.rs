@@ -31,6 +31,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
+        What::Downloads => {
+            let rows = st.active_downloads.len().max(1);
+            (350.0, (PAD * 2.0 + 36.0 + rows as f32 * 68.0).min(max))
+        }
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let most = abreast(st, ctx);
@@ -73,11 +77,60 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     *a = rect(a.x, t.y, a.w, t.h);
 }
 
+fn downloads(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    // Header with small button to open the Downloads folder.
+    let folder_btn = rect(a.right() - 26.0, a.y - 3.0, 28.0, 28.0);
+    ui.icon_button(folder_btn, g::FOLDER, tr("Show in folder"), Act::Url("shell:Downloads".into()));
+    let mut t = rect(a.x, a.y, a.w - 34.0, a.h);
+    let count = if st.active_downloads.is_empty() { String::new() } else { st.active_downloads.len().to_string() };
+    title(ui, &mut t, tr("Downloads"), &count);
+    a = rect(a.x, t.y, a.w, t.h);
+
+    if st.active_downloads.is_empty() {
+        ui.empty(a, g::DOWNLOAD, tr("No active downloads"), "");
+        return;
+    }
+
+    for d in &st.active_downloads {
+        if a.h < 60.0 {
+            break;
+        }
+        let card = a.cut_top(60.0);
+        a.cut_top(8.0);
+        ui.p.fill(card, 14.0, c.card);
+        ui.p.stroke(card, 14.0, 1.0, c.line);
+
+        let inner = card.inset(12.0, 10.0);
+        let btn = rect(inner.right() - 28.0, inner.cy() - 14.0, 28.0, 28.0);
+        ui.icon_button(btn, g::FOLDER, tr("Show in folder"), Act::Reveal(d.path.clone()));
+
+        let ring_r = rect(inner.x, inner.cy() - 14.0, 28.0, 28.0);
+        let frac = d.total.filter(|&t| t > 0).map_or(0.65, |t| (d.done as f32 / t as f32).clamp(0.0, 1.0));
+        ui.p.ring(ring_r.cx(), ring_r.cy(), 11.5, 2.2, frac, c.accent, c.track);
+        ui.center("↓", ring_r, 11.5, 700, c.text);
+
+        let text_x = ring_r.right() + 10.0;
+        let text_w = (btn.x - 8.0 - text_x).max(40.0);
+        let stat = match d.total.filter(|&t| t > 0) {
+            Some(total) => format!("{} · {} / {} ({})", d.source, bytes(d.done), bytes(total), percent(d.done as f32 / total as f32)),
+            None => format!("{} · {}", d.source, bytes(d.done)),
+        };
+        ui.text(&d.name, rect(text_x, inner.y - 1.0, text_w, 18.0), 13.0, 600, c.text);
+        ui.text(&stat, rect(text_x, inner.y + 17.0, text_w, 15.0), 11.0, 400, c.dim);
+
+        let bar = rect(text_x, inner.bottom() - 4.0, text_w, 4.0);
+        ui.p.fill(bar, 2.0, c.track);
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * frac).max(4.0), bar.h), 2.0, c.accent);
+    }
+}
+
 pub fn draw(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Downloads => return downloads(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {

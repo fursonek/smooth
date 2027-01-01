@@ -18,10 +18,17 @@ pub struct Layout {
 /// Give each a short label. The language says it all until there are two of one language. Then their regions do, `US` and
 /// `UK`, or a small number where these are the same.
 pub fn label(all: &mut [Layout]) {
-    let base = |l: &Layout| l.language.to_uppercase();
+    let base = |l: &Layout| {
+        let upper = l.name.to_ascii_uppercase();
+        if (upper.contains("ABNT2") || upper.contains("BRAZILIAN ABNT")) && !l.language.eq_ignore_ascii_case("pt") {
+            "BR".to_string()
+        } else {
+            l.language.to_uppercase()
+        }
+    };
     let region = |l: &Layout| if l.region == "GB" { "UK".to_string() } else { l.region.clone() };
     // Only languages with several keyboards can claim a region as their label.
-    let repeated: Vec<_> = all.iter().filter(|l| all.iter().filter(|o| o.language == l.language).nth(1).is_some()).collect();
+    let repeated: Vec<_> = all.iter().filter(|l| all.iter().filter(|o| base(o) == base(l)).nth(1).is_some()).collect();
     let labels: Vec<String> = all
         .iter()
         .enumerate()
@@ -131,6 +138,15 @@ mod tests {
         assert_eq!(labels(&[("fr", "FR"), ("ca", "ES"), ("fr", "CA")]), ["FR", "CA", "FR²"], "not two languages under one name");
         assert_eq!(labels(&[("sr", ""), ("sr", "RS")]), ["SR", "SR²"]);
         assert_eq!(labels(&[("fil", "PH")]), ["FIL"]);
+    }
+    #[test]
+    fn abnt2_with_english_language_is_labeled_br() {
+        let mut v = vec![
+            Layout { language: "en".into(), region: "US".into(), name: "English (United States), Portuguese (Brazilian ABNT2)".into(), ..Default::default() },
+            Layout { language: "en".into(), region: "US".into(), name: "English (United States), US".into(), ..Default::default() },
+        ];
+        label(&mut v);
+        assert_eq!([v[0].short.as_str(), v[1].short.as_str()], ["BR", "EN"]);
     }
     #[test]
     fn languages_sharing_a_region_stay_distinct() {

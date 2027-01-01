@@ -377,6 +377,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reserve_space",
             "bar.distance",
             "bar.backing",
+            "bar.top_bar",
+            "bar.top_bar_desktop_only",
+            "bar.top_bar_panels_from_top",
             "bar.locked",
             "bar.scrolling",
         ],
@@ -384,6 +387,11 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.top",
+            "bar.top_right",
+            "bar.top_downloads",
+            "bar.top_keyboard",
+            "bar.hidden_islands",
             "bar.meters",
             "bar.disk",
             "bar.drive",
@@ -408,6 +416,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.music",
             "pill.keys",
             "pill.progress",
+            "pill.downloads",
             "pill.player",
             "pill.lyrics",
             "home.new_songs",
@@ -418,6 +427,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.growth",
             "bar.hop",
             "bar.round_icons",
+            "bar.squircle_icons",
             "bar.recycle_bin",
             "bar.middle_click_closes",
             "bar.several",
@@ -462,6 +472,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.apps_as",
             "search.folders",
             "bar.start_button",
+            "bar.start_place",
         ],
         Page::Alerts => &[
             "alerts.do_not_disturb",
@@ -481,7 +492,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.colour_icons", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -592,6 +603,9 @@ fn look(l: &mut List) {
         }
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
+    let pill = cfg.look.corners >= 90.0;
+    let set_corners = |v: f32| Act::Set(Rc::new(move |c: &mut Config| c.look.corners = v));
+    l.choose(tr("Shape"), "", &[(tr("Pill").into(), pill, set_corners(100.0)), (tr("Rounded").into(), !pill, set_corners(62.0))]);
     l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
     if own {
         l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
@@ -686,6 +700,44 @@ fn bar(l: &mut List) {
         let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
         l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
     }
+    if cfg.bar.edge != Edge::Top {
+        let mode = (cfg.bar.top_bar, cfg.bar.top_bar_desktop_only);
+        l.pick(
+            tr("Top menu bar"),
+            tr("Always reserves space at the top; Desktop only hides behind maximised windows"),
+            &[
+                (
+                    tr("Off"),
+                    !mode.0,
+                    Rc::new(|c: &mut Config| {
+                        c.bar.top_bar = false;
+                        c.bar.top_bar_desktop_only = false;
+                    }) as Change,
+                ),
+                (
+                    tr("Always"),
+                    mode == (true, false),
+                    Rc::new(|c: &mut Config| {
+                        c.bar.top_bar = true;
+                        c.bar.top_bar_desktop_only = false;
+                    }),
+                ),
+                (
+                    tr("Desktop only"),
+                    mode == (true, true),
+                    Rc::new(|c: &mut Config| {
+                        c.bar.top_bar = true;
+                        c.bar.top_bar_desktop_only = true;
+                    }),
+                ),
+            ],
+        );
+        if cfg.bar.top_bar {
+            l.toggle(tr("Open panels from top bar"), tr("Drop calendars, sound and widgets beneath the clicked top bar item"), cfg.bar.top_bar_panels_from_top, |c| {
+                c.bar.top_bar_panels_from_top ^= true
+            });
+        }
+    }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
@@ -742,18 +794,20 @@ fn islands(l: &mut List) {
         false => [tr("Left"), tr("Right")],
     };
     for i in Island::ALL.iter().copied() {
+        let on_top = cfg.bar.on_top(i);
         let now = cfg.bar.zone(i);
-        let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
-        // The tray is there as soon as something is pinned to it.
-        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
-        let places: Vec<_> = places
-            .map(|(name, z)| {
-                (*name, now == *z, {
-                    let z = *z;
-                    Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
-                })
-            })
-            .collect();
+        let both = on_top && now.is_some();
+        let placed = now.is_some() || on_top;
+        let mut places: Vec<(&str, bool, Change)> = vec![
+            (tr("Off"), now.is_none() && !on_top, Rc::new(move |c: &mut Config| c.bar.put(i, None))),
+            (ends[0], now == Some(Zone::Left) && !on_top, Rc::new(move |c: &mut Config| c.bar.put(i, Some(Zone::Left)))),
+            (tr("Middle"), now == Some(Zone::Middle) && !on_top, Rc::new(move |c: &mut Config| c.bar.put(i, Some(Zone::Middle)))),
+            (ends[1], now == Some(Zone::Right) && !on_top, Rc::new(move |c: &mut Config| c.bar.put(i, Some(Zone::Right)))),
+        ];
+        if cfg.bar.edge != Edge::Top && i != Island::Apps {
+            places.push((tr("Top bar"), on_top && !both, Rc::new(move |c: &mut Config| c.bar.put_top(i))));
+            places.push((tr("Both"), both, Rc::new(move |c: &mut Config| c.bar.put_both(i))));
+        }
         match i {
             Island::Tray if !cfg.bar.has_tray() => {}
             _ => {
@@ -761,7 +815,7 @@ fn islands(l: &mut List) {
                 l.pick(island_name(i), sub, &places)
             }
         }
-        if i == Island::Disk && now.is_some() {
+        if i == Island::Disk && placed {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             // Known since the island measures them.
             if st.stats.disks.len() > 1 {
@@ -774,7 +828,7 @@ fn islands(l: &mut List) {
                 l.select(tr("Drive"), "", &name, widest, Menu::Drive);
             }
         }
-        if i == Island::Network && now.is_some() {
+        if i == Island::Network && placed {
             // Its name is known from the menu, and before that from measuring it.
             let id = &cfg.bar.adapter;
             let name = match st.adapters.iter().find(|a| a.id == *id) {
@@ -788,7 +842,7 @@ fn islands(l: &mut List) {
             let bytes = format!("{}{}", tr("MB"), tr("/s"));
             l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
         }
-        if i == Island::Gpu && now.is_some() {
+        if i == Island::Gpu && placed {
             let (cards, card) = (st.cards(), cfg.bar.card.as_str());
             if cards.len() > 1 || !card.is_empty() {
                 let name = match card {
@@ -808,7 +862,7 @@ fn islands(l: &mut List) {
                 picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
             );
         }
-        if i == Island::Desktops && now.is_some() {
+        if i == Island::Desktops && placed {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
@@ -825,6 +879,24 @@ fn islands(l: &mut List) {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();
     });
+    if cfg.bar.top_bar && cfg.bar.edge != Edge::Top && (!cfg.bar.top.is_empty() || !cfg.bar.top_right.is_empty()) {
+        l.section(tr("Top bar"));
+        if cfg.bar.locked {
+            l.note(tr("Islands and apps stay where they are"));
+        } else {
+            let items: Vec<(Island, Zone)> = cfg.bar.top.iter().copied().map(|i| (i, Zone::Left)).chain(cfg.bar.top_right.iter().copied().map(|i| (i, Zone::Right))).collect();
+            for (i, side) in items {
+                let choices: Vec<(&str, bool, Change)> = vec![
+                    ("←", false, Rc::new(move |c: &mut Config| c.bar.shift_top(i, -1))),
+                    ("→", false, Rc::new(move |c: &mut Config| c.bar.shift_top(i, 1))),
+                    (ends[0], side == Zone::Left, Rc::new(move |c: &mut Config| c.bar.move_top(i, Zone::Left))),
+                    (ends[1], side == Zone::Right, Rc::new(move |c: &mut Config| c.bar.move_top(i, Zone::Right))),
+                ];
+                l.pick(island_name(i), "", &choices);
+            }
+        }
+        l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
+    }
     l.section(island_name(Island::Status));
     let symbol = |l: &mut List, name: &str, s: Symbol| {
         let on = cfg.status.shows(s);
@@ -871,6 +943,14 @@ fn islands(l: &mut List) {
     );
     if cfg.status.keyboard != Shows::Never {
         l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
+        if cfg.bar.edge != Edge::Top {
+            l.toggle(tr("Top bar"), "", cfg.bar.top_keyboard, |c| {
+                c.bar.top_keyboard ^= true;
+                if c.bar.top_keyboard {
+                    c.bar.top_bar = true;
+                }
+            });
+        }
     }
     pill(l);
 }
@@ -907,6 +987,47 @@ fn pill(l: &mut List) {
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
     }
+    let dl_now = (cfg.pill.downloads, cfg.bar.top_downloads);
+    l.pick(
+        tr("Active downloads"),
+        tr("Show Steam and browser downloads live in the pill or top bar"),
+        &[
+            (
+                tr("Off"),
+                dl_now == (false, false),
+                Rc::new(|c: &mut Config| {
+                    c.pill.downloads = false;
+                    c.bar.top_downloads = false;
+                }) as Change,
+            ),
+            (
+                tr("Pill"),
+                dl_now == (true, false),
+                Rc::new(|c: &mut Config| {
+                    c.pill.downloads = true;
+                    c.bar.top_downloads = false;
+                }),
+            ),
+            (
+                tr("Top bar"),
+                dl_now == (false, true),
+                Rc::new(|c: &mut Config| {
+                    c.pill.downloads = false;
+                    c.bar.top_downloads = true;
+                    c.bar.top_bar = true;
+                }),
+            ),
+            (
+                tr("Both"),
+                dl_now == (true, true),
+                Rc::new(|c: &mut Config| {
+                    c.pill.downloads = true;
+                    c.bar.top_downloads = true;
+                    c.bar.top_bar = true;
+                }),
+            ),
+        ],
+    );
     if st.bright.is_some() {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
@@ -950,6 +1071,7 @@ fn apps(l: &mut List) {
         l.toggle(tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), cfg.bar.hop, |c| c.bar.hop ^= true);
     }
     l.toggle(tr("Round off square icons"), "", cfg.bar.round_icons, |c| c.bar.round_icons ^= true);
+    l.toggle(tr("Liquid Glass 3D icons"), tr("Frame taskbar icons in 3D rounded squares"), cfg.bar.squircle_icons, |c| c.bar.squircle_icons ^= true);
     l.pick(tr("Marks under open apps"), "", picks!(cfg.bar.marks, bar.marks; tr("Dots") => Marks::Dots, tr("Lines") => Marks::Lines, tr("Off") => Marks::None));
     switcher(l);
     // Those that were chosen stay in the list while they are closed, or they could not be switched off.
@@ -1075,6 +1197,11 @@ fn search(l: &mut List) {
         buttons.push((tr("No button").into(), now == StartButton::Hidden, look(StartButton::Hidden)));
     }
     l.choose(tr("Start button"), if now == StartButton::Hidden && cfg.general.win_key { tr("The Windows key still opens Start") } else { "" }, &buttons);
+    l.pick(
+        tr("Start button place"),
+        if cfg.bar.start_place == StartPlace::None { tr("The Windows key still opens Start") } else { "" },
+        picks!(cfg.bar.start_place, bar.start_place; tr("Left") => StartPlace::Left, tr("Center") => StartPlace::Center, tr("None") => StartPlace::None),
+    );
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
     // Floating panels are at their buttons, and so is Start then.
     let places = [(tr("At the pill"), StartAt::Pill), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
@@ -1294,6 +1421,7 @@ fn ai(l: &mut List) {
     let widest = all.iter().map(|d| l.ui.p.measure(d.1, 13.0, 600)).fold(0.0, f32::max);
     let label = all.iter().find(|d| d.0 == cfg.ai.detail).map_or("", |d| d.1);
     l.select(tr("How much to show"), tr("A click always shows everything"), label, widest, Menu::Limits);
+    l.toggle(tr("Coloured symbols"), tr("Use each service's brand colour instead of monochrome"), cfg.ai.colour_icons, |c| c.ai.colour_icons ^= true);
     l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
     l.toggle(tr("Session and week together"), tr("Each account has a ring of its own, the session around the week"), cfg.ai.both, |c| c.ai.both ^= true);
     if !cfg.ai.both {
@@ -1464,6 +1592,7 @@ mod tests {
             "pill.quiet",
             "search.own",
             "search.hidden",
+            "search.recent_since",
             "alerts.muted",
             "alerts.no_flash",
             "weather.town",

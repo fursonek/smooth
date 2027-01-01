@@ -57,6 +57,9 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// Optional slim macOS-style translucent menu bar at the top edge.
+    TopBar,
+    Downloads,
     Settings(Page),
     Welcome(u8),
 }
@@ -331,6 +334,8 @@ pub enum Act {
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
     NotesClear,
+    TodoClear,
+    ClearRecent,
     CopyCode,
     Day(Date),
     Forecast(usize),
@@ -576,6 +581,7 @@ pub enum Pill {
     Shot,
     Code,
     Timer,
+    Download,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -756,6 +762,11 @@ pub struct State {
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
+    /// Target app or folder id (`folder:<id>`) while dragging an app over it on the taskbar to group.
+    pub bar_group_target: Option<String>,
+    /// Live ongoing download from Steam or a browser, when `pill.downloads` is enabled.
+    pub active_download: Option<smooth_platform::downloads::ActiveDownload>,
+    pub active_downloads: Vec<smooth_platform::downloads::ActiveDownload>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -952,6 +963,9 @@ impl State {
             start_folder: None,
             open_folders: Default::default(),
             pin_drag: None,
+            bar_group_target: None,
+            active_download: None,
+            active_downloads: vec![],
             clips: vec![],
             sort: Sort::All,
             selected: 0,
@@ -1362,6 +1376,8 @@ impl State {
     pub fn pill_rest(&self) -> Pill {
         if self.timer.is_some() {
             Pill::Timer
+        } else if self.cfg.pill.downloads && self.active_download.is_some() {
+            Pill::Download
         } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
@@ -1398,6 +1414,7 @@ impl State {
     pub fn pill_news(&self) -> Option<String> {
         match self.pill_rest() {
             Pill::Timer => self.timer.as_ref().map(|t| format!("timer{}{}", t.focus, t.total)),
+            Pill::Download => self.active_download.as_ref().map(|d| format!("dl{}{}", d.source, d.name)),
             Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
             Pill::Media => Some("music".into()),
@@ -1444,13 +1461,13 @@ impl State {
     }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {
-        if !self.cfg.bar.badges {
+        if !self.cfg.bar.badges || self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
             return None;
         }
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
         let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
-        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+        number(&t.id).or_else(of_window).map(Badge::Number).or_else(|| picture.map(Badge::Picture))
     }
     /// How far an app is with something; of several windows the one that will take longest. Less than one per
     /// cent is nothing to show: a program can say that it is at work and never get anywhere.

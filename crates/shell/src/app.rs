@@ -661,6 +661,9 @@ impl App {
         if a.st.cfg.alerts.downloads {
             os::downloads::watch(a.link.post(Msg::Downloaded));
         }
+        if a.st.cfg.pill.downloads || a.st.cfg.bar.top_downloads {
+            os::downloads::watch_active(a.link.post(Msg::ActiveDownload));
+        }
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         let link = a.link.clone();
         // To the very end.
@@ -868,7 +871,11 @@ impl App {
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
     /// another screen.
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
+        let on_top = self.st.cfg.bar.top_bar
+            && self.st.cfg.bar.edge != Edge::Top
+            && self.st.cfg.bar.top.iter().chain(&self.st.cfg.bar.top_right).any(|i| which(*i))
+            && self.screens.iter().any(|s| !s.kept_off && (!self.st.cfg.bar.top_bar_desktop_only || !s.filled));
+        self.visible && (on_top || self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0))))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
@@ -913,7 +920,7 @@ impl App {
             self.cancel(Tick::Line);
         }
         self.sings = sings;
-        if self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
+        if self.st.cfg.bar.zone(Island::Desktops).is_none() && !self.st.cfg.bar.on_top(Island::Desktops) && self.st.cfg.bar.scrolling != Scrolling::Desktops {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
@@ -1218,11 +1225,11 @@ impl App {
             Tick::Limits => {
                 let by = match self.panel() {
                     Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
-                    _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
+                    _ if self.shows(|i| i == Island::Ai) || self.st.cfg.bar.top_bar => Audience::Bar,
                     _ => Audience::Nobody,
                 };
                 jobs::limits(&self.link, &self.st.cfg.ai, by);
-                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() || self.st.cfg.bar.top_bar { 60_000 } else { 600_000 });
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
@@ -1912,6 +1919,13 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
             Msg::Downloaded(d) => self.downloaded(d),
+            Msg::ActiveDownload(list) => {
+                if self.st.active_downloads != list {
+                    self.st.active_download = list.first().cloned();
+                    self.st.active_downloads = list;
+                    self.dirty |= topic::PILL;
+                }
+            }
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Unheard(id) => {
@@ -2226,7 +2240,7 @@ impl App {
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
         // The accent colour needs the main screen only.
-        let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
+        let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() || (self.st.cfg.bar.top_bar && self.st.cfg.bar.on_top(Island::Wallpaper)) { self.screens.len() } else { 1 };
         let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
         jobs::wallpaper(&self.link, v, glass);
     }
@@ -2397,7 +2411,7 @@ impl App {
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
         let what = self.st.pill(s.m.id);
         if s.edge.upright() {
-            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
+            return matches!(what, Pill::Media | Pill::Timer | Pill::Download | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
     }
@@ -2485,10 +2499,12 @@ impl App {
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        wins::FOLLOW.store(c.bar.backing == Backing::Filled || (c.bar.top_bar && c.bar.top_bar_desktop_only) || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
+        let top_on = c.bar.top_bar && c.bar.edge != Edge::Top && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+            s.reserve_top(top_on);
         }
     }
 
@@ -2612,6 +2628,36 @@ impl App {
             self.pins_were.clone_from(&pins);
         }
         let mut tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        // Hide standalone taskbar buttons for apps that already live inside a pinned taskbar folder,
+        // and fold their open window handles onto the folder button so the dot indicator still reflects them.
+        if let Some(sp) = &st.cfg.bar.start_pins {
+            let mut in_folder: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+            for pin in &pins {
+                if let Some(fid) = smooth_core::start::parse_bar_id(pin) {
+                    if let Some(f) = sp.folder(fid) {
+                        for app in &f.apps {
+                            in_folder.insert(app.as_str(), pin.clone());
+                        }
+                    }
+                }
+            }
+            if !in_folder.is_empty() {
+                let mut folded_wins: std::collections::HashMap<String, Vec<isize>> = std::collections::HashMap::new();
+                tasks.retain(|t| {
+                    if let Some(fk) = in_folder.get(t.id.as_str()) {
+                        folded_wins.entry(fk.clone()).or_default().extend(t.windows.iter().copied());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                for t in &mut tasks {
+                    if let Some(ws) = folded_wins.remove(&t.id) {
+                        t.windows.extend(ws);
+                    }
+                }
+            }
+        }
         if st.cfg.bar.recent > 0 {
             for t in smooth_core::tasks::opened(&tasks, &st.tasks) {
                 st.closed.retain(|c| *c != t.id);
@@ -2887,8 +2933,10 @@ impl App {
             win::capture(None);
             self.let_go();
         }
-        if what != What::Start {
+        if !matches!(what, What::Start | What::StartFolder(_)) {
             self.st.start_folder = None;
+        } else if let What::StartFolder(id) = what {
+            self.st.start_folder = Some(id);
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -3007,8 +3055,12 @@ impl App {
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
-                    jobs::recent(&self.link);
+                    jobs::recent(&self.link, self.st.cfg.search.recent_since);
                 }
+            }
+            What::StartFolder(id) => {
+                self.st.start_folder = Some(*id);
+                self.set_field(None);
             }
             What::Clips => self.open_clips(),
             What::Home | What::Calendar => {
@@ -3757,7 +3809,7 @@ impl App {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
-            (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
+            (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.top_bar, c.bar.top_bar_desktop_only, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -3780,6 +3832,16 @@ impl App {
             os::downloads::stop();
             if now.alerts.downloads {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
+            }
+        }
+        if (was.pill.downloads || was.bar.top_downloads) != (now.pill.downloads || now.bar.top_downloads) {
+            os::downloads::stop_active();
+            if now.pill.downloads || now.bar.top_downloads {
+                os::downloads::watch_active(self.link.post(Msg::ActiveDownload));
+            } else {
+                self.st.active_download = None;
+                self.st.active_downloads.clear();
+                self.dirty |= topic::PILL;
             }
         }
         if was.pill != now.pill {
@@ -3848,7 +3910,7 @@ impl App {
             self.st.traffic.clear();
             self.later(Tick::Stats, 0);
         }
-        let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu, c.bar.card.clone()));
+        let shows = |c: &Config, i| (c.bar.zone(i).is_some() || (c.bar.top_bar && c.bar.on_top(i))).then(|| (c.bar.disk, c.bar.gpu, c.bar.card.clone()));
         if [Island::Disk, Island::Gpu].into_iter().any(|i| shows(&now, i).is_some() && shows(&now, i) != shows(&was, i)) {
             self.looks = 0;
             self.later(Tick::Stats, 0);
@@ -3856,7 +3918,8 @@ impl App {
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
-        if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
+        let wall = |c: &Config| c.bar.zone(Island::Wallpaper).is_some() || (c.bar.top_bar && c.bar.on_top(Island::Wallpaper));
+        if wall(&now) && !wall(&was) {
             self.wallpaper();
         }
         self.dirty = topic::ALL;

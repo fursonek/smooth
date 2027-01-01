@@ -84,6 +84,24 @@ fn outlines(mark: &str, size: f32) -> Vec<Vec<(f32, f32)>> {
     };
     mark.split(';').map(points).collect()
 }
+/// Brand colour for a known AI service, when coloured symbols are enabled.
+pub fn color(maker: &str) -> Option<Color> {
+    use smooth_core::color::rgb;
+    let m = maker.to_ascii_lowercase();
+    if m.contains("claude") || m.contains("anthropic") {
+        Some(rgb(0xd97757))
+    } else if m.contains("codex") || m.contains("openai") || m.contains("chatgpt") {
+        Some(rgb(0x10a37f))
+    } else if m.contains("gemini") {
+        Some(rgb(0x4285f4))
+    } else if m.contains("copilot") || m.contains("github") {
+        Some(rgb(0x8b5cf6))
+    } else if m.contains("cursor") {
+        Some(rgb(0xc4c7ce))
+    } else {
+        None
+    }
+}
 /// The mark of a service, or its first letter.
 pub fn draw(p: &Painter, maker: &str, r: Rect, col: Color) {
     match known(maker) {

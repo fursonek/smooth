@@ -12,7 +12,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel, Zone};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
@@ -24,6 +24,16 @@ use smooth_platform::{apps, audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+fn top_island_of(act: &Act) -> Option<Island> {
+    match act {
+        Act::Toggle(What::Widget(i)) => Some(*i),
+        Act::Toggle(What::Home | What::Player) => Some(Island::Pill),
+        Act::Toggle(What::Quick(Quick::Tray)) => Some(Island::Tray),
+        Act::ShowDesktop => Some(Island::ShowDesktop),
+        _ => None,
+    }
+}
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
@@ -389,7 +399,7 @@ impl App {
         if self.shown.menu.is_some() {
             slot == Slot::Menu
         } else {
-            self.st.start_folder.is_none() || slot == Slot::Sheet
+            self.st.start_folder.is_none() || self.panel() != Some(&What::Start) || slot == Slot::Sheet
         }
     }
 
@@ -677,7 +687,7 @@ impl App {
             return self.close(true);
         }
         // Dismiss only the top layer. The click must not launch an app behind the folder.
-        if self.shown.menu.is_none() && self.st.start_folder.is_some() && !matches!(hit, Some((Slot::Sheet, _))) {
+        if self.shown.menu.is_none() && self.st.start_folder.is_some() && self.panel() == Some(&What::Start) && !matches!(hit, Some((Slot::Sheet, _))) {
             return self.show_folder(None);
         }
         let Some((slot, place)) = hit else {
@@ -798,11 +808,31 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, window, button: b, shift, pin, x: px, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+                // Dragging an item along the Top Bar reorders it or moves it between Left and Right sides (when unlocked).
+                if slot == Slot::TopBar && button == Button::Left && !self.st.cfg.bar.locked && (x - px).abs() > 14.0 {
+                    if let Some(dragged) = top_island_of(&spot.act).filter(|i| self.st.cfg.bar.on_top(*i)) {
+                        let target = hit.and_then(|(s, p)| self.screens[n].spot(s, p?)).and_then(|(sp, _)| top_island_of(&sp.act)).filter(|i| *i != dragged && self.st.cfg.bar.on_top(*i));
+                        if let Some(ti) = target {
+                            let side = self.st.cfg.bar.top_side(ti).unwrap_or(Zone::Left);
+                            self.st.cfg.bar.move_top(dragged, side);
+                            let list = if side == Zone::Right { &mut self.st.cfg.bar.top_right } else { &mut self.st.cfg.bar.top };
+                            if let (Some(a), Some(b)) = (list.iter().position(|i| *i == dragged), list.iter().position(|i| *i == ti)) {
+                                list.swap(a, b);
+                            }
+                        } else {
+                            let to = if x < self.screens[n].ctx.w / 2.0 { Zone::Left } else { Zone::Right };
+                            self.st.cfg.bar.move_top(dragged, to);
+                        }
+                        self.save();
+                        self.dirty |= topic::VIEW | topic::EDIT;
+                        return;
+                    }
+                }
                 // The page may have changed in the meantime; then this is a different button.
                 if hit != Some((slot, Some(place))) || spot.label != label || window_of(&spot.act) != window {
                     return;
@@ -853,7 +883,9 @@ impl App {
             Grab::Start { win, .. } => {
                 self.cancel(Tick::StartGroup);
                 self.dirty |= topic::SEARCH;
-                if let Some(d) = self.st.pin_drag.take().filter(|d| win == h && button == Button::Left && d.folder == self.st.start_folder && self.panel() == Some(&What::Start)) {
+                if let Some(d) =
+                    self.st.pin_drag.take().filter(|d| win == h && button == Button::Left && d.folder == self.st.start_folder && matches!(self.panel(), Some(What::Start | What::StartFolder(_))))
+                {
                     let mut pins = self.st.start_pins();
                     if d.finish(&mut pins, tr("New folder")) {
                         self.arrange(|p| *p = pins);
@@ -1027,13 +1059,45 @@ impl App {
         let start = edge.turn((s.rect.x, s.rect.y)).0;
         // In the order of the icons, which can be from right to left.
         let way = if crate::layout::mirrored(&self.st) { -1.0 } else { 1.0 };
-        let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
+        let all: Vec<_> = s
+            .page
+            .out
+            .spots
+            .iter()
+            .filter_map(|p| {
+                let k = p.drag.as_ref()?;
+                let id = p.act.app().or_else(|| smooth_core::start::parse_bar_id(k).map(|_| k))?;
+                Some((p, k, id))
+            })
+            .collect();
         let Some(from) = all.iter().position(|c| *c.1 == key) else { return };
         let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), way * (edge.turn(p.r.center_point()).0 + start))).collect();
         // Not over the Start button or another island.
         let at = way * (way * x).clamp(centres[0].1, centres[centres.len() - 1].1) - start;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(edge, &key, at, scale));
-        // The others make room.
+        // Holding a non-folder app directly over the center of another app or folder arms folder creation.
+        let dragged_id = centres[from].0.clone();
+        let over = if smooth_core::start::parse_bar_id(&dragged_id).is_some() {
+            None
+        } else {
+            let slot_gap = if centres.len() > 1 { (centres[1].1 - centres[0].1).abs().max(32.0) } else { 40.0 };
+            let threshold = slot_gap * 0.30;
+            centres
+                .iter()
+                .enumerate()
+                .filter(|(idx, (id, _))| *idx != from && id != &dragged_id)
+                .min_by(|a, b| (a.1 .1 - way * x).abs().total_cmp(&(b.1 .1 - way * x).abs()))
+                .filter(|(_, (_, cx))| (cx - way * x).abs() <= threshold)
+                .map(|(_, (id, _))| id.clone())
+        };
+        if self.st.bar_group_target != over {
+            self.st.bar_group_target = over;
+            self.dirty |= topic::APPS;
+        }
+        if self.st.bar_group_target.is_some() {
+            return;
+        }
+        // The others make room when reordering near the gaps between icons.
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, way * x);
         // The windows of an app stay together.
         if centres[to].0 != centres[from].0 {
@@ -1044,8 +1108,51 @@ impl App {
             }
         }
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
+    fn drop_app(&mut self, n: usize, id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+        if let Some(target) = self.st.bar_group_target.take() {
+            if smooth_core::start::parse_bar_id(id).is_none() && target != id {
+                use smooth_core::start::{bar_id, parse_bar_id, Pin, Tile};
+                let mut sp = self.st.start_pins();
+                if !sp.0.iter().any(|p| matches!(p, Pin::App(a) if a == id)) {
+                    sp.0.push(Pin::App(id.into()));
+                }
+                let target_tile = if let Some(fid) = parse_bar_id(&target) {
+                    Tile::Folder(fid)
+                } else {
+                    if !sp.0.iter().any(|p| matches!(p, Pin::App(a) if a == &target)) {
+                        sp.0.push(Pin::App(target.clone()));
+                    }
+                    Tile::App(target.clone())
+                };
+                if sp.group(&Tile::App(id.into()), &target_tile, tr("New folder")) {
+                    let folder_key = if let Tile::Folder(fid) = target_tile {
+                        Some(bar_id(fid))
+                    } else {
+                        sp.0.iter().find_map(|p| match p {
+                            Pin::Folder(f) if f.apps.contains(&id.to_string()) && f.apps.contains(&target) => Some(bar_id(f.id)),
+                            _ => None,
+                        })
+                    };
+                    let mut bar = self.st.pins().to_vec();
+                    if let Some(fk) = folder_key {
+                        if let Some(pos) = bar.iter().position(|p| p == &target) {
+                            bar[pos] = fk;
+                        } else if !bar.contains(&fk) {
+                            bar.push(fk);
+                        }
+                        bar.retain(|p| p != id);
+                    }
+                    self.set(|c| {
+                        c.bar.start_pins = Some(sp);
+                        c.bar.pins = Some(bar);
+                    });
+                    self.windows();
+                    self.dirty |= topic::APPS;
+                    return;
+                }
+            }
+        }
         self.dirty |= topic::APPS;
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {

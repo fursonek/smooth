@@ -141,7 +141,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Letters => vec![],
         Menu::StartFolder(id) => {
-            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
+            let key = smooth_core::start::bar_id(*id);
+            let pin = if st.pins().iter().any(|p| p == &key) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(key)) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(key)) };
+            vec![
+                i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))),
+                i(g::EDIT, tr("Rename"), Act::EditFolder(*id)),
+                pin,
+                i(g::APPS, tr("Ungroup"), Act::Ungroup(*id)),
+            ]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.

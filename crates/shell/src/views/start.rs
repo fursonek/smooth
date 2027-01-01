@@ -181,7 +181,19 @@ fn recent(st: &State) -> usize {
 }
 
 fn app_icon(ui: &Ui, r: Rect, id: &str) {
-    ui.picture(&IconRef::App(id.into()), r);
+    if !ui.p.sees(r) {
+        return;
+    }
+    if !ui.st.cfg.bar.squircle_icons {
+        return ui.picture(&IconRef::App(id.into()), r);
+    }
+    let name = ui.st.app_name(id);
+    let draw = match ui.st.app_icon(id) {
+        Some(b) => Drawn::Icon(b, 1.0),
+        None => Drawn::Letter(name.clone()),
+    };
+    let (top, bot, pad) = tile_for(id, &name, &draw, ui.c.dark);
+    draw_sprite(ui.p, &ui.c, &Drawn::Tile(Box::new(draw), top, bot, pad), r);
 }
 
 /// Centre incomplete rows and let a single row use slightly larger icons.
@@ -257,11 +269,12 @@ pub fn folder(ui: &mut Ui) {
     if ui.st.field == Some(Field::FolderName) {
         ui.field(header.inset(24.0, 0.0), Field::FolderName, tr("Folder name"), None, 16.0);
     } else {
-        let width = (ui.p.measure(&f.name, 16.0, 600) + 32.0).clamp(72.0, header.w);
+        let width = (ui.p.measure(&f.name, 16.0, 600) + 46.0).clamp(90.0, header.w);
         let title = header.center(width, header.h);
         let s = ui.spot(title, &f.name, 12.0, Act::EditFolder(f.id));
         s.tip = Some(tr("Rename").into());
-        ui.center(&f.name, title.inset(8.0, 0.0), 16.0, 600, ui.c.text);
+        ui.center(&f.name, rect(title.x + 8.0, title.y, title.w - 30.0, title.h), 16.0, 600, ui.c.text);
+        ui.p.icon(g::EDIT, rect(title.right() - 24.0, title.y, 18.0, title.h), 12.0, ui.c.dim);
     }
     a.cut_top(6.0);
     ui.out.body = Some((a, TILE * f.apps.len().div_ceil(FOLDER_COLS).max(1) as f32));
@@ -356,7 +369,9 @@ pub fn body(ui: &mut Ui) {
         grid(ui, &mut a, None);
     }
     if recent(st) > 0 {
-        ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+        let mut rhead = a.cut_top(HEADING).inset(6.0, 0.0);
+        ui.icon_button(rhead.cut_right(26.0).center(24.0, 24.0), g::DELETE, tr("Clear recent"), Act::ClearRecent).tip = Some(tr("Clear recent").into());
+        ui.text(tr("Recent"), rhead, 13.0, 600, c.dim);
         for row in st.recent[..recent(st)].chunks(2) {
             for ((name, path), mut r) in row.iter().zip(a.cut_top(FILE).columns(2, 6.0)) {
                 r = r.inset(2.0, 2.0);

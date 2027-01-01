@@ -21,6 +21,16 @@ pub struct Folder {
     pub apps: Vec<String>,
 }
 
+/// The pin key used when a Start menu folder is also pinned to the taskbar.
+pub fn bar_id(id: u32) -> String {
+    format!("folder:{id}")
+}
+
+/// Extracts the folder id from a taskbar folder pin key (`folder:<id>`).
+pub fn parse_bar_id(key: &str) -> Option<u32> {
+    key.strip_prefix("folder:")?.parse().ok()
+}
+
 /// A drag refers to an item, never to its position in a list that may change under the pointer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Tile {

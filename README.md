@@ -292,6 +292,27 @@ it is: a script that asks them every now and then and saves the answer is enough
 and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
 that one, because Google does not want other programs to.
 
+### Antigravity (`agy`)
+
+1. Save the output of `agy` to a JSON file in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:APPDATA\Smooth" | Out-Null
+agy usage --json > "$env:APPDATA\Smooth\agy-usage.json"
+```
+
+2. Open **Settings → AI limits → Something else** and add the full path to the file:
+
+```text
+C:\Users\<YOUR_USER>\AppData\Roaming\Smooth\agy-usage.json
+```
+
+Smooth watches the file and refreshes the **Antigravity** limits (`Gemini`, `Claude & GPT`, etc.) as soon as it changes. To keep it updated automatically, create a Windows Scheduled Task running:
+
+```text
+cmd /c agy usage --json > "%APPDATA%\Smooth\agy-usage.json"
+```
+
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows. The island for them presses its shortcuts, which does nothing while a program that runs as

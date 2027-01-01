@@ -833,9 +833,18 @@ fn forget(dir: &Path, path: &str) {
     }
 }
 /// Recently used documents, newest first: name and full path.
-pub fn recent(max: usize) -> Vec<(String, String)> {
+pub fn recent(max: usize, since: Option<u64>) -> Vec<(String, String)> {
     let Some(dir) = recent_dir() else { return vec![] };
-    let mut v: Vec<_> = recent_links(&dir).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).collect();
+    let cutoff = since.map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+    let mut v: Vec<_> = recent_links(&dir)
+        .filter_map(|f| {
+            let m = f.metadata().ok()?.modified().ok()?;
+            if cutoff.is_some_and(|c| m <= c) {
+                return None;
+            }
+            Some((m, f))
+        })
+        .collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
     let mut out: Vec<(String, String)> = vec![];
     for (_, p) in v.into_iter().take(max * 4) {

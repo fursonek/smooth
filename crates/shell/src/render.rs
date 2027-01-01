@@ -152,6 +152,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.start_button = StartButton::Hidden;
             return Some(vec![]);
         }
+        "topbar" | "fullscreen-topbar" => {
+            st.cfg.bar.top_bar = true;
+            st.cfg.bar.top = vec![Island::Pill, Island::Memory, Island::Cpu, Island::Disk];
+            st.cfg.bar.top_right = vec![];
+            st.cfg.bar.top_keyboard = true;
+            st.cfg.bar.top_downloads = false;
+            st.cfg.bar.order = vec![Island::Apps];
+            st.cfg.bar.left = vec![];
+            st.cfg.bar.right = vec![];
+            st.cfg.bar.start_place = smooth_core::config::StartPlace::None;
+            st.cfg.bar.start_button = StartButton::Hidden;
+            st.cfg.bar.recycle_bin = true;
+            st.cfg.bar.squircle_icons = true;
+            st.cfg.look.corners = 55.0;
+            if name == "topbar" {
+                return Some(vec![What::TopBar]);
+            }
+            return Some(vec![]);
+        }
         "bar-apart" | "bar-titles" => {
             (st.cfg.bar.several, st.cfg.bar.titles) = (Several::Apart, name == "bar-titles");
             return Some(vec![]);
@@ -878,9 +897,14 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
             let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
             all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None);
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));
-            let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
-            edge.turn((edge.turn(screen).0, far + 40.0))
+            if st.cfg.bar.top_bar && st.cfg.bar.edge != Edge::Top {
+                screen
+            } else {
+                let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
+                edge.turn((edge.turn(screen).0, far + 40.0))
+            }
         }
+        Some(What::TopBar) => (ctx.w, views::bar::TOP_BAR_H + 24.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -894,6 +918,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
         match list.first() {
             None => {
+                if st.cfg.bar.top_bar && st.cfg.bar.edge != Edge::Top {
+                    let tr = rect(0.0, 0.0, w, views::bar::TOP_BAR_H);
+                    glass(p, st, tr, 0.0);
+                    view(p, st, ctx, &What::TopBar, tr, 0.0);
+                }
                 let whole = st.cfg.bar.backing == Backing::Always;
                 if whole {
                     let r = edge.place((w, h), Seat { at: -4.0, len: edge.turn((w, h)).0 + 8.0, off: -4.0, deep: layout::strip(st) + 4.0 });
@@ -919,6 +948,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     glass(p, st, r, views::radius(st, what, (r.w, r.h)));
                     view(p, st, ctx, what, r, scroll);
                 }
+            }
+            Some(What::TopBar) => {
+                let r = rect(0.0, 0.0, w, views::bar::TOP_BAR_H);
+                glass(p, st, r, 0.0);
+                view(p, st, ctx, &What::TopBar, r, 0.0);
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);

@@ -177,7 +177,19 @@ pub fn draw(ui: &mut Ui) {
                     (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
                 })
                 .collect();
-            ui.segments(a.cut_top(36.0), &items);
+            let mut row = a.cut_top(36.0);
+            let clear = match on {
+                Tab::Stash => (!st.stash.items.is_empty()).then_some(Act::StashClear),
+                Tab::Todo => (!st.todos.is_empty()).then_some(Act::TodoClear),
+                Tab::Notes => (!st.notes.is_empty()).then_some(Act::NotesClear),
+                Tab::Lyrics => None,
+            };
+            if let Some(act) = clear {
+                let b = row.cut_right(32.0).center(28.0, 28.0);
+                row.cut_right(6.0);
+                ui.icon_button(b, g::DELETE, tr("Clear everything"), act).tip = Some(tr("Clear everything").into());
+            }
+            ui.segments(row, &items);
             a.cut_top(10.0);
         }
         let mut list = a.cut_top(height);
@@ -187,18 +199,8 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
-        if on == Tab::Notes && rows > 0 {
-            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
-            list.cut_bottom(6.0);
-        }
         if on == Tab::Stash && rows > 0 {
-            // The two buttons wait below the rows, and only the rows scroll: at the end of a long list
-            // they would be a scroll away.
-            let foot = list.cut_bottom(28.0);
-            if let [more, clear] = foot.center(foot.w.min(340.0), 28.0).columns(2, 8.0)[..] {
-                ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-                ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
-            }
+            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
             list.cut_bottom(6.0);
         }
         if rows == 0 {
@@ -771,7 +773,7 @@ mod tests {
         st.notes = notes(5);
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let (list, total) = out.body.unwrap();
-        assert!(clear(&out).unwrap().y >= list.bottom());
+        assert!(clear(&out).unwrap().bottom() <= list.y);
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
     }
     #[test]
