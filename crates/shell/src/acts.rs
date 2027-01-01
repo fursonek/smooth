@@ -732,7 +732,7 @@ impl App {
                 if let Err(e) = vault::set_github_token("") {
                     self.say(tr("That did not work"), &e.to_string());
                 } else {
-                    self.st.github_token = false;
+                    (self.st.github_token, self.st.github_refused) = (false, false);
                     self.st.drafts.remove(&Field::GithubToken);
                     self.st.github.clear();
                     jobs::GITHUB.next();
@@ -1099,9 +1099,10 @@ impl App {
                 self.set_field(None);
                 if !token.is_empty() {
                     if let Err(e) = vault::set_github_token(&token) {
-                        self.say(tr("That did not work"), &e.to_string());
+                        let unsealed = e.kind() == std::io::ErrorKind::Unsupported;
+                        self.say(tr("That did not work"), &if unsealed { tr("It could not be encrypted, so it was not saved").into() } else { e.to_string() });
                     } else {
-                        self.st.github_token = true;
+                        (self.st.github_token, self.st.github_refused) = (true, false);
                         self.st.github.clear();
                         jobs::GITHUB.next();
                         self.later(Tick::Github, 0);

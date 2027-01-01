@@ -735,7 +735,9 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    /// Whether there is a token for private contributions, and whether it is of no use.
     pub github_token: bool,
+    pub github_refused: bool,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -938,6 +940,7 @@ impl State {
             found: Default::default(),
             github: vec![],
             github_token: os::vault::has_github_token(),
+            github_refused: false,
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),

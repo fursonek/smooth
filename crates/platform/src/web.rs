@@ -43,6 +43,14 @@ pub fn post_json(url: &str, token: &str, body: &str) -> Result<String> {
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
 }
+/// The server does not accept the token that came with the question.
+pub fn refused(e: &Error) -> bool {
+    e.code() == status(401)
+}
+/// The server has answered, though not with what was asked for. Otherwise there may be no network.
+pub fn answered(e: &Error) -> bool {
+    e.code().0 as u32 & 0xffff_0000 == status(0).0 as u32
+}
 fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
@@ -124,6 +132,13 @@ mod tests {
     use super::*;
     fn path(s: &str) -> String {
         String::from_utf16(&request_path(&s.encode_utf16().collect::<Vec<_>>())).unwrap()
+    }
+    #[test]
+    fn an_answer_is_not_a_missing_network() {
+        let e = |code| Error::from_hresult(status(code));
+        assert!(refused(&e(401)) && !refused(&e(403)) && !refused(&e(500)));
+        assert!(answered(&e(401)) && answered(&e(500)));
+        assert!(!answered(&E_INVALIDARG.into()) && !refused(&E_INVALIDARG.into()));
     }
     #[test]
     fn a_missing_path_is_the_root() {

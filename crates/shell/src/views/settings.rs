@@ -1333,7 +1333,8 @@ fn feeds(l: &mut List) {
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
     if st.github_token {
-        l.button(tr("GitHub token"), tr("Saved encrypted on this PC for private contributions"), tr("Remove"), Act::GithubTokenClear);
+        let note = if st.github_refused { tr("It does not work, so only public contributions are shown") } else { tr("Saved encrypted on this PC for private contributions") };
+        l.button(tr("GitHub token"), note, tr("Remove"), Act::GithubTokenClear);
     } else {
         l.field(tr("GitHub token"), tr("Optional read-only token for private contributions"), Field::GithubToken, "ghp_…");
     }
