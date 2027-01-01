@@ -28,7 +28,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
 }
 /// A right click on it leads to a menu about whoever sent it, if that is not us.
 pub fn about(st: &State, n: &smooth_platform::notify::Note, flash: bool) -> Option<Act> {
-    (!n.aumid.is_empty()).then(|| Act::Open(What::Menu(Menu::Sender(st.sender(n), flash))))
+    (!n.aumid.is_empty()).then(|| Act::Open(What::Menu(Menu::Sender(st.sender(n), n.aumid.clone(), flash))))
 }
 /// What else can be done about it: the words on the button, what they mean, and how wide it is.
 pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {

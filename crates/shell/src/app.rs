@@ -3485,10 +3485,11 @@ impl App {
             }
             tray::Event::Balloon { hwnd, title, body, icon } => {
                 // Its icon may be one from before we started, which nobody told us about.
-                let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
-                if !self.st.cfg.alerts.muted.contains(&id) {
+                let path = util::process_path(tray::window_pid(hwnd)).unwrap_or_default();
+                let id = self.st.tray_sender(&path);
+                if !self.st.muted(&id, &path) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
+                    self.toast(notify::Note { id: 0, app, aumid: path, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
                 }
             }
         }

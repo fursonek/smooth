@@ -4,7 +4,7 @@ use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::{Shortcut, EXPLORER};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
@@ -617,6 +617,19 @@ pub fn listener(id: &str) -> Option<GUID> {
 fn class(s: &str) -> Option<GUID> {
     let digits: String = s.trim().trim_start_matches('{').trim_end_matches('}').split('-').collect();
     (digits.len() == 32).then(|| u128::from_str_radix(&digits, 16).ok()).flatten().map(GUID::from_u128)
+}
+/// The executable named by a desktop sender ID, before the app list is ready.
+pub fn sender_exe(id: &str) -> Option<String> {
+    let (folder, relative) = id.strip_prefix('{')?.split_once("}\\")?;
+    let folder = class(folder)?;
+    if ![FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_LocalAppData].contains(&folder) {
+        return None;
+    }
+    let relative = Path::new(relative);
+    if !relative.components().all(|part| matches!(part, Component::Normal(_))) || !relative.extension()?.eq_ignore_ascii_case("exe") {
+        return None;
+    }
+    known_dir(&folder)?.join(relative).to_str().map(str::to_owned)
 }
 /// The picture a program registered for its notifications, when it is no app Windows knows.
 pub fn sender_icon(id: &str) -> Option<Pixels> {

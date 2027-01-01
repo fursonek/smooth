@@ -315,19 +315,19 @@ impl App {
                 self.close(false);
                 util::thread("empty bin", util::empty_recycle_bin);
             }
-            Act::Hush(id, flash) => {
+            Act::Hush(id, raw, flash) => {
                 if self.st.toast.as_ref().is_some_and(|t| self.st.sender(&t.note) == id) {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES;
                 }
-                self.set(|c| {
-                    let list = if flash { &mut c.alerts.no_flash } else { &mut c.alerts.muted };
-                    if list.contains(&id) {
-                        list.retain(|x| *x != id);
-                    } else {
-                        list.push(id);
-                    }
-                });
+                let alerts = &self.st.cfg.alerts;
+                let mut list = if flash { alerts.no_flash.clone() } else { alerts.muted.clone() };
+                let before = list.len();
+                list.retain(|saved| if flash { saved != &id } else { !self.st.same_sender(saved, &id, &raw) });
+                if list.len() == before {
+                    list.push(id);
+                }
+                self.set(|c| if flash { c.alerts.no_flash = list } else { c.alerts.muted = list });
             }
             Act::Eject(n) => {
                 if let Some(d) = self.st.drives.iter().find(|d| d.number == n && !self.st.ejecting.contains(&n)).cloned() {
