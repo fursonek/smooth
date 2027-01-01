@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, StatusPart, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -684,12 +684,16 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
 }
 
 /// Draw a piece of the status and remember where it is.
-fn piece(f: &mut Flow, i: Island, draw: impl FnOnce(&mut Flow)) {
+fn piece(f: &mut Flow, i: StatusPart, draw: impl FnOnce(&mut Flow)) {
     let from = f.x;
     draw(f);
     let r = f.since(from, 0.0);
     if let Some(ui) = &mut f.ui {
         ui.out.parts.push((i, r));
+        if ui.st.status_preview.as_ref().is_some_and(|p| p.0 == i) {
+            let marker = if f.down { rect(r.right() - 4.0, r.cy() - 6.0, 2.0, 12.0) } else { rect(r.cx() - 6.0, r.bottom() - 4.0, 12.0, 2.0) };
+            ui.p.fill(marker, 1.0, ui.c.accent);
+        }
     }
 }
 fn weather(f: &mut Flow, st: &State) {
@@ -789,54 +793,100 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.tip = tip;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather) && st.cfg.bar.home(Symbol::Weather) == i) {
-                chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| piece(f, Island::Weather, |f| weather(f, st)));
-            }
-            if let Some(l) = st.keyboard.layout() {
-                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
-                    // As wide as the widest of them, so that the clock stays where it is.
-                    let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                    f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
-                });
-            }
+            use StatusPart as Part;
             let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
-            if !rings.is_empty() {
-                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
-                chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
-                    for (n, (d, v)) in rings.iter().enumerate() {
-                        f.gap(if n > 0 { 7.0 } else { 0.0 });
-                        f.add(20.0, |ui, r| {
-                            let col = device_color(*v, &c);
-                            ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+            let keys = st.keyboard.layout();
+            let privacy = [Symbol::Microphone, Symbol::Camera].into_iter().filter(|s| there(st, *s)).collect::<Vec<_>>();
+            let order = st.status_preview.as_ref().map_or(&st.cfg.status.order, |v| &v.1);
+            let visible = |p: &Part| match p {
+                Part::Devices => !rings.is_empty(),
+                Part::Keyboard => keys.is_some(),
+                Part::Privacy => !privacy.is_empty(),
+                Part::Weather => st.weather.is_some() && st.cfg.status.shows(Symbol::Weather) && st.cfg.bar.home(Symbol::Weather) == i,
+                Part::Clock => st.cfg.bar.home(Symbol::Clock) == i && says_time(st, f.down),
+                _ => p.island().and_then(Island::piece).is_some_and(|s| there(st, s) && st.cfg.bar.home(s) == i),
+            };
+            let mut shown = order.iter().copied().filter(visible).collect::<Vec<_>>();
+            if shown.is_empty() && st.cfg.bar.home(Symbol::Clock) == i {
+                shown.push(Part::Clock);
+            }
+            if shown.is_empty() {
+                f.x = 0.0;
+                return;
+            }
+            let mut parts = shown.into_iter().peekable();
+            while let Some(part) = parts.next() {
+                match part {
+                    Part::Weather => {
+                        let w = st.weather.as_ref().unwrap();
+                        chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| piece(f, part, |f| weather(f, st)));
+                    }
+                    Part::Keyboard => {
+                        let l = keys.as_ref().unwrap();
+                        chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                            piece(f, part, |f| {
+                                let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
+                                f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+                            })
                         });
                     }
-                });
-            }
-            let shown = symbols(st);
-            if !shown.is_empty() {
-                let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
-                        }
-                        match Island::PIECES.into_iter().find(|p| p.piece() == Some(*s)) {
-                            Some(p) => piece(f, p, |f| symbol(f, st, *s)),
-                            None => symbol(f, st, *s),
-                        }
+                    Part::Devices => {
+                        let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
+                        chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
+                            piece(f, part, |f| {
+                                for (n, (d, v)) in rings.iter().enumerate() {
+                                    f.gap(if n > 0 { 7.0 } else { 0.0 });
+                                    f.add(20.0, |ui, r| {
+                                        let col = device_color(*v, &c);
+                                        ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
+                                        ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                                    });
+                                }
+                            })
+                        });
                     }
-                });
+                    Part::Clock => {
+                        let (name, detail, tip, opens) = clock_words(st);
+                        chunk(f, tr(name), detail, Some(tip), Act::Toggle(opens), &mut |f| piece(f, part, |f| clock(f, st)));
+                    }
+                    _ => {
+                        // Preserve the native single Quick Settings button for
+                        // each contiguous run of symbols, including its padding.
+                        let mut run = vec![part];
+                        while let Some(next) = parts.next_if(|p| matches!(p, Part::Privacy | Part::Connection | Part::Sound | Part::Battery)) {
+                            run.push(next);
+                        }
+                        let mut words = vec![];
+                        for p in &run {
+                            if *p == Part::Privacy {
+                                words.extend(privacy.iter().filter_map(|s| symbol_words(st, *s)));
+                            } else if let Some(w) = p.island().and_then(Island::piece).and_then(|s| symbol_words(st, s)) {
+                                words.push(w);
+                            }
+                        }
+                        chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                            for (n, &p) in run.iter().enumerate() {
+                                if n > 0 {
+                                    f.gap(if run[n - 1] == Part::Privacy { 7.0 } else { 8.0 });
+                                }
+                                piece(f, p, |f| {
+                                    if p == Part::Privacy {
+                                        for (j, &s) in privacy.iter().enumerate() {
+                                            if j > 0 {
+                                                f.gap(7.0);
+                                            }
+                                            symbol(f, st, s);
+                                        }
+                                    } else if let Some(s) = p.island().and_then(Island::piece) {
+                                        symbol(f, st, s);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }
             }
-            let start = f.x == 6.0;
-            // With everything hidden there would be no island left to click on.
-            let there = st.cfg.bar.home(Symbol::Clock) == i && (says_time(st, f.down) || start);
-            if there {
-                let (name, detail, tip, opens) = clock_words(st);
-                chunk(f, tr(name), detail, Some(tip), Act::Toggle(opens), &mut |f| piece(f, Island::Clock, |f| clock(f, st)));
-            }
-            // What was taken out of it leaves nothing behind.
-            f.x = if start && !there { 0.0 } else { f.x + 6.0 };
+            f.gap(6.0);
             return;
         }
         Island::Weather if st.weather.is_none() || !st.cfg.status.shows(Symbol::Weather) => return,

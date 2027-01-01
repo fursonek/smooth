@@ -13,7 +13,7 @@ use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::painter::Shared;
 use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, Edge, General, Island, Scrolling, TrayDrop, Wheel, Zone};
+use smooth_core::config::{Bar, Edge, General, Island, Scrolling, StatusPart, TrayDrop, Wheel, Zone};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
@@ -71,13 +71,63 @@ pub enum Grab {
     Sheet((f32, f32), (f32, f32)),
 }
 
+/// Freeze the original centres for the duration of an internal drag. Reflow
+/// (e.g. putting the wide clock between two symbols) cannot reverse the move.
+#[derive(Clone)]
+struct Inside {
+    part: StatusPart,
+    original: Vec<StatusPart>,
+    centres: Vec<(StatusPart, f32)>,
+    bounds: (f32, f32),
+    mirrored: bool,
+}
+impl Inside {
+    fn for_part(o: &crate::overlay::Overlay, st: &State, part: StatusPart) -> Option<Self> {
+        let f = o.surface(Slot::Bar(Island::Status))?;
+        if f.what != What::Island(Island::Status) {
+            return None;
+        }
+        let (visible, page) = o.input_geometry(f, Instant::now());
+        let edge = o.edge;
+        let seat = o.seat(visible);
+        let centres = f.page.out.parts.iter().map(|(p, r)| (*p, edge.turn(r.offset(page.x, page.y).center_point()).0)).collect();
+        Some(Self { part, original: st.cfg.status.order.clone(), centres, bounds: (seat.at, seat.end()), mirrored: crate::layout::mirrored(st) })
+    }
+    fn start(o: &crate::overlay::Overlay, st: &State, at: f32) -> Option<(Self, f32)> {
+        let f = o.surface(Slot::Bar(Island::Status))?;
+        if f.page.out.parts.len() < 2 {
+            return None;
+        }
+        let (_, page) = o.input_geometry(f, Instant::now());
+        let pos = at - o.seat(page).at;
+        // Pick the closest visible symbol rather than the first expanded hit box.
+        let (part, r) = f
+            .page
+            .out
+            .parts
+            .iter()
+            .filter(|(_, r)| {
+                let b = o.seat(*r);
+                pos >= b.at - 4.0 && pos <= b.end() + 4.0
+            })
+            .min_by(|a, b| (o.seat(a.1).middle() - pos).abs().total_cmp(&(o.seat(b.1).middle() - pos).abs()))?;
+        part.island()?;
+        Some((Self::for_part(o, st, *part)?, pos - o.seat(*r).middle()))
+    }
+    fn contains(&self, x: f32, margin: f32) -> bool {
+        x >= self.bounds.0 - margin && x <= self.bounds.1 + margin
+    }
+    fn insert(&self, x: f32) -> Vec<StatusPart> {
+        smooth_core::joined::insert(&self.original, &self.centres, self.part, x, self.mirrored)
+    }
+}
+
 /// Islands being moved: one, or all that are one piece.
 pub struct Moved {
     who: Vec<Island>,
     /// How far from the middle of them the pointer holds them.
     grip: f32,
-    /// How the islands were, as long as this is a piece of the status that has not come off yet.
-    was: Option<Box<Bar>>,
+    inside: Option<Inside>,
     /// They have come off something since they were taken.
     off: bool,
     /// The one they lie on, and since when. It takes them in once they have rested there.
@@ -85,7 +135,7 @@ pub struct Moved {
 }
 impl Moved {
     fn new(who: Vec<Island>, grip: f32) -> Moved {
-        Moved { who, grip, was: None, off: false, on: None }
+        Moved { who, grip, inside: None, off: false, on: None }
     }
     /// What becomes of them when they are held at `at`. Whoever only passes over another one is not taken in, or nothing could
     /// be pulled out between two that stand close to each other.
@@ -103,7 +153,7 @@ impl Moved {
             _ => self.on = None,
         }
         if matches!(way, Some(Way::Off(_))) {
-            (self.off, self.was) = (true, None);
+            self.off = true;
         }
         way
     }
@@ -248,7 +298,10 @@ fn step(st: &State, sh: &Shared, edge: Edge, all: (f32, f32), places: &[(Island,
         let k = was - back + if back == 0 { t[was..].iter().take_while(|p| me.1 > half(p) + SURE).count() } else { 0 };
         return (k != was).then(|| Way::Past(t.get(k).map(|p| p.kind)));
     }
-    if let Some(t) = seen.iter().find(|t| takes && sinks(me, ends(t))) {
+    // Returning a detached part to its own status takes less overlap than
+    // merging two unrelated islands. Merely brushing the edge never suffices.
+    let returning = |t: &[Placed<Island>]| who.len() == 1 && first.piece().is_some() && t.iter().any(|p| p.kind == Island::Status && me.1.min(p.x + p.w) - me.0.max(p.x) > 12.0);
+    if let Some(t) = seen.iter().find(|t| takes && (sinks(me, ends(t)) || returning(t))) {
         let k = passed(t);
         return Some(if k == 0 { Way::Into(t[0].kind, false) } else { Way::Into(t[k - 1].kind, true) });
     }
@@ -1007,6 +1060,17 @@ impl App {
                     }
                 }
             }
+            Grab::Island(m) if m.inside.is_some() => {
+                let preview = self.st.status_preview.take();
+                self.dirty |= topic::CLOCK;
+                if button == Button::Left {
+                    if let (Some(start), Some((part, order))) = (m.inside, preview) {
+                        if part == start.part && self.st.cfg.status.order == start.original {
+                            self.set(|c| c.status.order = order);
+                        }
+                    }
+                }
+            }
             Grab::Island(m) => self.put_down(m),
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
@@ -1040,6 +1104,10 @@ impl App {
                 if let Some(n) = self.index(win) {
                     self.point(n, None);
                 }
+            }
+            Grab::Island(m) if m.inside.is_some() => {
+                self.st.status_preview = None;
+                self.dirty |= topic::CLOCK;
             }
             Grab::Island(m) => self.put_down(m),
             Grab::Window => {
@@ -1215,16 +1283,8 @@ impl App {
         let group = if whole { self.st.cfg.bar.group(i) } else { vec![i] };
         let places: Vec<_> = s.bar.iter().filter(|b| group.contains(&b.0)).map(|b| (b.0, b.1.rect)).collect();
         let Some(all) = crate::layout::around(&places, &group) else { return };
-        // As long as something else stays in the status.
-        let piece = s.surface(Slot::Bar(Island::Status)).filter(|_| i == Island::Status && !whole).and_then(|f| {
-            let parts = &f.page.out.parts;
-            let start = along((f.rect.x, f.rect.y));
-            let at = along(from) - start;
-            let near = |r: Rect| (along((r.x, r.y)) - 5.0..along((r.right(), r.bottom())) + 5.0).contains(&at);
-            let (piece, r) = *parts.iter().find(|p| near(p.1)).filter(|_| parts.len() > 1)?;
-            Some((piece, start + along(r.center_point()), at > s.seat(f.rect).len / 2.0))
-        });
-        let grip = along(from) - piece.map_or(s.seat(all).middle(), |p| p.1);
+        let piece = if i == Island::Status && !whole { Inside::start(s, &self.st, along(from)) } else { None };
+        let grip = piece.as_ref().map_or_else(|| along(from) - s.seat(all).middle(), |p| p.1);
         self.hide_tip();
         // On an upright bar it is carried in short.
         self.st.keys = None;
@@ -1232,16 +1292,34 @@ impl App {
             self.close(false);
         }
         let mut m = Moved::new(places.into_iter().map(|p| p.0).collect(), grip);
-        if let Some((piece, _, behind)) = piece {
-            (m.who, m.was) = (vec![piece], Some(Box::new(self.st.cfg.bar.clone())));
-            let behind = behind != crate::layout::mirrored(&self.st);
-            self.set(|c| c.bar.loosen(piece, behind));
+        if let Some((inside, _)) = piece {
+            m.who = vec![inside.part.island().unwrap()];
+            m.inside = Some(inside);
         }
         self.grab = Grab::Island(m);
         self.drag_island(n, now);
     }
     fn drag_island(&mut self, n: usize, p: (f32, f32)) {
         let Grab::Island(mut m) = std::mem::replace(&mut self.grab, Grab::None) else { return };
+        if let Some(inside) = m.inside.take() {
+            let pointer = self.screens[n].edge.turn(p).0;
+            if inside.contains(pointer, 14.0) {
+                let preview = (inside.part, inside.insert(pointer));
+                if self.st.status_preview.as_ref() != Some(&preview) {
+                    self.st.status_preview = Some(preview);
+                    self.dirty |= topic::CLOCK;
+                }
+                m.inside = Some(inside);
+                self.grab = Grab::Island(m);
+                return;
+            }
+            // Crossing the boundary promotes only this one part into the
+            // original PR drag. It can still be moved within a larger group.
+            self.st.status_preview = None;
+            self.dirty |= topic::CLOCK;
+            let behind = (pointer > inside.bounds.1) != inside.mirrored;
+            self.set(|c| c.bar.loosen(m.who[0], behind));
+        }
         self.carry_on(n, &mut m, p);
         // Nobody tells when they have rested if the pointer does not move.
         match m.on {
@@ -1265,12 +1343,25 @@ impl App {
                 self.set(|c| way.take(&mut c.bar, &m.who));
             }
         }
-        self.shown.held = None;
+        let moving = self.shown.held.take();
         self.dirty |= topic::VIEW;
-        if let Some(was) = m.was {
-            self.set(|c| c.bar.as_in(&was));
-        } else if m.who.iter().any(|i| *i == Island::Status || i.piece().is_some()) {
-            self.set(|c| c.bar.absorb());
+        // Absorb only the item just dropped. Siblings deliberately left in
+        // the same joined group must not jump back when another item moves.
+        if let ([i], Some(held)) = (m.who.as_slice(), moving) {
+            let Some(part) = StatusPart::from_island(*i) else { return };
+            let Some(o) = self.screen(held.monitor) else { return };
+            if !self.st.cfg.bar.group(*i).contains(&Island::Status) {
+                return;
+            }
+            if let Some(target) = Inside::for_part(o, &self.st, part) {
+                if target.contains(held.at, 28.0) {
+                    let order = target.insert(held.at);
+                    self.set(|c| {
+                        c.bar.put(*i, None);
+                        c.status.order = order;
+                    });
+                }
+            }
         }
     }
     /// The pointer has them at `p`.
@@ -2773,6 +2864,101 @@ mod tests {
     }
     fn around_middle(st: &State, sh: &Shared, who: &[Island]) -> f32 {
         crate::layout::around(&who.iter().map(|i| (*i, place(st, sh, *i))).collect::<Vec<_>>(), who).unwrap().cx()
+    }
+    #[test]
+    fn status_order_all_pieces_both_directions_and_clicks() {
+        use crate::overlay::{Shown, Side};
+        use smooth_core::config::{Config, Meters};
+        use Island::*;
+        let motion = smooth_motion::Motion { style: smooth_motion::Style::Springy, speed: smooth_motion::Speed::Normal, reduced: true };
+        let mut checks = 0;
+        for (edge, rtl) in [(Edge::Top, false), (Edge::Bottom, false), (Edge::Top, true), (Edge::Left, false), (Edge::Right, false)] {
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                crate::overlay::tests::away_scaled(edge, scale, |o, st| {
+                    st.rtl = rtl;
+                    o.side = Side::Here;
+                    st.cfg.bar.meters = Meters::Compact;
+                    st.cfg.bar.order = vec![Apps, Pill, Network, Memory, Disk, Ai, Status, Gpu, Github, Cpu, ScreenTime];
+                    st.cfg.bar.joined = vec![Memory, Disk, Ai, Status, Gpu, Github, Cpu, ScreenTime];
+                    st.cfg.bar.left.clear();
+                    st.cfg.bar.right.clear();
+                    let expected = st.cfg.bar.group(Status);
+                    let base = st.cfg.status.order.clone();
+                    let refresh = |o: &mut crate::overlay::Overlay, st: &State| o.refresh(st, motion, &Shown::default(), topic::ALL).unwrap();
+                    for i in Island::PIECES {
+                        let part = StatusPart::from_island(i).unwrap();
+                        st.cfg.status.order = base.clone();
+                        for first in [true, false] {
+                            refresh(o, st);
+                            let (x, y) = o.surface(Slot::Bar(Status)).unwrap().page.out.parts.iter().find(|p| p.0 == part).unwrap().1.center_point();
+                            let r = o.island(Status).unwrap();
+                            let start = edge.turn((x + r.x, y + r.y)).0;
+                            let (drag, grip) = Inside::start(o, st, start).unwrap();
+                            assert_eq!(drag.part, part);
+                            assert!(grip.abs() < 0.01);
+                            assert_eq!(drag.insert(start), st.cfg.status.order);
+                            let at = if first != drag.mirrored { drag.bounds.0 + 1.0 } else { drag.bounds.1 - 1.0 };
+                            assert!(drag.contains(at, 14.0));
+                            assert!(!drag.contains(drag.bounds.1 + 15., 14.0));
+                            let order = drag.insert(at);
+                            st.status_preview = Some((part, order.clone()));
+                            refresh(o, st);
+                            let seq = |o: &crate::overlay::Overlay| o.surface(Slot::Bar(Status)).unwrap().page.out.parts.iter().map(|p| p.0).collect::<Vec<_>>();
+                            let preview = seq(o);
+                            assert_eq!(if first { preview.first() } else { preview.last() }, Some(&part));
+                            assert_eq!(st.cfg.status.order, drag.original);
+                            st.status_preview = None;
+                            st.cfg.status.order = order;
+                            st.cfg.repair();
+                            refresh(o, st);
+                            assert_eq!(seq(o), preview);
+                            assert_eq!(st.cfg.bar.group(Status), expected);
+                            assert!(Island::PIECES.iter().all(|&i| st.cfg.bar.zone(i).is_none()));
+                            let f = o.surface(Slot::Bar(Status)).unwrap();
+                            let mut last = None;
+                            for &(item, r) in &f.page.out.parts {
+                                let b = o.seat(r);
+                                if let Some(prev) = last {
+                                    if drag.mirrored {
+                                        assert!(b.end() <= prev + 0.01)
+                                    } else {
+                                        assert!(b.at >= prev - 0.01)
+                                    }
+                                }
+                                last = Some(if drag.mirrored { b.at } else { b.end() });
+                                let (x, y) = r.offset(f.rect.x, f.rect.y).center_point();
+                                let Some((slot @ Slot::Bar(Status), Some(k))) = o.hit(st, x, y) else { panic!("miss {item:?}") };
+                                let spot = o.spot(slot, k).unwrap().0;
+                                assert!(matches!(spot.alt, Act::Open(What::Menu(_))));
+                                match item {
+                                    StatusPart::Clock => assert!(matches!(spot.act, Act::Toggle(What::Calendar | What::Home))),
+                                    StatusPart::Weather => assert!(matches!(spot.act, Act::Toggle(What::Weather))),
+                                    StatusPart::Keyboard => assert!(matches!(spot.act, Act::Open(What::Menu(_)))),
+                                    _ => assert!(matches!(spot.act, Act::Toggle(What::Quick(_)))),
+                                }
+                            }
+                            checks += 1;
+                        }
+                    }
+                    assert_eq!(Config::parse(&st.cfg.text().unwrap()).status.order, st.cfg.status.order);
+                });
+            }
+        }
+        assert_eq!(checks, 250);
+    }
+    #[test]
+    fn clock_drag_onto_status_with_more_overlap() {
+        use Island::*;
+        let (mut st, sh) = bar(&[Cpu, Status, Pill, Apps]);
+        let was = st.cfg.bar.clone();
+        st.cfg.bar.loosen(Clock, true);
+        let from = place(&st, &sh, Clock).cx();
+        assert_eq!(drag(&mut st, &sh, &[Clock], (from, from + 40.0)), [Way::Off(true)]);
+        let back = place(&st, &sh, Status);
+        let way = drag(&mut st, &sh, &[Clock], (from + 40.0, back.right() + 12.0));
+        assert_eq!(st.cfg.bar.group(Status), [Status, Clock], "{way:?}");
+        st.cfg.bar.absorb();
+        assert_eq!(st.cfg.bar, was);
     }
     #[test]
     fn a_piece_of_the_status_comes_off_and_goes_back() {

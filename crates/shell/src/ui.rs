@@ -231,7 +231,7 @@ impl PartialEq for Drawn {
 pub struct Out {
     pub spots: Vec<Spot>,
     /// Which pieces of the status are where in it, to take one out by.
-    pub parts: Vec<(smooth_core::config::Island, Rect)>,
+    pub parts: Vec<(smooth_core::config::StatusPart, Rect)>,
     /// Full cells, including the spaces between shortcuts and the end of the last row.
     pub pin_cells: Vec<Rect>,
     /// Where the scrolled part goes and how tall it is.

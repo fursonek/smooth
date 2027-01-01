@@ -98,6 +98,34 @@ pub fn share_edges(items: &mut [Item<Island>], metrics: &[Bounds; Island::ALL.le
     }
 }
 
+use crate::config::StatusPart;
+/// Insert relative to visible centres in reading order. Hidden items keep
+/// their place when the item is dropped back between its original neighbours.
+pub fn insert(original: &[StatusPart], centres: &[(StatusPart, f32)], part: StatusPart, x: f32, mirrored: bool) -> Vec<StatusPart> {
+    let mut out = original.to_vec();
+    let before = |mid: f32| if mirrored { mid > x } else { mid < x };
+    let mut others = centres.iter().filter(|(p, _)| *p != part);
+    let Some(first) = others.next() else { return out };
+    let mut anchor = first.0;
+    let mut behind = before(first.1);
+    for &(p, mid) in others {
+        if before(mid) {
+            anchor = p;
+            behind = true;
+        }
+    }
+    // Leaving it between its original visible neighbours must also preserve
+    // the positions of temporarily hidden items, e.g. a disconnected battery.
+    if let Some(current) = centres.iter().position(|p| p.0 == part) {
+        if current == centres.iter().filter(|(p, v)| *p != part && before(*v)).count() {
+            return out;
+        }
+    }
+    out.retain(|p| *p != part);
+    let Some(k) = out.iter().position(|p| *p == anchor) else { return original.to_vec() };
+    out.insert(k + usize::from(behind), part);
+    out
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,5 +178,18 @@ mod tests {
         assert_eq!(measure(&mut memory, 73., 4100, 10., Memory), 73.);
         assert_eq!(measure(&mut memory, 85., 4200, 100., Memory), 85.);
         assert_eq!(measure(&mut memory, 73., 4300, 100., Cpu), 73.);
+    }
+    #[test]
+    fn status_order_preserves_hidden_and_rejects_duplicates() {
+        use crate::config::Config;
+        let c = Config::parse("[status]\norder=['sound','sound','clock','future']");
+        assert_eq!(c.status.order.len(), 8);
+        assert_eq!(c.status.order[0], StatusPart::Sound);
+        assert_eq!(c.status.order[1], StatusPart::Clock);
+        assert_eq!(Config::parse("[status]\nseconds=true").status.order, StatusPart::ALL);
+        let go = |x| insert(&StatusPart::ALL, &[(StatusPart::Connection, 5.), (StatusPart::Sound, 25.), (StatusPart::Clock, 70.)], StatusPart::Sound, x, false);
+        assert_eq!(go(23.), StatusPart::ALL);
+        assert_eq!(go(83.).last(), Some(&StatusPart::Sound));
+        assert_eq!(go(1.)[4], StatusPart::Sound);
     }
 }

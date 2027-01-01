@@ -398,6 +398,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.card",
             "bar.desktops",
             "bar.tray_arrow",
+            "status.order",
             "status.seconds",
             "status.date",
             "status.two_lines",

@@ -1452,7 +1452,7 @@ impl Overlay {
             (rect(page.x + (r.w - w) * ax, r.y, w, r.h), page)
         }
     }
-    fn input_geometry(&self, s: &Surface, now: Instant) -> (Rect, Rect) {
+    pub(crate) fn input_geometry(&self, s: &Surface, now: Instant) -> (Rect, Rect) {
         let (mut r, page) = self.motion_geometry(s, now);
         if !self.follow_input {
             return (r, page);
@@ -2118,13 +2118,13 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     /// A screen far away from all others, so that nobody sees anything of it. `play` gets it with something to show.
     fn far_away(edge: Edge, play: impl FnOnce(&mut Overlay, &mut State)) {
         away_scaled(edge, 1.0, play)
     }
-    fn away_scaled(edge: Edge, k: f32, play: impl FnOnce(&mut Overlay, &mut State)) {
+    pub(crate) fn away_scaled(edge: Edge, k: f32, play: impl FnOnce(&mut Overlay, &mut State)) {
         use windows::Win32::System::WinRT::*;
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();

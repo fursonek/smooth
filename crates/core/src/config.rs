@@ -997,10 +997,42 @@ impl Bar {
     }
 }
 
+/// A position inside the status, not an island. The three fixed entries
+/// serve as landmarks and are never detached by dragging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StatusPart {
+    Weather,
+    Keyboard,
+    Devices,
+    Privacy,
+    Connection,
+    Sound,
+    Battery,
+    Clock,
+}
+impl StatusPart {
+    pub const ALL: [Self; 8] = [Self::Weather, Self::Keyboard, Self::Devices, Self::Privacy, Self::Connection, Self::Sound, Self::Battery, Self::Clock];
+    pub fn island(self) -> Option<Island> {
+        match self {
+            Self::Weather => Some(Island::Weather),
+            Self::Connection => Some(Island::Connection),
+            Self::Sound => Some(Island::Sound),
+            Self::Battery => Some(Island::Battery),
+            Self::Clock => Some(Island::Clock),
+            _ => None,
+        }
+    }
+    pub fn from_island(i: Island) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.island() == Some(i))
+    }
+}
 /// What the island with the clock shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Status {
+    #[serde(deserialize_with = "known")]
+    pub order: Vec<StatusPart>,
     pub seconds: bool,
     pub date: DateShows,
     /// The date goes below the time.
@@ -1360,6 +1392,7 @@ impl Default for QuickCfg {
 impl Default for Status {
     fn default() -> Self {
         Self {
+            order: StatusPart::ALL.to_vec(),
             seconds: false,
             date: DateShows::Day,
             two_lines: false,
@@ -1562,6 +1595,13 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        let mut parts = Vec::with_capacity(StatusPart::ALL.len());
+        for &p in self.status.order.iter().chain(StatusPart::ALL.iter()) {
+            if !parts.contains(&p) {
+                parts.push(p);
+            }
+        }
+        self.status.order = parts;
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
