@@ -720,7 +720,7 @@ impl App {
             return;
         };
         let place = place.unwrap();
-        if self.st.field == Some(Field::FolderName) && !matches!(spot.act, Act::Field(Field::FolderName)) {
+        if matches!(self.st.field, Some(Field::FolderName | Field::TodoText)) && !matches!(spot.act, Act::Field(f) if Some(f) == self.st.field) {
             self.set_field(None);
         }
         // A tray right-click hands focus over on release, after the click is confirmed.
@@ -728,7 +728,7 @@ impl App {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
-        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
+        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_) | Act::TodoEdit(_)) {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
@@ -1480,6 +1480,10 @@ impl App {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
+                    }
+                    Some(Field::TodoText) => {
+                        self.st.drafts.remove(&Field::TodoText);
+                        self.set_field(None);
                     }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);

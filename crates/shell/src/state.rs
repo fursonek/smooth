@@ -167,6 +167,8 @@ pub enum Field {
     Search,
     FolderName,
     Todo,
+    /// One that is there already.
+    TodoText,
     Agenda,
     Timer,
     WifiPassword,
@@ -323,6 +325,7 @@ pub enum Act {
     Edit(String),
     TodoDone(usize),
     TodoDelete(usize),
+    TodoEdit(usize),
     NoteOpen(u32),
     /// Show a thread of T3 Code.
     Agent(String),
@@ -753,6 +756,8 @@ pub struct State {
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     pub start_folder: Option<u32>,
+    /// The to-do that is being changed, by its place in the list.
+    pub todo_open: Option<usize>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -950,6 +955,7 @@ impl State {
             field: None,
             results: vec![],
             start_folder: None,
+            todo_open: None,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],

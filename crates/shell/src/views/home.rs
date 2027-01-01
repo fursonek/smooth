@@ -515,8 +515,12 @@ pub fn body(ui: &mut Ui) {
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
-                s.role = Role::Toggle(t.done);
+                let open = st.field == Some(Field::TodoText) && st.todo_open == Some(i);
+                if open {
+                    ui.field(rect(r.x + 32.0, r.y + 2.0, r.w - 94.0, h - 4.0), Field::TodoText, tr("Add a to-do"), None, 13.0);
+                } else {
+                    ui.spot(hit, &t.text, 10.0, Act::TodoDone(i)).role = Role::Toggle(t.done);
+                }
                 r.cut_left(8.0);
                 let b = r.cut_left(20.0).center(18.0, 18.0);
                 if t.done {
@@ -527,6 +531,15 @@ pub fn body(ui: &mut Ui) {
                 }
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
+                // As many places with the field as without, so that the click that ends it still finds what it is on.
+                if open {
+                    ui.icon_button(r.cut_right(28.0).center(26.0, 26.0), g::CHECK, tr("Done"), Act::Submit(Field::TodoText));
+                    continue;
+                }
+                if !t.done {
+                    ui.icon_button(r.cut_right(28.0).center(26.0, 26.0), g::EDIT, tr("Edit"), Act::TodoEdit(i));
+                    r.cut_right(4.0);
+                }
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
             }
         }
@@ -788,6 +801,23 @@ mod tests {
         assert_eq!(all, Some(vec![1, 3, 4, 5]), "what cannot be seen goes as well");
         st.unfolded = st.note_rows()[0].group.clone();
         assert_eq!(shown(&st), [1, 3, 4, 5, 2]);
+    }
+    #[test]
+    fn a_todo_is_changed_where_it_stands() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.tab = Tab::Todo;
+        st.todos = [("Call", false), ("Write", false), ("Read", true)].map(|(t, done)| smooth_core::store::Todo { text: t.into(), done, day: st.today() }).into();
+        let acts = |st: &State| easel.draw(st, ctx, (420.0, 108.0), body).spots.into_iter().map(|s| s.act).collect::<Vec<_>>();
+        let edits = |all: &[Act]| all.iter().filter_map(|a| if let Act::TodoEdit(i) = a { Some(*i) } else { None }).collect::<Vec<_>>();
+        let before = acts(&st);
+        assert_eq!(edits(&before), [0, 1], "what is done needs no other words");
+        (st.field, st.todo_open) = (Some(Field::TodoText), Some(1));
+        let all = acts(&st);
+        assert_eq!(edits(&all), [0]);
+        assert_eq!(all.iter().filter(|a| matches!(a, Act::Field(Field::TodoText))).count(), 1);
+        assert!(!all.iter().any(|a| matches!(a, Act::TodoDone(1))), "a click into the text does not tick it off");
+        assert_eq!(all.len(), before.len(), "what is below keeps its number");
     }
     #[test]
     fn a_typed_time_has_one_button_to_start_it() {
