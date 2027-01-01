@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 use windows::core::*;
+use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::HMONITOR;
@@ -257,27 +258,102 @@ fn external(id: isize, set: Option<f32>) -> Option<f32> {
 fn built_in(t: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
     [DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED].contains(&t)
 }
+fn is_built_in_path(tech: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY, base: Option<DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY>) -> bool {
+    built_in(tech) || base.is_some_and(built_in)
+}
+fn matches_lcd_pdo(monitor_pdo: Option<&str>, lcd_pdo: Option<&str>) -> bool {
+    matches!((monitor_pdo, lcd_pdo), (Some(m), Some(l)) if !m.is_empty() && m.eq_ignore_ascii_case(l))
+}
+fn source_name(p: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+    let header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+        size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+        adapterId: p.sourceInfo.adapterId,
+        id: p.sourceInfo.id,
+    };
+    let mut n = DISPLAYCONFIG_SOURCE_DEVICE_NAME { header, ..Default::default() };
+    // SAFETY: `n` has a valid `DISPLAYCONFIG_DEVICE_INFO_HEADER` sized for `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+    (unsafe { DisplayConfigGetDeviceInfo(&mut n.header) } == 0).then(|| crate::util::text(&n.viewGdiDeviceName)).filter(|s| !s.is_empty())
+}
+fn base_type(t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> Option<DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY> {
+    let mut info = DISPLAYCONFIG_TARGET_BASE_TYPE { header: header::<DISPLAYCONFIG_TARGET_BASE_TYPE>(DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE.0, t), ..Default::default() };
+    // SAFETY: `info` has a valid `DISPLAYCONFIG_DEVICE_INFO_HEADER` sized for `DISPLAYCONFIG_TARGET_BASE_TYPE`.
+    (unsafe { DisplayConfigGetDeviceInfo(&mut info.header) } == 0).then_some(info.baseOutputTechnology)
+}
+fn target_device_path(t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> Option<Vec<u16>> {
+    let mut info = DISPLAYCONFIG_TARGET_DEVICE_NAME { header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME.0, t), ..Default::default() };
+    // SAFETY: `info` has a valid `DISPLAYCONFIG_DEVICE_INFO_HEADER` sized for `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+    if unsafe { DisplayConfigGetDeviceInfo(&mut info.header) } != 0 {
+        return None;
+    }
+    info.monitorDevicePath.iter().position(|&c| c == 0).filter(|&i| i > 0).map(|i| info.monitorDevicePath[..=i].to_vec())
+}
+fn lcd_pdo() -> Option<String> {
+    let mut buf = [0u16; 512];
+    // SAFETY: `w!("LCD")` is a NUL-terminated UTF-16 string and `buf` is a writable 512-`u16` buffer.
+    let n = unsafe { QueryDosDeviceW(w!("LCD"), Some(&mut buf)) } as usize;
+    (n > 0 && n <= buf.len()).then(|| crate::util::text(&buf[..n])).filter(|s| !s.is_empty())
+}
+fn monitor_pdo(device_path: PCWSTR) -> Option<String> {
+    struct DevInfo(HDEVINFO);
+    impl Drop for DevInfo {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is an `HDEVINFO` handle returned by `SetupDiCreateDeviceInfoList` and owned exclusively by `DevInfo`.
+            let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+        }
+    }
+    if device_path.is_null() {
+        return None;
+    }
+    // SAFETY: `None` arguments request an empty device information set without a parent window.
+    let dev = DevInfo(unsafe { SetupDiCreateDeviceInfoList(None, None) }.ok()?);
+    let mut iface = SP_DEVICE_INTERFACE_DATA { cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..Default::default() };
+    // SAFETY: `dev.0` is valid, `device_path` is a non-null NUL-terminated UTF-16 string, and `iface` has `cbSize` initialized.
+    unsafe { SetupDiOpenDeviceInterfaceW(dev.0, device_path, 0, Some(&mut iface)) }.ok()?;
+    let mut need = 0u32;
+    // SAFETY: `dev.0` and `iface` are valid; passing `None` and `0` queries the required detail buffer byte size into `need`.
+    let _ = unsafe { SetupDiGetDeviceInterfaceDetailW(dev.0, &iface, None, 0, Some(&mut need), None) };
+    if need < size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 {
+        return None;
+    }
+    let mut buf = vec![0u64; (need as usize).div_ceil(8)];
+    let detail = buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+    // SAFETY: `buf` is 8-byte aligned and at least `size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>()` bytes long.
+    unsafe { (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 };
+    let mut info = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+    // SAFETY: `dev.0` and `iface` are valid, `detail` points to a writable `need`-byte buffer with `cbSize` set, and `info` has `cbSize` initialized.
+    unsafe { SetupDiGetDeviceInterfaceDetailW(dev.0, &iface, Some(detail), need, None, Some(&mut info)) }.ok()?;
+    let mut prop_need = 0u32;
+    // SAFETY: `dev.0` and `info` are valid; passing `None` queries the required property buffer size in bytes.
+    let _ = unsafe { SetupDiGetDeviceRegistryPropertyW(dev.0, &info, SPDRP_PHYSICAL_DEVICE_OBJECT_NAME, None, None, Some(&mut prop_need)) };
+    if prop_need == 0 {
+        return None;
+    }
+    let mut prop_bytes = vec![0u8; prop_need as usize];
+    // SAFETY: `dev.0` and `info` are valid and `prop_bytes` is sized to `prop_need` bytes.
+    unsafe { SetupDiGetDeviceRegistryPropertyW(dev.0, &info, SPDRP_PHYSICAL_DEVICE_OBJECT_NAME, None, Some(&mut prop_bytes), Some(&mut prop_need)) }.ok()?;
+    prop_bytes.truncate(prop_need as usize);
+    Some(crate::util::utf16(&prop_bytes)).filter(|s| !s.is_empty())
+}
 /// The names (`\\.\DISPLAY1`) of the screens in use that are built in. `None` when Windows does not say.
 fn built_in_names() -> Option<Vec<String>> {
-    unsafe {
-        let (mut np, mut nm) = (0, 0);
-        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).ok().ok()?;
-        let (mut paths, mut modes) = (vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize]);
-        QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).ok().ok()?;
-        paths.truncate(np as usize);
-        let mut out = vec![];
-        for p in paths.iter().filter(|p| built_in(p.targetInfo.outputTechnology)) {
-            let mut n = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
-            n.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-            n.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
-            n.header.adapterId = p.sourceInfo.adapterId;
-            n.header.id = p.sourceInfo.id;
-            if DisplayConfigGetDeviceInfo(&mut n.header) == 0 {
-                out.push(crate::util::text(&n.viewGdiDeviceName));
-            }
+    let (mut np, mut nm) = (0, 0);
+    // SAFETY: `np` and `nm` are valid mutable `u32` out-parameters for `GetDisplayConfigBufferSizes`.
+    unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) }.ok().ok()?;
+    let (mut paths, mut modes) = (vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize]);
+    // SAFETY: `paths` and `modes` are allocated with `np` and `nm` elements as returned by `GetDisplayConfigBufferSizes`.
+    unsafe { QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None) }.ok().ok()?;
+    paths.truncate(np as usize);
+    let mut out: Vec<String> = paths.iter().filter(|p| is_built_in_path(p.targetInfo.outputTechnology, base_type(&p.targetInfo))).filter_map(source_name).collect();
+    if out.is_empty() {
+        if let Some(lcd) = lcd_pdo() {
+            out.extend(paths.iter().filter_map(|p| {
+                let pdo = target_device_path(&p.targetInfo).and_then(|d| monitor_pdo(PCWSTR(d.as_ptr())));
+                matches_lcd_pdo(pdo.as_deref(), Some(&lcd)).then(|| source_name(p)).flatten()
+            }));
         }
-        Some(out)
     }
+    Some(out)
 }
 /// The monitor that is the laptop's own panel. It need not be the main one: with a big screen on the desk it seldom is.
 fn own_panel(all: &[crate::util::Monitor], names: Option<&[String]>) -> Option<isize> {
@@ -488,5 +564,18 @@ mod tests {
     #[test]
     fn structures_have_the_size_windows_expects() {
         assert_eq!((size_of::<ColorInfo>(), size_of::<SetWhite>()), (36, 28));
+    }
+    #[test]
+    fn mux_panel_matches_by_base_type_or_lcd_pdo() {
+        let ext = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL;
+        let internal = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL;
+        assert!(is_built_in_path(ext, Some(internal)));
+        assert!(!is_built_in_path(ext, Some(ext)));
+        assert!(!is_built_in_path(ext, None));
+        assert!(matches_lcd_pdo(Some(r"\Device\000000a2"), Some(r"\DEVICE\000000A2")));
+        assert!(!matches_lcd_pdo(Some(r"\Device\000000a3"), Some(r"\Device\000000a2")));
+        assert!(!matches_lcd_pdo(Some(r"\Device\000000a2"), None));
+        assert!(!matches_lcd_pdo(None, Some(r"\Device\000000a2")));
+        assert!(!matches_lcd_pdo(Some(""), Some("")));
     }
 }
