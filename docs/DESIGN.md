@@ -314,6 +314,14 @@ dot, and next to it the name, the picture and the command of the profile (`Relau
 window). `wins::profile` reads those, and such a window goes to a button of its own. One that is pinned or hidden is kept in `bar.profiles`,
 as nobody can be asked while it has no window. Screen time counts for the browser.
 
+## Websites in the screen time
+
+A browser tells in the title of its window which page is in front, but not whose it is. Chrome, Brave and Vivaldi keep a history and the
+icons of the sites in SQLite files, and `platform/sites.rs` looks the title up there. Nothing is asked of the browser and nothing is fetched.
+The files are locked for as long as the browser runs, so they are opened as if nobody ever wrote to them. A visit is written down some ten
+seconds late: the time goes to the browser at first and moves to the website once it is known. What is not in the history, such as a private
+window, stays with the browser.
+
 ## Windows that are left out
 
 A program can take its window off the taskbar with `ITaskbarList::DeleteTab`, which also puts the property `ITaskList_Deleted` on it. Explorer

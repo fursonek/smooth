@@ -39,6 +39,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
         return None;
     }
     let round = |p| if ROUND.load(Relaxed) { image::round_off(p) } else { p };
+    if let Some(host) = smooth_core::sites::host_of(key) {
+        return image::decode(&smooth_platform::sites::icon(host)?, 0).ok().map(round);
+    }
     let ext = std::path::Path::new(key).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // An icon chosen by the user.
     if key.contains(":\\") && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {

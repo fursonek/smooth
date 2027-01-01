@@ -286,6 +286,17 @@ impl ScreenTime {
         let oldest = day.add(-60).key();
         self.days.retain(|k, _| *k >= oldest);
     }
+    /// Time that was given to one turns out to belong to another.
+    pub fn shift(&mut self, day: Date, from: &str, to: &str, secs: i64) {
+        let Some(apps) = self.days.get_mut(&day.key()) else { return };
+        let Some(had) = apps.get_mut(from) else { return };
+        let secs = secs.min(*had);
+        *had -= secs;
+        if *had == 0 {
+            apps.remove(from);
+        }
+        *apps.entry(to.to_string()).or_default() += secs;
+    }
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
     }
@@ -576,6 +587,13 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+        s.shift(d, "Edge", "site:a.b", 50);
+        assert_eq!((s.total(d), s.top(d, 3)), (210, vec![("Notepad".into(), 90), ("Edge".into(), 70), ("site:a.b".into(), 50)]));
+        s.shift(d, "Edge", "site:a.b", 100);
+        assert_eq!((s.total(d), s.top(d, 3)), (210, vec![("site:a.b".into(), 120), ("Notepad".into(), 90)]));
+        s.shift(d, "Edge", "site:a.b", 1);
+        s.shift(d.add(-1), "Notepad", "site:a.b", 1);
+        assert_eq!((s.total(d), s.days.len()), (210, 1));
     }
     #[test]
     fn own_event_distinguishes_legacy_and_explicit_midnight() {

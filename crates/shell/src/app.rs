@@ -22,6 +22,7 @@ use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::release::{Memory, News, Version};
+use smooth_core::sites::{self, Browser};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -88,6 +89,18 @@ fn clicked() -> bool {
     [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(util::pressed).contains(&true)
 }
 
+/// Seconds after which a browser has surely written down a visit.
+const VISITED: i64 = 15;
+/// What a browser shows.
+struct Front {
+    browser: &'static Browser,
+    title: String,
+    /// Unix seconds.
+    since: i64,
+    /// Whose it is, once that is known.
+    site: Option<String>,
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -105,6 +118,8 @@ pub enum Tick {
     Newcomer,
     /// Try again to load pictures that failed.
     Icons,
+    /// The browsers have written down what was visited.
+    Sites,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -406,6 +421,10 @@ pub struct App {
     /// Whether somebody can see the words.
     sings: bool,
     used: (String, i64),
+    /// The page in front, if it is a browser.
+    page: Option<Front>,
+    /// Time in browsers whose website is not known yet.
+    visits: Vec<jobs::Visit>,
     /// The last notification shown, and when.
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
@@ -605,6 +624,8 @@ impl App {
             wish: String::new(),
             sings: false,
             used: (String::new(), util::now()),
+            page: None,
+            visits: vec![],
             said: (String::new(), Instant::now()),
             failed: 0,
             unpainted: 0,
@@ -1241,6 +1262,7 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
+            Tick::Sites => self.look_up_sites(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
@@ -1515,6 +1537,9 @@ impl App {
                 }
             }
         }
+        if code == REDRAW && h == self.st.active {
+            self.turn_page();
+        }
         // Some programs count in their title, many times a second. A window that is not known yet cannot wait: it may have
         // had no title until now.
         let only_words = code == REDRAW && self.st.owner.contains_key(&h);
@@ -1701,6 +1726,17 @@ impl App {
         }
         // The time goes to the browser, not to a profile that may be gone tomorrow.
         self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
+        self.turn_page();
+    }
+    /// The browser in front may show another page now.
+    fn turn_page(&mut self) {
+        let h = self.st.active;
+        let browser = self.st.wins.iter().find(|w| w.hwnd == h && self.st.cfg.feeds.sites).and_then(|w| Browser::of(&w.exe));
+        let now = browser.and_then(|b| Some((b, b.page(&wins::title(h))?)));
+        if now.as_ref().map(|(b, t)| (*b, t)) != self.page.as_ref().map(|p| (p.browser, &p.title)) {
+            self.screen_time();
+            self.page = now.map(|(browser, title)| Front { browser, title, since: util::now(), site: None });
+        }
     }
 
     fn track(&mut self, t: Option<media::Track>) {
@@ -1920,6 +1956,20 @@ impl App {
             }
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
+            Msg::Sites(all) => {
+                for (v, site) in all {
+                    let Some(site) = site else { continue };
+                    st.screen.shift(v.day, &v.app, &sites::key(&site), v.secs);
+                    self.unsaved.screen = true;
+                    self.dirty |= topic::SCREEN;
+                    if let Some(p) = self.page.as_mut().filter(|p| p.browser == v.browser && p.title == v.page) {
+                        p.site = Some(site);
+                    }
+                }
+                if self.unsaved.screen {
+                    self.after(Tick::Save, 60_000);
+                }
+            }
             Msg::Icon(k, p) => {
                 let picture = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
                 if apply_icon(&mut st.icons.borrow_mut(), &mut self.icon_retries, k, picture, Instant::now()) {
@@ -2854,11 +2904,36 @@ impl App {
         let secs = now - self.used.1;
         self.used.1 = now;
         if self.visible && (1..=300).contains(&secs) && util::idle_seconds() < 180 && !self.used.0.is_empty() {
-            let id = self.used.0.clone();
-            self.st.screen.add(self.st.today(), &id, secs);
+            let (app, day) = (self.used.0.clone(), self.st.today());
+            let page = self.page.as_ref().filter(|_| self.st.cfg.feeds.sites);
+            let site = page.and_then(|p| p.site.as_deref());
+            self.st.screen.add(day, &site.map_or(app.clone(), sites::key), secs);
+            if let Some(p) = page.filter(|p| p.site.is_none()) {
+                let (browser, page, since) = (p.browser, p.title.clone(), p.since);
+                let full = self.visits.len() >= 100;
+                match self.visits.iter_mut().find(|v| v.day == day && v.app == app && v.page == page) {
+                    Some(v) => v.secs += secs,
+                    // Some pages never stop changing their title.
+                    None if full => {}
+                    None => self.visits.push(jobs::Visit { day, app, browser, page, secs, since }),
+                }
+                self.after(Tick::Sites, 1000 * (since + VISITED - now).max(0) as u64);
+            }
             self.unsaved.screen = true;
             self.after(Tick::Save, 60_000);
             self.dirty |= topic::SCREEN;
+        }
+    }
+
+    fn look_up_sites(&mut self) {
+        let now = util::now();
+        let (ready, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.visits).into_iter().partition(|v| now - v.since >= VISITED);
+        self.visits = rest;
+        if let Some(next) = self.visits.iter().map(|v| v.since + VISITED - now).min() {
+            self.after(Tick::Sites, 1000 * next as u64);
+        }
+        if !ready.is_empty() {
+            jobs::sites(&self.link, ready);
         }
     }
 

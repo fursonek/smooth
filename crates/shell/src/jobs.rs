@@ -9,6 +9,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::removal::Remove;
+use smooth_core::sites::Browser;
 use smooth_core::stash::{is_shot, picture_sum, read_text, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
@@ -68,6 +69,8 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
+    /// Whose website each of these pages is, if that is known.
+    Sites(Vec<(Visit, Option<String>)>),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.
@@ -415,6 +418,27 @@ pub fn recent(link: &Link) {
 pub fn documents(link: &Link, id: String) {
     let (link, turn) = (link.clone(), DOCUMENTS.next());
     thread("documents", move || link.send(Msg::Documents(turn, os::jumps::recent(&id))));
+}
+/// Time in a browser that may belong to a website.
+pub struct Visit {
+    pub day: Date,
+    pub app: String,
+    pub browser: &'static Browser,
+    pub page: String,
+    pub secs: i64,
+    /// Since when the page is there, Unix seconds.
+    pub since: i64,
+}
+/// Look them up in the history of their browsers.
+pub fn sites(link: &Link, visits: Vec<Visit>) {
+    let link = link.clone();
+    thread("sites", move || {
+        let found = |v: Visit| {
+            let site = os::sites::site(v.browser, &v.page);
+            (v, site)
+        };
+        link.send(Msg::Sites(visits.into_iter().map(found).collect()));
+    });
 }
 /// Without this one, and with the next in its place.
 pub fn forget_recent(link: &Link, path: String) {

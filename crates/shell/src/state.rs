@@ -1160,6 +1160,9 @@ impl State {
         smooth_core::tasks::match_app("", &exe, &apps).map_or(exe, |i| self.apps[i].id.clone())
     }
     pub fn app_name(&self, id: &str) -> String {
+        if let Some(host) = smooth_core::sites::host_of(id) {
+            return host.to_string();
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }
