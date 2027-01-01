@@ -559,6 +559,10 @@ pub struct Bar {
     pub tray_hidden: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
     pub tray_arrow: bool,
+    /// App groups on the bar.
+    pub groups: Vec<crate::start::Folder>,
+    /// Unfold an app group inline on the bar instead of in a popup.
+    pub groups_inline: bool,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -705,6 +709,49 @@ impl Bar {
     /// Whether there is something for the island of the tray.
     pub fn has_tray(&self) -> bool {
         self.tray_arrow || !self.tray_pins.is_empty()
+    }
+    /// The bar group that contains `app_id`, if any.
+    pub fn group_of(&self, app_id: &str) -> Option<&crate::start::Folder> {
+        self.groups.iter().find(|g| g.apps.iter().any(|a| a.eq_ignore_ascii_case(app_id)))
+    }
+    /// Put `a` into `b`'s group, or create a new group holding both. Returns the group id.
+    pub fn group_apps(&mut self, a: &str, b: &str) -> u32 {
+        if a.eq_ignore_ascii_case(b) {
+            return self.group_of(a).map_or(0, |g| g.id);
+        }
+        for g in &mut self.groups {
+            g.apps.retain(|x| !x.eq_ignore_ascii_case(a));
+        }
+        if let Some(g) = self.groups.iter_mut().find(|g| g.apps.iter().any(|x| x.eq_ignore_ascii_case(b))) {
+            g.apps.push(a.to_owned());
+            let id = g.id;
+            self.groups.retain(|g| g.apps.len() >= 2);
+            return id;
+        }
+        let id = self.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
+        self.groups.push(crate::start::Folder { id, name: String::from("Group"), apps: vec![b.to_owned(), a.to_owned()] });
+        self.groups.retain(|g| g.apps.len() >= 2);
+        id
+    }
+    /// Add or remove `app_id` in group `id`; dissolves the group if fewer than 2 apps remain.
+    pub fn toggle_in_group(&mut self, id: u32, app_id: &str) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            if g.apps.iter().any(|x| x.eq_ignore_ascii_case(app_id)) {
+                g.apps.retain(|x| !x.eq_ignore_ascii_case(app_id));
+            } else {
+                for other in &mut self.groups {
+                    other.apps.retain(|x| !x.eq_ignore_ascii_case(app_id));
+                }
+                if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+                    g.apps.push(app_id.to_owned());
+                }
+            }
+        }
+        self.groups.retain(|g| g.apps.len() >= 2);
+    }
+    /// Dissolve a bar app group back into individual icons.
+    pub fn ungroup(&mut self, id: u32) {
+        self.groups.retain(|g| g.id != id);
     }
     /// What is pinned needs an island. It starts next to the clock, wherever that is.
     pub fn place_tray(&mut self) {
@@ -1190,6 +1237,8 @@ impl Default for Bar {
             by_tray: vec![],
             tray_hidden: vec![],
             tray_arrow: false,
+            groups: vec![],
+            groups_inline: false,
         }
     }
 }
@@ -1981,5 +2030,22 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn bar_app_groups_create_toggle_and_ungroup() {
+        let mut b = Bar::default();
+        let id = b.group_apps("discord", "telegram");
+        assert!(id > 0);
+        assert_eq!(b.group_of("telegram").map(|g| g.id), Some(id));
+        assert_eq!(b.group_of("discord").map(|g| g.id), Some(id));
+        b.toggle_in_group(id, "steam");
+        assert_eq!(b.group_of("steam").map(|g| g.apps.len()), Some(3));
+        b.toggle_in_group(id, "steam");
+        assert!(b.group_of("steam").is_none());
+        b.toggle_in_group(id, "discord");
+        assert!(b.groups.is_empty(), "group dissolves when fewer than 2 apps remain");
+        let id2 = b.group_apps("a", "b");
+        b.ungroup(id2);
+        assert!(b.groups.is_empty());
     }
 }
