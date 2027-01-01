@@ -447,7 +447,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.remind_minutes",
             "home.ring",
         ],
-        Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
+        Page::Quick => &["quick.tiles", "quick.wide", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -1013,15 +1013,15 @@ fn home(l: &mut List) {
 
 fn quick(l: &mut List) {
     let st = l.ui.st;
-    let there = |t: &Tile, wide| t.wide() == wide && super::quick::useful(st, *t);
+    let there = |t: &Tile, wide| st.cfg.quick.is_wide(*t) == wide && super::quick::useful(st, *t);
     for (wide, title) in [(true, tr("Wide tiles")), (false, tr("Small tiles"))] {
         l.section(title);
         let shown: Vec<Tile> = st.cfg.quick.tiles.iter().copied().filter(|t| there(t, wide)).collect();
         for (i, t) in shown.iter().enumerate() {
-            tile(l, *t, Some((i > 0, i + 1 < shown.len())));
+            tile(l, *t, wide, Some((i > 0, i + 1 < shown.len())));
         }
         for t in Tile::ALL.iter().filter(|t| there(t, wide) && !shown.contains(t)) {
-            tile(l, *t, None);
+            tile(l, *t, wide, None);
         }
     }
     l.toggle(tr("Sticks and disks to eject"), tr("A line for each one, only while it is plugged in"), st.cfg.quick.drives, |c| c.quick.drives ^= true);
@@ -1032,19 +1032,27 @@ fn quick(l: &mut List) {
 }
 
 /// `places`: whether there is another one before and after it, if it is shown.
-fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
+fn tile(l: &mut List, t: Tile, wide: bool, places: Option<(bool, bool)>) {
     let name = super::quick::tile(t).1;
     let detail = if t == Tile::DarkMode { tr("Of Windows and the apps") } else { "" };
-    let Some(r) = l.card(name, detail, 120.0) else { return };
+    let Some(r) = l.card(name, detail, 156.0) else { return };
     l.ui.toggle(r, ROW_PAD, ROW_RADIUS, places.is_some(), name, Act::Set(Rc::new(move |c| c.quick.toggle(t))));
-    let Some((before, after)) = places else { return };
-    let mut a = rect(r.right() - ROW_PAD - 122.0, r.cy() - 16.0, 68.0, 32.0);
-    for (there, back, glyph, label) in [(before, true, g::UP, tr("Move up")), (after, false, g::DOWN, tr("Move down"))] {
-        let b = a.cut_left(34.0).center(32.0, 32.0);
-        if there {
-            l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.quick.step(t, back)))).detail = name.into();
+    let (glyph, label) = if wide { (g::SHRINK, tr("Small tiles")) } else { (g::EXPAND, tr("Wide tiles")) };
+    let mut a = rect(r.right() - ROW_PAD - 156.0, r.cy() - 16.0, 102.0, 32.0);
+    if let Some((before, after)) = places {
+        for (there, back, glyph, label) in [(before, true, g::UP, tr("Move up")), (after, false, g::DOWN, tr("Move down"))] {
+            let b = a.cut_left(34.0).center(32.0, 32.0);
+            if there {
+                l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.quick.step(t, back)))).detail = name.into();
+            }
         }
+    } else {
+        a.cut_left(68.0);
     }
+    let b = a.cut_left(34.0).center(32.0, 32.0);
+    let spot = l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.quick.set_wide(t, !wide))));
+    spot.detail = name.into();
+    spot.tip = Some(label.into());
 }
 
 fn search(l: &mut List) {

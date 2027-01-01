@@ -916,6 +916,9 @@ pub struct QuickCfg {
     /// Those that are shown, in their order.
     #[serde(deserialize_with = "known")]
     pub tiles: Vec<Tile>,
+    /// Those that are shown wide rather than small.
+    #[serde(deserialize_with = "known")]
+    pub wide: Vec<Tile>,
     /// Write on the sliders how far they are.
     pub percent: bool,
     /// The brightness slider sets every screen, and not only the one it is on.
@@ -927,6 +930,9 @@ pub struct QuickCfg {
 }
 
 impl QuickCfg {
+    pub fn is_wide(&self, t: Tile) -> bool {
+        self.wide.contains(&t)
+    }
     pub fn toggle(&mut self, t: Tile) {
         if self.tiles.contains(&t) {
             self.tiles.retain(|x| *x != t);
@@ -934,9 +940,24 @@ impl QuickCfg {
             self.tiles.push(t);
         }
     }
+    /// Move a tile between the wide and small sections.
+    pub fn set_wide(&mut self, t: Tile, wide: bool) {
+        if self.is_wide(t) == wide {
+            return;
+        }
+        if wide {
+            self.wide.push(t);
+        } else {
+            self.wide.retain(|x| *x != t);
+        }
+        if self.tiles.contains(&t) {
+            self.tiles.retain(|x| *x != t);
+            self.tiles.push(t);
+        }
+    }
     /// Change places with the one before or after it. Wide ones and small ones stand apart.
     pub fn step(&mut self, t: Tile, back: bool) {
-        let alike: Vec<usize> = (0..self.tiles.len()).filter(|i| self.tiles[*i].wide() == t.wide()).collect();
+        let alike: Vec<usize> = (0..self.tiles.len()).filter(|i| self.is_wide(self.tiles[*i]) == self.is_wide(t)).collect();
         let Some(n) = alike.iter().position(|i| self.tiles[*i] == t) else { return };
         if let Some(to) = if back { n.checked_sub(1) } else { Some(n + 1) }.and_then(|m| alike.get(m)) {
             self.tiles.swap(alike[n], *to);
@@ -1198,6 +1219,7 @@ impl Default for QuickCfg {
         use Tile::*;
         Self {
             tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
+            wide: Tile::ALL.iter().copied().filter(|t| t.wide()).collect(),
             percent: false,
             all_screens: false,
             chime: false,
@@ -1422,6 +1444,8 @@ impl Config {
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
+        seen.clear();
+        self.quick.wide.retain(|t| seen.insert(*t));
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
@@ -1520,9 +1544,11 @@ mod tests {
     #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {
         use Tile::*;
-        let c = Config::parse("[quick]\ntiles = [\"sound\", \"teleport\", \"night-light\", 7, \"sound\"]");
+        let c = Config::parse("[quick]\ntiles = [\"sound\", \"teleport\", \"night-light\", 7, \"sound\"]\nwide = [\"hotspot\", \"teleport\", 3, \"hotspot\"]");
         assert_eq!(c.quick.tiles, [Sound, NightLight]);
-        assert_eq!(Config::parse("[quick]\ntiles = []").quick.tiles, []);
+        assert_eq!(c.quick.wide, [Hotspot]);
+        assert_eq!(Config::parse("[quick]\ntiles = []\nwide = []").quick.wide, []);
+        assert_eq!(Config::parse("[quick]\ntiles = [\"sound\"]").quick.wide, QuickCfg::default().wide);
         assert_eq!(Config::parse("[quick]\ntiles = 3").quick, QuickCfg::default());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
@@ -1542,6 +1568,16 @@ mod tests {
         q.toggle(Focus);
         q.toggle(Cast);
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
+        // Moving between wide and small puts a shown tile into its new section, and remembers hidden ones too.
+        q.set_wide(Quiet, true);
+        q.set_wide(Sound, false);
+        q.set_wide(Hotspot, true);
+        assert!((q.is_wide(Quiet), !q.is_wide(Sound), q.is_wide(Hotspot)) == (true, true, true));
+        assert_eq!(q.tiles, [Network, Cast, Quiet, Sound]);
+        q.step(Quiet, true);
+        assert_eq!(q.tiles, [Quiet, Cast, Network, Sound]);
+        q.step(Sound, true);
+        assert_eq!(q.tiles, [Quiet, Sound, Network, Cast]);
     }
     #[test]
     fn a_drive_that_is_gone_can_come_back() {

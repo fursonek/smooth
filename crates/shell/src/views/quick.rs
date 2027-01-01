@@ -186,7 +186,7 @@ pub fn useful(st: &State, t: Tile) -> bool {
 }
 /// Those of one kind that are shown, in their order.
 fn tiles(st: &State, wide: bool) -> Vec<Tile> {
-    st.cfg.quick.tiles.iter().copied().filter(|t| t.wide() == wide && useful(st, *t)).collect()
+    st.cfg.quick.tiles.iter().copied().filter(|t| st.cfg.quick.is_wide(*t) == wide && useful(st, *t)).collect()
 }
 const WIDE: (usize, f32) = (2, 62.0);
 const SMALL: (usize, f32) = (4, 66.0);
@@ -300,7 +300,7 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
         ui.plate(r, 17.0, c.card);
     }
     // Some have nothing to switch and only lead further.
-    let role = if matches!(act, Act::Open(_) | Act::Url(_)) { Role::Button } else { Role::Toggle(on) };
+    let role = if matches!(act, Act::Open(_) | Act::Url(_) | Act::ColorPicker) { Role::Button } else { Role::Toggle(on) };
     let s = ui.spot(r, &pair(title, sub), 17.0, act);
     s.role = role;
     s.alt = page(t);
@@ -314,8 +314,12 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
         ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &pair(title, tr("more")), 17.0, m);
     }
-    ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
-    ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
+    if sub.is_empty() {
+        ui.text(title, rect(a.x, a.cy() - 9.0, a.w, 18.0), 13.0, 600, c.text);
+    } else {
+        ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
+        ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
+    }
 }
 
 fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<bool>, act: Act) {
@@ -336,7 +340,17 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
     let s = ui.spot(r, label, 15.0, act);
     s.alt = page(t);
     if let Some(v) = on {
-        s.role = Role::Toggle(v);
+        if !matches!(s.act, Act::Open(_)) {
+            s.role = Role::Toggle(v);
+        }
+    }
+}
+
+fn state_sub(v: Option<bool>) -> &'static str {
+    match v {
+        Some(true) => tr("On"),
+        Some(false) => tr("Off"),
+        None => tr("Not available"),
     }
 }
 
@@ -349,9 +363,10 @@ pub fn mode_name(m: Mode) -> &'static str {
 }
 
 fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
-    let st = ui.st;
+    let (st, dark) = (ui.st, ui.c.dark);
     let n = &st.net;
     let open = |q: Quick| Act::Open(What::Quick(q));
+    let (glyph, name) = tile(t);
     match t {
         Tile::Network => {
             let wifi_name = n.wifi_name.as_deref().filter(|s| !s.is_empty());
@@ -406,14 +421,76 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
             };
             wide(ui, r, t, g::VPN, "VPN", sub, on.is_some(), dial(st), Some(open(Quick::Vpn)));
         }
-        _ => {}
+        Tile::Quiet => {
+            let on = st.cfg.alerts.do_not_disturb;
+            wide(ui, r, t, glyph, name, state_sub(Some(on)), on, Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true)), None);
+        }
+        Tile::Focus => {
+            let focus = st.timer.as_ref().filter(|t| t.focus);
+            let left = focus.map(|t| t.shown().0);
+            let sub = left.as_deref().unwrap_or(tr("Off"));
+            wide(ui, r, t, glyph, name, sub, focus.is_some(), if focus.is_some() { Act::TimerStop } else { Act::Focus }, None);
+        }
+        Tile::Theme => {
+            let sub = if dark { tr("Dark") } else { tr("Light") };
+            wide(ui, r, t, glyph, name, sub, dark, Act::Set(Rc::new(move |c| c.look.theme = if dark { Theme::Light } else { Theme::Dark })), None);
+        }
+        Tile::Screenshot => wide(ui, r, t, glyph, name, "", false, Act::Url("ms-screenclip:".into()), None),
+        Tile::ColourPicker => wide(ui, r, t, glyph, name, "", false, Act::ColorPicker, None),
+        Tile::NightLight => wide(ui, r, t, glyph, name, state_sub(st.night), st.night == Some(true), st.night.map_or(page(t), |on| Act::Night(!on)), None),
+        Tile::DarkMode => {
+            let sub = if st.all_dark { tr("Dark") } else { tr("Light") };
+            wide(ui, r, t, glyph, name, sub, st.all_dark, Act::AllDark(!st.all_dark), None);
+        }
+        Tile::Airplane => wide(ui, r, t, glyph, name, state_sub(n.airplane), n.airplane == Some(true), n.airplane.map_or(page(t), |on| Act::Airplane(!on)), None),
+        Tile::Hotspot => wide(ui, r, t, glyph, name, state_sub(n.hotspot), n.hotspot == Some(true), n.hotspot.map_or(page(t), |on| Act::Hotspot(!on)), None),
+        Tile::BatterySaver => {
+            let on = st.battery.map(|b| b.saver);
+            wide(ui, r, t, glyph, name, state_sub(on), on == Some(true), page(t), None);
+        }
+        Tile::Microphones => {
+            let quiet = st.sound.quiet == Some(true);
+            let sub = match st.sound.quiet {
+                Some(true) => tr("Muted"),
+                Some(false) => tr("On"),
+                None => tr("Not available"),
+            };
+            wide(ui, r, t, if quiet { g::MIC_OFF } else { g::MIC }, tr("Microphone"), sub, quiet, st.sound.quiet.map_or(page(t), |on| Act::Quiet(!on)), None);
+        }
+        Tile::Cast => wide(ui, r, t, glyph, name, "", false, Act::Url("ms-settings-connectabledevices:devicediscovery".into()), None),
+        Tile::Project => wide(ui, r, t, glyph, name, "", false, Act::Url(smooth_platform::util::system("DisplaySwitch.exe")), None),
+        Tile::Accessibility => wide(ui, r, t, glyph, name, "", false, page(t), None),
     }
 }
 
 fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let (st, dark) = (ui.st, ui.c.dark);
+    let n = &st.net;
+    let open = |q: Quick| Act::Open(What::Quick(q));
     let (mut glyph, mut name) = tile(t);
     let (on, act) = match t {
+        Tile::Network => {
+            let wifi = n.wifi.is_some() && (n.wireless || n.name.is_empty());
+            if wifi {
+                name = "Wi-Fi";
+                glyph = if n.wifi == Some(true) { net_glyph(st) } else { g::WIFI[0] };
+            } else {
+                glyph = net_glyph(st);
+            }
+            (Some(if wifi { n.wifi == Some(true) } else { n.online }), if n.wifi.is_some() { open(Quick::Wifi) } else { page(t) })
+        }
+        Tile::Bluetooth => (n.bluetooth, if n.bluetooth.is_some() { open(Quick::Bluetooth) } else { page(t) }),
+        Tile::Sound => {
+            let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
+            glyph = if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER };
+            (Some(!st.sound.muted && out.is_some()), open(Quick::Sound))
+        }
+        Tile::Power => {
+            let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
+            glyph = if saver { g::LEAF } else { g::SPEED };
+            (Some(saver), open(Quick::Power))
+        }
+        Tile::Vpn => (Some(n.vpns.iter().any(|v| v.connected)), open(Quick::Vpn)),
         Tile::Quiet => (Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         Tile::Focus => {
             let on = st.timer.as_ref().is_some_and(|t| t.focus);
@@ -427,8 +504,8 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::ColourPicker => (None, Act::ColorPicker),
         Tile::NightLight => (st.night, st.night.map_or(page(t), |on| Act::Night(!on))),
         Tile::DarkMode => (Some(st.all_dark), Act::AllDark(!st.all_dark)),
-        Tile::Airplane => (st.net.airplane, st.net.airplane.map_or(page(t), |on| Act::Airplane(!on))),
-        Tile::Hotspot => (st.net.hotspot, st.net.hotspot.map_or(page(t), |on| Act::Hotspot(!on))),
+        Tile::Airplane => (n.airplane, n.airplane.map_or(page(t), |on| Act::Airplane(!on))),
+        Tile::Hotspot => (n.hotspot, n.hotspot.map_or(page(t), |on| Act::Hotspot(!on))),
         // Windows lets nobody else switch it.
         Tile::BatterySaver => (st.battery.map(|b| b.saver), page(t)),
         Tile::Microphones => {
@@ -439,7 +516,6 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Cast => (None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         Tile::Project => (None, Act::Url(smooth_platform::util::system("DisplaySwitch.exe"))),
         Tile::Accessibility => (None, page(t)),
-        _ => return,
     };
     small(ui, r, t, glyph, name, on, act);
 }
@@ -983,7 +1059,7 @@ mod tests {
             let slider = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap().r;
             let above = out.spots.iter().filter(|s| s.r.bottom() <= slider.y && s.r.w > 100.0).count();
             let below = out.spots.iter().filter(|s| s.r.y >= slider.bottom() && s.r.h == SMALL.1).count();
-            let wide = Tile::ALL[..n].iter().filter(|t| t.wide()).count();
+            let wide = Tile::ALL[..n].iter().filter(|t| st.cfg.quick.is_wide(**t)).count();
             assert_eq!((above, below), (wide, n - wide));
         }
         // On a low screen they are in a list, and the row below stays in reach.
@@ -994,5 +1070,23 @@ mod tests {
         let (area, whole) = out.body.unwrap();
         let list = easel.draw(&st, ctx, (area.w, whole), |ui| body(ui, Quick::Main));
         assert!(area.h < whole && list.spots.last().unwrap().r.bottom() == whole);
+    }
+    #[test]
+    fn every_tile_can_be_wide_or_small() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
+        st.cfg.quick.tiles = Tile::ALL.to_vec();
+        let ctx = screen(1080.0);
+        for wide in [Tile::ALL.to_vec(), vec![], vec![Tile::Hotspot, Tile::Sound]] {
+            st.cfg.quick.wide = wide.clone();
+            let (w, h) = size(&st, ctx, Quick::Main);
+            let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Quick::Main));
+            let slider = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap().r;
+            let above = out.spots.iter().filter(|s| s.r.bottom() <= slider.y && s.r.w > 100.0).count();
+            let below = out.spots.iter().filter(|s| s.r.y >= slider.bottom() && s.r.h == SMALL.1).count();
+            assert_eq!((above, below), (wide.len(), Tile::ALL.len() - wide.len()));
+        }
     }
 }
