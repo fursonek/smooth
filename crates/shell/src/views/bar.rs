@@ -338,6 +338,24 @@ fn wide_speed(bar: &Bar) -> String {
     speed(bar, if bar.bits { 11.1e6 } else { 93.1e6 })
 }
 
+const PAIR_SIZE: f32 = 10.0;
+const PAIR_LINE: f32 = 16.0;
+
+/// Two small lines of a stat, such as the percentage and used memory of the memory island.
+/// The top line is a little larger; it is moved down to keep the top edge where it was.
+fn stat_pair(f: &mut Flow, top: &str, top_like: &str, bottom: &str, bottom_like: &str) {
+    const TOP_SIZE: f32 = 12.0;
+    let c = f.c;
+    let top_w = f.sh.measure(top, TOP_SIZE, 600, None).0.max(f.sh.measure(top_like, TOP_SIZE, 600, None).0).ceil() + 1.0;
+    let bottom_w = f.sh.measure(bottom, PAIR_SIZE, 400, None).0.max(f.sh.measure(bottom_like, PAIR_SIZE, 400, None).0).ceil() + 1.0;
+    let w = top_w.max(bottom_w);
+    let (top, bottom) = (top.to_string(), bottom.to_string());
+    f.add(w, move |ui, r| {
+        ui.p.text(&top, rect(r.x, r.cy() - PAIR_LINE + 1.0, w, PAIR_LINE), Ui::style(TOP_SIZE, 600, c.text, Align::Left));
+        ui.p.text(&bottom, rect(r.x, r.cy(), w, PAIR_LINE), Ui::style(PAIR_SIZE, 400, c.dim, Align::Left));
+    });
+}
+
 /// Stands for the graphics card, for which the font has no sign.
 const CARD: char = '\0';
 fn sign(ui: &Ui, glyph: char, r: Rect, size: f32, col: Color) {
@@ -601,17 +619,13 @@ fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str
 }
 /// How much of some memory is taken.
 fn filled(f: &mut Flow, form: Meters, glyph: char, used: u64, total: u64) {
-    let (c, v) = (f.c, part(used, total));
+    let v = part(used, total);
     if form != Meters::Full {
         return short(f, form, glyph, v, &percent(v), &percent(1.0));
     }
     gauge(f, v, glyph);
     f.gap(8.0);
-    f.sized(&percent(v), &percent(1.0), 13.0, 600, c.text);
-    f.gap(6.0);
-    // As wide as with a digit after the point, which is not always there.
-    const GB: u64 = 1 << 30;
-    f.sized(&bytes(used), &bytes(total / GB * GB + GB * 4 / 5), 12.5, 400, c.dim);
+    stat_pair(f, &percent(v), &percent(1.0), &bytes(used), &bytes(total));
 }
 /// How hard something works, now and lately. `None`: nobody knows.
 fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std::collections::VecDeque<f32>) {
