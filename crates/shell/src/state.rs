@@ -202,6 +202,15 @@ pub enum Slide {
     Distance,
     Size,
 }
+impl Slide {
+    /// How far an arrow key moves it. Where there are only a few numbers, less than one of them would be rounded away.
+    pub fn step(&self) -> f32 {
+        match self {
+            Slide::Recent => 1.0 / smooth_core::config::Bar::RECENT_MAX as f32,
+            _ => 0.05,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Session {
@@ -1859,6 +1868,15 @@ pub mod tests {
         st.progress = [(4, at(0)), (5, os::tray::Progress { percent: 0, pace: os::tray::Pace::Paused }), (6, at(1))].into();
         let of = |windows: &[isize]| st.progress(&Task { id: "a".into(), windows: windows.to_vec(), pinned: false }).map(|p| p.percent);
         assert_eq!((of(&[4]), of(&[5]), of(&[4, 6])), (None, Some(0), Some(1)));
+    }
+    #[test]
+    fn an_arrow_key_takes_one_recent_app_more_or_less() {
+        use smooth_core::config::Bar;
+        let after = |n: u8, by: f32| Bar::recent_at((n as f32 / Bar::RECENT_MAX as f32 + by * Slide::Recent.step()).clamp(0.0, 1.0));
+        for n in 0..Bar::RECENT_MAX {
+            assert_eq!((after(n, 1.0), after(n + 1, -1.0)), (n + 1, n));
+        }
+        assert_eq!((after(0, -1.0), after(Bar::RECENT_MAX, 1.0)), (0, Bar::RECENT_MAX));
     }
     #[test]
     fn a_pinned_profile_is_known_without_a_window() {
