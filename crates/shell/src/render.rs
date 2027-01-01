@@ -568,13 +568,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
                     "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
                     "light" => st.light = Some((0.7, soon)),
-                    "greeting" | "date" | "weather" | "words" | "dot" => {
+                    "greeting" | "date" | "weather" | "words" | "day" | "dot" => {
                         quiet(st);
                         st.cfg.pill.words = "Back at two".into();
+                        (st.cfg.pill.day, st.cfg.pill.day_name) = (st.today().add(12).key(), tr("Holiday").into());
                         st.cfg.pill.at_rest = match mode {
                             "date" => AtRest::Date,
                             "weather" => AtRest::Weather,
                             "words" => AtRest::Words,
+                            "day" => AtRest::Day,
                             "dot" => AtRest::Dot,
                             _ => AtRest::Greeting,
                         };

@@ -413,6 +413,13 @@ fn apart(w: &'static Words, part: &str) -> String {
 pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
     read(&words(), text, today, page)
 }
+/// A name and its day, `Holiday 12 July`. `None` if no day is named.
+pub fn named_day(text: &str, today: Date) -> Option<(String, Date)> {
+    // Without a day in it the text goes to the page that is open, whichever that is.
+    let on = |page| parse(text, today, page);
+    let (a, b) = (on(today)?, on(today.add(1))?);
+    (a.day == b.day).then_some((a.title, a.day))
+}
 fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
     let mut text = text.to_string();
     // Somebody may write Chinese and Japanese. What the words of one do not take apart is left for the other.
@@ -653,6 +660,17 @@ mod tests {
     }
     fn some() -> Vec<&'static Words> {
         say(&["en", "pl", "ru"])
+    }
+    #[test]
+    fn a_day_to_count_down_to_has_a_name_and_a_date() {
+        let today = Date::new(2026, 12, 24);
+        let of = |t: &str| named_day(t, today).map(|(n, d)| format!("{n} {}", d.key()));
+        for (t, a) in [("Holiday 12 July 2027", "Holiday 2027-07-12"), ("Trip 2027-05-05", "Trip 2027-05-05"), ("Exam tomorrow", "Exam 2026-12-25"), ("Party today", "Party 2026-12-24")] {
+            assert_eq!(of(t).as_deref(), Some(a));
+            // What the field shows the next time means the same.
+            assert_eq!(of(a).as_deref(), Some(a));
+        }
+        assert_eq!(["Holiday", "12 July", ""].map(of), [const { None }; 3]);
     }
     #[test]
     fn understands() {

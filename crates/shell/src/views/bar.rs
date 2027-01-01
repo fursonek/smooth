@@ -1162,6 +1162,12 @@ fn resting(st: &State) -> String {
     match st.cfg.pill.at_rest {
         AtRest::Date | AtRest::Weather => smooth_core::i18n::capital(&st.long_date(Date::of(st.now))),
         AtRest::Words if !st.cfg.pill.words.trim().is_empty() => st.cfg.pill.words.trim().into(),
+        // The number goes first, because a long name may be cut.
+        AtRest::Day => match st.cfg.pill.days_left(Date::of(st.now)) {
+            Some(0) => format!("{} · {}", tr("Today"), st.cfg.pill.day_name),
+            Some(n) => format!("{} · {}", plural(n, "day", "days"), st.cfg.pill.day_name),
+            None => greeting(st),
+        },
         _ => greeting(st),
     }
 }
@@ -1525,6 +1531,12 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 f.text(&st.day_number(day), 17.0, 600, c.text);
                 f.gap(9.0);
             }
+            (AtRest::Day, _) if st.cfg.pill.days_left(Date::of(st.now)).is_some() => {
+                let left = st.cfg.pill.days_left(Date::of(st.now)).unwrap_or_default();
+                sign(f, g::CALENDAR);
+                f.text(&left.to_string(), 17.0, 600, c.text);
+                f.gap(9.0);
+            }
             _ => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
         },
         Pill::Agents => {
@@ -1698,6 +1710,19 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn the_days_until_a_date_stand_before_its_name() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.at_rest = AtRest::Day;
+        st.cfg.pill.day_name = "Sea".into();
+        let mut in_days = |n| {
+            st.cfg.pill.day = Date::of(st.now).add(n).key();
+            resting(&st)
+        };
+        assert_eq!([12, 1, 0].map(&mut in_days), ["12 days · Sea", "1 day · Sea", "Today · Sea"]);
+        assert!(in_days(-1).starts_with("Good "));
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {

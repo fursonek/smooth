@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::agents::Maker;
 use crate::color::Color;
+use crate::date::Date;
 use crate::feeds::Town;
 use crate::stash::Stash;
 use serde::de::DeserializeOwned;
@@ -105,8 +106,8 @@ choice!(
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
-    /// the bar until there is something to say.
-    AtRest { Greeting, Date, Weather, Words, Dot, Nothing }
+    /// the bar until there is something to say. `Day` counts the days until one, and greets when it is over.
+    AtRest { Greeting, Date, Weather, Words, Day, Dot, Nothing }
 );
 choice!(
     /// How the virtual desktops look on their island.
@@ -887,6 +888,9 @@ pub struct PillCfg {
     pub at_rest: AtRest,
     /// For `AtRest::Words`. Empty: the greeting.
     pub words: String,
+    /// For `AtRest::Day`: when it is, as `2027-07-12`, and what.
+    pub day: String,
+    pub day_name: String,
     /// Show the brightness, and not the bubble of Windows.
     pub brightness: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
@@ -902,6 +906,14 @@ pub struct PillCfg {
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
     pub lyrics: bool,
+}
+
+impl PillCfg {
+    /// How many days it is until the one that is waited for; `None` when there is none, or it is over.
+    pub fn days_left(&self, today: Date) -> Option<u64> {
+        let n = Date::parse(&self.day)?.days() - today.days();
+        n.try_into().ok()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1216,7 +1228,20 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            day: String::new(),
+            day_name: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {
@@ -1645,6 +1670,12 @@ mod tests {
         let mut c = Config::default();
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let today = Date::new(2026, 12, 24);
+        assert_eq!(c.pill.days_left(today), None);
+        for (day, left) in [("2027-01-01", Some(8)), ("2026-12-24", Some(0)), ("2026-12-23", None), ("soon", None)] {
+            c.pill.day = day.into();
+            assert_eq!(c.pill.days_left(today), left, "{day}");
+        }
     }
     #[test]
     fn tray_icons_stay_where_they_are_dropped() {

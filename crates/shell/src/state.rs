@@ -178,6 +178,8 @@ pub enum Field {
     Name,
     /// What the pill says at rest.
     Words,
+    /// The day the pill counts down to, with its name.
+    Day,
     /// The address of a search engine of one's own.
     Engine,
     Filter,
