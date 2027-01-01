@@ -199,6 +199,8 @@ impl App {
         let st = &mut self.st;
         let on = st.clips.get(st.selected).copied();
         st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+        // A search may hide some of them, which keeps them chosen. What is gone is gone.
+        st.marked.retain(|id| st.stash.get(*id).is_some());
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
         self.dirty |= topic::LISTS;
@@ -206,6 +208,7 @@ impl App {
     pub fn open_clips(&mut self) {
         self.st.drafts.insert(Field::Clips, TextBox::default());
         self.st.now = util::local_now();
+        self.st.marked.clear();
         self.sort_clips(Sort::All);
         self.set_field(Some(Field::Clips));
     }
@@ -271,7 +274,9 @@ impl App {
                 let text = self.st.drafts.get(&Field::Clips);
                 let act = match k {
                     VK_RETURN if ctrl => Act::StashCopy(id),
+                    VK_RETURN if !self.st.marked.is_empty() => Act::PasteMarked,
                     VK_RETURN => Act::Paste(id),
+                    VK_SPACE if ctrl => Act::StashMark(id),
                     VK_P if ctrl => Act::StashPin(id),
                     VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
                     // These belong to the text of the search as long as they can do something there.
@@ -338,20 +343,55 @@ impl App {
             Err(e) => self.say(tr("Windows could not read this picture"), &e),
         }
     }
+    /// Choose one for `paste_marked`, or let it go. What cannot be pasted together with the others begins anew.
+    pub fn mark_clip(&mut self, id: u64) {
+        let st = &mut self.st;
+        if let Some(i) = st.marked.iter().position(|m| *m == id) {
+            st.marked.remove(i);
+        } else if st.stash.go_together(id, id) {
+            if st.marked.first().is_some_and(|m| !st.stash.go_together(*m, id)) {
+                st.marked.clear();
+            }
+            st.marked.push(id);
+        }
+        self.dirty |= topic::VIEW | topic::LISTS;
+    }
+    pub fn paste_marked(&mut self) {
+        match self.st.marked[..] {
+            [] => {}
+            [id] => self.paste(id),
+            _ => {
+                let Some(k) = self.st.stash.together(&self.st.marked) else { return };
+                let Some(to) = self.pastes_into() else {
+                    if self.put(&k) {
+                        self.close(true);
+                        self.say(tr("Copied"), "");
+                    }
+                    return;
+                };
+                self.close(false);
+                self.begin_pasting(k, to);
+            }
+        }
+    }
+    /// The window the user was in, if it can be given keys. Windows does not pass them on to a program that may do more than we may.
+    fn pastes_into(&self) -> Option<isize> {
+        let to = self.before();
+        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
+        (!blocked && !self.run.hands_off).then_some(to)
+    }
+    fn begin_pasting(&mut self, k: StashKind, to: isize) {
+        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.later(Tick::Paste, 0);
+    }
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
-        let to = self.before();
-        // Windows does not pass keys on to a program that may do more than we may.
-        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
-        if blocked || self.run.hands_off {
-            return self.copy_item(id);
-        }
+        let Some(to) = self.pastes_into() else { return self.copy_item(id) };
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
-        self.later(Tick::Paste, 0);
+        self.begin_pasting(k, to);
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.

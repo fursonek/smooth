@@ -308,6 +308,10 @@ pub enum Act {
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
+    /// Choose it to be pasted together with others, or not any more.
+    StashMark(u64),
+    /// Paste everything that was chosen.
+    PasteMarked,
     StashPin(u64),
     StashDelete(u64),
     StashClear,
@@ -755,6 +759,8 @@ pub struct State {
     pub pin_drag: Option<smooth_core::start::Drag>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
+    /// Those to be pasted together, in the order they were chosen.
+    pub marked: Vec<u64>,
     pub sort: Sort,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
@@ -950,6 +956,7 @@ impl State {
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],
+            marked: vec![],
             sort: Sort::All,
             selected: 0,
             peek: false,
