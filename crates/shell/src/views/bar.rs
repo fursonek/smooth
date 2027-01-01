@@ -260,7 +260,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Desktops | Island::Vpn => None,
     }
 }
 
@@ -629,6 +629,43 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Vpn => {
+            use smooth_platform::nordvpn::State as NordConn;
+            let (state, _, code) = super::vpn::effective(st);
+            let prov = st.nord.nord.provider_name();
+            let tip = if state == NordConn::Disconnected && st.nord.nord.proxy.enabled { format!("Proxy · {}", st.nord.nord.proxy.server) } else { format!("{prov} · {}", super::vpn::detail(st)) };
+            f.gap(6.0);
+            let from = f.x;
+            let side = if f.down { 7.0 } else { 9.0 };
+            f.gap(side);
+            f.add(24.0, |ui, r| {
+                if state != NordConn::Disconnected && !code.is_empty() {
+                    super::flags::draw(ui, r, &code);
+                    let dot_col = if state == NordConn::Connected { ui.c.good } else { ui.c.accent };
+                    let fr = r.center(20.0, 14.0);
+                    let (dx, dy) = (fr.right() - 1.0, fr.bottom() - 1.0);
+                    let halo = if ui.c.dark { smooth_core::color::rgb(0x14161D).alpha(0.88) } else { Color::WHITE.alpha(0.92) };
+                    ui.p.circle(dx, dy, 3.6, halo);
+                    ui.p.circle(dx, dy, 2.3, dot_col);
+                } else {
+                    let col = if state == NordConn::Connecting || st.nord.nord.proxy.enabled { ui.c.accent } else { ui.c.dim };
+                    super::vpn::draw_vpn_mark(ui, r, col);
+                    if st.nord.nord.proxy.enabled {
+                        let (dx, dy) = (r.cx() + 6.5, r.cy() + 5.5);
+                        ui.p.circle(dx, dy, 2.3, ui.c.accent);
+                    }
+                }
+            });
+            f.gap(side);
+            let r = f.since(from, 4.0);
+            if let Some(ui) = &mut f.ui {
+                let s = ui.spot(r, prov, 16.0, Act::Toggle(What::Widget(Island::Vpn)));
+                s.alt = Act::Open(What::Menu(Menu::Vpn));
+                s.detail = super::vpn::detail(st);
+                s.tip = Some(tip);
+            }
+            return f.gap(6.0);
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {

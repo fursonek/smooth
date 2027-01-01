@@ -248,6 +248,40 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::Vpn => {
+            use smooth_platform::nordvpn::State as NordConn;
+            let (state, active, _) = super::vpn::effective(st);
+            let prov_name = st.nord.nord.provider_name();
+            let mut v = vec![];
+            if st.nord.nord.can_toggle {
+                if state == NordConn::Disconnected {
+                    v.push(i(g::SHIELD, tr("Connect"), Act::NordQuick));
+                } else {
+                    v.push(bad(g::CLOSE, tr("Disconnect"), Act::NordDisconnect));
+                }
+            }
+            if st.nord.nord.can_pick_country && !st.nord.nord.recent.is_empty() {
+                v.push(None);
+                for c in &st.nord.nord.recent {
+                    let on = state == NordConn::Connected && active.eq_ignore_ascii_case(&c.name);
+                    v.push(i(if on { g::CHECK } else { g::GLOBE }, &c.name, Act::NordCountry(c.name.clone())));
+                }
+            }
+            if st.nord.nord.providers.len() > 1 {
+                v.push(None);
+                for &p in &st.nord.nord.providers {
+                    let on = st.nord.nord.provider == p;
+                    v.push(i(if on { g::CHECK } else { NONE }, p.label(), Act::NordProvider(p)));
+                }
+            }
+            v.push(None);
+            let proxy_on = st.nord.nord.proxy.enabled;
+            v.push(i(if proxy_on { g::CHECK } else { g::GLOBE }, "System proxy", Act::NordProxyToggle));
+            if st.nord.nord.provider != smooth_platform::nordvpn::Provider::None {
+                v.push(i(g::WINDOW, &format!("Open {prov_name}"), Act::NordOpen));
+            }
+            v
+        }
         Menu::Screens => {
             let now = st.only().map(|d| &d.key);
             let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));

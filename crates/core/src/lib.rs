@@ -43,6 +43,7 @@ pub mod toast;
 pub mod tray_menu;
 pub mod usage;
 pub mod wheel;
+pub mod world_map;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 

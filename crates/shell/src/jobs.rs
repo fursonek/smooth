@@ -110,6 +110,7 @@ pub enum Msg {
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
+    Nord(os::nordvpn::Nord),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -493,6 +494,10 @@ pub fn towns(link: &Link, name: &str) {
 pub fn here(link: &Link) {
     let (link, turn) = (link.clone(), TOWNS.next());
     thread("here", move || link.send(Msg::Here(turn, os::place::here().ok())));
+}
+pub fn nord(link: &Link, preferred: Option<os::nordvpn::Provider>) {
+    let link = link.clone();
+    thread("nordvpn", move || link.send(Msg::Nord(os::nordvpn::read_preferred(preferred))));
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {

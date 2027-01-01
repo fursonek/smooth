@@ -69,6 +69,15 @@ pub enum Grab {
     Beside,
     /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
     Sheet((f32, f32), (f32, f32)),
+    /// Dragging to pan the interactive VPN world map (short click still triggers a country pin).
+    VpnMap {
+        slot: Slot,
+        place: Option<Place>,
+        panel: Rect,
+        start: (f32, f32),
+        last: (f32, f32),
+        dragged: bool,
+    },
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -294,6 +303,19 @@ impl App {
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
                 self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
+            }
+            Grab::VpnMap { slot, place, panel, start, last, dragged } => {
+                let (slot, place, panel, start, last, mut dragged) = (*slot, *place, *panel, *start, *last, *dragged);
+                if !dragged && (x - start.0).hypot(y - start.1) >= 4.0 {
+                    dragged = true;
+                    self.hide_tip();
+                }
+                if dragged {
+                    let area = crate::views::vpn::proj_rect(panel);
+                    self.st.nord.pan(x - last.0, y - last.1, area, Instant::now());
+                    self.dirty |= topic::NET;
+                }
+                self.grab = Grab::VpnMap { slot, place, panel, start, last: (x, y), dragged };
             }
         }
     }
@@ -695,6 +717,13 @@ impl App {
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+            if button == Button::Left && !self.st.nord.proxy_open {
+                if let Some(surface) = self.screens[n].surface(slot).filter(|s| s.what == What::Widget(Island::Vpn) && x >= s.rect.x + crate::views::vpn::SIDE_W) {
+                    win::capture(Some(h));
+                    self.grab = Grab::VpnMap { slot, place: None, panel: surface.rect, start: (x, y), last: (x, y), dragged: false };
+                    return;
+                }
+            }
             if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
                 self.resume_tray_input(h);
                 self.set_field(None);
@@ -744,6 +773,10 @@ impl App {
                 self.set_field(Some(*f));
                 self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
+            }
+            (Act::NordPin(_), Button::Left) => {
+                let panel = self.screens[n].surface(slot).map(|s| s.rect).unwrap_or(r);
+                Grab::VpnMap { slot, place: Some(place), panel, start: (x, y), last: (x, y), dragged: false }
             }
             _ => {
                 if button == Button::Left && matches!(slot, Slot::Bar(_)) {
@@ -864,6 +897,12 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            Grab::VpnMap { slot, place: Some(place), dragged: false, .. } if button == Button::Left => {
+                if let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) {
+                    let at = At { monitor, slot, from, x, y };
+                    self.act(spot.act, at);
+                }
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -904,7 +943,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside | Grab::VpnMap { .. } => {}
         }
     }
 
@@ -1159,6 +1198,15 @@ impl App {
             }
             return;
         }
+        if !self.st.nord.proxy_open {
+            if let Some(surface) = self.screens[n].surface(slot).filter(|s| s.what == What::Widget(Island::Vpn) && x >= s.rect.x + crate::views::vpn::SIDE_W) {
+                let area = crate::views::vpn::proj_rect(surface.rect);
+                let factor = 0.9985_f32.powf(turn.delta as f32);
+                self.st.nord.zoom(factor, x, y, area, Instant::now());
+                self.dirty |= topic::NET;
+                return;
+            }
+        }
         let leaves = self.screens[n].surface(slot).filter(|s| s.page.out.leaves.zip(s.local(x, y)).is_some_and(|(r, (x, y))| r.contains(x, y)));
         if let Some(whole) = leaves.map(|s| s.what == What::Calendar || self.st.month) {
             self.turned += turn.delta;
@@ -1264,6 +1312,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Widget(smooth_core::config::Island::Vpn) => Some(if self.st.nord.proxy_open { Field::ProxyServer } else { Field::Vpn }),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1418,6 +1467,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Vpn => self.dirty |= topic::NET | topic::VIEW,
             _ => {}
         }
     }
@@ -1458,7 +1508,7 @@ impl App {
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Vpn | Field::Find) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

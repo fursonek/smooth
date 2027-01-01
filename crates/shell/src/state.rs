@@ -123,6 +123,8 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// The virtual desktops.
     Desktops,
+    /// Multi-VPN & system proxy quick menu.
+    Vpn,
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
     Program(os::stats::Process),
     End(os::stats::Process),
@@ -183,8 +185,143 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Country search inside the VPN panel.
+    Vpn,
+    /// Windows system proxy server (`host:port` or `socks5://host:port`).
+    ProxyServer,
+    /// Windows system proxy bypass list (`localhost;127.*;<local>`).
+    ProxyBypass,
     /// The search in the settings.
     Find,
+}
+
+pub struct NordState {
+    pub nord: smooth_platform::nordvpn::Nord,
+    /// User-selected VPN provider when multiple are installed (`None` = auto-detect active/best).
+    pub preferred: Option<smooth_platform::nordvpn::Provider>,
+    /// Optimistic in-flight connect/disconnect `(connecting, target_country, until)`.
+    pub pending: Option<(bool, String, Instant)>,
+    /// Active region preset on the Liquid Glass world map (`None` while manually panned/zoomed).
+    pub region: Option<smooth_core::world_map::Region>,
+    /// Settled map viewport (updated by presets, country flights, mouse drag, and wheel zoom).
+    pub view: smooth_core::world_map::Bounds,
+    /// Starting and target bounds for smooth camera pan/zoom transitions.
+    pub cam_from: smooth_core::world_map::Bounds,
+    pub cam_to: smooth_core::world_map::Bounds,
+    pub cam_since: Option<Instant>,
+    /// Previous server coordinates `(lat, lon)` so switching countries sweeps an arc A -> B.
+    pub arc_origin: Option<(f32, f32)>,
+    /// Timestamp for smooth geodesic arc draw, country glow fade-in, and beacon ripple.
+    pub pulse_since: Option<Instant>,
+    /// Ensures one crisp final `t = 1.0` repaint after an animation finishes.
+    pub settling: bool,
+    /// Whether the inline Windows System Proxy settings overlay is open inside the VPN panel.
+    pub proxy_open: bool,
+}
+
+impl Default for NordState {
+    fn default() -> Self {
+        let region = smooth_core::world_map::Region::default();
+        let bounds = region.bounds();
+        Self {
+            nord: Default::default(),
+            preferred: None,
+            pending: None,
+            region: Some(region),
+            view: bounds,
+            cam_from: bounds,
+            cam_to: bounds,
+            cam_since: None,
+            arc_origin: None,
+            pulse_since: None,
+            settling: false,
+            proxy_open: false,
+        }
+    }
+}
+
+impl NordState {
+    pub const CAM_MS: u64 = 520;
+    pub const PULSE_MS: u64 = 720;
+
+    fn bounds_close(a: smooth_core::world_map::Bounds, b: smooth_core::world_map::Bounds) -> bool {
+        (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05 && (a.2 - b.2).abs() < 0.05 && (a.3 - b.3).abs() < 0.05
+    }
+
+    pub fn current_bounds(&self, now: Instant) -> smooth_core::world_map::Bounds {
+        let Some(since) = self.cam_since else { return self.view };
+        let t = now.saturating_duration_since(since).as_secs_f32() / (Self::CAM_MS as f32 / 1000.0);
+        if t >= 1.0 {
+            self.cam_to
+        } else {
+            smooth_core::world_map::lerp_bounds(self.cam_from, self.cam_to, t)
+        }
+    }
+
+    pub fn fly_to(&mut self, next: smooth_core::world_map::Region, now: Instant) {
+        let target = next.bounds();
+        let cur = self.current_bounds(now);
+        self.region = Some(next);
+        self.view = target;
+        if Self::bounds_close(cur, target) {
+            self.cam_since = None;
+            return;
+        }
+        self.cam_from = cur;
+        self.cam_to = target;
+        self.cam_since = Some(now);
+        self.settling = true;
+    }
+
+    pub fn fly_to_country(&mut self, lat: f32, lon: f32, from_pin: bool, now: Instant) {
+        if from_pin || (lat.abs() < 0.01 && lon.abs() < 0.01) {
+            return;
+        }
+        let cur = self.current_bounds(now);
+        if !smooth_core::world_map::contains_comfortably(cur, lat, lon) {
+            self.fly_to(smooth_core::world_map::Region::for_coords(lat, lon), now);
+        }
+    }
+
+    pub fn pan(&mut self, dx: f32, dy: f32, area: smooth_core::Rect, now: Instant) {
+        let cur = self.current_bounds(now);
+        self.view = smooth_core::world_map::pan_bounds(cur, dx, dy, area);
+        self.cam_since = None;
+        self.region = None;
+    }
+
+    pub fn zoom(&mut self, factor: f32, px: f32, py: f32, area: smooth_core::Rect, now: Instant) {
+        let cur = self.current_bounds(now);
+        self.view = smooth_core::world_map::zoom_bounds(cur, factor, px, py, area);
+        self.cam_since = None;
+        self.region = None;
+    }
+
+    pub fn trigger_pulse(&mut self, origin: Option<(f32, f32)>, now: Instant) {
+        self.arc_origin = origin;
+        self.pulse_since = Some(now);
+        self.settling = true;
+    }
+
+    pub fn pulse_progress(&self, now: Instant) -> f32 {
+        let Some(since) = self.pulse_since else { return 1.0 };
+        (now.saturating_duration_since(since).as_secs_f32() / (Self::PULSE_MS as f32 / 1000.0)).clamp(0.0, 1.0)
+    }
+
+    pub fn step_anim(&mut self, now: Instant) -> (bool, bool) {
+        let cam = self.cam_since.is_some_and(|s| now.saturating_duration_since(s) < Duration::from_millis(Self::CAM_MS));
+        let pulse = self.pulse_since.is_some_and(|s| now.saturating_duration_since(s) < Duration::from_millis(Self::PULSE_MS));
+        if cam || pulse {
+            return (true, true);
+        }
+        if self.settling {
+            self.cam_since = None;
+            self.pulse_since = None;
+            self.settling = false;
+            return (false, true);
+        }
+        (false, false)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -318,6 +455,16 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    NordQuick,
+    NordCountry(String),
+    NordPin(String),
+    NordDisconnect,
+    NordRegion(smooth_core::world_map::Region),
+    NordProvider(smooth_platform::nordvpn::Provider),
+    NordProxyPanel(bool),
+    NordProxyToggle,
+    NordProxyApply,
+    NordOpen,
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -733,6 +880,7 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub nord: NordState,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -934,6 +1082,7 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            nord: NordState::default(),
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),

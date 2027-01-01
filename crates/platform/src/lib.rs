@@ -26,6 +26,7 @@ pub mod keys;
 pub mod media;
 pub mod net;
 pub mod night;
+pub mod nordvpn;
 pub mod notify;
 pub mod ocr;
 pub mod opencode;

@@ -704,6 +704,126 @@ impl App {
             }
             Act::Here => jobs::here(&self.link),
             Act::Set(f) => self.set(|c| f(c)),
+            Act::NordQuick => {
+                let prov = self.st.nord.nord.provider;
+                let pref = self.st.nord.preferred;
+                if !self.st.nord.nord.can_toggle {
+                    self.close(false);
+                    util::thread("nordvpn-cmd", move || {
+                        let _ = smooth_platform::nordvpn::open_app_for(prov);
+                    });
+                    return;
+                }
+                let now = Instant::now();
+                let target = self.st.nord.nord.recent.first().map(|c| c.name.clone()).unwrap_or_default();
+                let origin = crate::views::vpn::current_coords(&self.st);
+                if let Some(c) = smooth_platform::nordvpn::find_country(&target) {
+                    self.st.nord.fly_to_country(c.lat, c.lon, false, now);
+                }
+                self.st.nord.trigger_pulse(origin, now);
+                self.st.nord.pending = Some((true, target, now + Duration::from_secs(12)));
+                self.dirty |= topic::NET;
+                let link = self.link.clone();
+                util::thread("nordvpn-cmd", move || {
+                    let _ = smooth_platform::nordvpn::connect_quick_for(prov);
+                    link.send(crate::jobs::Msg::Nord(smooth_platform::nordvpn::read_preferred(pref)));
+                });
+                self.later(crate::app::Tick::Nord, 700);
+            }
+            Act::NordCountry(country) => self.nord_connect(country, false),
+            Act::NordPin(country) => self.nord_connect(country, true),
+            Act::NordRegion(region) => {
+                self.st.nord.proxy_open = false;
+                self.st.nord.fly_to(region, Instant::now());
+                self.dirty |= topic::NET | topic::VIEW;
+            }
+            Act::NordProvider(prov) => {
+                self.st.nord.preferred = Some(prov);
+                self.st.nord.pending = None;
+                self.st.nord.arc_origin = None;
+                crate::jobs::nord(&self.link, Some(prov));
+                self.dirty |= topic::NET | topic::VIEW;
+            }
+            Act::NordProxyPanel(open) => {
+                self.st.nord.proxy_open = open;
+                if open {
+                    self.st.drafts.insert(Field::ProxyServer, TextBox::new(&self.st.nord.nord.proxy.server));
+                    let byp = if self.st.nord.nord.proxy.bypass.is_empty() { smooth_platform::nordvpn::DEFAULT_PROXY_BYPASS } else { &self.st.nord.nord.proxy.bypass };
+                    self.st.drafts.insert(Field::ProxyBypass, TextBox::new(byp));
+                    self.set_field(Some(Field::ProxyServer));
+                } else {
+                    self.set_field(Some(Field::Vpn));
+                }
+                self.dirty |= topic::NET | topic::EDIT | topic::VIEW;
+            }
+            Act::NordProxyToggle => {
+                let want = !self.st.nord.nord.proxy.enabled;
+                let draft_srv = self.st.draft(Field::ProxyServer).trim().to_string();
+                let server = if !draft_srv.is_empty() { draft_srv } else { self.st.nord.nord.proxy.server.clone() };
+                if want && server.is_empty() {
+                    self.act(Act::NordProxyPanel(true), at);
+                    return;
+                }
+                let draft_byp = self.st.draft(Field::ProxyBypass).trim().to_string();
+                let bypass = if !draft_byp.is_empty() { draft_byp } else { self.st.nord.nord.proxy.bypass.clone() };
+                let pref = self.st.nord.preferred;
+                self.st.nord.nord.proxy.enabled = want;
+                self.dirty |= topic::NET;
+                let link = self.link.clone();
+                util::thread("nordvpn-cmd", move || {
+                    let _ = smooth_platform::nordvpn::set_proxy(want, &server, &bypass);
+                    link.send(crate::jobs::Msg::Nord(smooth_platform::nordvpn::read_preferred(pref)));
+                });
+            }
+            Act::NordProxyApply => {
+                let server = self.st.draft(Field::ProxyServer).trim().to_string();
+                let bypass = self.st.draft(Field::ProxyBypass).trim().to_string();
+                let clean = smooth_platform::nordvpn::parse_proxy_input(&server);
+                let enable = !clean.is_empty();
+                if enable && !smooth_platform::nordvpn::validate_proxy_server(&clean) {
+                    self.say(tr("That did not work"), "host:port or socks5://host:port");
+                    return;
+                }
+                let pref = self.st.nord.preferred;
+                self.st.nord.nord.proxy.enabled = enable;
+                if enable {
+                    self.st.nord.nord.proxy.server = clean;
+                }
+                self.st.nord.nord.proxy.bypass = if bypass.is_empty() { smooth_platform::nordvpn::DEFAULT_PROXY_BYPASS.into() } else { bypass.clone() };
+                self.dirty |= topic::NET | topic::EDIT;
+                let link = self.link.clone();
+                util::thread("nordvpn-cmd", move || {
+                    let _ = smooth_platform::nordvpn::set_proxy(enable, &server, &bypass);
+                    link.send(crate::jobs::Msg::Nord(smooth_platform::nordvpn::read_preferred(pref)));
+                });
+            }
+            Act::NordDisconnect => {
+                let prov = self.st.nord.nord.provider;
+                let pref = self.st.nord.preferred;
+                if !self.st.nord.nord.can_toggle {
+                    self.close(false);
+                    util::thread("nordvpn-cmd", move || {
+                        let _ = smooth_platform::nordvpn::open_app_for(prov);
+                    });
+                    return;
+                }
+                self.st.nord.arc_origin = None;
+                self.st.nord.pending = Some((false, String::new(), Instant::now() + Duration::from_secs(10)));
+                self.dirty |= topic::NET;
+                let link = self.link.clone();
+                util::thread("nordvpn-cmd", move || {
+                    let _ = smooth_platform::nordvpn::disconnect_for(prov);
+                    link.send(crate::jobs::Msg::Nord(smooth_platform::nordvpn::read_preferred(pref)));
+                });
+                self.later(crate::app::Tick::Nord, 600);
+            }
+            Act::NordOpen => {
+                let prov = self.st.nord.nord.provider;
+                self.close(false);
+                util::thread("nordvpn-cmd", move || {
+                    let _ = smooth_platform::nordvpn::open_app_for(prov);
+                });
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -1003,6 +1123,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Vpn => {
+                if let Some(country) = crate::views::vpn::first_match(&self.st) {
+                    self.act(Act::NordCountry(country), self.keyboard());
+                }
+            }
+            Field::ProxyServer | Field::ProxyBypass => self.act(Act::NordProxyApply, self.keyboard()),
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1124,6 +1250,34 @@ impl App {
         } else {
             self.cursor_tip(hex, x, y);
         }
+    }
+
+    fn nord_connect(&mut self, country: String, from_pin: bool) {
+        let prov = self.st.nord.nord.provider;
+        let pref = self.st.nord.preferred;
+        if !self.st.nord.nord.can_pick_country {
+            self.close(false);
+            util::thread("nordvpn-cmd", move || {
+                let _ = smooth_platform::nordvpn::open_app_for(prov);
+            });
+            return;
+        }
+        self.st.nord.proxy_open = false;
+        let now = Instant::now();
+        let origin = crate::views::vpn::current_coords(&self.st);
+        if let Some(c) = smooth_platform::nordvpn::find_country(&country) {
+            self.st.nord.fly_to_country(c.lat, c.lon, from_pin, now);
+        }
+        self.st.nord.trigger_pulse(origin, now);
+        self.st.nord.pending = Some((true, country.clone(), now + Duration::from_secs(14)));
+        self.st.drafts.remove(&Field::Vpn);
+        self.dirty |= topic::NET | topic::EDIT;
+        let link = self.link.clone();
+        util::thread("nordvpn-cmd", move || {
+            let _ = smooth_platform::nordvpn::connect_country_for(prov, &country);
+            link.send(crate::jobs::Msg::Nord(smooth_platform::nordvpn::read_preferred(pref)));
+        });
+        self.later(crate::app::Tick::Nord, 700);
     }
 
     /// To-dos ticked off before today have done their duty.

@@ -227,6 +227,8 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// Multi-VPN live tunnel status and interactive country map.
+    Vpn,
 }
 
 impl Island {
@@ -246,6 +248,7 @@ impl Island {
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
+        Island::Vpn,
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {

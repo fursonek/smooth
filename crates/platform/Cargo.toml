@@ -8,6 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 smooth-core.workspace = true
 windows.workspace = true
 windows-core.workspace = true

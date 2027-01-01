@@ -103,6 +103,7 @@ pub enum Tick {
     Drives,
     Reveal,
     /// A finger has rested long enough to mean the right button.
+    Nord,
     Hold,
     /// Is the window on the pointer still wanted there?
     Haul,
@@ -597,7 +598,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look, Tick::Nord] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -678,6 +679,14 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        let mut vpn_anim = false;
+        if self.panel() == Some(&What::Widget(Island::Vpn)) {
+            let (running, repaint) = self.st.nord.step_anim(Instant::now());
+            vpn_anim = running;
+            if repaint {
+                self.dirty |= topic::NET;
+            }
+        }
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -694,7 +703,7 @@ impl App {
             self.end_peek();
         }
         let now = Instant::now();
-        let mut next = None::<Instant>;
+        let mut next = vpn_anim.then(|| now + Duration::from_millis(6));
         for s in &mut self.screens {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
@@ -1117,6 +1126,14 @@ impl App {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
                 if self.st.cfg.alerts.any_agents() {
                     self.after(Tick::Agents, self.pause());
+                }
+            }
+            Tick::Nord => {
+                let open = self.panel() == Some(&What::Widget(Island::Vpn));
+                if self.st.cfg.bar.zone(Island::Vpn).is_some() || open {
+                    jobs::nord(&self.link, self.st.nord.preferred);
+                    let fast = open || self.st.nord.pending.as_ref().is_some_and(|p| Instant::now() < p.2);
+                    self.later(Tick::Nord, if fast { 600 } else { 3000 });
                 }
             }
             Tick::Update => {
@@ -1783,6 +1800,32 @@ impl App {
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
+            }
+            Msg::Nord(nord) => {
+                let was_targeting = st.nord.pending.as_ref().is_some_and(|(conn, target, _)| *conn && !target.is_empty() && nord.country.eq_ignore_ascii_case(target));
+                if let Some((connecting, target, until)) = &st.nord.pending {
+                    let expired = Instant::now() >= *until;
+                    let reached = if *connecting {
+                        nord.state == os::nordvpn::State::Connected && (target.is_empty() || nord.country.eq_ignore_ascii_case(target))
+                    } else {
+                        nord.state == os::nordvpn::State::Disconnected
+                    };
+                    if expired || reached {
+                        st.nord.pending = None;
+                    }
+                }
+                if st.nord.nord != nord {
+                    let newly_connected = nord.state == os::nordvpn::State::Connected && (st.nord.nord.state != os::nordvpn::State::Connected || st.nord.nord.country != nord.country);
+                    st.nord.nord = nord;
+                    if newly_connected && !was_targeting {
+                        let now = Instant::now();
+                        if st.nord.nord.lat.abs() > 0.01 || st.nord.nord.lon.abs() > 0.01 {
+                            st.nord.fly_to_country(st.nord.nord.lat, st.nord.nord.lon, false, now);
+                        }
+                        st.nord.trigger_pulse(None, now);
+                    }
+                    self.dirty |= topic::NET;
+                }
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
@@ -2826,6 +2869,26 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Vpn) => {
+                self.st.drafts.insert(Field::Vpn, TextBox::default());
+                self.st.nord.proxy_open = self.st.nord.nord.provider == os::nordvpn::Provider::None;
+                if self.st.nord.proxy_open {
+                    self.st.drafts.insert(Field::ProxyServer, TextBox::new(&self.st.nord.nord.proxy.server));
+                    let byp = if self.st.nord.nord.proxy.bypass.is_empty() { os::nordvpn::DEFAULT_PROXY_BYPASS } else { &self.st.nord.nord.proxy.bypass };
+                    self.st.drafts.insert(Field::ProxyBypass, TextBox::new(byp));
+                    self.set_field(Some(Field::ProxyServer));
+                } else {
+                    self.set_field(Some(Field::Vpn));
+                }
+                if self.st.nord.nord.state == os::nordvpn::State::Connected {
+                    let now = Instant::now();
+                    if self.st.nord.region.is_some() && (self.st.nord.nord.lat.abs() > 0.01 || self.st.nord.nord.lon.abs() > 0.01) {
+                        self.st.nord.fly_to_country(self.st.nord.nord.lat, self.st.nord.nord.lon, false, now);
+                    }
+                    self.st.nord.trigger_pulse(None, now);
+                }
+                self.later(Tick::Nord, 0);
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -3616,6 +3679,9 @@ impl App {
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
+        }
+        if now.bar.zone(Island::Vpn).is_some() && was.bar.zone(Island::Vpn).is_none() {
+            self.later(Tick::Nord, 0);
         }
         self.dirty = topic::ALL;
     }

@@ -474,6 +474,93 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-language" => What::Menu(Menu::Language),
         "menu-calendar" => What::Menu(Menu::Calendar),
         "menu-calendars" => What::Menu(Menu::SecondCalendar),
+        "vpn-island" | "vpn-world" | "vpn-us" | "vpn-africa" | "vpn-proxy" => {
+            let us = name == "vpn-us";
+            let af = name == "vpn-africa";
+            let px = name == "vpn-proxy";
+            st.nord.nord = os::nordvpn::Nord {
+                installed: true,
+                provider: os::nordvpn::Provider::NordVpn,
+                provider_label: "NordVPN".into(),
+                providers: vec![os::nordvpn::Provider::NordVpn, os::nordvpn::Provider::Mullvad],
+                can_toggle: true,
+                can_pick_country: true,
+                state: os::nordvpn::State::Connected,
+                country: if us {
+                    "United States"
+                } else if af {
+                    "Morocco"
+                } else {
+                    "Switzerland"
+                }
+                .into(),
+                code: if us {
+                    "US"
+                } else if af {
+                    "MA"
+                } else {
+                    "CH"
+                }
+                .into(),
+                city: if us {
+                    "Boston"
+                } else if af {
+                    "Rabat"
+                } else {
+                    "Zurich"
+                }
+                .into(),
+                server: if us {
+                    "United States #412"
+                } else if af {
+                    "Morocco #28"
+                } else {
+                    "Switzerland #101"
+                }
+                .into(),
+                ip: if us { "187.13.13.216" } else { "187.15.173.71" }.into(),
+                protocol: "NordLynx".into(),
+                lat: if us {
+                    42.36
+                } else if af {
+                    33.97
+                } else {
+                    47.37
+                },
+                lon: if us {
+                    -71.06
+                } else if af {
+                    -6.85
+                } else {
+                    8.54
+                },
+                recent: vec![
+                    os::nordvpn::Country { code: "US".into(), name: "United States".into(), lat: 42.36, lon: -71.06 },
+                    os::nordvpn::Country { code: "ZA".into(), name: "South Africa".into(), lat: -26.20, lon: 28.05 },
+                    os::nordvpn::Country { code: "MA".into(), name: "Morocco".into(), lat: 33.97, lon: -7.59 },
+                    os::nordvpn::Country { code: "CH".into(), name: "Switzerland".into(), lat: 47.37, lon: 8.54 },
+                ],
+                proxy: os::nordvpn::Proxy { enabled: px, server: "127.0.0.1:7890".into(), bypass: os::nordvpn::DEFAULT_PROXY_BYPASS.into() },
+                ..Default::default()
+            };
+            let reg = if name == "vpn-world" {
+                smooth_core::world_map::Region::World
+            } else if us {
+                smooth_core::world_map::Region::Americas
+            } else if af {
+                smooth_core::world_map::Region::Africa
+            } else {
+                smooth_core::world_map::Region::Europe
+            };
+            st.nord.region = Some(reg);
+            st.nord.view = reg.bounds();
+            st.nord.proxy_open = px;
+            if px {
+                st.drafts.insert(Field::ProxyServer, TextBox::new("127.0.0.1:7890"));
+                st.drafts.insert(Field::ProxyBypass, TextBox::new(os::nordvpn::DEFAULT_PROXY_BYPASS));
+            }
+            What::Widget(Island::Vpn)
+        }
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
