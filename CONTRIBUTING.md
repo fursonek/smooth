@@ -77,6 +77,17 @@ so try the build before the tag. To take a release back, delete it on GitHub and
 Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Smooth ended by itself,
 add `%LOCALAPPDATA%\Smooth\crash.txt`.
 
+## Measuring startup and idle use
+
+Build with the fast profile, then run this on a quiet desktop and leave the bar alone during the sample.
+
+~~~powershell
+cargo build -p smooth-shell --profile fast
+.\tools\measure-smooth.ps1 -Exe .\target\fast\smooth.exe
+~~~
+
+The script uses a temporary profile in trial mode. It reports time until Windows reports a visible window for the process, private memory at the end of the sample, and idle CPU as a percentage of one core. Compare runs with the same monitor layout and machine. The figures are a local baseline.
+
 ## Licence
 
 Contributions to `motion`, `shapes` and `compose` are under MIT or Apache-2.0, at the choice of whoever uses them; everything else is under GPL-3.0.
