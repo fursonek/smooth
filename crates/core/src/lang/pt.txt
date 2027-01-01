@@ -1,4 +1,4 @@
-@name = Português
+@name = Português (Brasil)
 @plural = french
 @decimal = ,
 @long_date = {weekday}, {day} de {month}

@@ -384,7 +384,7 @@ macro_rules! languages {
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
 languages!(
-    "en" "id" "ca" "cs" "da" "de" "et" "es" "fr" "hr" "it" "lv" "lt" "hu" "nl" "nb" "pl" "pt" "ro" "sk" "sl" "sr" "fi" "sv" "vi" "tr"
+    "en" "id" "ca" "cs" "da" "de" "et" "es" "fr" "hr" "it" "lv" "lt" "hu" "nl" "nb" "pl" "pt" "pt-pt" "ro" "sk" "sl" "sr" "fi" "sv" "vi" "tr"
     "el" "bg" "kk" "ru" "uk" "ar" "fa" "hi" "bn" "th" "ja" "zh-cn" "zh-tw" "ko"
 );
 
@@ -688,7 +688,8 @@ mod tests {
             ("zh-HK", "zh-tw"),
             ("zh-Hant-MO", "zh-tw"),
             ("pt-BR", "pt"),
-            ("pt-PT", "pt"),
+            ("pt-PT", "pt-pt"),
+            ("pt", "pt"),
             ("es-MX", "es"),
             ("de-AT", "de"),
             ("ja-JP", "ja"),
@@ -754,6 +755,8 @@ mod tests {
         assert_eq!(noon("en"), ["12:00 AM", "1:05 PM"]);
         assert_eq!(noon("zh-tw"), ["上午12:00", "下午1:05"]);
         assert_eq!(noon("es"), ["12:00 a. m.", "1:05 p. m."]);
+        set_language("pt-pt");
+        assert_eq!([0, 1, 2].map(|n| plural(n, "day", "days")), ["0 dias", "1 dia", "2 dias"]);
         set_language("tr");
         assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
         set_language("fr");
