@@ -8,6 +8,14 @@ pub struct Preedit {
     pub cursor: usize,
 }
 
+/// How a field was at some time.
+#[derive(Clone, Debug, PartialEq)]
+struct Was {
+    text: String,
+    caret: usize,
+    anchor: usize,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextBox {
     pub text: String,
@@ -16,6 +24,11 @@ pub struct TextBox {
     pub anchor: usize,
     /// Active input-method composition, not yet committed to `text`.
     pub preedit: Option<Preedit>,
+    /// What can be undone, the last change at the end, and what was undone.
+    past: Vec<Was>,
+    undone: Vec<Was>,
+    /// Where single signs were typed (`true`) or deleted last. What goes on there is undone together.
+    run: Option<(bool, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +67,7 @@ fn joined(c: &[char], i: usize) -> bool {
 impl TextBox {
     pub fn new(text: &str) -> Self {
         let n = text.chars().count();
-        Self { text: text.into(), caret: n, anchor: n, preedit: None }
+        Self { text: text.into(), caret: n, anchor: n, ..Self::default() }
     }
     pub fn len(&self) -> usize {
         self.text.chars().count()
@@ -127,11 +140,48 @@ impl TextBox {
         self.preedit = None;
     }
     fn replace(&mut self, a: usize, b: usize, with: &str) {
+        self.preedit = None;
+        let n = with.chars().count();
+        if a == b && n == 0 {
+            return;
+        }
+        // Typing goes on until the next word begins.
+        let word = n > 0 && !with.starts_with(char::is_whitespace) && self.before(a).ends_with(char::is_whitespace);
+        let single = self.caret == self.anchor && if n > 0 { n == 1 } else { b - a == 1 };
+        if word || !single || self.run != Some((n > 0, self.caret)) {
+            const MOST: usize = 100;
+            if self.past.len() == MOST {
+                self.past.remove(0);
+            }
+            self.past.push(self.now());
+        }
+        self.undone.clear();
         let tail: String = self.text.chars().skip(b).collect();
         self.text = self.before(a) + with + &tail;
-        self.caret = a + with.chars().count();
+        self.caret = a + n;
         self.anchor = self.caret;
-        self.preedit = None;
+        self.run = single.then_some((n > 0, self.caret));
+    }
+    fn now(&self) -> Was {
+        Was { text: self.text.clone(), caret: self.caret, anchor: self.anchor }
+    }
+    fn back_to(&mut self, was: Was) {
+        (self.text, self.caret, self.anchor) = (was.text, was.caret, was.anchor);
+        (self.preedit, self.run) = (None, None);
+    }
+    /// Take the last change back.
+    pub fn undo(&mut self) {
+        if let Some(was) = self.past.pop() {
+            self.undone.push(self.now());
+            self.back_to(was);
+        }
+    }
+    /// Make the change again that was taken back last.
+    pub fn redo(&mut self) {
+        if let Some(was) = self.undone.pop() {
+            self.past.push(self.now());
+            self.back_to(was);
+        }
     }
     pub fn insert(&mut self, s: &str) {
         // One line only: pasted line breaks become spaces.
@@ -234,6 +284,71 @@ mod tests {
         t.go(Move::Start, false);
         t.delete(Move::Right);
         assert_eq!((t.text.as_str(), t.caret), ("ół", 0));
+    }
+    fn type_in(t: &mut TextBox, s: &str) {
+        s.chars().for_each(|c| t.insert(&c.to_string()));
+    }
+    #[test]
+    fn typing_is_undone_word_by_word() {
+        let mut t = TextBox::default();
+        type_in(&mut t, "call  mum now");
+        let mut seen = vec![];
+        for _ in 0..4 {
+            t.undo();
+            seen.push(t.text.clone());
+        }
+        assert_eq!(seen, ["call  mum ", "call  ", "", ""]);
+        t.redo();
+        t.redo();
+        assert_eq!((t.text.as_str(), t.caret), ("call  mum ", 10));
+        // Something new ends what could have been made again.
+        type_in(&mut t, "x");
+        t.redo();
+        assert_eq!(t.text, "call  mum x");
+    }
+    #[test]
+    fn what_was_deleted_or_pasted_over_comes_back() {
+        let mut t = TextBox::new("one two");
+        t.select_all();
+        t.insert("pasted");
+        t.undo();
+        assert_eq!((t.text.as_str(), t.selected().as_str()), ("one two", "one two"));
+        t.go(Move::End, false);
+        for _ in 0..3 {
+            t.delete(Move::Left);
+        }
+        type_in(&mut t, "2");
+        t.undo();
+        assert_eq!(t.text, "one ");
+        t.undo();
+        assert_eq!(t.text, "one two", "signs deleted one after the other come back together");
+        t.delete(Move::WordLeft);
+        t.undo();
+        assert_eq!(t.text, "one two");
+        // Elsewhere in the text it is another change.
+        type_in(&mut t, "s");
+        t.go(Move::Start, false);
+        type_in(&mut t, "a");
+        t.undo();
+        assert_eq!(t.text, "one twos");
+        // Where there is nothing to delete, nothing has changed.
+        t.go(Move::Start, false);
+        t.delete(Move::Left);
+        t.undo();
+        assert_eq!(t.text, "one two");
+    }
+    #[test]
+    fn an_input_method_is_undone_by_what_it_has_written() {
+        let mut t = TextBox::default();
+        for s in ["明天", "看牙"] {
+            t.set_preedit(s, 2);
+            t.commit_preedit(s);
+        }
+        t.undo();
+        assert_eq!(t.text, "明天");
+        t.set_preedit("看", 1);
+        t.undo();
+        assert!(t.text.is_empty() && !t.composing());
     }
     #[test]
     fn pasted_line_breaks_stay_on_one_line() {
