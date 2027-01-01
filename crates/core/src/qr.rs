@@ -305,4 +305,49 @@ mod tests {
         assert_eq!(tile(6), "###### ###... ##.##. #.#.#. #.##.# #...##");
         assert_eq!(tile(7), "#.#.#. ...### #...## .#.#.# ###... .###..");
     }
+    #[test]
+    fn empty_input_round_trips() {
+        let c = code("").unwrap();
+        assert_eq!(c.size, 21);
+        assert_eq!(read(&c), "");
+    }
+    #[test]
+    fn version_9_to_10_length_field_boundary() {
+        let v9_max = "a".repeat(room(9) - 2);
+        let c9 = code(&v9_max).unwrap();
+        assert_eq!(c9.size, 9 * 4 + 17);
+        assert_eq!(read(&c9), v9_max);
+
+        let v10_min = "a".repeat(room(9) - 1);
+        let c10 = code(&v10_min).unwrap();
+        assert_eq!(c10.size, 10 * 4 + 17);
+        assert_eq!(read(&c10), v10_min);
+    }
+    #[test]
+    fn room_increases_monotonically() {
+        for v in 2..=20 {
+            assert!(room(v) > room(v - 1), "version {v}");
+        }
+    }
+    #[test]
+    fn finder_and_timing_patterns_hold_across_versions() {
+        for v in [1, 7, 10, 20] {
+            let text = "x".repeat(room(v) - if v < 10 { 2 } else { 3 });
+            let c = code(&text).unwrap();
+            let n = c.size;
+            assert_eq!(n, v * 4 + 17, "version {v}");
+            for (ox, oy) in [(0, 0), (n - 7, 0), (0, n - 7)] {
+                for dy in 0usize..7 {
+                    for dx in 0usize..7 {
+                        let dist = dx.abs_diff(3).max(dy.abs_diff(3));
+                        assert_eq!(c.dark(ox + dx, oy + dy), dist != 2, "v{v} finder ({ox},{oy})+({dx},{dy})");
+                    }
+                }
+            }
+            for i in 8..n - 8 {
+                assert_eq!(c.dark(6, i), i % 2 == 0, "v{v} vertical timing {i}");
+                assert_eq!(c.dark(i, 6), i % 2 == 0, "v{v} horizontal timing {i}");
+            }
+        }
+    }
 }

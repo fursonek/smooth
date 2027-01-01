@@ -375,4 +375,51 @@ mod tests {
         t.commit_preedit("世界");
         assert_eq!((t.text.as_str(), t.caret, t.selected().as_str()), ("hello 世界", 8, ""));
     }
+    #[test]
+    fn ime_clamps_cursor_and_empty_commit_keeps_text() {
+        let mut t = TextBox::new("abcdef");
+        t.place(1, false);
+        t.place(5, true);
+        t.set_preedit("xy", 99);
+        assert_eq!(t.display_text(), "axyf");
+        assert_eq!(t.display_caret(), 3);
+        assert_eq!(t.preedit_range(), Some((1, 3)));
+        t.commit_preedit("");
+        assert!(!t.composing());
+        assert_eq!((t.text.as_str(), t.selected().as_str()), ("abcdef", "bcde"));
+        t.set_preedit("a\tb\r\nc\n", 10);
+        assert_eq!(t.preedit.as_ref().unwrap().text, "a b c");
+    }
+    #[test]
+    fn paste_respects_2000_char_cap_when_replacing_selection() {
+        let mut t = TextBox::new(&"a".repeat(1995));
+        t.place(1990, false);
+        t.place(1995, true);
+        t.insert(&"b".repeat(50));
+        assert_eq!(t.len(), 2000);
+        assert!(t.text.ends_with(&"b".repeat(10)));
+        t.insert("z");
+        assert_eq!(t.len(), 2000);
+        assert!(!t.text.contains('z'));
+    }
+    #[test]
+    fn control_chars_and_word_movement_boundaries() {
+        let mut t = TextBox::new("  foo,   bar-baz\tqux  ");
+        t.go(Move::Start, false);
+        t.go(Move::WordLeft, false);
+        assert_eq!(t.caret, 0);
+        t.go(Move::WordRight, false);
+        assert_eq!(t.caret, 2);
+        t.go(Move::WordRight, false);
+        assert_eq!(t.caret, 9);
+        t.go(Move::WordRight, false);
+        assert_eq!(t.caret, 17);
+        t.go(Move::WordRight, false);
+        assert_eq!(t.caret, t.len());
+        t.go(Move::WordLeft, false);
+        assert_eq!(t.caret, 17);
+        let mut line = TextBox::default();
+        line.insert("a\x00b\tc\r\nd\r\n");
+        assert_eq!(line.text, "a b c d");
+    }
 }

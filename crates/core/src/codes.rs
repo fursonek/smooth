@@ -401,4 +401,36 @@ mod tests {
             assert_eq!(find(t), None, "{t}");
         }
     }
+    #[test]
+    fn mixed_alphanumeric_boundaries() {
+        for (tok, expected) in [("A1B2C", None), ("A1B2C3", Some("A1B2C3")), ("A1B2C3D4", Some("A1B2C3D4")), ("A1B2C3D4E", None), ("a1b2c3", None), ("ABCDEF", None)] {
+            assert_eq!(find(&format!("Verification code: {tok}")).as_deref(), expected, "{tok}");
+        }
+    }
+    #[test]
+    fn said_after_remaining_languages() {
+        for t in [
+            "2024 ist dein Bestätigungscode",
+            "2024 est votre code de vérification",
+            "2024 es tu código de acceso",
+            "2024 è il tuo codice di verifica",
+            "2024 é o seu código de verificação",
+            "2024 je váš ověřovací kód",
+        ] {
+            assert_eq!(find(t).as_deref(), Some("2024"), "{t}");
+        }
+    }
+    #[test]
+    fn excludes_money_time_percentages_and_at_handles() {
+        for t in [
+            "Verification fee $4829 charged",
+            "Verification fee €4829 charged",
+            "Verification fee £4829 charged",
+            "Login code expires at 14:30",
+            "Verification progress 4829% done",
+            "Login help: user@4829",
+        ] {
+            assert_eq!(find(t), None, "{t}");
+        }
+    }
 }
