@@ -1310,7 +1310,8 @@ impl Surface {
         let mut next = Page::new(cx, &self.glass)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
-            b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
+            let at = if matches!(self.what, What::Menu(crate::state::Menu::Fonts)) && old.total != b.total { 0.0 } else { old.scroll };
+            b.resume(cx, &self.what, at).inspect_err(|_| next.remove(&self.glass))?;
         }
         if let (Some(b), Some(old)) = (&mut next.day, &self.page.day) {
             b.resume(cx, &self.what, old.scroll)?;

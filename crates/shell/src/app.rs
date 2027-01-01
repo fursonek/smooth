@@ -3156,6 +3156,10 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            if self.st.field == Some(Field::Font) {
+                self.st.drafts.remove(&Field::Font);
+                self.set_field(None);
+            }
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -3182,7 +3186,12 @@ impl App {
             self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
         }
         if what == What::Menu(Menu::Fonts) {
-            self.st.fonts = self.gfx.shared.families();
+            // shortcut: cached per session, re-read on restart if new fonts are installed
+            if self.st.fonts.is_empty() {
+                self.st.fonts = self.gfx.shared.families();
+            }
+            self.st.drafts.remove(&Field::Font);
+            self.set_field(Some(Field::Font));
         }
         self.shown.tip = None;
         self.cancel(Tick::Tip);

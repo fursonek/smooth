@@ -136,7 +136,7 @@ impl Shared {
             }
         };
         let mut c = None;
-        let count = unsafe { self.dwrite.GetSystemFontCollection(&mut c, true).ok().and(c.as_ref()).map_or(0, |c| c.GetFontFamilyCount()) };
+        let count = unsafe { self.dwrite.GetSystemFontCollection(&mut c, false).ok().and(c.as_ref()).map_or(0, |c| c.GetFontFamilyCount()) };
         let mut all: Vec<String> = c.iter().flat_map(|c| (0..count).filter_map(|i| name(c, i).ok().flatten())).collect();
         all.sort_by_cached_key(|n| n.to_lowercase());
         all.dedup();
