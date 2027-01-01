@@ -484,6 +484,42 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// A slice of a pie from twelve o'clock, clockwise; `from` and `to` in 0..=1. Each side keeps half of `gap` away from
+    /// where the slice ends, so that there is a line of that width between two of them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn slice(&self, x: f32, y: f32, radius: f32, gap: f32, from: f32, to: f32, col: Color) {
+        use std::f32::consts::{PI, TAU};
+        let len = (to - from).clamp(0.0, 1.0);
+        if len >= 0.999 {
+            return self.circle(x, y, radius, col);
+        }
+        // So much of the edge goes to the gap. A slice that is all gap is not seen.
+        let off = (gap / 2.0 / radius).asin();
+        if len * TAU <= off * 2.0 {
+            return;
+        }
+        let x = self.at_x(x);
+        let at = |angle: f32, r: f32| {
+            let (s, c) = angle.sin_cos();
+            v2(x + r * s, y - r * c)
+        };
+        let (start, end, half) = (from * TAU + off, (from + len) * TAU - off, len * PI);
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(at(from * TAU + half, (gap / 2.0 / half.sin()).min(radius * 0.95)), D2D1_FIGURE_BEGIN_FILLED);
+            s.AddLine(at(start, radius));
+            s.AddArc(&D2D1_ARC_SEGMENT {
+                point: at(end, radius),
+                size: D2D_SIZE_F { width: radius, height: radius },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: if end - start > PI { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+            });
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
     /// Closed outlines filled with a colour, counted from the corner of `a`. One inside of another is a hole.
     pub fn contours(&self, all: &[Vec<(f32, f32)>], a: Rect, col: Color) {
         let a = self.at(a);

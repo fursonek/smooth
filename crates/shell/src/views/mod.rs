@@ -102,7 +102,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Gpu) => GPU,
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
-        What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
+        What::Widget(I::Disk) => STATS | VIEW,
+        What::Widget(I::Memory | I::Cpu | I::Gpu | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
@@ -194,6 +195,10 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tip(_) => ("tip".into(), String::new()),
+        What::Widget(I::Disk) => match &st.space {
+            Some(l) => ("space".into(), format!("{}{}", l.whole.is_some(), l.place())),
+            None => ("disks".into(), String::new()),
+        },
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }

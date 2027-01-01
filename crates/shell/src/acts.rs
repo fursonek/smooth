@@ -475,6 +475,25 @@ impl App {
                 self.st.forecast = n;
                 self.dirty |= topic::VIEW;
             }
+            Act::Measure(letter) => {
+                self.st.space = Some(smooth_core::space::Look::new(letter));
+                self.dirty |= topic::VIEW;
+                jobs::measure(&self.link, letter);
+            }
+            Act::Inside(i) => {
+                if let Some(l) = &mut self.st.space {
+                    l.enter(i);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::Outside => {
+                if !self.st.space.as_mut().is_some_and(|l| l.leave()) {
+                    // Back to all disks. Nobody waits for this one any more.
+                    jobs::SPACE.next();
+                    self.st.space = None;
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::Month => {
                 // The one for a to-do may have to leave.
                 self.set_field(None);

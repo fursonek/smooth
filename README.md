@@ -78,6 +78,9 @@ The tiles can be chosen and put in order under *Settings → Quick settings*, wh
 hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
 While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
 
+**What takes up space** on a disk is in the panel of the disk island: the pie beside a disk adds up its files and shows the largest
+folders, and a click on one shows what is in it. A click on a file shows it in its folder.
+
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
 goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
 you do not need can be hidden, all under *Settings → Islands*.

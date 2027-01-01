@@ -1849,6 +1849,7 @@ impl App {
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Counted(turn, _) | Msg::Measured(turn, _) if !jobs::SPACE.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1967,6 +1968,23 @@ impl App {
                     self.say(tr("Could not be ejected"), &tr("Something on {} may still be open").replace("{}", &d.name()));
                 }
                 self.after(Tick::Drives, 500);
+            }
+            Msg::Counted(_, seen) => {
+                if let Some(l) = &mut self.st.space {
+                    l.seen = seen;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Measured(_, Some(all)) => {
+                if let Some(l) = &mut self.st.space {
+                    l.whole = Some(all);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::Measured(_, None) => {
+                self.st.space = None;
+                self.dirty |= topic::VIEW;
+                self.say(tr("What takes up space"), tr("That did not work"));
             }
             Msg::Recycled(what) => self.say(tr("Moved to the Recycle Bin"), &what),
         }

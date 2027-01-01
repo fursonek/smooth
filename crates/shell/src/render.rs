@@ -205,6 +205,38 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        "space" | "space-folder" | "space-going" => {
+            const GB: u64 = 1 << 30;
+            let mut all = smooth_core::space::Tally::new("C:");
+            let mut folder = |name: &str, inside: &[(&str, u64)]| {
+                all.enter(name.into());
+                for (name, tenths) in inside {
+                    all.enter(name.to_string());
+                    all.file(tenths * GB / 10, || "data.bin".into());
+                    all.leave();
+                }
+                all.leave();
+            };
+            folder("Users", &[("Videos", 980), ("AppData", 720), ("Downloads", 410), ("Pictures", 265), ("Documents", 96)]);
+            folder("Program Files (x86)", &[("Steam", 1430)]);
+            folder("Program Files", &[("Common Files", 600)]);
+            folder("Windows", &[("WinSxS", 128), ("System32", 97), ("Installer", 61)]);
+            folder("Pictures of the harbour in the rain", &[("2026", 190)]);
+            folder("ProgramData", &[("Package Cache", 140)]);
+            all.file(13 * GB, || "pagefile.sys".into());
+            all.file(6 * GB, || "hiberfil.sys".into());
+            let mut look = smooth_core::space::Look::new('C');
+            if name == "space-going" {
+                look.seen = 281 * GB;
+            } else {
+                look.whole = Some(all.finish(657 * GB));
+            }
+            if name == "space-folder" {
+                look.enter(0);
+            }
+            st.space = Some(look);
+            What::Widget(Island::Disk)
+        }
         "calendar" => What::Calendar,
         "month" => {
             st.month = true;

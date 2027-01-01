@@ -39,6 +39,7 @@ pub static WEATHER: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
+pub static SPACE: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
@@ -130,6 +131,10 @@ pub enum Msg {
     Drives(Vec<os::drives::Drive>),
     /// Whether that one may be pulled out now.
     Ejected(os::drives::Drive, bool),
+    /// How much was counted so far of the disk that is measured.
+    Counted(u64, u64),
+    /// What is on it, if it could be read.
+    Measured(u64, Option<smooth_core::space::Item>),
     /// What is in the recycle bin now.
     Recycled(String),
     ChosenTool(Tool, String),
@@ -354,6 +359,17 @@ pub fn apps(link: &Link, folders: bool) {
 pub fn drives(link: &Link) {
     let link = link.clone();
     thread("drives", move || link.send(Msg::Drives(os::drives::list())));
+}
+/// Goes on while the panel is closed, as somebody asked for it and it ends by itself, but not when nobody wants it any more.
+pub fn measure(link: &Link, letter: char) {
+    let (link, turn) = (link.clone(), SPACE.next());
+    thread("space", move || {
+        let all = os::space::measure(letter, |seen| {
+            link.send(Msg::Counted(turn, seen));
+            SPACE.counts(turn)
+        });
+        link.send(Msg::Measured(turn, all));
+    });
 }
 pub fn eject(link: &Link, d: os::drives::Drive) {
     let link = link.clone();
