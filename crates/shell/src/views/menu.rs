@@ -335,6 +335,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::HIDE, tr("Hide this icon"), super::quick::toggle_hidden(key.clone()))];
+            if !st.cfg.bar.edge.upright() {
+                let glyph = if st.cfg.bar.has_tray_words(key) { g::CHECK } else { g::TEXT };
+                rows.insert(1, i(glyph, tr("Show its text on the bar"), super::quick::toggle_words(key.clone())));
+            }
             if let Some(pid) = pid {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }

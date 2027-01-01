@@ -373,6 +373,7 @@ Clock and status = घड़ी और स्थिति
 Pin icons = आइकन पिन करें
 Tray icons = सिस्टम ट्रे के आइकन
 Hide this icon = यह आइकन छिपाएँ
+Show its text on the bar = इसका टेक्स्ट बार पर दिखाएँ
 An arrow for the other tray icons = दूसरे ट्रे आइकन के लिए तीर
 Opens them next to the bar instead of in quick settings = इन्हें त्वरित सेटिंग के बजाय बार के पास खोलता है
 Show on the bar = बार पर दिखाएँ

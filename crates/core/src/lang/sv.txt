@@ -377,6 +377,7 @@ Clock and status = Klocka och status
 Pin icons = Fäst ikoner
 Tray icons = Systemfältets ikoner
 Hide this icon = Dölj den här ikonen
+Show its text on the bar = Visa dess text i fältet
 An arrow for the other tray icons = En pil för de andra ikonerna i systemfältet
 Opens them next to the bar instead of in quick settings = Öppnar dem intill fältet i stället för i snabbinställningarna
 Show on the bar = Visa på fältet

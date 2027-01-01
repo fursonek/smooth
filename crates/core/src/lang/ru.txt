@@ -378,6 +378,7 @@ Clock and status = Часы и состояние
 Pin icons = Закрепить значки
 Tray icons = Значки трея
 Hide this icon = Скрыть этот значок
+Show its text on the bar = Показывать его текст на панели
 An arrow for the other tray icons = Стрелка для остальных значков
 Opens them next to the bar instead of in quick settings = Открывает их у панели, а не в быстрых настройках
 Show on the bar = Показывать на панели

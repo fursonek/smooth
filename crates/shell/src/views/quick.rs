@@ -48,13 +48,21 @@ pub(super) fn toggle_hidden(key: String) -> Act {
     Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_hidden(&key)))
 }
 
+pub(super) fn toggle_words(key: String) -> Act {
+    Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_words(&key)))
+}
+
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
+    tray_button(ui, i, q, q);
+}
+/// The picture in `at`, and all of `q` to click.
+pub(super) fn tray_button(ui: &mut Ui, i: usize, q: Rect, at: Rect) {
     let (tip, key) = (tray_label(ui.st, i), ui.st.tray[i].pin_key.clone());
     if ui.st.tray_drag.as_ref().is_some_and(|d| d.key == key) {
         // It hangs on the pointer, and this is where it would go.
-        ui.p.fill(q.center(26.0, 26.0), 9.0, ui.c.track);
+        ui.p.fill(at.center(26.0, 26.0), 9.0, ui.c.track);
     } else {
-        ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+        ui.picture(&IconRef::File(format!("tray:{i}")), at.center(16.0, 16.0));
     }
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
@@ -731,7 +739,13 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 } else {
                     ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key.clone()));
                     row.cut_right(50.0);
-                    ui.icon_button(row.cut_right(28.0).center(28.0, 28.0), g::HIDE, tr("Hide this icon"), toggle_hidden(key)).tip = Some(tr("Hide this icon").into());
+                    ui.icon_button(row.cut_right(28.0).center(28.0, 28.0), g::HIDE, tr("Hide this icon"), toggle_hidden(key.clone())).tip = Some(tr("Hide this icon").into());
+                    if on && !st.cfg.bar.edge.upright() {
+                        let (r, on, label) = (row.cut_right(28.0).center(28.0, 28.0), st.cfg.bar.has_tray_words(&key), tr("Show its text on the bar"));
+                        ui.p.icon(g::TEXT, r, 15.0, if on { c.accent } else { c.dim });
+                        let s = ui.spot(r, label, 14.0, toggle_words(key));
+                        (s.role, s.tip) = (Role::Toggle(on), Some(label.into()));
+                    }
                     row.cut_right(6.0);
                 }
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));

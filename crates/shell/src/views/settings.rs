@@ -1460,6 +1460,7 @@ mod tests {
             "bar.tray_order",
             "bar.by_tray",
             "bar.tray_hidden",
+            "bar.tray_words",
             "pill.words",
             "pill.quiet",
             "search.own",

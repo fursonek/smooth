@@ -1262,6 +1262,14 @@ impl State {
         all.dedup();
         all
     }
+    /// What a pinned tray icon says next to it, if that was asked for. The name of its program alone is nothing new, and an
+    /// upright bar has no room.
+    pub fn tray_words(&self, i: usize) -> Option<(String, String)> {
+        let t = self.tray.get(i).filter(|t| !self.cfg.bar.edge.upright() && self.cfg.bar.has_tray_words(&t.pin_key))?;
+        let tip = t.tip.trim().to_lowercase();
+        let new = !tip.is_empty() && !self.apps.iter().any(|a| a.name.to_lowercase() == tip);
+        new.then(|| smooth_core::config::tray_words(&t.tip))
+    }
     /// All tray icons somebody wants to see, in their order for the panels.
     pub fn tray_icons(&self) -> Vec<usize> {
         let bar = &self.cfg.bar;

@@ -377,6 +377,7 @@ Clock and status = Uhr und Status
 Pin icons = Symbole anheften
 Tray icons = Tray-Symbole
 Hide this icon = Dieses Symbol ausblenden
+Show its text on the bar = Seinen Text auf der Leiste anzeigen
 An arrow for the other tray icons = Ein Pfeil für die übrigen Tray-Symbole
 Opens them next to the bar instead of in quick settings = Öffnet sie an der Leiste statt in den Schnelleinstellungen
 Show on the bar = In der Leiste anzeigen

@@ -144,6 +144,9 @@ select the count to see the rest in quick settings. If a click on an app that on
 *Open by its tray icon* in its menu on the bar. Switch on *An arrow for the other tray icons* there to open all that are not pinned
 in a small panel at the bar instead.
 
+Some icons say something worth reading all the time, such as the next event in Notion Calendar. The button with the letters beside a pinned
+one, under *Settings → Islands → Tray icons*, puts that text next to it on the bar.
+
 If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
 switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.

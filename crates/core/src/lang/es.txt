@@ -380,6 +380,7 @@ Clock and status = Reloj y estado
 Pin icons = Anclar iconos
 Tray icons = Iconos de la bandeja
 Hide this icon = Ocultar este icono
+Show its text on the bar = Mostrar su texto en la barra
 An arrow for the other tray icons = Una flecha para los demás iconos
 Opens them next to the bar instead of in quick settings = Los abre junto a la barra en vez de en la configuración rápida
 Show on the bar = Mostrar en la barra

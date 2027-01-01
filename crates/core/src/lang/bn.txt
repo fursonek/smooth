@@ -376,6 +376,7 @@ Clock and status = ঘড়ি ও স্ট্যাটাস
 Pin icons = আইকন পিন করো
 Tray icons = ট্রে আইকন
 Hide this icon = এই আইকন লুকাও
+Show its text on the bar = এর লেখা বারে দেখাও
 An arrow for the other tray icons = অন্য ট্রে আইকনের জন্য একটি তীর
 Opens them next to the bar instead of in quick settings = দ্রুত সেটিংসে নয়, বারের পাশেই সেগুলো খোলে
 Show on the bar = বারে দেখাও
