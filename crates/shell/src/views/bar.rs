@@ -177,8 +177,8 @@ pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
         _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
-        Meters::Full => CPU,
+        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU | TRAFFIC,
+        Meters::Full => CPU | TRAFFIC,
         _ => 0,
     }
 }
@@ -336,6 +336,49 @@ pub fn speed(bar: &Bar, v: f64) -> String {
 /// One that is as wide as they usually get, so that the island does not change its size all the time.
 fn wide_speed(bar: &Bar) -> String {
     speed(bar, if bar.bits { 11.1e6 } else { 93.1e6 })
+}
+
+const PAIR_SIZE: f32 = 10.0;
+const PAIR_LINE: f32 = 16.0;
+
+/// Recent traffic as a small filled curve while the network is up.
+fn network_activity(f: &mut Flow, st: &State) {
+    const W: f32 = 38.0;
+    const H: f32 = 24.0;
+    let c = f.c;
+    let online = st.net.online;
+    let mut hist: Vec<f32> = st.traffic.iter().map(|(d, u)| d + u).collect();
+    if hist.len() > 32 {
+        hist.drain(..hist.len() - 32);
+    }
+    let peak = hist.iter().copied().fold(64.0 * 1024.0, f32::max);
+    let mut values = vec![0.0f32; 32 - hist.len().min(32)];
+    values.extend(hist.iter().map(|v| (v / peak).sqrt().clamp(0.0, 1.0)));
+    f.add(W, move |ui, r| {
+        if !online {
+            ui.p.icon(g::OFFLINE, r, 16.0, c.bad);
+            return;
+        }
+        let area = rect(r.x, r.cy() - H / 2.0 + 2.0, W, H - 4.0);
+        ui.p.chart(area, &values, 1.44, c.accent, true);
+    });
+}
+
+/// Two small lines of network speed, upload above download.
+fn net_speed_pair(f: &mut Flow, up: f64, down: f64, bar: &Bar) {
+    let c = f.c;
+    let glyph_w = ['↑', '↓'].into_iter().map(|g| f.sh.measure(&g.to_string(), PAIR_SIZE, 600, None).0).fold(0.0, f32::max).ceil() + 3.0;
+    let like = wide_speed(bar);
+    let value_w = f.sh.measure(&like, PAIR_SIZE, 400, None).0.ceil() + 1.0;
+    let (up, down) = (speed(bar, up), speed(bar, down));
+    f.add(glyph_w + value_w, move |ui, r| {
+        let top = r.cy() - PAIR_LINE;
+        for (i, (glyph, v)) in [('↑', &up), ('↓', &down)].into_iter().enumerate() {
+            let line = rect(r.x, top + i as f32 * PAIR_LINE, r.w, PAIR_LINE);
+            ui.p.text(&glyph.to_string(), rect(line.x, line.y, glyph_w, PAIR_LINE), Ui::style(PAIR_SIZE, 600, c.accent, Align::Left));
+            ui.p.text(v, rect(line.x + glyph_w, line.y, value_w, PAIR_LINE), Ui::style(PAIR_SIZE, 400, c.text, Align::Left));
+        }
+    });
 }
 
 /// Stands for the graphics card, for which the font has no sign.
@@ -826,12 +869,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
         }
         Island::Network => {
-            for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), 13.0, 600, c.accent);
-                f.gap(4.0);
-                f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
-                f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
-            }
+            network_activity(f, st);
+            f.gap(7.0);
+            net_speed_pair(f, st.stats.up, st.stats.down, &st.cfg.bar);
         }
         Island::Ai => {
             let cfg = &st.cfg.ai;
