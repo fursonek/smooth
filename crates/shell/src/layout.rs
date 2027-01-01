@@ -243,13 +243,23 @@ pub fn follow_island(edge: Edge, at: (f32, f32), was: Rect, is: Rect) -> (f32, f
     let ((x, y), (was, is), (len, _)) = (edge.turn(at), (edge.turn((was.x, was.y)).0, edge.turn((is.x, is.y)).0), edge.turn((is.w, is.h)));
     edge.turn((is + (x - was).clamp(0.0, len), y))
 }
-/// A corner of the screen, clear of the bar.
-pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
+/// A corner of the screen, as far from the edges as the bar is, and clear of the bar while that is out. `pill`: where the pill
+/// is when it came out without the others.
+pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), out: bool, pill: Option<Rect>) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
     let top = matches!(c, Corner::TopLeft | Corner::TopRight);
-    let far = |edge: Edge| if st.cfg.bar.edge == edge { strip(st) + MARGIN } else { MARGIN };
-    let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
-    rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
+    let place = |clear: bool| {
+        let far = |edge: Edge| if clear && st.cfg.bar.edge == edge { strip(st) + MARGIN } else { st.cfg.bar.distance };
+        let x = if left { far(Edge::Left) } else { ctx.w - s.0 - far(Edge::Right) };
+        rect(x, if top { far(Edge::Top) } else { ctx.h - s.1 - far(Edge::Bottom) }, s.0, s.1)
+    };
+    let at = place(out);
+    let meets = |p: Rect| p.x < at.right() && at.x < p.right() && p.y < at.bottom() && at.y < p.bottom();
+    if pill.is_some_and(meets) {
+        place(true)
+    } else {
+        at
+    }
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
@@ -352,11 +362,32 @@ mod tests {
     #[test]
     fn a_card_in_a_corner_is_clear_of_the_bar() {
         let (ctx, mut st) = screen(1920.0, 1080.0);
-        for edge in Edge::ALL.iter().copied() {
-            st.cfg.bar.edge = edge;
+        for (edge, distance) in Edge::ALL.iter().flat_map(|e| [(*e, 0.0), (*e, 16.0), (*e, 24.0)]) {
+            (st.cfg.bar.edge, st.cfg.bar.distance) = (edge, distance);
             for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
-                let r = corner(&st, ctx, c, (360.0, 90.0));
-                assert!(on_screen(ctx, r) && edge.seat((ctx.w, ctx.h), r).off >= strip(&st) + MARGIN, "{edge:?} {c:?} {r:?}");
+                let r = corner(&st, ctx, c, (360.0, 90.0), true, None);
+                let inside = r.x >= distance && r.right() <= ctx.w - distance && r.y >= distance && r.bottom() <= ctx.h - distance;
+                assert!(inside && edge.seat((ctx.w, ctx.h), r).off >= strip(&st) + MARGIN, "{edge:?} {distance} {c:?} {r:?}");
+            }
+        }
+    }
+    #[test]
+    fn a_card_uses_the_place_of_a_bar_that_is_away() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let size = (360.0, 90.0);
+        for (edge, distance) in Edge::ALL.iter().flat_map(|e| [(*e, 0.0), (*e, 16.0), (*e, 24.0)]) {
+            (st.cfg.bar.edge, st.cfg.bar.distance) = (edge, distance);
+            for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
+                let away = corner(&st, ctx, c, size, false, None);
+                let x = if matches!(c, Corner::TopLeft | Corner::BottomLeft) { distance } else { ctx.w - size.0 - distance };
+                let y = if matches!(c, Corner::TopLeft | Corner::TopRight) { distance } else { ctx.h - size.1 - distance };
+                assert_eq!(away, rect(x, y, size.0, size.1), "{edge:?} {c:?}");
+                // A pill that came out alone only matters where it is in the way.
+                let pill = |at| edge.place((ctx.w, ctx.h), Seat { at, len: 100.0, off: st.cfg.bar.distance, deep: bar::PILL_H });
+                let middle = pill((edge.turn((ctx.w, ctx.h)).0 - 100.0) / 2.0);
+                assert_eq!(corner(&st, ctx, c, size, false, Some(middle)), away, "{edge:?} {c:?}");
+                let there = pill(edge.turn(away.center_point()).0 - 50.0);
+                assert!(apart(corner(&st, ctx, c, size, false, Some(there)), there), "{edge:?} {distance} {c:?}");
             }
         }
     }
