@@ -121,7 +121,7 @@ fn rank(query: &str, name: &str, slips: bool) -> Option<i32> {
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {
-        let q: Vec<char> = plain(word).chars().collect();
+        let q: Vec<char> = letters(word).into_iter().map(fold).collect();
         if q.is_empty() {
             continue;
         }
@@ -350,7 +350,7 @@ mod tests {
     }
     #[test]
     fn letters_that_stand_for_two() {
-        for (query, name) in [("strasse", "Hauptstraße"), ("straße", "Strasse"), ("aeroskobing", "Ærøskøbing"), ("coeur", "Cœur"), ("STRASSE", "STRAẞE")] {
+        for (query, name) in [("strasse", "Hauptstraße"), ("straße", "Strasse"), ("aeroskobing", "Ærøskøbing"), ("coeur", "Cœur"), ("Œ", "oe"), ("STRASSE", "STRAẞE")] {
             assert!(score(query, name).is_some_and(|s| s >= 260), "{query}");
         }
     }
