@@ -165,13 +165,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     // Typed in the other layout by mistake. What was typed right comes first.
     let mistaken = |name: &str| other.as_deref().filter(|o| o.is_ascii() || !name.is_ascii()).and_then(|o| search::score_exact(o, name)).map(|s| s - 90);
     let score = |name: &str| search::score(q, name).max(mistaken(name));
-    let habits = st.habits.lifts(q);
+    let habits = st.habits.lifts(q, smooth_platform::util::now());
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
     for a in &st.apps {
-        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)) {
+        let lift = habit(&a.id);
+        let base = score(&a.name).max(search::program_score(q, &a.target)).or_else(|| (lift > 0 && search::program_prefix(q, &a.target)).then_some(700));
+        if let Some(s) = base {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, a, s + known + habit(&a.id)));
+            v.push(app_hit(st, a, s + known + lift));
         }
     }
     let commands: [(&'static str, char, Act); 18] = [
@@ -328,12 +330,35 @@ mod tests {
     #[test]
     fn what_was_chosen_before_comes_first() {
         let mut st = state();
+        let now = smooth_platform::util::now();
         let first = |st: &State, q: &str| results(st, q)[0].title.clone();
         assert_eq!(first(&st, "not"), "Notion");
         let chosen = results(&st, "not").into_iter().find(|h| h.title == "Notepad").unwrap();
-        st.habits.learn("not", habit(&chosen).unwrap(), 1);
+        st.habits.learn("not", habit(&chosen).unwrap(), now);
         assert_eq!((first(&st, "not"), first(&st, "no"), first(&st, "noti")), ("Notepad".into(), "Notepad".into(), "Notion".into()));
         assert!(results(&st, "zzzz").iter().all(|h| habit(h).is_none()), "the web is not remembered");
+    }
+    #[test]
+    fn learned_habits_lift_telegram_on_tel_and_cmd_on_c() {
+        let mut st = state();
+        let now = smooth_platform::util::now();
+        st.apps.extend([
+            App { id: "telnet".into(), name: "Telnet".into(), ..Default::default() },
+            App { id: "telegram".into(), name: "Telegram".into(), ..Default::default() },
+            App { id: "camera".into(), name: "Camera".into(), ..Default::default() },
+            App { id: "cmd".into(), name: "Eingabeaufforderung".into(), target: r"C:\Windows\System32\cmd.exe".into(), ..Default::default() },
+        ]);
+        // Before learning: shorter "Telnet" wins "tel", and "c" does not show localized cmd.exe.
+        assert_eq!(results(&st, "tel")[0].title, "Telnet");
+        assert_eq!(results(&st, "c")[0].title, "Camera");
+        // Choosing Telegram after searching "tele" lifts it to #1 for "tel" too.
+        st.habits.learn("tele", "telegram", now - 2);
+        st.habits.learn("tele", "telegram", now - 1);
+        assert_eq!(results(&st, "tel")[0].title, "Telegram");
+        // Choosing cmd.exe via "cmd" lifts it even on a 1-letter "c" query.
+        st.habits.learn("cmd", "cmd", now - 2);
+        st.habits.learn("cmd", "cmd", now - 1);
+        assert_eq!(results(&st, "c")[0].title, "Eingabeaufforderung");
     }
     #[test]
     fn settings_answer_to_what_people_call_them() {
