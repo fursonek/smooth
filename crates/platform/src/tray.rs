@@ -4,6 +4,7 @@ use crate::image::{self, Pixels};
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use smooth_core::config::tray_key;
+use smooth_core::tray_refresh::Missed;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -362,8 +363,8 @@ impl Restart {
     }
 }
 
-/// The routine retries ask only programs without an icon, not ones that would take it away and add it
-/// again. After Explorer was in front, existing icons also need a one-time refresh.
+/// The routine retries ask only programs without an icon, not ones that would take it away and add it again. Those are left
+/// to `Missed`.
 fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], who: impl Fn(isize) -> (u32, isize)) -> Vec<isize> {
     let known: Vec<_> = icons.iter().map(|i| who(i.hwnd)).chain([(std::process::id(), 0)]).collect();
     windows.into_iter().filter(|w| !known.contains(&who(*w))).collect()
@@ -438,6 +439,7 @@ struct Host {
     asked: Asked,
     /// The last picture of icons that were removed, in case they come back without one.
     retired: Vec<Icon>,
+    missed: Missed,
     /// How many of `CALLS` are over.
     calls: usize,
 }
@@ -756,7 +758,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut fallback = None;
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    let Host { icons, post, restart, retired, asked, .. } = host;
+                    let Host { icons, post, restart, retired, asked, missed, .. } = host;
+                    if r.what <= MODIFY && r.flags & NIF_ICON.0 != 0 {
+                        missed.heard(r.hwnd);
+                    }
                     let image = |i| image::from_hicon(HICON(i as _));
                     let result = apply(&mut *icons, &r, image, crate::wins::exists, |i| {
                         remember_icon(retired, &i);
@@ -866,11 +871,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     if back {
-                        // Even an icon already here may have missed a change while Explorer was first.
-                        // Ask its callback window once for this recovery, not at each ordinary timer tick.
-                        let more = host.missing();
-                        ask = smooth_core::tray_refresh::after_raise(std::mem::take(&mut ask), more, host.icons.iter().map(|i| i.hwnd), std::process::id(), window_pid(bar), window_pid);
+                        ask.extend(host.missing());
+                        host.missed.again();
                     }
+                    let others = |w: &isize| ![0, std::process::id(), window_pid(bar)].contains(&window_pid(*w));
+                    ask.extend(host.missed.tick(host.icons.iter().map(|i| i.hwnd).filter(others)));
+                    ask.sort_unstable();
+                    ask.dedup();
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
@@ -909,7 +916,17 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), retired: vec![], calls: 0 }));
+        HOST.set(Some(Host {
+            icons: vec![],
+            badges: Badges::new(),
+            progress: HashMap::new(),
+            post,
+            restart: Restart::default(),
+            asked: Asked::default(),
+            retired: vec![],
+            missed: Missed::default(),
+            calls: 0,
+        }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1277,27 +1294,6 @@ mod tests {
         assert_eq!(without_icon(1..=5, &icons, who(0, owner)), [3, 4]);
         assert_eq!(without_icon(1..=5, &[], who(0, owner)), [1, 2, 3, 4]);
         assert_eq!(without_icon(1..=5, &icons, who(7, owner)), [1, 3, 4], "in Explorer, the icon of one window says nothing about another");
-    }
-    #[test]
-    fn raising_after_explorer_refreshes_known_callbacks_without_using_up_missing_retries() {
-        let own = std::process::id();
-        let owner = |h| match h {
-            41..=43 => own.wrapping_add(1),
-            50 => own.wrapping_add(2),
-            60 => own.wrapping_add(3),
-            _ => own,
-        };
-        let icons = [Icon { hwnd: 42, ..Default::default() }, Icon { hwnd: 43, ..Default::default() }, Icon { hwnd: 60, ..Default::default() }];
-        let mut asked = Asked::default();
-        // Normal startup and panel-open retries still exclude the existing icons' processes.
-        assert_eq!(asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner)), [50]);
-        let missing = asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner));
-        let ask = smooth_core::tray_refresh::after_raise(vec![43], missing, icons.iter().map(|i| i.hwnd), own, owner(60), owner);
-        assert_eq!(ask, [43, 50, 42], "refresh only callback windows, without repeating the Explorer or restart request");
-        for _ in 2..TRIES {
-            assert_eq!(asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner)), [50]);
-        }
-        assert!(asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner)).is_empty());
     }
     #[test]
     fn nobody_is_asked_for_an_icon_forever() {

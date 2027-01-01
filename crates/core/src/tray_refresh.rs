@@ -1,18 +1,40 @@
-//! Requests to resend tray icons after the tray has regained precedence over Explorer.
+//! Tray icons that may have changed while Explorer was in front, where we could not hear of it.
+use std::collections::HashSet;
 
-/// Keep recovery requests already due, ask missing owners, and refresh existing icon callbacks
-/// once after a successful raise. An icon can be out of date even if it is not missing.
-pub fn after_raise(mut pending: Vec<isize>, missing: impl IntoIterator<Item = isize>, known: impl IntoIterator<Item = isize>, ours: u32, explorer: u32, pid: impl Fn(isize) -> u32) -> Vec<isize> {
-    let refresh = known.into_iter().filter(|w| {
-        let owner = pid(*w);
-        owner != 0 && owner != ours && owner != explorer
-    });
-    for w in missing.into_iter().chain(refresh) {
-        if !pending.contains(&w) {
-            pending.push(w);
+/// Explorer has to stay behind for about fifteen seconds: `tick` is called at once, and then every two seconds.
+const CALM: u8 = 8;
+
+/// Asked for its icon again, a program may take it away for a moment, and Explorer can come to the front every few seconds. So
+/// that waits until it has stayed behind for a while, and leaves out who has sent a new picture since: that one is up to date.
+#[derive(Default)]
+pub struct Missed {
+    wait: u8,
+    heard: HashSet<isize>,
+}
+impl Missed {
+    /// Explorer was in front until now.
+    pub fn again(&mut self) {
+        self.wait = CALM;
+        self.heard.clear();
+    }
+    /// This window has sent a new picture for its icon.
+    pub fn heard(&mut self, window: isize) {
+        if self.wait > 0 {
+            self.heard.insert(window);
         }
     }
-    pending
+    /// Which of the windows with an icon to ask now.
+    pub fn tick(&mut self, windows: impl IntoIterator<Item = isize>) -> Vec<isize> {
+        if self.wait == 0 {
+            return vec![];
+        }
+        self.wait -= 1;
+        if self.wait > 0 {
+            return vec![];
+        }
+        let mut done = std::mem::take(&mut self.heard);
+        windows.into_iter().filter(|w| done.insert(*w)).collect()
+    }
 }
 
 #[cfg(test)]
@@ -20,21 +42,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_icon_that_missed_a_change_is_asked_even_when_it_is_already_known() {
-        // Restart and missing-icon requests already exist. Window 42 has a stale icon and would
-        // be skipped by the missing-icon PID filter; 43 is another icon of the same process.
-        let pid = |w| match w {
-            42 | 43 => 7,
-            50 => 8,
-            80 => 100,
-            81 => 101,
-            _ => 0,
-        };
-        assert_eq!(after_raise(vec![43, 10], [10, 50], [42, 42, 43, 80, 81, 99], 100, 101, pid), [43, 10, 50, 42]);
-    }
-
-    #[test]
-    fn existing_startup_and_restart_requests_are_not_lost() {
-        assert_eq!(after_raise(vec![7], [7, 8], [], 1, 2, |_| 0), [7, 8]);
+    fn only_silent_icons_are_asked_and_only_once_explorer_stays_behind() {
+        const ICONS: [isize; 4] = [1, 2, 2, 3];
+        let mut m = Missed::default();
+        let ticks = |m: &mut Missed, n: u8| (0..n).flat_map(|_| m.tick(ICONS)).collect::<Vec<_>>();
+        assert!(ticks(&mut m, 100).is_empty(), "nothing was missed");
+        // It comes to the front again and again, as it does while the desktop is in use.
+        for _ in 0..20 {
+            m.again();
+            m.heard(3);
+            assert!(ticks(&mut m, CALM - 1).is_empty());
+        }
+        m.again();
+        m.heard(1);
+        assert_eq!(ticks(&mut m, CALM), [2, 3], "1 is up to date, and what 3 sent before may be old");
+        assert!(ticks(&mut m, 100).is_empty(), "once is enough");
     }
 }
