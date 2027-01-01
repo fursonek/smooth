@@ -37,6 +37,8 @@ pub struct Plan {
     pub windows: Vec<Window>,
     /// What is left to spend, where one pays by use.
     pub balance: Option<Money>,
+    /// What was used on single days, the oldest first, if somebody wrote it down.
+    pub days: Vec<(Date, Money)>,
     /// When the numbers were written, Unix seconds.
     pub seen: i64,
     /// How often a limit can still be reset by hand.
@@ -89,6 +91,13 @@ impl Window {
 }
 
 impl Plan {
+    /// The last days since the first one something is known of, `n` at most, today at the end. Nothing if it is all longer ago.
+    pub fn lately(&self, today: Date, n: i64) -> Vec<(Date, Money)> {
+        let known = |d: &&(Date, Money)| d.0 > today.add(-n) && d.0 <= today;
+        let Some((first, some)) = self.days.iter().find(known) else { return vec![] };
+        let on = |d: Date| self.days.iter().find(|x| x.0 == d).map_or(Money { amount: 0.0, unit: some.unit.clone() }, |x| x.1.clone());
+        (first.days()..=today.days()).map(Date::from_days).map(|d| (d, on(d))).collect()
+    }
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
@@ -385,14 +394,25 @@ pub fn t3(json: &str) -> Option<Plan> {
         maker,
         windows,
         balance: None,
+        days: vec![],
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
         spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
     })
 }
 
+/// `"days": {"2026-12-24": 0.4, "2026-12-25": 1.2}`, in any order. No more than a year, whatever is in there.
+fn days(v: &Value, unit: &str) -> Vec<(Date, Money)> {
+    let Some(all) = v.get("days").and_then(Value::as_object) else { return vec![] };
+    let one = |k: &String| Some((Date::parse(k)?, Money::new(num(v.get("days")?, &[k])?, unit).filter(|m| m.amount >= 0.0)?));
+    let mut out: Vec<_> = all.keys().filter_map(one).collect();
+    out.sort_by_key(|d| d.0);
+    out.dedup_by_key(|d| d.0);
+    out.split_off(out.len().saturating_sub(366))
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "maker": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}],
-/// "balance": 12.5, "currency": "USD"}`
+/// "balance": 12.5, "currency": "USD", "days": {"2026-12-24": 0.4}}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     if let Some(p) = t3(json) {
         return vec![p];
@@ -423,7 +443,16 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let balance = Money::read(v, "balance");
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
         let any = !windows.is_empty() || balance.is_some();
-        any.then(|| Plan { id: format!("{from}#{name}"), maker: text("maker").unwrap_or_else(|| name.clone()), name, windows, balance, seen, spare: 0 })
+        any.then(|| Plan {
+            id: format!("{from}#{name}"),
+            maker: text("maker").unwrap_or_else(|| name.clone()),
+            name,
+            windows,
+            balance,
+            days: days(v, &text("currency").unwrap_or_default()),
+            seen,
+            spare: 0,
+        })
     };
     list.iter().filter_map(plan).collect()
 }
@@ -433,6 +462,20 @@ mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { used, resets_at, length, ..Default::default() }
+    }
+    #[test]
+    fn days_are_put_in_order_and_filled_up() {
+        let json = r#"{"name":"API","balance":5,"currency":"USD","days":{"2026-12-24":"1.5","2026-12-22":0.25,"2026-12-23":-1,"2026-12-21":"NaN","someday":3,"2027-01-09":9}}"#;
+        let p = own(json, "f", 0).remove(0);
+        let day = |d| Date::new(2026, 12, d);
+        assert_eq!(p.days.iter().map(|d| (d.0, d.1.amount)).collect::<Vec<_>>(), [(day(22), 0.25), (day(24), 1.5), (Date::new(2027, 1, 9), 9.0)]);
+        let lately = |today, n| p.lately(today, n).into_iter().map(|d| (d.0, d.1.amount)).collect::<Vec<_>>();
+        assert_eq!(lately(day(25), 14), [(day(22), 0.25), (day(23), 0.0), (day(24), 1.5), (day(25), 0.0)], "from the first day to today");
+        assert_eq!(lately(day(25), 2), [(day(24), 1.5), (day(25), 0.0)]);
+        assert!(p.lately(day(25), 14).iter().all(|d| d.1.unit == "USD"));
+        assert_eq!((lately(day(21), 14), lately(Date::new(2026, 12, 31), 5)), (vec![], vec![]), "nothing yet, and nothing any more");
+        assert!(own(r#"{"name":"A","days":{"2026-12-24":1}}"#, "f", 0).is_empty(), "that is no limit");
+        assert!(own(r#"{"name":"A","balance":1,"days":[1,2]}"#, "f", 0)[0].days.is_empty());
     }
     #[test]
     fn ignores_nonfinite_custom_usage() {

@@ -2,11 +2,12 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::config::{Count, Island, Showing, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
-use smooth_core::usage::{seats, Plan, Window};
+use smooth_core::usage::{seats, Money, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::stats::{By, Gpu};
@@ -389,6 +390,12 @@ const GAP: f32 = 10.0;
 const HEAD: f32 = 30.0;
 const LIMIT: f32 = 44.0;
 const LINE: f32 = 20.0;
+/// The place of the days, how many there are at most, and for how many there is room at least: fewer fill it up from the front.
+const DAYS: f32 = 112.0;
+const LATELY: i64 = 14;
+const SLOTS: usize = 7;
+/// How wide a day is at most.
+const TUBE: f32 = 18.0;
 /// Two limits side by side.
 const PAIR: f32 = 32.0;
 /// The worst that is about to happen to an account.
@@ -396,9 +403,10 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().map(|w| w.current(now)).filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| pair(window_name(&w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
+fn plan_height(p: &Plan, now: i64, today: Date) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE
+    let days = if p.lately(today, LATELY).is_empty() { 0.0 } else { DAYS };
+    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + days
 }
 /// The accounts of the panel by service.
 fn groups(st: &State) -> Vec<Vec<&Plan>> {
@@ -424,7 +432,7 @@ fn plans_height(st: &State) -> f32 {
     // The scroll extent and the space reserved by size() must agree. A gap
     // belongs between cards, never after the last one.
     let now = utc(st);
-    let all: Vec<f32> = if st.cfg.ai.grouped { groups(st).iter().map(|g| group_height(g)).collect() } else { plans(st).map(|p| plan_height(p, now)).collect() };
+    let all: Vec<f32> = if st.cfg.ai.grouped { groups(st).iter().map(|g| group_height(g)).collect() } else { plans(st).map(|p| plan_height(p, now, st.today())).collect() };
     all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
 }
 
@@ -570,11 +578,69 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         ui.right(&b.0, l.cut_right(w), 13.0, 600, b.1);
         ui.text(tr("Balance"), l, 13.0, 400, c.dim);
     }
+    let days = p.lately(st.today(), LATELY);
+    if !days.is_empty() {
+        lately_used(ui, q.cut_top(DAYS), &days);
+    }
     if let Some(t) = trouble(p, now) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
     }
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
+    }
+}
+
+/// What was used on each day, a bar for each. Today's stands out.
+fn lately_used(ui: &mut Ui, mut r: Rect, days: &[(Date, Money)]) {
+    let c = ui.c;
+    let mut t = r.cut_top(20.0);
+    // On the first day both would say the same.
+    if days.len() > 1 {
+        let sum = Money { amount: days.iter().map(|d| d.1.amount).sum(), unit: days[0].1.unit.clone() };
+        let all = format!("{}  {}", plural(days.len() as u64, "day", "days"), sum.text());
+        ui.right(&all, t.cut_right(ui.p.measure(&all, 12.0, 400) + 6.0), 12.0, 400, c.faint);
+    }
+    let name = tr("Today");
+    ui.text(name, t.cut_left(ui.p.measure(name, 13.0, 400) + 8.0), 13.0, 400, c.dim);
+    ui.text(&days.last().map_or(String::new(), |d| d.1.text()), t, 13.0, 600, c.text);
+    let mut r = rect(r.x, r.y + 8.0, r.w, r.h - 14.0);
+    let names = r.cut_bottom(20.0);
+    let most = days.iter().map(|d| d.1.amount).fold(0.0, f64::max);
+    for (i, (b, (day, used))) in r.columns(days.len().max(SLOTS), 4.0).into_iter().zip(days).enumerate() {
+        let last = i + 1 == days.len();
+        // A tube for each day, as round as it can be, that fills up from below.
+        let w = b.w.min(TUBE);
+        let tube = rect(b.cx() - w / 2.0, b.y, w, b.h);
+        ui.p.fill(tube, w / 2.0, c.track.alpha(c.track.a * 0.55));
+        if used.amount > 0.0 {
+            let h = w + (tube.h - w) * (used.amount / most) as f32;
+            let full = rect(tube.x, tube.bottom() - h, w, h);
+            let k = if last { 1.0 } else { 0.55 };
+            if last {
+                // A soft light around today's.
+                for (more, a) in [(5.0, 0.07), (2.5, 0.12)] {
+                    ui.p.fill(rect(full.x - more, full.y - more, full.w + 2.0 * more, full.h + 2.0 * more), w / 2.0 + more, c.accent.alpha(a));
+                }
+            }
+            ui.p.fill_gradient(full, w / 2.0, &[(0.0, c.accent.alpha(k)), (1.0, c.accent.alpha(k * 0.45))], false);
+            // The light falls on it from above.
+            ui.p.circle(full.cx(), full.y + w / 2.0, w * 0.17, Color::WHITE.alpha(if last { 0.85 } else { 0.35 }));
+        } else {
+            ui.p.circle(tube.cx(), tube.bottom() - w / 2.0, 2.0, c.faint.alpha(0.6));
+        }
+        // Two weeks have no room for the name of every day.
+        if days.len() <= SLOTS || (days.len() - 1 - i).is_multiple_of(2) {
+            let name = weekday_short(day.weekday());
+            let n = rect(b.cx() - 24.0, names.y + 5.0, 48.0, 15.0);
+            if last {
+                let w = ui.p.measure(name, 10.5, 600) + 12.0;
+                ui.p.fill(n.center(w, 15.0), 7.5, c.accent.alpha(0.2));
+            }
+            ui.center(name, n, 10.5, if last { 600 } else { 400 }, if last { c.text } else { c.faint });
+        }
+        let says = format!("{} · {}", capital(&smooth_core::i18n::long_date(*day)), used.text());
+        let s = ui.spot(rect(b.x - 2.0, r.y, b.w + 4.0, names.bottom() - r.y), &says, 0.0, Act::None);
+        (s.glow, s.tip) = (None, Some(says));
     }
 }
 
@@ -769,7 +835,7 @@ pub fn body(ui: &mut Ui, w: &What) {
             if i > 0 {
                 a.cut_top(GAP);
             }
-            plan(ui, a.cut_top(plan_height(p, now)), p);
+            plan(ui, a.cut_top(plan_height(p, now, st.today())), p);
         }
         return;
     }

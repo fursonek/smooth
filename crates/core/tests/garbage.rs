@@ -123,6 +123,9 @@ fn plan_limits() {
         ],
         |t| usage::own(t, "file", 0).into_iter().for_each(look),
     );
+    feed(&[r#"{"name":"API","balance":4.5,"currency":"USD","days":{"2026-12-23":0.4,"2026-12-24":"1.2"}}"#], |t| {
+        usage::own(t, "file", 0).into_iter().for_each(|p| drop(p.lately(Date::new(2026, 12, 24), 14)))
+    });
     feed(
         &[
             r#"{"usage_report":{"rate_limits":{"limits":[{"group":"session","percent":32,"resets_at":"2026-12-24T21:05:33+00:00","scope":null},{"group":"weekly","percent":7,"scope":{"model":{"display_name":"Opus"}}}]}}}"#,

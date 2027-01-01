@@ -285,6 +285,9 @@ Where you pay by use there is no share, only what is left. Give that instead, or
 ]
 ```
 
+With `"days": { "2026-12-24": 0.40, "2026-12-25": 1.20 }` next to any of these, the panel has a chart of what was used on each of the last 14
+days, in the `currency` of the account.
+
 `currency` is a code of three letters, or a word such as `credits`. `maker` names the service an account belongs to, so that accounts of one
 service stand together. What [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance/) and
 [OpenRouter](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) answer to a question for the balance is understood as
