@@ -1848,7 +1848,7 @@ impl App {
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
-            Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Github(turn, ..) if !jobs::GITHUB.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1870,10 +1870,16 @@ impl App {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
-            Msg::Github(_, v) => {
-                if st.github != v {
+            Msg::Github(_, v, refused) => {
+                if let Some(v) = v.filter(|v| st.github != *v) {
                     st.github = v;
                     self.dirty |= topic::GITHUB;
+                }
+                if std::mem::replace(&mut st.github_refused, refused) != refused {
+                    self.dirty |= topic::VIEW | topic::GITHUB;
+                    if refused {
+                        self.say(tr("GitHub token"), tr("It does not work, so only public contributions are shown"));
+                    }
                 }
             }
             Msg::Limits(accounts, found) => {

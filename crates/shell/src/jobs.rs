@@ -109,7 +109,8 @@ pub enum Msg {
     /// Latitude and longitude of this computer, if Windows tells.
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
-    Github(u64, Vec<(Date, u8, u32)>),
+    /// The contributions, if there was an answer, and whether the saved token is of no use.
+    Github(u64, Option<Vec<(Date, u8, u32)>>, bool),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -531,12 +532,21 @@ pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return;
     }
-    let url = format!("https://github.com/users/{user}/contributions");
+    let user = user.to_string();
     let (link, turn) = (link.clone(), GITHUB.next());
     thread("github", move || {
-        if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(turn, feeds::contributions(&t)));
+        // One that cannot be opened is as useless as one that GitHub does not accept.
+        let (mut days, mut refused) = (None, os::vault::has_github_token());
+        if let Some(token) = os::vault::github_token() {
+            match os::web::post_json("https://api.github.com/graphql", &token, &feeds::github_contributions_query(&user)) {
+                Ok(t) => (days, refused) = (feeds::contributions_json(&t), false),
+                Err(e) if os::web::answered(&e) => refused = os::web::refused(&e),
+                // Without a network the public page does not come either, and what is shown stays.
+                Err(_) => return,
+            }
         }
+        let public = || os::web::get(&format!("https://github.com/users/{user}/contributions")).ok().map(|t| feeds::contributions(&t));
+        link.send(Msg::Github(turn, days.or_else(public), refused));
     });
 }
 

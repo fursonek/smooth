@@ -1332,6 +1332,12 @@ fn feeds(l: &mut List) {
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    if st.github_token {
+        let note = if st.github_refused { tr("It does not work, so only public contributions are shown") } else { tr("Saved encrypted on this PC for private contributions") };
+        l.button(tr("GitHub token"), note, tr("Remove"), Act::GithubTokenClear);
+    } else {
+        l.field(tr("GitHub token"), tr("Optional read-only token for private contributions"), Field::GithubToken, "ghp_…");
+    }
 }
 
 fn privacy(l: &mut List) {
@@ -1353,6 +1359,7 @@ fn privacy(l: &mut List) {
     );
     l.section(tr("What goes online"));
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+    l.note(tr("If you add a GitHub token, it is kept encrypted on this PC with Windows' key and never written to config.toml or exported settings."));
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);

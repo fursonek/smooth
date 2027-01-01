@@ -31,16 +31,36 @@ pub fn get(url: &str) -> Result<String> {
 pub fn get_up_to(url: &str, limit: usize) -> Result<String> {
     fetch(url, limit, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
+/// Send a JSON POST request over HTTPS, with an optional bearer token.
+pub fn post_json(url: &str, token: &str, body: &str) -> Result<String> {
+    let mut headers = "Content-Type: application/json\r\nAccept: application/json\r\n".to_string();
+    if !token.is_empty() {
+        headers.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    fetch_with(url, w!("POST"), Some(&headers), Some(body.as_bytes()), LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
+}
+/// The server does not accept the token that came with the question.
+pub fn refused(e: &Error) -> bool {
+    e.code() == status(401)
+}
+/// The server has answered, though not with what was asked for. Otherwise there may be no network.
+pub fn answered(e: &Error) -> bool {
+    e.code().0 as u32 & 0xffff_0000 == status(0).0 as u32
 }
 fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    fetch_with(url, w!("GET"), None, None, limit, so_far)
+}
+
+fn fetch_with(url: &str, method: PCWSTR, headers: Option<&str>, body: Option<&[u8]>, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -62,8 +82,11 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, method, &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let h_wide: Option<Vec<u16>> = headers.map(|h| h.encode_utf16().collect());
+        let payload = body.unwrap_or(&[]);
+        let len: u32 = payload.len().try_into().map_err(|_| Error::from(E_INVALIDARG))?;
+        WinHttpSendRequest(r.0, h_wide.as_deref(), if payload.is_empty() { None } else { Some(payload.as_ptr() as _) }, len, len, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
@@ -109,6 +132,13 @@ mod tests {
     use super::*;
     fn path(s: &str) -> String {
         String::from_utf16(&request_path(&s.encode_utf16().collect::<Vec<_>>())).unwrap()
+    }
+    #[test]
+    fn an_answer_is_not_a_missing_network() {
+        let e = |code| Error::from_hresult(status(code));
+        assert!(refused(&e(401)) && !refused(&e(403)) && !refused(&e(500)));
+        assert!(answered(&e(401)) && answered(&e(500)));
+        assert!(!answered(&E_INVALIDARG.into()) && !refused(&E_INVALIDARG.into()));
     }
     #[test]
     fn a_missing_path_is_the_root() {

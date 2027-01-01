@@ -1335,7 +1335,7 @@ impl App {
             VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
                 // A password is never copied out.
-                if !s.is_empty() && f != Field::WifiPassword {
+                if !s.is_empty() && !matches!(f, Field::WifiPassword | Field::GithubToken) {
                     clipboard::write(host, &clipboard::Clip::Text(s));
                     if k == VK_X {
                         t.insert("");
@@ -1466,6 +1466,11 @@ impl App {
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();
+                        self.dirty |= topic::VIEW;
+                    }
+                    Some(Field::GithubToken) => {
+                        self.st.drafts.remove(&Field::GithubToken);
+                        self.set_field(None);
                         self.dirty |= topic::VIEW;
                     }
                     _ => self.close(true),

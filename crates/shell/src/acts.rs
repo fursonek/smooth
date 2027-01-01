@@ -728,6 +728,18 @@ impl App {
                 self.close(false);
                 jobs::load_settings(&self.link);
             }
+            Act::GithubTokenClear => {
+                if let Err(e) = vault::set_github_token("") {
+                    self.say(tr("That did not work"), &e.to_string());
+                } else {
+                    (self.st.github_token, self.st.github_refused) = (false, false);
+                    self.st.drafts.remove(&Field::GithubToken);
+                    self.st.github.clear();
+                    jobs::GITHUB.next();
+                    self.later(Tick::Github, 0);
+                    self.dirty |= topic::VIEW | topic::GITHUB;
+                }
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {
@@ -1079,6 +1091,24 @@ impl App {
                     });
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
+                }
+            }
+            Field::GithubToken => {
+                let token = self.st.draft(Field::GithubToken).trim().to_string();
+                self.st.drafts.remove(&Field::GithubToken);
+                self.set_field(None);
+                if !token.is_empty() {
+                    if let Err(e) = vault::set_github_token(&token) {
+                        let unsealed = e.kind() == std::io::ErrorKind::Unsupported;
+                        self.say(tr("That did not work"), &if unsealed { tr("It could not be encrypted, so it was not saved").into() } else { e.to_string() });
+                    } else {
+                        (self.st.github_token, self.st.github_refused) = (true, false);
+                        self.st.github.clear();
+                        jobs::GITHUB.next();
+                        self.later(Tick::Github, 0);
+                        self.dirty |= topic::VIEW | topic::GITHUB;
+                        self.say(tr("GitHub token saved"), "");
+                    }
                 }
             }
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
