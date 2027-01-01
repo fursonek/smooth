@@ -358,6 +358,12 @@ reaches it), whether the pointer called it back, whether something of it is open
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest,
   or every 30 seconds while the screen is off or locked.
 
+## The settings next to a panel
+
+One panel is open at a time (`Shown::panel`), but the settings are a window of their own: who changes something wants to see what it does. While
+something else is open they stay as they are (`Shown::behind`), below it and below the bar, and a click on them closes what is above. Only what is about them
+closes them (`App::about_settings`): their cross, Esc, something they open in another program, and a game or a video that takes their screen.
+
 ## Rows
 
 The bar has three rows of islands: one in the middle of the screen, and one at each end (`bar.order`, `bar.left`, `bar.right`; an island is in

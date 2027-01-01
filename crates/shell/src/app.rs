@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, is_settings, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -373,6 +373,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// What happens now is about the settings, so it may close them. Nothing else does.
+    pub about_settings: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     /// When a panel took the keyboard from a game, until it is lost again.
@@ -585,6 +587,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            about_settings: false,
             before: 0,
             took_from_game: None,
             passing: None,
@@ -2719,7 +2722,8 @@ impl App {
         if changed {
             self.game = game;
             if game {
-                self.close(false);
+                self.shown.behind = None;
+                self.close_any(false);
                 self.take_keys();
             } else {
                 self.take_over();
@@ -2746,8 +2750,12 @@ impl App {
             self.leave_to_game();
         }
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
+        let under = |p: &Option<Panel>| p.as_ref().is_some_and(|p| is_settings(&p.what) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor));
+        if under(&self.shown.panel) {
+            self.close_any(false);
+        } else if under(&self.shown.behind) {
+            self.shown.behind = None;
+            self.dirty |= topic::VIEW;
         }
         self.aside();
     }
@@ -2780,7 +2788,11 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: called || panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true)
+                    || self.shown.behind.as_ref().is_some_and(|p| p.monitor == id)
+                    || cargo
+                    || s.card(&self.st).is_some()
+                    || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
             });
             if s.side != side {
@@ -2867,6 +2879,22 @@ impl App {
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
+    /// Is there room for a panel? The settings are none: they are a window of their own, and stay open next to it.
+    pub fn free(&self) -> bool {
+        self.panel().is_none_or(is_settings)
+    }
+    fn put_up(&mut self, p: Panel) {
+        self.theirs.replaced(self.shown.panel.as_ref().map(|p| &p.what), &p.what);
+        let alone = is_settings(&p.what);
+        let old = self.shown.panel.replace(p).filter(|p| is_settings(&p.what));
+        self.shown.behind = old.or(self.shown.behind.take()).filter(|_| !alone);
+    }
+    /// The settings are used again: what is open above them goes.
+    pub fn back_to_settings(&mut self) {
+        if self.shown.behind.is_some() {
+            self.close(false);
+        }
+    }
     /// The screen to open something on when nobody said which.
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
@@ -2918,8 +2946,7 @@ impl App {
         });
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
-        self.theirs.replaced(self.shown.panel.as_ref().map(|p| &p.what), &what);
-        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.put_up(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
         // Before the keyboard: a hidden window cannot have it.
         self.leave_to_game();
@@ -2967,8 +2994,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
-        self.theirs.replaced(self.shown.panel.as_ref().map(|p| &p.what), &what);
-        self.shown.panel = Some(Panel { what, monitor, from });
+        self.put_up(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
@@ -3068,7 +3094,13 @@ impl App {
             _ => {}
         }
     }
-    /// Close what is open. `back`: return the keyboard to whoever had it.
+    /// Close what is open, be it the settings.
+    pub fn close_any(&mut self, back: bool) {
+        let was = std::mem::replace(&mut self.about_settings, true);
+        self.close(back);
+        self.about_settings = was;
+    }
+    /// Close what is open next to the settings. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.end_peek();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
@@ -3078,7 +3110,11 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        if !self.about_settings && self.panel().is_some_and(is_settings) {
+            return;
+        }
         let Some(p) = self.shown.panel.take() else { return };
+        self.shown.panel = self.shown.behind.take();
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
@@ -3102,7 +3138,10 @@ impl App {
         if back {
             self.hand_back();
         }
-        self.before = 0;
+        // The settings may still have the keyboard, and give it back later.
+        if self.shown.panel.is_none() {
+            self.before = 0;
+        }
         self.took_from_game = None;
         self.leave_to_game();
     }
@@ -3746,7 +3785,7 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
-            let open = self.shown.panel.clone();
+            let open = self.shown.behind.take().or(self.shown.panel.take());
             self.start_over();
             // Stay in the settings while trying things out.
             if let Some(p) = open {

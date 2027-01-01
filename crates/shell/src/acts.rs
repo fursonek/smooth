@@ -128,6 +128,14 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        let was = std::mem::replace(&mut self.about_settings, at.slot == Slot::Window);
+        if self.about_settings {
+            self.back_to_settings();
+        }
+        self.perform(a, at);
+        self.about_settings = was;
+    }
+    fn perform(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
         if chosen {
@@ -274,7 +282,8 @@ impl App {
                 });
             }
             Act::ChooseIcon(id) => {
-                self.close(false);
+                // The dialog would open below the settings.
+                self.close_any(false);
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
@@ -958,7 +967,7 @@ impl App {
             }
             let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.
-            if c == tray::Click::Right || self.shown.panel.is_none() {
+            if c == tray::Click::Right || self.free() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
             tray::click(&t, c, x, y, place);

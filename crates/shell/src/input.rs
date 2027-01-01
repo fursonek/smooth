@@ -4,7 +4,7 @@ use crate::app::{App, Tick};
 use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
 use crate::layout::GAP;
-use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, is_settings, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
 use crate::ui::{g, Role};
@@ -549,10 +549,10 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
+        } else if self.free() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.free() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
@@ -605,13 +605,13 @@ impl App {
         }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.previewed(id, mon) {
-                if self.soft || self.shown.panel.is_none() {
+                if self.soft || self.free() {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
                 return;
             }
         }
-        if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
+        if matches!(s.act, Act::Open(What::Shot)) && self.free() {
             return self.open_soft(What::Shot, mon, r);
         }
         if matches!(s.act, Act::Tray(_)) {
@@ -620,7 +620,7 @@ impl App {
         // An open panel says more than the bubble of an island, which would lie on top of it. One that has grown out of its
         // island is in the place of that, and what is in it still has something to say.
         let own = self.panel().and_then(|w| crate::overlay::grows_from(&self.st, w));
-        if matches!(slot, Slot::Bar(i) if own != Some(i)) && !self.soft && self.shown.panel.is_some() {
+        if matches!(slot, Slot::Bar(i) if own != Some(i)) && !self.soft && !self.free() {
             return;
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
@@ -671,6 +671,9 @@ impl App {
             self.grab = Grab::Beside;
             return;
         }
+        if matches!(hit, Some((Slot::Window, _))) {
+            self.back_to_settings();
+        }
         let opened = self.opened.take().filter(|_| button == Button::Left && !self.soft && self.panel().is_some());
         let spot = hit.and_then(|(slot, place)| self.screens[n].spot(slot, place?));
         if opened.is_some_and(|(from, when)| clicked_again(from, self.pointer(), when.elapsed(), spot.is_none())) {
@@ -697,7 +700,7 @@ impl App {
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
+            if slot == Slot::Window && button == Button::Left {
                 self.resume_tray_input(h);
                 self.set_field(None);
                 if wins::foreground() != h {
@@ -732,7 +735,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if (slot == Slot::Window || slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_)))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -1486,7 +1489,7 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
-                    _ => self.close(true),
+                    _ => self.close_any(true),
                 }
                 return;
             }
@@ -1608,7 +1611,9 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+        // Those of the settings may be there without being meant.
+        let own = [Slot::Menu, if is_settings(&p.what) { Slot::Window } else { Slot::Sheet }, Slot::Pop];
+        let slot = own.into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
@@ -1790,7 +1795,7 @@ impl App {
         use keys::Key;
         let toggle = |a: &mut App, w: What, any: bool| {
             let here = a.here();
-            let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
+            let open = a.shown.panel.as_ref().filter(|_| !a.soft && !a.free()).map(|p| (&p.what, p.monitor));
             match answer(open, &w, here, any) {
                 Answer::Close => a.close(true),
                 Answer::Open => a.open(w, Some(here), None),
@@ -2262,7 +2267,7 @@ impl App {
                     Goal::Open(id) => Hint { does: Does::Copy, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
                 }));
                 let on_pill = load != Load::Other && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if on_pill && self.free() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
@@ -2337,6 +2342,9 @@ impl App {
         }
         let Some(n) = self.index(h) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+        if slot == Slot::Window {
+            self.back_to_settings();
+        }
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),
             (Ask::Value(v), Act::Slide(x)) => {
