@@ -953,3 +953,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Soft pulse = Мягкий пульс
+A gentle ring around a new notification card = Лёгкое кольцо вокруг новой карточки уведомления

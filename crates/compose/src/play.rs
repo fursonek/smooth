@@ -235,6 +235,35 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     shine(&v, &[(0.0, 0.7), (0.15, 1.0), (0.4, 0.75), (1.0, 0.0)], time)?;
     Ok(spot)
 }
+/// A soft ring around a rounded card that expands once and fades out in the compositor.
+pub fn pulse(gfx: &Gfx, size: (f32, f32), radius: f32, col: Color, time: Duration) -> Result<ShapeVisual> {
+    let c = &gfx.compositor;
+    let v = c.CreateShapeVisual()?;
+    v.SetSize(Vector2 { X: size.0, Y: size.1 })?;
+    v.SetCenterPoint(Vector3 { X: size.0 / 2.0, Y: size.1 / 2.0, Z: 0.0 })?;
+    let geo = c.CreateRoundedRectangleGeometry()?;
+    geo.SetSize(Vector2 { X: size.0, Y: size.1 })?;
+    let q = radius.min(size.0 / 2.0).min(size.1 / 2.0);
+    geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
+    let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
+    shape.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
+    shape.SetStrokeThickness(2.0)?;
+    v.Shapes()?.Append(&shape)?;
+    let grow = |name: &HSTRING| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, 1.0)?;
+        a.InsertKeyFrame(1.0, 1.07)?;
+        a.SetDuration(span(time))?;
+        v.StartAnimation(name, &a)
+    };
+    grow(h!("Scale.X"))?;
+    grow(h!("Scale.Y"))?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    [(0.0, 0.0), (0.18, 0.55), (1.0, 0.0)].iter().try_for_each(|(t, o)| a.InsertKeyFrame(*t, *o))?;
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("Opacity"), &a)?;
+    Ok(v)
+}
 /// Brightness over time.
 fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {
     let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;

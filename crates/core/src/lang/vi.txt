@@ -955,3 +955,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Soft pulse = Soft pulse
+A gentle ring around a new notification card = A gentle ring around a new notification card

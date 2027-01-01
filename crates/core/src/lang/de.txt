@@ -952,3 +952,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Soft pulse = Sanfter Puls
+A gentle ring around a new notification card = Ein dezenter Ring um eine neue Benachrichtigungskarte

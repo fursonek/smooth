@@ -953,3 +953,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Soft pulse = Soft pulse
+A gentle ring around a new notification card = A gentle ring around a new notification card

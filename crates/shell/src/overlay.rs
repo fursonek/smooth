@@ -806,6 +806,13 @@ impl Overlay {
                         // A notification must not cover what somebody has opened.
                         let all = self.panels.Children()?;
                         if p.what == What::Note {
+                            if st.cfg.alerts.pulse && !st.saving() && !motion.bloom().is_zero() {
+                                let rad = views::radius(st, &What::Note, (r.w, r.h)) * self.scale;
+                                let col = st.pal.accent;
+                                if let Ok(ring) = smooth_compose::play::pulse(&self.gfx, (r.w * self.scale, r.h * self.scale), rad, col, Duration::from_millis(900)) {
+                                    let _ = s.glass.root.Children().and_then(|ch| ch.InsertAtBottom(&ring));
+                                }
+                            }
                             all.InsertAtBottom(&s.glass.root)?
                         } else {
                             all.InsertAtTop(&s.glass.root)?

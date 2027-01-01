@@ -957,3 +957,5 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Soft pulse = Soft pulse
+A gentle ring around a new notification card = A gentle ring around a new notification card
