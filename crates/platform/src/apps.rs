@@ -416,6 +416,17 @@ fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
     })
 }
 
+/// Resolves a package-relative asset path (from `ms-appx:///...`) to a file on disk.
+pub(crate) fn package_asset(id: &str, rel: &str) -> Option<String> {
+    let i: IShellItem2 = item(id).ok()?.cast().ok()?;
+    let (name, place) = (prop(&i, &PACKAGE_NAME), prop(&i, &PACKAGE_PLACE));
+    let direct = (!place.is_empty()).then(|| Path::new(&place).join(rel.replace('/', "\\")));
+    let mut buf = [0u16; 1024];
+    let ask = format!("@{{{name}?ms-resource:///Files/{}}}", rel.replace('\\', "/"));
+    let indirect = (!name.is_empty()).then(|| unsafe { SHLoadIndirectString(&HSTRING::from(ask), &mut buf, None) }.is_ok().then(|| PathBuf::from(crate::util::text(&buf)))).flatten();
+    indirect.into_iter().chain(direct).find(|p| p.is_absolute() && p.is_file()).map(|p| p.to_string_lossy().into_owned())
+}
+
 /// The icon of an app id or of any file. `px` is the wanted size in pixels, `light` what it is to be seen on.
 pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
@@ -513,7 +524,7 @@ fn drawn(it: &IShellItem, px: i32, near: bool) -> Result<Option<Pixels>> {
         Ok(p)
     }
 }
-fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
+pub(crate) fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
     unsafe {
         let mut h = HICON::default();
         SHDefExtractIconW(path, index, 0, Some(&mut h), None, px as u32).ok().ok()?;

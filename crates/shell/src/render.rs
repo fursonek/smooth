@@ -450,7 +450,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-recent" => {
             let files = [r"C:\Work\Garden.txt", r"C:\One\Letter.txt", r"C:\Two\Letter.txt"].map(String::from).to_vec();
-            st.jumps = vec![smooth_core::jumps::Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }];
+            st.jumps = vec![smooth_core::jumps::Group { title: tr("Recent").into(), tasks: false, jumps: smooth_core::jumps::documents(files) }];
             What::Menu(Menu::App("Notes".into()))
         }
         "settings-town" => {
@@ -991,8 +991,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
-    let jump = |label: &str| smooth_core::jumps::Jump { label: label.into(), ..Default::default() };
-    st.jumps = vec![smooth_core::jumps::Group { title: "Recent Folders".into(), jumps: ["Letters", "Recipes", "garden-planner [SSH: greenhouse]"].map(jump).to_vec() }];
+    let jump = |label: &str| smooth_core::jumps::Jump { label: label.into(), exe: r"C:\Windows\explorer.exe".into(), icon: r"shell32.dll".into(), icon_index: -4, ..Default::default() };
+    st.jumps = vec![smooth_core::jumps::Group { title: "Recent Folders".into(), tasks: false, jumps: ["Letters", "Recipes", "garden-planner [SSH: greenhouse]"].map(jump).to_vec() }];
     st.tasks = ids
         .iter()
         .enumerate()

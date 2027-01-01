@@ -15,6 +15,7 @@ use smooth_platform::util;
 
 struct Item {
     glyph: char,
+    icon: String,
     label: String,
     act: Act,
     bad: bool,
@@ -45,9 +46,9 @@ pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let i = |glyph, label: &str, act| Some(Item { glyph, icon: String::new(), label: label.into(), act, bad: false });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, icon: String::new(), label: label.into(), act, bad: true });
+    let says = |glyph, label| Some(Item { glyph, icon: String::new(), label, act: Act::None, bad: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -58,12 +59,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
             let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
             for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
-                let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
+                let glyph = if group.tasks { g::RIGHT } else { g::CLOCK };
                 if !group.title.is_empty() {
                     v.push(i(QUESTION, &group.title, Act::None));
                 }
                 let act = |j: &jumps::Jump| if j.exe.is_empty() { Act::Document(id.clone(), j.args.clone()) } else { Act::Jump(j.exe.clone(), j.args.clone()) };
-                v.extend(group.jumps.iter().map(|j| i(glyph, &j.label, act(j))));
+                v.extend(group.jumps.iter().map(|j| Some(Item { glyph, icon: j.icon_key(), label: j.label.clone(), act: act(j), bad: false })));
                 v.push(None);
             }
             if open && !game {
@@ -145,7 +146,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, icon: String::new(), label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -486,7 +487,9 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
+        if let Some(bmp) = (!i.icon.is_empty()).then(|| ui.st.icon(&i.icon)).flatten() {
+            ui.p.image_fit(&bmp, place.center(16.0, 16.0), 1.0);
+        } else if i.glyph != NONE {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);

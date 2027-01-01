@@ -2011,7 +2011,7 @@ impl App {
             }
             Msg::Documents(turn, files) => {
                 if jobs::DOCUMENTS.counts(turn) && self.shown.menu.is_some() && !files.is_empty() {
-                    st.jumps.insert(0, Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) });
+                    st.jumps.insert(0, Group { title: tr("Recent").into(), tasks: false, jumps: smooth_core::jumps::documents(files) });
                     self.dirty |= topic::VIEW;
                 }
             }

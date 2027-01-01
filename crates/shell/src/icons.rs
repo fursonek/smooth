@@ -35,6 +35,13 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
     }
+    if let Some(jump) = smooth_core::jumps::parse_icon_key(key) {
+        let (px, light) = ((SIZE.load(Relaxed) / 2).max(32), LIGHT.load(Relaxed));
+        return match jump {
+            smooth_core::jumps::IconKey::Document(path) => smooth_platform::jumps::doc_icon(path, px, light),
+            smooth_core::jumps::IconKey::Shortcut { path, index, fallback } => smooth_platform::jumps::icon(path, index, fallback, px, light),
+        };
+    }
     if key.starts_with("tray:") || key.is_empty() {
         return None;
     }
