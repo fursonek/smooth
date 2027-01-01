@@ -66,7 +66,10 @@ pub struct Net {
     pub joining: Option<String>,
     /// The network that could not be joined last time.
     pub failed: Option<String>,
+    /// Paired Bluetooth devices only, used by the pairing controls.
     pub devices: Vec<Bluetooth>,
+    /// Independent receiver readings; these are never Bluetooth connection targets.
+    pub lightspeed: Vec<Bluetooth>,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
     /// How many times something was switched on or off here. What was read before the last of them is out of date.
@@ -150,6 +153,10 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    /// Read receiver batteries for the visible status rings, independently of Bluetooth.
+    Lightspeed,
+    /// An in-flight read finished; a newer watch must not reuse its result.
+    LightspeedRead(u64, Vec<Bluetooth>),
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -550,9 +557,56 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
+        let mut publish = |net: &Net| {
+            if last.as_ref() != Some(net) {
+                last = Some(net.clone());
+                post(net.clone());
+            }
+        };
         let mut attempts = Attempts::default();
-        let mut cmd = Cmd::Refresh;
-        loop {
+        let mut receiver_on = false;
+        let mut receiver_epoch = 0u64;
+        let mut receiver_read = None;
+        let mut receiver_requested = false;
+        let mut first = Some(Cmd::Refresh);
+        while let Some(cmd) = first.take().or_else(|| Scan::next(&rx, pending.as_ref().map(|s| s.notice.until))) {
+            match cmd {
+                Cmd::Lightspeed => {
+                    if receiver_on {
+                        if let Some(epoch) = receiver_read {
+                            // If the setting was turned off and back on during a read, run one fresh read after it.
+                            receiver_requested |= epoch != receiver_epoch;
+                        } else {
+                            let tx = own.clone();
+                            let epoch = receiver_epoch;
+                            // An asleep mouse must not stall Wi-Fi or Bluetooth controls. Only one worker at a time.
+                            if std::thread::Builder::new()
+                                .name("receiver battery".into())
+                                .spawn(move || {
+                                    let _ = tx.send(Cmd::LightspeedRead(epoch, crate::lightspeed::batteries()));
+                                })
+                                .is_ok()
+                            {
+                                receiver_read = Some(epoch);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Cmd::LightspeedRead(epoch, readings) => {
+                    receiver_read = None;
+                    if receiver_on && epoch == receiver_epoch {
+                        // A complete new snapshot replaces the old one, including when unplugged.
+                        net.lightspeed = readings;
+                        publish(&net);
+                    }
+                    if std::mem::take(&mut receiver_requested) && receiver_on {
+                        let _ = own.send(Cmd::Lightspeed);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             let mut scan = matches!(cmd, Cmd::Scan);
             let mut devices = matches!(cmd, Cmd::Devices);
             net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
@@ -617,6 +671,12 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::WatchDevices(on) => {
+                    receiver_on = on;
+                    if !on {
+                        receiver_epoch = receiver_epoch.wrapping_add(1);
+                        receiver_requested = false;
+                        net.lightspeed.clear();
+                    }
                     for w in std::mem::take(&mut watchers) {
                         let _ = w.Stop();
                     }
@@ -704,12 +764,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             } else if devices {
                 net.listed(paired());
             }
-            if last.as_ref() != Some(&net) {
-                last = Some(net.clone());
-                post(net.clone());
-            }
-            let Some(c) = Scan::next(&rx, pending.as_ref().map(|s| s.notice.until)) else { break };
-            cmd = c;
+            publish(&net);
         }
     });
     tx

@@ -132,8 +132,8 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
 }
 
 /// Those with a ring on the bar. There is room for three, and what is nearly empty matters most.
-pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
-    let mut all: Vec<_> = devices.iter().filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
+pub fn rings<'a>(devices: &'a [Bluetooth], lightspeed: &'a [Bluetooth]) -> Vec<(&'a Bluetooth, u8)> {
+    let mut all: Vec<_> = devices.iter().chain(lightspeed).filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
     while all.len() > 3 {
         let fullest = (0..all.len()).max_by_key(|i| all[*i].1).unwrap_or(0);
         all.remove(fullest);
@@ -217,6 +217,6 @@ mod tests {
     fn three_rings_at_most_and_never_without_the_emptiest() {
         let d = |name: &str, connected, battery| Bluetooth { name: name.into(), connected, battery, ..Default::default() };
         let all = [d("a", true, Some(90)), d("b", true, Some(12)), d("c", true, None), d("d", true, Some(100)), d("e", true, Some(50)), d("f", false, Some(1))];
-        assert_eq!(rings(&all).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
+        assert_eq!(rings(&all, &[]).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
     }
 }

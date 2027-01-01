@@ -207,6 +207,16 @@ fn small_height(st: &State) -> f32 {
     }
 }
 
+/// Read-only device details, never Bluetooth pairing actions. No room is reserved when disabled.
+fn receivers(st: &State) -> &[Bluetooth] {
+    let n = if st.cfg.status.devices { st.net.lightspeed.len().min(3) } else { 0 };
+    &st.net.lightspeed[..n]
+}
+
+fn receiver_height(st: &State) -> f32 {
+    receivers(st).len() as f32 * 44.0
+}
+
 /// The drives that can be pulled out. With more of them there would be no room for the rest.
 fn drives(st: &State) -> &[Drive] {
     let n = if st.cfg.quick.drives { st.drives.len().min(4) } else { 0 };
@@ -227,7 +237,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
+            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + receiver_height(st) + drives_height(st) + foot_height(st)
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
@@ -486,6 +496,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
     toggle.role = Role::Toggle(st.mixer);
     toggle.tip = Some(label.into());
+
+    for d in receivers(st) {
+        line(ui, a.cut_top(44.0), (Tile::Power, device_glyph(d.kind)), &d.name, ("Logitech LIGHTSPEED", c.dim), true, d.battery, None);
+    }
 
     // Use the tile area so the volume control and the tray stay under the pointer.
     let all = small_height(st);

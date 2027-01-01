@@ -26,7 +26,7 @@ mod win;
 
 use smooth_platform::{taskbar, util};
 use std::time::{Duration, Instant};
-use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
 use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "smooth [option]
@@ -36,6 +36,7 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  --device-battery-check   print Logitech mouse battery readings as JSON without starting Smooth
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -45,6 +46,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
+    // A one-shot hardware check must not start the shell, contact its running copy, or change any settings.
+    if first == "--device-battery-check" {
+        // A GUI executable may have no stdout. Preserve a pipe/file provided by PowerShell or a test runner.
+        if !unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_ok_and(|h| !h.is_invalid()) {
+            let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
+        std::process::exit(device_battery_check());
+    }
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
@@ -85,6 +94,22 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// Print only live readings, never device paths, serial numbers, or invented percentages.
+fn device_battery_check() -> i32 {
+    use std::io::Write;
+    let readings: Vec<_> = smooth_platform::lightspeed::batteries()
+        .into_iter()
+        .filter(|d| d.connected)
+        .filter_map(|d| d.battery.filter(|&n| n <= 100).map(|n| serde_json::json!({"name": d.name, "percent": n})))
+        .collect();
+    let mut stdout = std::io::stdout().lock();
+    let status = if readings.is_empty() { 2 } else { 0 };
+    if writeln!(stdout, "{}", serde_json::Value::Array(readings)).and_then(|_| stdout.flush()).is_err() {
+        return 1;
+    }
+    status
 }
 
 fn run(trial: bool) {
