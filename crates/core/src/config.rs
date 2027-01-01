@@ -155,7 +155,7 @@ choice!(
 );
 choice!(
     /// The calendars a day can be shown in. `Off` is only for the second one.
-    Calendar { Off, Gregorian, Persian, Islamic, Hebrew, Chinese, Vietnamese, Korean }
+    Calendar { Off, Gregorian, Persian, Islamic, Hebrew, Chinese, Vietnamese, Korean, Bengali }
 );
 impl Calendar {
     /// Those whose months can be the ones on show.

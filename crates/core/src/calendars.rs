@@ -4,11 +4,11 @@
 //! Windows knows them, in its ICU, and is asked with a `locale` and a pattern. One more needs its name in `Calendar`, in `locale` and in the
 //! settings.
 //!
-//! Only the lunar calendar of Vietnam is not among them. It has the rules of the Chinese one, but goes by the clock of Hanoi: a new moon
-//! shortly before midnight there is on the next day in Beijing, and now and then that moves a whole month. A month begins on the day of the
-//! new moon, and the one with the winter solstice is the 11th. When there are 13 from one 11th to the next, the first in which the sun does
-//! not pass a multiple of 30° is a leap month, with the number of the one before. Where moon and sun are follows Meeus, *Astronomical
-//! Algorithms*, chapters 49 and 25.
+//! The lunar calendar of Vietnam and the revised Bengali calendar (Bangla Academy) are not among them. Vietnam has the rules of the Chinese
+//! one, but goes by the clock of Hanoi: a new moon shortly before midnight there is on the next day in Beijing, and now and then that moves a
+//! whole month. A month begins on the day of the new moon, and the one with the winter solstice is the 11th. When there are 13 from one 11th to
+//! the next, the first in which the sun does not pass a multiple of 30° is a leap month, with the number of the one before. Where moon and sun
+//! are follows Meeus, *Astronomical Algorithms*, chapters 49 and 25.
 use crate::config::Calendar;
 use crate::date::Date;
 
@@ -63,7 +63,7 @@ pub fn locale(of: Calendar, tag: &str) -> Option<String> {
         _ => "zh_CN",
     };
     let (language, calendar, numbers) = match of {
-        Calendar::Off | Calendar::Vietnamese => return None,
+        Calendar::Off | Calendar::Vietnamese | Calendar::Bengali => return None,
         Calendar::Gregorian => (tag, "gregorian", "latn"),
         Calendar::Persian => (tag, "persian", "latn"),
         Calendar::Islamic => (tag, "islamic-umalqura", "latn"),
@@ -95,6 +95,23 @@ pub fn vietnamese(day: Date) -> Day {
     let (d, month) = (day.days() - m.first + 1, format!("{}{}", m.number, if m.leap { "N" } else { "" }));
     let full = format!("{d}/{month}");
     Day { number: d.to_string(), title: format!("1/{month}"), digits: full.clone(), year: String::new(), month, full }
+}
+
+/// A day of the revised Bengali calendar (Bangla Academy, 2019). The year starts on 14 April, the first six months have 31 days, the rest 30,
+/// and Falgun has 29 unless its Gregorian year is a leap year.
+pub fn bengali(day: Date) -> Day {
+    const MONTHS: [&str; 12] = ["Boishakh", "Jyoishtho", "Asharh", "Srabon", "Bhadro", "Ashwin", "Kartik", "Agrahayan", "Poush", "Magh", "Falgun", "Chaitro"];
+    let start_y = if (day.m, day.d) >= (4, 14) { day.y } else { day.y - 1 };
+    let falgun = if Date::new(start_y + 1, 2, 1).month_len() == 29 { 30 } else { 29 };
+    let lengths = [31, 31, 31, 31, 31, 31, 30, 30, 30, 30, falgun, 30];
+    let mut left = day.days() - Date::new(start_y, 4, 14).days();
+    let mut i = 0;
+    while left >= lengths[i] {
+        left -= lengths[i];
+        i += 1;
+    }
+    let (d, month, year) = (left + 1, MONTHS[i], start_y - 593);
+    Day { number: d.to_string(), month: month.into(), title: month.into(), year: year.to_string(), full: format!("{d} {month}"), digits: format!("{d}/{}/{year}", i + 1) }
 }
 
 /// Days are counted from 1970.
@@ -247,6 +264,56 @@ mod tests {
             assert!(m.first == day && (29..=30).contains(&(m.first - before.first)), "{day}");
             assert!(if m.leap { m.number == before.number && !before.leap } else { m.number == before.number % 12 + 1 }, "{day}");
             before = m;
+        }
+    }
+
+    #[test]
+    fn bengali_new_year_and_leap_falgun() {
+        let on = |y, m, d| bengali(Date::new(y, m, d));
+        let pohela = on(2026, 4, 14);
+        assert_eq!((pohela.number.as_str(), pohela.month.as_str(), pohela.year.as_str(), pohela.full.as_str(), pohela.digits.as_str()), ("1", "Boishakh", "1433", "1 Boishakh", "1/1/1433"));
+        assert_eq!(on(2026, 4, 13).digits, "30/12/1432");
+        assert_eq!(on(2025, 4, 14).digits, "1/1/1432");
+        // Leap year 2024: Falgun has 30 days.
+        assert_eq!(
+            [on(2024, 2, 13).digits, on(2024, 2, 14).digits, on(2024, 2, 29).digits, on(2024, 3, 14).digits, on(2024, 3, 15).digits],
+            ["30/10/1430", "1/11/1430", "16/11/1430", "30/11/1430", "1/12/1430"]
+        );
+        // Common year 2025: Falgun has 29 days.
+        assert_eq!([on(2025, 3, 14).digits, on(2025, 3, 15).digits], ["29/11/1431", "1/12/1431"]);
+        // Century rule: 2000 was leap (30 Falgun), 2100 is not (29 Falgun).
+        assert_eq!(on(2000, 3, 14).digits, "30/11/1406");
+        assert_eq!(on(2100, 3, 14).digits, "29/11/1506");
+    }
+    #[test]
+    fn bengali_days_follow_each_other() {
+        let first = Date::new(1999, 4, 14).days();
+        let mut before = bengali(Date::from_days(first));
+        let mut before_m: i64 = 1;
+        let mut before_y: i32 = before.year.parse().unwrap();
+        for day in first + 1..first + 105 * 366 {
+            let cur = bengali(Date::from_days(day));
+            let d: i64 = cur.number.parse().unwrap();
+            let y: i32 = cur.year.parse().unwrap();
+            let m: i64 = cur.digits.split('/').nth(1).unwrap().parse().unwrap();
+            let prev_d: i64 = before.number.parse().unwrap();
+            if m == before_m {
+                assert_eq!((d, y), (prev_d + 1, before_y), "{day}");
+            } else {
+                let greg_leap = Date::new(Date::from_days(day).y, 2, 1).month_len() == 29;
+                let expected_len = match before_m {
+                    1..=6 => 31,
+                    11 if greg_leap => 30,
+                    11 => 29,
+                    _ => 30,
+                };
+                assert_eq!((prev_d, d), (expected_len, 1), "{day}");
+                assert_eq!(m, before_m % 12 + 1, "{day}");
+                assert_eq!(y, if m == 1 { before_y + 1 } else { before_y }, "{day}");
+            }
+            before = cur;
+            before_m = m;
+            before_y = y;
         }
     }
 }

@@ -420,6 +420,7 @@ Second calendar = تقویم دوم
 Such as lunar days, below those of the month = مثل روزهای قمری، زیر روزهای ماه
 Gregorian calendar = تقویم میلادی
 Persian calendar = تقویم شمسی
+Bengali calendar = تقویم بنگالی
 Islamic calendar = تقویم قمری
 Hebrew calendar = تقویم عبری
 Chinese lunar calendar = تقویم قمری چینی
