@@ -221,6 +221,7 @@ Screenshot = Capture d'écran
 Colour picker = Pipette
 Night light = Mode nuit
 Battery saver = Économiseur
+Keep awake = Garder éveillé
 Hotspot = Point d’accès
 Mute microphones = Désactiver les micros
 Microphone = Micro

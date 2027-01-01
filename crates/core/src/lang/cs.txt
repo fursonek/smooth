@@ -215,6 +215,7 @@ Screenshot = Snímek
 Colour picker = Kapátko
 Night light = Noční osvětlení
 Battery saver = Spořič baterie
+Keep awake = Neuspávat
 Hotspot = Hotspot
 Mute microphones = Ztlumit mikrofony
 Microphone = Mikrofon

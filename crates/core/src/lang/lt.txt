@@ -221,6 +221,7 @@ Screenshot = Ekrano kopija
 Colour picker = Pipetė
 Night light = Naktinė šviesa
 Battery saver = Taupymas
+Keep awake = Neužmigdyti
 Hotspot = Prieigos taškas
 Mute microphones = Nutildyti mikrofonus
 Microphone = Mikrofonas

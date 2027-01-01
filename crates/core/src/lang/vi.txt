@@ -220,6 +220,7 @@ Screenshot = Chụp màn hình
 Colour picker = Bộ chọn màu
 Night light = Ánh sáng đêm
 Battery saver = Tiết kiệm pin
+Keep awake = Không ngủ
 Hotspot = Điểm truy cập
 Mute microphones = Tắt tiếng micrô
 Microphone = Micrô

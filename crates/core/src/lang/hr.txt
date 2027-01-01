@@ -222,6 +222,7 @@ Screenshot = Snimka zaslona
 Colour picker = Birač boja
 Night light = Noćno svjetlo
 Battery saver = Štednja
+Keep awake = Ne spavaj
 Hotspot = Pristupna točka
 Mute microphones = Isključi mikrofone
 Microphone = Mikrofon

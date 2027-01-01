@@ -34,6 +34,13 @@ pub fn battery() -> Option<Battery> {
     })
 }
 
+/// Keep the computer and its screens from going to sleep by themselves, or stop that. Windows remembers it for the thread that
+/// asks, and forgets it when that ends. Returns whether it worked.
+pub fn keep_awake(on: bool) -> bool {
+    let wish = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+    unsafe { SetThreadExecutionState(wish) }.0 != 0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Efficiency,
@@ -447,6 +454,16 @@ mod tests {
     use super::*;
     fn screen(id: isize, name: &str, primary: bool) -> crate::util::Monitor {
         crate::util::Monitor { id, name: name.into(), x: 0, y: 0, w: 1920, h: 1200, scale: 1.0, primary }
+    }
+    #[test]
+    fn staying_awake_ends_when_it_is_switched_off() {
+        // Windows answers with what this thread wanted before.
+        let wanted = || unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        let both = ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED;
+        assert!(keep_awake(true));
+        assert_eq!(wanted() & both, both);
+        assert!(keep_awake(true) && keep_awake(false));
+        assert_eq!(wanted() & both, EXECUTION_STATE(0));
     }
     #[test]
     fn the_laptop_panel_need_not_be_the_main_screen() {

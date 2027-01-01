@@ -219,6 +219,7 @@ Screenshot = Στιγμιότυπο
 Colour picker = Σταγονόμετρο
 Night light = Νυχτερινό φως
 Battery saver = Εξοικονόμηση
+Keep awake = Χωρίς αναστολή
 Hotspot = Hotspot
 Mute microphones = Σίγαση μικροφώνων
 Microphone = Μικρόφωνο

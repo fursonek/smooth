@@ -346,6 +346,8 @@ pub enum Act {
     /// Connect a VPN, or let it go.
     Vpn(String, bool),
     Night(bool),
+    /// Keep the computer from going to sleep.
+    Awake(bool),
     /// Windows and the apps, not our own theme.
     AllDark(bool),
     /// Connect a paired device, or let it go.
@@ -671,6 +673,8 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     /// Whether Windows and the apps are dark.
     pub all_dark: bool,
+    /// Whether it is kept from going to sleep, until Smooth ends.
+    pub awake: bool,
     /// Whether night light is on, if we can tell.
     pub night: Option<bool>,
     pub plans: Vec<os::power::Plan>,
@@ -891,6 +895,7 @@ impl State {
             screens: vec![],
             mode: None,
             all_dark: false,
+            awake: false,
             night: None,
             plans: vec![],
             drives: vec![],

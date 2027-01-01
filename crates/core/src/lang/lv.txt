@@ -221,6 +221,7 @@ Screenshot = Ekrānuzņēmums
 Colour picker = Krāsu pipete
 Night light = Nakts gaisma
 Battery saver = Taupīšana
+Keep awake = Neiemigt
 Hotspot = Tīklājs
 Mute microphones = Izslēgt mikrofonus
 Microphone = Mikrofons

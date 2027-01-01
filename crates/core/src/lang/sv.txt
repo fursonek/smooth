@@ -219,6 +219,7 @@ Screenshot = Skärmbild
 Colour picker = Färgväljare
 Night light = Nattläge
 Battery saver = Batterisparläge
+Keep awake = Håll vaken
 Hotspot = Hotspot
 Mute microphones = Stäng av mikrofoner
 Microphone = Mikrofon

@@ -220,6 +220,7 @@ Screenshot = Schermopname
 Colour picker = Kleurkiezer
 Night light = Nachtlamp
 Battery saver = Batterijbesparing
+Keep awake = Wakker houden
 Hotspot = Hotspot
 Mute microphones = Microfoons dempen
 Microphone = Microfoon

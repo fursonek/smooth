@@ -220,6 +220,7 @@ Screenshot = Экран суреті
 Colour picker = Түс тамызғыш
 Night light = Түнгі жарық
 Battery saver = Қуат үнемдеу
+Keep awake = Ұйықтатпау
 Hotspot = Хотспот
 Mute microphones = Микрофондарды өшіру
 Microphone = Микрофон
