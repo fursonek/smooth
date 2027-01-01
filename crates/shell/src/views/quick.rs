@@ -235,7 +235,8 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
-            PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
+            let h = PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0;
+            h + cells_height(st).min((620.0 - h).max(0.0))
         }
     };
     (W, h.min(ctx.h - 24.0))
@@ -668,6 +669,15 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+/// The batteries of other devices, below the plans.
+fn cells_height(st: &State) -> f32 {
+    if st.cells.is_empty() {
+        0.0
+    } else {
+        8.0 + 28.0 + st.cells.len() as f32 * 48.0
+    }
+}
+
 fn power(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     head(ui, &mut a, tr("Power"), None);
@@ -692,7 +702,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
     ui.text(tr("Plan"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
     ui.button(a.cut_bottom(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
     a.cut_bottom(8.0);
-    ui.out.body = Some((a, st.plans.len() as f32 * 42.0));
+    ui.out.body = Some((a, st.plans.len() as f32 * 42.0 + cells_height(st)));
 }
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
@@ -804,7 +814,8 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
                     None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
                 };
-                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, device(st, d));
+                let battery = d.battery.or_else(|| st.cells.iter().find(|c| d.connected && c.name.eq_ignore_ascii_case(&d.name)).map(|c| c.percent));
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, battery, device(st, d));
             }
         }
         Quick::Vpn => {
@@ -832,6 +843,18 @@ pub fn body(ui: &mut Ui, q: Quick) {
         Quick::Power => {
             for p in &st.plans {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
+            }
+            if !st.cells.is_empty() {
+                a.cut_top(8.0);
+                ui.text(tr("Batteries"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+            }
+            for cell in &st.cells {
+                let mut r = a.cut_top(48.0).inset(4.0, 2.0);
+                ui.p.icon(super::widgets::kind_glyph(cell.kind), r.cut_left(22.0), 16.0, c.text);
+                r.cut_left(10.0);
+                ui.right(&super::widgets::cell_text(cell), r.cut_right(56.0), 12.5, 600, if cell.percent <= 20 && !cell.charging { c.bad } else { c.dim });
+                ui.text(&cell.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
+                ui.text(if cell.charging { tr("Charging") } else { super::widgets::kind_name(cell.kind) }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
             }
         }
         Quick::Main if st.mixer => sessions(ui, a),

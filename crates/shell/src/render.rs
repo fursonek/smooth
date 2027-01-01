@@ -443,6 +443,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "power" => What::Quick(Quick::Power),
+        "batteries" => What::Widget(Island::Batteries),
         "weather" | "weather-day" => {
             st.forecast = if name == "weather" { 0 } else { 2 };
             What::Weather
@@ -1095,6 +1096,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    st.cells = vec![
+        smooth_core::cells::Cell { id: "1".into(), name: "MX Master".into(), kind: smooth_core::cells::Kind::Mouse, percent: 64, charging: false, coarse: false },
+        smooth_core::cells::Cell { id: "2".into(), name: "AirPods".into(), kind: smooth_core::cells::Kind::Headset, percent: 18, charging: false, coarse: false },
+        smooth_core::cells::Cell { id: "3".into(), name: "Xbox 1".into(), kind: smooth_core::cells::Kind::Gamepad, percent: 60, charging: false, coarse: true },
+    ];
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.displays = [(1, "DELL U2723QE"), (2, "LG ULTRAGEAR (1)"), (3, "LG ULTRAGEAR (2)")].map(|(monitor, name)| Display { monitor, key: name.into(), name: name.into() }).to_vec();
     st.bars = vec![1, 2, 3];

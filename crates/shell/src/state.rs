@@ -667,6 +667,7 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    pub cells: Vec<smooth_core::cells::Cell>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub can_hibernate: bool,
@@ -889,6 +890,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            cells: vec![],
             saver: 0,
             can_hibernate: false,
             screens: vec![],

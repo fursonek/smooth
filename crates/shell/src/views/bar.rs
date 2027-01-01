@@ -232,6 +232,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Batteries => st.cells.iter().map(|c| format!("{} {}", c.name, super::widgets::cell_text(c))).collect::<Vec<_>>().join(comma()),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -263,6 +264,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
+        Island::Batteries => w("Batteries"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -831,6 +833,28 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(4.0);
                 f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
                 f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            }
+        }
+        Island::Batteries => {
+            if st.cells.is_empty() {
+                f.icon(g::BATTERY[6], 16.0, c.dim);
+            } else {
+                for (i, cell) in st.cells.iter().take(4).enumerate() {
+                    if i > 0 {
+                        f.gap(10.0);
+                    }
+                    if cell.kind != smooth_core::cells::Kind::Other {
+                        f.icon(super::widgets::kind_glyph(cell.kind), 15.0, c.text);
+                        f.step(3.0);
+                    }
+                    let v = cell.percent as f32 / 100.0;
+                    f.add(22.0, |ui, r| {
+                        ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, v, if cell.percent <= 20 && !cell.charging { c.bad } else { c.good }, c.track);
+                        if cell.charging {
+                            ui.p.icon(g::BOLT, r, 10.0, c.good);
+                        }
+                    });
+                }
             }
         }
         Island::Ai => {

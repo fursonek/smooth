@@ -163,6 +163,7 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    Cells,
     Agents,
     /// Has somebody else changed the settings file?
     Reread,
@@ -277,6 +278,7 @@ pub struct Services {
     pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
+    pub cells: Sender<()>,
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -423,6 +425,8 @@ pub struct App {
     /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
     /// are on another virtual desktop.
     pub recent: Vec<isize>,
+    /// Something was plugged in or out: look at the batteries twice.
+    cells_again: bool,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -528,6 +532,7 @@ impl App {
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
+            cells: os::cells::start(link.post(Msg::Cells)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -615,6 +620,7 @@ impl App {
             switch_all: vec![],
             activation: None,
             recent: vec![],
+            cells_again: false,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -917,6 +923,12 @@ impl App {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
+        }
+        let cells = widget == Some(Island::Batteries) || matches!(self.panel(), Some(What::Quick(Quick::Power | Quick::Bluetooth))) || self.shows(|i| i == Island::Batteries);
+        if cells && !self.waiting(Tick::Cells) {
+            self.after(Tick::Cells, 0);
+        } else if !cells {
+            self.cancel(Tick::Cells);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let card = self.music_card();
@@ -1224,6 +1236,12 @@ impl App {
                 jobs::limits(&self.link, &self.st.cfg.ai, by);
                 self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
             }
+            Tick::Cells => {
+                let _ = self.to.cells.send(());
+                // A mouse that left its cable needs a few seconds to find its receiver.
+                let again = std::mem::take(&mut self.cells_again);
+                self.after(Tick::Cells, if again { 4000 } else { 30_000 });
+            }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
                 if self.st.cfg.alerts.any_agents() {
@@ -1371,6 +1389,13 @@ impl App {
                 }
             }
             Ev::Plugged => self.after(Tick::Drives, 500),
+            // It is told several times in a row, and to each of our windows.
+            Ev::Devices => {
+                if self.waiting(Tick::Cells) {
+                    self.cells_again = true;
+                    self.later(Tick::Cells, 800);
+                }
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -1818,6 +1843,12 @@ impl App {
                 if (st.mode, &st.plans) != (mode, &plans) {
                     (st.mode, st.plans) = (mode, plans);
                     self.dirty |= topic::POWER;
+                }
+            }
+            Msg::Cells(v) => {
+                if st.cells != v {
+                    st.cells = v;
+                    self.dirty |= topic::CELLS | topic::POWER | topic::NET;
                 }
             }
             Msg::InUse(v) => {
@@ -3027,6 +3058,9 @@ impl App {
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
+                        if *q == Quick::Bluetooth {
+                            self.after(Tick::Cells, 0);
+                        }
                     }
                     Quick::Main => {
                         self.look_for_drives();
@@ -3039,6 +3073,7 @@ impl App {
                         // The tile names the one that is connected.
                         let _ = self.to.net.send(net::Cmd::Devices);
                     }
+                    Quick::Power => self.after(Tick::Cells, 0),
                     _ => {}
                 }
             }
@@ -3046,6 +3081,7 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Batteries) => self.after(Tick::Cells, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
