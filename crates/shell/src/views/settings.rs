@@ -1277,7 +1277,7 @@ fn ai(l: &mut List) {
             let left = match &p.shown(&cfg.ai, utc(st))[..] {
                 [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
                 [w] => limit(&cfg.ai, w.used),
-                all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
+                all => all.iter().map(|w| super::bar::fine(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
             };
             let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(smooth_core::i18n::comma());
             let to = |s: Showing| -> Change {

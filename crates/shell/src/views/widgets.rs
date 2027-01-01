@@ -500,7 +500,7 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
                 let mut t = rect(r.x, r.y, r.w, 20.0);
                 // There is no room to say when it will be over, only that it will be too early.
                 let col = if v > 0.8 { load_color(&c, v) } else { w.runs_out(now).map_or(c.text, |_| c.warn) };
-                ui.right(&percent(st.cfg.ai.shown(v)), t.cut_right(40.0), 12.5, 600, col);
+                ui.right(&fine(st.cfg.ai.shown(v)), t.cut_right(46.0), 12.5, 600, col);
                 let name = window_name(&w);
                 let long = ui.p.measure(&name, 12.5, 400) + 6.0;
                 ui.text(&name, t.cut_left(long), 12.5, 400, c.dim);
@@ -546,7 +546,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        ui.right(&fine(shown), t.cut_right(48.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
@@ -817,6 +817,11 @@ mod tests {
         assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + plans_height(&st));
     }
 
+    #[test]
+    fn a_little_is_not_shown_as_nothing() {
+        let said = [0.0, 0.0001, 0.0019, 0.0099, 0.01, 0.034, 0.5, 0.9981, 0.99999, 1.0].map(fine);
+        assert_eq!(said, ["0%", "0.1%", "0.2%", "1%", "1%", "3%", "50%", "99.8%", "99.9%", "100%"]);
+    }
     #[test]
     fn accounts_of_one_service_share_a_card() {
         let mut st = example();

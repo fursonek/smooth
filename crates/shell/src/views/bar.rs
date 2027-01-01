@@ -291,6 +291,15 @@ pub fn part(used: u64, total: u64) -> f32 {
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
+/// The same with a digit after the point next to nothing and next to all, so that a little is not taken for none.
+pub fn fine(v: f32) -> String {
+    let p = v.clamp(0.0, 1.0) as f64 * 100.0;
+    if p > 0.0 && p < 1.0 || p > 99.0 && p < 100.0 {
+        smooth_core::i18n::percent(tenths(p.clamp(0.1, 99.9)))
+    } else {
+        percent(v)
+    }
+}
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
         c.bad
@@ -317,7 +326,7 @@ pub fn words(ai: &Ai) -> &'static str {
 }
 /// How far a limit is used, in words.
 pub fn limit(ai: &Ai, used: f32) -> String {
-    words(ai).replace("{}", &percent(ai.shown(used / 100.0)))
+    words(ai).replace("{}", &fine(ai.shown(used / 100.0)))
 }
 /// Bytes in a second, told in bits if that is what is wanted.
 pub fn speed(bar: &Bar, v: f64) -> String {
@@ -888,7 +897,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 for (i, w) in windows.iter().enumerate() {
                     f.step(if i > 0 { 6.0 } else { 0.0 });
                     // A limit changes every few minutes, not all the time like a load, so no room is kept for more digits.
-                    f.sized(&percent(cfg.shown(w.used / 100.0)), "", 13.0, 600, if i > 0 { c.dim } else { c.text });
+                    f.sized(&fine(cfg.shown(w.used / 100.0)), "", 13.0, 600, if i > 0 { c.dim } else { c.text });
                 }
                 if let Some(b) = p.balance.as_ref().filter(|_| !ringed) {
                     f.text(&b.text(), 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
