@@ -3004,6 +3004,7 @@ impl App {
                 self.st.can_hibernate = util::session::can_hibernate();
                 self.st.open_folders.clear();
                 self.st.user_picture = util::account_picture();
+                self.st.hide_user = util::hide_start_user();
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.recent {

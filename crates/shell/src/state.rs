@@ -619,6 +619,8 @@ pub struct State {
     pub fonts: Vec<String>,
     /// The file of the picture of the account.
     pub user_picture: Option<String>,
+    /// Whether Windows hides user account information in Start.
+    pub hide_user: bool,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -856,6 +858,7 @@ impl State {
             user: String::new(),
             fonts: vec![],
             user_picture: None,
+            hide_user: false,
             apps: vec![],
             wins: vec![],
             away: vec![],

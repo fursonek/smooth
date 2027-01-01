@@ -769,15 +769,67 @@ pub fn idle_seconds() -> u32 {
     unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last) / 1000
 }
 
+/// Read the local/Microsoft account full name from `NetUserGetInfo` (level 10) when `GetUserNameExW(NameDisplay)` is unavailable.
+fn net_full_name(username: &str) -> Option<String> {
+    if username.is_empty() {
+        return None;
+    }
+    #[repr(C)]
+    struct UserInfo10 {
+        name: *const u16,
+        comment: *const u16,
+        usr_comment: *const u16,
+        full_name: *const u16,
+    }
+    type NetUserGetInfoFn = unsafe extern "system" fn(*const u16, *const u16, u32, *mut *mut u8) -> u32;
+    type NetApiBufferFreeFn = unsafe extern "system" fn(*mut u8) -> u32;
+    use windows::Win32::System::LibraryLoader::*;
+    unsafe {
+        let m = LoadLibraryW(w!("netapi32.dll")).ok()?;
+        let get = GetProcAddress(m, s!("NetUserGetInfo")).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, NetUserGetInfoFn>(f));
+        let free = GetProcAddress(m, s!("NetApiBufferFree")).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, NetApiBufferFreeFn>(f));
+        let mut out = None;
+        if let (Some(get), Some(free)) = (get, free) {
+            let user: Vec<u16> = username.encode_utf16().chain([0]).collect();
+            let mut buf: *mut u8 = std::ptr::null_mut();
+            if get(std::ptr::null(), user.as_ptr(), 10, &mut buf) == 0 && !buf.is_null() {
+                let ptr = (*(buf as *const UserInfo10)).full_name;
+                if !ptr.is_null() {
+                    let mut len = 0usize;
+                    while *ptr.add(len) != 0 && len < 256 {
+                        len += 1;
+                    }
+                    let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)).trim().to_string();
+                    if !s.is_empty() {
+                        out = Some(s);
+                    }
+                }
+                free(buf);
+            }
+        }
+        let _ = FreeLibrary(m);
+        out
+    }
+}
+
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {
         let (mut b, mut n) = ([0u16; 256], 256u32);
         if GetUserNameExW(NameDisplay, Some(PWSTR(b.as_mut_ptr())), &mut n) && n > 0 {
-            return text(&b);
+            let s = text(&b);
+            if !s.trim().is_empty() {
+                return s;
+            }
         }
     }
-    std::env::var("USERNAME").unwrap_or_default()
+    let login = std::env::var("USERNAME").unwrap_or_default();
+    net_full_name(&login).unwrap_or(login)
+}
+
+/// Whether Windows is configured to hide user account information in the Start menu.
+pub fn hide_start_user() -> bool {
+    reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Start", "HideUserInformation") == Some(1)
 }
 
 /// The picture of the account, if one was ever chosen. Windows keeps it as files of several sizes.

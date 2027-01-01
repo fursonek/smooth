@@ -154,19 +154,29 @@ pub fn draw(ui: &mut Ui) {
                 .map(|(gl, l, at)| (gl, l, Act::Url(at.into()))),
         );
     }
-    let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
-    let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
-    match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
-        Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
-        None => {
-            ui.p.fill(pic, 15.0, c.accent);
-            let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-            ui.center(&initial, pic, 13.5, 600, c.on_accent);
+    if st.hide_user {
+        let me = foot.cut_left(38.0);
+        let pic = me.center(30.0, 30.0);
+        ui.p.fill(pic, 15.0, c.track);
+        ui.p.icon(g::PERSON, pic, 15.0, c.dim);
+        ui.spot(me.inset(-2.0, 1.0), tr("Account settings"), 12.0, Act::Url("ms-settings:yourinfo".into()));
+    } else {
+        let max_w = (foot.w - 40.0 * buttons.len() as f32).min(260.0);
+        let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
+        let want_w = (30.0 + 10.0 + ui.p.measure(name, 13.0, 600) + 12.0).min(max_w);
+        let me = foot.cut_left(want_w);
+        let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
+        match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
+            Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
+            None => {
+                ui.p.fill(pic, 15.0, c.accent);
+                let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+                ui.center(&initial, pic, 13.5, 600, c.on_accent);
+            }
         }
+        ui.text(name, rect(pic.right() + 10.0, me.y, (me.w - 40.0).max(0.0), me.h), 13.0, 600, c.text);
+        ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
     }
-    ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
     for (gl, l, act) in buttons {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
