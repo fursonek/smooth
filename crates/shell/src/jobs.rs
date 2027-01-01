@@ -110,6 +110,7 @@ pub enum Msg {
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
+    Projects(u64, Option<Box<smooth_core::watch::Inbox>>, Option<i64>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -542,6 +543,19 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+pub fn projects(link: &Link, user: String, old: smooth_core::watch::Inbox) {
+    let (link, turn) = (link.clone(), GITHUB.next());
+    thread("github-projects", move || {
+        let mut github = os::web::Github::default();
+        let result = smooth_core::watch::refresh(&user, &old, os::util::now(), |path| {
+            if !GITHUB.counts(turn) {
+                return None;
+            }
+            github.get(path)
+        });
+        link.send(Msg::Projects(turn, result.map(Box::new), github.retry_at));
+    });
 }
 pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {

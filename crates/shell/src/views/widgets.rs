@@ -43,6 +43,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
+            Island::Github if st.cfg.feeds.project_watch => (500.0f32.min(ctx.w - 24.0), (PAD * 2.0 + super::projects::height(st)).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -159,6 +160,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
+        Island::Github if st.cfg.feeds.project_watch => super::projects::draw(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -772,6 +774,9 @@ pub fn body(ui: &mut Ui, w: &What) {
             plan(ui, a.cut_top(plan_height(p, now)), p);
         }
         return;
+    }
+    if *w == What::Widget(Island::Github) && st.cfg.feeds.project_watch {
+        return super::projects::body(ui);
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);

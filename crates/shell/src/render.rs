@@ -205,6 +205,60 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        "projects" | "project-pushes" | "project-bots" | "project-offline" | "project-limited" => {
+            use smooth_core::watch::{Event, Filter, Kind, Push};
+            st.cfg.feeds.project_watch = true;
+            st.projects.account = st.cfg.feeds.github.clone();
+            let now = st.today().at(12 * 60);
+            st.projects.checked = now;
+            for (i, (repo, who, kind, number, title)) in [
+                ("notebook", "julia", Kind::Open, 48, "Keep the last tab open"),
+                ("horizon", "", Kind::Star { count: 8, uncertain: false, gain: 2 }, 0, ""),
+                ("notebook", "", Kind::Star { count: 4, uncertain: false, gain: 1 }, 0, ""),
+                ("lighthouse", "example[bot]", Kind::Open, 16, "Update dependencies"),
+                ("horizon", "noah", Kind::Merged, 35, "Restore the search field"),
+                ("route", "yuna", Kind::Closed, 21, "Compact list"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                st.projects.events.push(Event {
+                    key: i.to_string(),
+                    repo_id: i as u64,
+                    repository: repo.into(),
+                    who: who.into(),
+                    kind,
+                    number,
+                    title: title.into(),
+                    bot: who.ends_with("[bot]"),
+                    at: now - 1800 - i as i64 * 3360,
+                    unread: i < 2,
+                });
+            }
+            for (i, (repo, branch, title)) in
+                [("notebook", "fix/tabs", ""), ("horizon", "main", "Adjust the spacing"), ("notebook", "main", ""), ("lighthouse", "docs", "Document the shortcuts")].into_iter().enumerate()
+            {
+                st.projects.pushes.push(Push {
+                    id: i.to_string(),
+                    repository: format!("ada/{repo}"),
+                    at: now - 900 - i as i64 * 14900,
+                    git_ref: format!("refs/heads/{branch}"),
+                    before: format!("{:07x}{:033x}", 0x38eb25f + i * 0xa51c00, 0),
+                    head: format!("{:07x}{:033x}", 0x4f992a3 + i * 0xe309d2, 0),
+                    title: title.into(),
+                });
+            }
+            st.projects_filter = match name {
+                "project-pushes" => Filter::Pushes,
+                "project-bots" => Filter::Bots,
+                _ => Filter::All,
+            };
+            st.projects_failed = name == "project-offline";
+            if name == "project-limited" {
+                st.projects_retry = Some(os::util::now() + 610);
+            }
+            What::Widget(Island::Github)
+        }
         "calendar" => What::Calendar,
         "month" => {
             st.month = true;

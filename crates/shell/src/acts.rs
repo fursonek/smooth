@@ -680,6 +680,26 @@ impl App {
                     tell(&link, util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin), tr("Terminal"));
                 });
             }
+            Act::ProjectsFilter(filter) => {
+                self.st.projects_filter = filter;
+                self.dirty |= topic::GITHUB;
+            }
+            Act::ProjectsRefresh => self.later(Tick::Github, 0),
+            Act::ProjectsRead => {
+                self.st.projects.mark_read(None);
+                self.unsaved.projects = true;
+                self.after(Tick::Save, 500);
+                self.dirty |= topic::GITHUB;
+            }
+            Act::ProjectOpen(key) => {
+                if let Some(link) = self.st.projects.events.iter().find(|e| e.key == key).and_then(|e| e.url(&self.st.cfg.feeds.github)) {
+                    self.st.projects.mark_read(Some(&key));
+                    self.unsaved.projects = true;
+                    self.after(Tick::Save, 500);
+                    self.dirty |= topic::GITHUB;
+                    self.act(Act::Url(link), at);
+                }
+            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);

@@ -375,6 +375,10 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    ProjectsFilter(smooth_core::watch::Filter),
+    ProjectsRead,
+    ProjectOpen(String),
+    ProjectsRefresh,
     ScreenDay(i64),
     RunDialog,
     /// As administrator?
@@ -490,6 +494,7 @@ pub enum To {
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+    Projects,
 }
 
 /// What is known about new versions.
@@ -736,6 +741,12 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub projects: smooth_core::watch::Inbox,
+    pub projects_filter: smooth_core::watch::Filter,
+    pub projects_busy: bool,
+    pub projects_failed: bool,
+    pub projects_attempt: i64,
+    pub projects_retry: Option<i64>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -937,6 +948,12 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            projects: Default::default(),
+            projects_filter: Default::default(),
+            projects_busy: false,
+            projects_failed: false,
+            projects_attempt: 0,
+            projects_retry: None,
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),

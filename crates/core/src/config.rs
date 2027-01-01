@@ -1046,6 +1046,8 @@ pub struct Games {
 #[serde(default)]
 pub struct Feeds {
     pub github: String,
+    /// Show recent public repository activity instead of the contributions calendar.
+    pub project_watch: bool,
     pub calendars: Vec<String>,
     pub clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
@@ -1310,7 +1312,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), project_watch: false, calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
     }
 }
 

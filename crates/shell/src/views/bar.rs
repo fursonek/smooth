@@ -231,6 +231,14 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 .collect();
             all.join(comma())
         }
+        Island::Github if st.cfg.feeds.project_watch => {
+            let n = st.projects.counts();
+            if st.projects.checked == 0 {
+                tr("Project activity").into()
+            } else {
+                format!("{} {}{}{} {}{}{} {}", tr("Stars from others"), st.projects.star_label(n.stars), comma(), tr("Open PRs"), n.open, comma(), tr("Unread"), n.unread)
+            }
+        }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
@@ -897,6 +905,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
                 f.x += edge;
                 return;
+            }
+        }
+        Island::Github if st.cfg.feeds.project_watch => {
+            let n = st.projects.counts();
+            let value = |n: usize| if st.projects.checked == 0 { "–".into() } else { n.to_string() };
+            f.icon(g::STAR, 14.0, if c.dark { smooth_core::color::rgb(0xFFCB55) } else { smooth_core::color::rgb(0xA15A00) });
+            f.gap(4.0);
+            f.text(&st.projects.star_label(n.stars), 13.0, 600, c.text);
+            f.gap(if f.down { 5.0 } else { 11.0 });
+            f.text("PR", 12.0, 600, c.dim);
+            f.gap(4.0);
+            f.text(&value(n.open), 13.0, 600, c.text);
+            if n.unread > 0 || st.projects_failed {
+                f.gap(6.0);
+                let ink = if st.projects_failed { c.warn } else { c.accent };
+                f.add(8.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 4.0, ink));
             }
         }
         // The week is a line below the number.

@@ -211,6 +211,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const PROJECTS: &str = "github-activity.json";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -233,6 +234,7 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub projects: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -512,6 +514,9 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        if st.cfg.feeds.project_watch {
+            st.projects = store::load::<smooth_core::watch::Inbox>(&file(PROJECTS)).for_user(&st.cfg.feeds.github);
+        }
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -1208,7 +1213,29 @@ impl App {
                 }
             }
             Tick::Github => {
-                if !self.st.cfg.feeds.github.is_empty() {
+                if self.st.cfg.feeds.project_watch {
+                    if self.st.cfg.feeds.github.is_empty() || self.st.cfg.bar.zone(Island::Github).is_none() {
+                        return;
+                    }
+                    let now = util::now();
+                    if let Some(at) = self.st.projects_retry {
+                        if at > now {
+                            self.after(Tick::Github, (at - now) as u64 * 1000);
+                            return;
+                        }
+                        self.st.projects_retry = None;
+                        self.st.projects_attempt = 0;
+                    }
+                    // A manual refresh or waking the machine can also arrive here.
+                    let elapsed = now.saturating_sub(self.st.projects_attempt);
+                    if !self.st.projects_busy && !(0..60).contains(&elapsed) {
+                        self.st.projects_busy = true;
+                        self.st.projects_attempt = now;
+                        self.dirty |= topic::GITHUB;
+                        jobs::projects(&self.link, self.st.cfg.feeds.github.clone(), self.st.projects.clone());
+                    }
+                    self.after(Tick::Github, 5 * 60_000);
+                } else if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     // On the bar it is looked at all the time.
                     let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() { 15 } else { 60 };
@@ -2056,6 +2083,29 @@ impl App {
                 self.st.now = now;
                 let last = std::mem::replace(&mut self.calendars_reminded_at, now);
                 self.remind_between(last, now, false);
+            }
+            Msg::Projects(turn, _, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Projects(_, result, retry) => {
+                st.projects_busy = false;
+                st.projects_retry = retry;
+                st.projects_failed = result.is_none();
+                self.dirty |= topic::GITHUB;
+                if let Some(mut next) = result {
+                    let new = next.reconcile(&st.projects);
+                    st.projects = *next;
+                    self.unsaved.projects = true;
+                    let tell = new > 0 && st.cfg.alerts.in_pill && st.toast.is_none();
+                    self.after(Tick::Save, 500);
+                    if tell && !self.quiet() {
+                        self.say("GitHub", &format!("{} · {new}", tr("Project activity")));
+                        if let Some(t) = &mut self.st.toast {
+                            t.to = To::Projects;
+                        }
+                    }
+                }
+                if let Some(at) = retry {
+                    self.later(Tick::Github, (at - util::now()).max(1) as u64 * 1000);
+                }
             }
             Msg::Github(_, v) => {
                 if st.github != v {
@@ -3833,8 +3883,20 @@ impl App {
         if now.general.updates && !was.general.updates {
             self.look_for_update();
         }
-        if was.feeds.github != now.feeds.github {
+        let account_changed = was.feeds.github != now.feeds.github || was.feeds.project_watch != now.feeds.project_watch;
+        if account_changed || (now.feeds.project_watch && was.bar.zone(Island::Github).is_some() != now.bar.zone(Island::Github).is_some()) {
             self.st.github.clear();
+            if account_changed {
+                self.st.projects = Default::default();
+                self.st.projects_filter = Default::default();
+                self.st.projects_attempt = 0;
+                self.unsaved.projects |= was.feeds.project_watch;
+                if self.unsaved.projects {
+                    self.after(Tick::Save, 500);
+                }
+            }
+            self.st.projects_busy = false;
+            self.st.projects_failed = false;
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
@@ -3916,6 +3978,9 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.projects {
+            ok &= to.save(file(PROJECTS), &st.projects).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3932,6 +3997,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(PROJECTS) => u.projects = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

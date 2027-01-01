@@ -482,7 +482,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
-        Page::Feeds => &["weather.units", "weather.air"],
+        Page::Feeds => &["weather.units", "weather.air", "feeds.project_watch"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
     }
@@ -1343,7 +1343,9 @@ fn feeds(l: &mut List) {
     l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://… or C:\\…ics");
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
-    l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    let activity = cfg.feeds.project_watch;
+    l.field("GitHub", if activity { tr("Only stars and PRs from others") } else { tr("Shows public contributions of this user") }, Field::Github, tr("User name"));
+    l.toggle(tr("Project activity"), tr("Public stars, PRs and pushes every 5 minutes"), activity, |c| c.feeds.project_watch ^= true);
 }
 
 fn privacy(l: &mut List) {
