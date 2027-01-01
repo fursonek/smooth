@@ -1,6 +1,6 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::agents::Maker;
-use crate::color::Color;
+use crate::color::{Color, GlassFinish};
 use crate::feeds::Town;
 use crate::stash::Stash;
 use serde::de::DeserializeOwned;
@@ -450,7 +450,8 @@ pub struct Switcher {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    pub finish: GlassFinish,
+    /// 0.05 (ultra-clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// How dark the shadows are, in per cent. At 0 there are none.
     pub shadows: f32,
@@ -1117,6 +1118,7 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            finish: GlassFinish::Classic,
             tint: 0.62,
             shadows: 100.0,
             corners: 100.0,
@@ -1425,7 +1427,7 @@ impl Config {
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.05, 0.95) } else { 0.62 };
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }

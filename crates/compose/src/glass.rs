@@ -6,7 +6,7 @@ use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::springs::{run, swing};
 use smooth_motion::{Animated, Spring};
-use smooth_shapes::color::{Color, Palette};
+use smooth_shapes::color::{Color, GlassFinish, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -104,6 +104,8 @@ pub struct Glass {
     tint: SpriteVisual,
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
+    /// Specular top-edge catch-light for Liquid & Prism finishes.
+    sheen: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -151,7 +153,7 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint, veil) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        let (backdrop, tint, veil, sheen) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         veil.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 1, R: 255, G: 255, B: 255 })?)?;
         veil.SetOpacity(0.0)?;
         for v in [&backdrop, &tint, &veil] {
@@ -159,6 +161,10 @@ impl Glass {
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
         }
+        sheen.StartAnimation(h!("Offset"), &pos3)?;
+        sheen.StartAnimation(h!("Size"), &size)?;
+        sheen.SetIsVisible(false)?;
+        body.Children()?.InsertAtTop(&sheen)?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -172,6 +178,14 @@ impl Glass {
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
+        // Secondary inner bevel stroke for iOS Liquid Glass edge thickness illusion.
+        let inner_line = c.CreateRoundedRectangleGeometry()?;
+        inner_line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 1.5, g.py - g.h * g.ay + 1.5)"))?)?;
+        inner_line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 3, 0), Max(g.h - 3, 0))"))?)?;
+        inner_line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - 1.5, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - 1.5, 0))"))?)?;
+        let inner_shape = c.CreateSpriteShapeWithGeometry(&inner_line)?;
+        inner_shape.SetStrokeThickness(1.0)?;
+        rim.Shapes()?.Append(&inner_shape)?;
 
         let kids = root.Children()?;
         kids.InsertAtTop(&shadow)?;
@@ -186,6 +200,7 @@ impl Glass {
             backdrop,
             tint,
             veil,
+            sheen,
             shadow,
             rim,
             content,
@@ -223,12 +238,18 @@ impl Glass {
         match &s.backdrop {
             Backdrop::Live => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
+                    // Raw blur washes colours out; put some life back, falling back to raw blur if the effect fails.
+                    let boosted = (|| -> Result<CompositionEffectBrush> {
+                        let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                        let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.75 } else { 1.45 });
+                        let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                        brush.SetSourceParameter(h!("behind"), &behind)?;
+                        Ok(brush)
+                    })();
+                    match boosted {
+                        Ok(brush) => self.backdrop.SetBrush(&brush)?,
+                        Err(_) => self.backdrop.SetBrush(&behind)?,
+                    }
                 } else {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
@@ -260,18 +281,105 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        if p.finish == GlassFinish::Liquid {
+            // Optical dome curve: subtly luminous top, clearest center lens, richer base.
+            let mid = p.tint.0.mix(p.tint.1, 0.45);
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.45, ui_color(mid.alpha((mid.a * 0.82).max(0.04))))?)?;
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        } else {
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        }
         self.tint.SetBrush(&tint)?;
 
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
-        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
-        line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        let stroke = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        let inner = self.rim.Shapes()?.GetAt(1)?.cast::<CompositionSpriteShape>()?;
+        let transparent = c.CreateColorBrushWithColor(ui_color(Color::WHITE.alpha(0.0)))?;
+        if p.edge.is_some() || p.finish == GlassFinish::Classic {
+            let rim = c.CreateLinearGradientBrush()?;
+            rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+            stroke.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+            stroke.SetStrokeBrush(&rim)?;
+            inner.SetStrokeBrush(&transparent)?;
+        } else if p.rim.0.a == 0.0 {
+            stroke.SetStrokeBrush(&transparent)?;
+            inner.SetStrokeBrush(&transparent)?;
+        } else {
+            match p.finish {
+                GlassFinish::Prism => {
+                    let rim = c.CreateLinearGradientBrush()?;
+                    rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                    rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+                    for (i, col) in p.rim_stops.iter().enumerate() {
+                        let at = i as f32 / (p.rim_stops.len() - 1) as f32;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(*col))?)?;
+                    }
+                    stroke.SetStrokeThickness(1.6)?;
+                    stroke.SetStrokeBrush(&rim)?;
+                    inner.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(Color::WHITE.alpha(if p.dark { 0.14 } else { 0.28 })))?)?;
+                }
+                GlassFinish::Liquid | GlassFinish::Classic => {
+                    // iOS 26 Liquid Glass: diagonal Fresnel specular hairline + inset glass-thickness bevel.
+                    let rim = c.CreateLinearGradientBrush()?;
+                    rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                    rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+                    if p.dark {
+                        let hi = p.rim.0.alpha(0.78);
+                        let lo = p.rim.0.alpha(0.54);
+                        let soft = p.rim.0.alpha(0.10);
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(hi))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.24, ui_color(hi.alpha(hi.a * 0.34)))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.50, ui_color(soft))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.76, ui_color(lo.alpha(lo.a * 0.30)))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(lo))?)?;
+                        stroke.SetStrokeThickness(1.25)?;
+                    } else {
+                        // On bright/white backdrops, a delicate dark-glass hairline defines the pill edge clearly.
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color::BLACK.alpha(0.16)))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.28, ui_color(Color::BLACK.alpha(0.09)))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.50, ui_color(Color::BLACK.alpha(0.06)))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.78, ui_color(Color::BLACK.alpha(0.11)))?)?;
+                        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color::BLACK.alpha(0.18)))?)?;
+                        stroke.SetStrokeThickness(1.15)?;
+                    }
+                    stroke.SetStrokeBrush(&rim)?;
+
+                    let bevel = c.CreateLinearGradientBrush()?;
+                    bevel.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                    bevel.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+                    let edge_w = Color::WHITE.alpha(if p.dark { 0.18 } else { 0.80 });
+                    let mid_d = Color::BLACK.alpha(if p.dark { 0.16 } else { 0.04 });
+                    bevel.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(edge_w))?)?;
+                    bevel.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.30, ui_color(edge_w.alpha(0.0)))?)?;
+                    bevel.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.65, ui_color(mid_d))?)?;
+                    bevel.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(Color::WHITE.alpha(if p.dark { 0.14 } else { 0.58 })))?)?;
+                    inner.SetStrokeBrush(&bevel)?;
+                }
+            }
+        }
+        if p.specular.a > 0.0 && p.edge.is_none() {
+            // Solis + iOS 26 Liquid Glass lighting: crisp white specular catch-light from above
+            // and subtle accent-tinted caustic bounce collecting at the bottom of the curved glass.
+            let glow = c.CreateLinearGradientBrush()?;
+            glow.SetStartPoint(Vector2 { X: 0.15, Y: 0.0 })?;
+            glow.SetEndPoint(Vector2 { X: 0.85, Y: 1.0 })?;
+            let top = if p.dark { 0.16 } else { 0.32 };
+            let bounce = if p.dark { 0.11 } else { 0.15 };
+            let caustic = p.accent.mix(Color::WHITE, 0.35);
+            glow.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(Color::WHITE.alpha(top)))?)?;
+            glow.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.24, ui_color(Color::WHITE.alpha(top * 0.30)))?)?;
+            glow.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.55, ui_color(Color::WHITE.alpha(0.0)))?)?;
+            glow.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.82, ui_color(caustic.alpha(bounce * 0.32)))?)?;
+            glow.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(caustic.alpha(bounce)))?)?;
+            self.sheen.SetBrush(&glow)?;
+            self.sheen.SetIsVisible(true)?;
+        } else {
+            self.sheen.SetIsVisible(false)?;
+        }
 
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
         self.shadow.SetBrush(shadow)?;
@@ -383,7 +491,7 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        let parts: [Visual; 5] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.sheen.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
     }
     /// It ends where windows begin, so it throws no shadow on them.

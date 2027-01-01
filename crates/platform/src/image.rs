@@ -74,6 +74,85 @@ impl Pixels {
             pass(&tmp, &mut self.bgra, h, w, w * 4, 4);
         }
     }
+    /// Solis-inspired adaptive luminance compression for crystal-clear Liquid Glass:
+    /// dark areas stay deep while bright highlights compress softly so UI text stays readable at low tint.
+    pub fn calm_glass(&mut self, light: bool) {
+        const MOST: f32 = 118.0;
+        let levels: [(f32, f32); 256] = std::array::from_fn(|i| {
+            let b = i as f32;
+            let press = |v: f32| MOST * (1.0 - (-v / (MOST * 0.78)).exp());
+            if light {
+                (255.0 - press(255.0 - b), 0.72)
+            } else {
+                let p = press(b);
+                (p, 0.88 * (p / b.max(1.0)).min(1.0))
+            }
+        });
+        for px in self.bgra.as_chunks_mut::<4>().0 {
+            let bright = (19 * px[0] as u32 + 183 * px[1] as u32 + 54 * px[2] as u32) >> 8;
+            let (to, vivid) = levels[bright as usize];
+            for ch in px.iter_mut().take(3) {
+                *ch = (to + (*ch as f32 - bright as f32) * vivid).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// Fast perceived luminance (`0.0..=1.0`) of a 1-pixel-tall horizontal screen strip.
+/// Uses the median of 32 samples so small sidebars or badges do not flip the result.
+pub fn strip_luminance(x: i32, y: i32, w: i32) -> Option<f32> {
+    if w <= 0 {
+        return None;
+    }
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let mem = CreateCompatibleDC(Some(screen));
+        if mem.is_invalid() {
+            ReleaseDC(None, screen);
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -1,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(dib) = CreateDIBSection(Some(mem), &info, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, screen);
+            return None;
+        };
+        let prev = SelectObject(mem, dib.into());
+        let ok = BitBlt(mem, 0, 0, w, 1, Some(screen), x, y, SRCCOPY).is_ok();
+        let lum = if ok && !bits.is_null() {
+            let px = std::slice::from_raw_parts(bits as *const [u8; 4], w as usize);
+            let mut samples = [0.0f32; 32];
+            for (i, out) in samples.iter_mut().enumerate() {
+                let idx = ((i * 2 + 1) * w as usize / 64).min(w as usize - 1);
+                let [b, g, r, _] = px[idx];
+                *out = (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0;
+            }
+            samples.sort_by(|a, b| a.total_cmp(b));
+            Some(samples[16])
+        } else {
+            None
+        };
+        SelectObject(mem, prev);
+        let _ = DeleteObject(dib.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        lum
+    }
 }
 
 pub(crate) fn wic() -> Result<IWICImagingFactory> {

@@ -955,3 +955,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Automático
+Finish = Acabado
+Liquid = Cristal líquido
+Prism = Prisma
+Classic = Clásico

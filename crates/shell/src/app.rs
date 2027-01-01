@@ -309,6 +309,8 @@ pub struct App {
     rx: Receiver<Msg>,
     host: isize,
     pub to: Services,
+    /// Adaptive Ink for Live Liquid/Prism glass: `Some(true)` when backdrop behind bar is bright.
+    light_behind: Option<bool>,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
     pub dirty: u32,
@@ -546,6 +548,7 @@ impl App {
             rx,
             host,
             to,
+            light_behind: None,
             screens: vec![],
             shown: Shown::default(),
             dirty: topic::ALL,
@@ -1106,6 +1109,7 @@ impl App {
                     self.windows();
                 }
                 self.look_around();
+                self.update_adaptive_ink();
                 // Explorer does not always say so when a strip is gone.
                 for s in &mut self.screens {
                     s.check_strip(&self.st);
@@ -1328,7 +1332,10 @@ impl App {
                     }
                 }
             }
-            Ev::Shell(code, h) => self.shell(code, h),
+            Ev::Shell(code, h) => {
+                self.shell(code, h);
+                self.update_adaptive_ink();
+            }
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
                     let _ = self.to.clips.send(());
@@ -2177,10 +2184,19 @@ impl App {
         self.region();
         self.st.rtl = smooth_core::i18n::rtl();
         let cfg = &self.st.cfg;
-        let dark = match cfg.look.theme {
+        let base_dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
             Theme::Auto => sys.dark,
+        };
+        let dark = if cfg.look.finish != smooth_core::color::GlassFinish::Classic && cfg.look.glass == Glass::Live && !self.solid() {
+            match self.light_behind {
+                Some(true) => false,
+                Some(false) => true,
+                None => base_dark,
+            }
+        } else {
+            base_dark
         };
         let accent = match cfg.look.accent.as_str() {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
@@ -2214,6 +2230,39 @@ impl App {
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
     }
+    /// iOS 26 Adaptive Ink: sample a 1px strip just outside the taskbar and switch ink between
+    /// crisp white (over dark backdrops) and crisp black (over bright/white backdrops).
+    fn update_adaptive_ink(&mut self) {
+        if self.st.cfg.look.finish == smooth_core::color::GlassFinish::Classic || self.st.cfg.look.glass != Glass::Live || self.solid() || self.game || !self.visible {
+            if self.light_behind.take().is_some() {
+                self.look();
+                self.restyle();
+            }
+            return;
+        }
+        let Some(s) = self.screens.first() else { return };
+        let bar_h = ((self.st.cfg.bar.distance + views::bar::PILL_H) * s.scale).round() as i32;
+        let pad = (10.0 * s.scale).round() as i32;
+        let lum = match self.st.cfg.bar.edge {
+            Edge::Bottom => os::image::strip_luminance(s.m.x, (s.m.y + s.m.h - bar_h - pad).max(s.m.y), s.m.w),
+            Edge::Top => os::image::strip_luminance(s.m.x, (s.m.y + bar_h + pad).min(s.m.y + s.m.h - 1), s.m.w),
+            Edge::Left => os::image::strip_luminance((s.m.x + bar_h + pad).min(s.m.x + s.m.w - 1), s.m.y + s.m.h / 2, (s.m.w / 4).max(32).min(s.m.w)),
+            Edge::Right => {
+                let sw = (s.m.w / 4).max(32).min(s.m.w);
+                os::image::strip_luminance((s.m.x + s.m.w - bar_h - pad - sw).max(s.m.x), s.m.y + s.m.h / 2, sw)
+            }
+        };
+        let Some(lum) = lum else { return };
+        let next = match self.light_behind {
+            Some(true) => lum >= 0.46,
+            _ => lum > 0.60,
+        };
+        if self.light_behind != Some(next) {
+            self.light_behind = Some(next);
+            self.look();
+            self.restyle();
+        }
+    }
     pub fn restyle(&mut self) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
@@ -2225,10 +2274,12 @@ impl App {
     }
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
+        let liquid = self.st.cfg.look.finish != smooth_core::color::GlassFinish::Classic;
+        let light = !self.st.pal.dark;
         // The accent colour needs the main screen only.
         let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
         let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
-        jobs::wallpaper(&self.link, v, glass);
+        jobs::wallpaper(&self.link, v, glass, liquid, light);
     }
 
     /// The screens that get a bar. Notes on the way which ones there are to choose from.
@@ -3740,7 +3791,7 @@ impl App {
                 self.gfx.shared.set_family(&now.look.font);
             }
             self.look();
-            if (was.look.glass, was.look.saving) != (now.look.glass, now.look.saving) {
+            if (was.look.glass, was.look.saving) != (now.look.glass, now.look.saving) || (self.wallpaper_glass() && (was.look.finish != now.look.finish || was.look.theme != now.look.theme)) {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);

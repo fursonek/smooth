@@ -351,6 +351,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Look => &[
             "look.theme",
             "look.glass",
+            "look.finish",
             "look.tint",
             "look.shadows",
             "look.corners",
@@ -586,9 +587,14 @@ fn look(l: &mut List) {
         } else {
             l.note(tr("Transparency effects are switched off in Windows, so the glass is solid."));
         }
+        l.pick(
+            tr("Finish"),
+            "",
+            picks!(cfg.look.finish, look.finish; tr("Classic") => smooth_core::color::GlassFinish::Classic, tr("Liquid") => smooth_core::color::GlassFinish::Liquid, tr("Prism") => smooth_core::color::GlassFinish::Prism),
+        );
         if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
             let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-            l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            l.ui.slider(r, (cfg.look.tint - 0.05) / 0.90, None, tr("Tint"), Slide::Tint);
         }
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }

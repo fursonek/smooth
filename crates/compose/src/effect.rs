@@ -23,6 +23,11 @@ impl Effect {
     pub fn saturation(source: IGraphicsEffectSource, amount: f32) -> IGraphicsEffect {
         Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], source }.into()
     }
+    /// Scales backdrop brightness on the GPU (`out = in * 2^ev`), keeping dark areas deep
+    /// while turning harsh white backgrounds into readable smoked crystal glass.
+    pub fn exposure(source: IGraphicsEffectSource, ev: f32) -> IGraphicsEffect {
+        Effect { id: CLSID_D2D1Exposure, values: vec![Value::F32(ev)], source }.into()
+    }
     pub fn blur(source: IGraphicsEffectSource, sigma: f32) -> IGraphicsEffect {
         // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
         Effect { id: CLSID_D2D1GaussianBlur, values: vec![Value::F32(sigma), Value::U32(1), Value::U32(1)], source }.into()

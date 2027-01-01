@@ -953,3 +953,7 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Finish = Finish
+Liquid = Liquid
+Prism = Prism
+Classic = Classic

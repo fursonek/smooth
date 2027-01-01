@@ -953,3 +953,7 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Finish = Finish
+Liquid = Liquid
+Prism = Prism
+Classic = Classic

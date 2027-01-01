@@ -951,3 +951,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Finish = 質感
+Liquid = 液態玻璃
+Prism = 稜鏡
+Classic = 經典

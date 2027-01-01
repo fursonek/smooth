@@ -139,9 +139,26 @@ pub struct Contrast {
     pub link: Color,
 }
 
+/// Surface glass finish preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GlassFinish {
+    /// Original Smooth frosted glass finish.
+    #[default]
+    Classic,
+    /// Ultra-clear Liquid Glass with top specular catch-light and 4-stop curved rim.
+    Liquid,
+    /// Iridescent Dichroic Prism with 5-stop diagonal spectral rim.
+    Prism,
+}
+impl GlassFinish {
+    pub const ALL: &'static [GlassFinish] = &[GlassFinish::Classic, GlassFinish::Liquid, GlassFinish::Prism];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
+    pub finish: GlassFinish,
     pub text: Color,
     pub dim: Color,
     pub faint: Color,
@@ -162,6 +179,10 @@ pub struct Palette {
     pub solid: Color,
     /// The border of the glass, top and bottom.
     pub rim: (Color, Color),
+    /// Multi-stop rim colours (used by Dichroic Prism diagonal gradient).
+    pub rim_stops: [Color; 5],
+    /// Specular top-edge catch-light (`a == 0` disables the sheen).
+    pub specular: Color,
     /// Set in a contrast theme: shapes get this outline, because a faint fill does not show them there.
     pub edge: Option<Color>,
     pub good: Color,
@@ -171,57 +192,110 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        Self::with_finish(dark, accent, strength, GlassFinish::Classic)
+    }
+    pub fn with_finish(dark: bool, accent: Color, strength: f32, finish: GlassFinish) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.3, 0.95);
+        let strength = if finish == GlassFinish::Classic { strength.clamp(0.3, 0.95) } else { strength.clamp(0.05, 0.95) };
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
+        let prism_rim = |a: f32| {
+            [
+                rgb(0x7dd3fc).alpha(a),        // cyan
+                Color::WHITE.alpha(a * 0.96),  // pearl white
+                rgb(0xf0abfc).alpha(a * 0.92), // pastel magenta
+                rgb(0xfde68a).alpha(a * 0.88), // warm prism gold
+                rgb(0x6ee7b7).alpha(a * 0.95), // optical mint
+            ]
+        };
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+            let (base, deep) = if finish == GlassFinish::Classic {
+                (Color::from_hsl(h, 0.16, 0.075), Color::from_hsl(h, 0.20, 0.055))
+            } else {
+                (Color::from_hsl(h, if finish == GlassFinish::Prism { 0.18 } else { 0.22 }, 0.085), Color::from_hsl(h, if finish == GlassFinish::Prism { 0.22 } else { 0.26 }, 0.055))
+            };
+            let clarity = if finish == GlassFinish::Classic { 0.0 } else { ((0.24 - strength) / 0.19).clamp(0.0, 1.0) };
+            let rim_a = match finish {
+                GlassFinish::Prism => 0.72,
+                GlassFinish::Liquid => 0.50,
+                GlassFinish::Classic => 0.16,
+            };
+            let spec_a = match finish {
+                GlassFinish::Prism => 0.18,
+                GlassFinish::Liquid => 0.16,
+                GlassFinish::Classic => 0.0,
+            };
             Self {
                 dark,
-                text: rgb(0xf6f6f8),
-                dim: Color::WHITE.alpha(0.66),
-                faint: Color::WHITE.alpha(0.48),
-                card: Color::WHITE.alpha(0.065),
-                track: Color::WHITE.alpha(0.12),
-                well: Color::WHITE.alpha(0.065),
-                raised: Color::WHITE.alpha(0.17),
-                glow: Color::WHITE.alpha(0.065),
-                line: Color::WHITE.alpha(0.09),
+                finish,
+                text: if finish == GlassFinish::Classic { rgb(0xf6f6f8) } else { rgb(0xf8f9fc) },
+                dim: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.66) } else { Color::WHITE.alpha(0.76 + 0.10 * clarity) },
+                faint: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.48) } else { Color::WHITE.alpha(0.56 + 0.12 * clarity) },
+                card: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.065) } else { Color::WHITE.alpha(0.055 + 0.045 * clarity) },
+                track: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.12) } else { Color::WHITE.alpha(0.14 + 0.06 * clarity) },
+                well: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.065) } else { Color::WHITE.alpha(0.075 + 0.05 * clarity) },
+                raised: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.17) } else { Color::WHITE.alpha(0.19 + 0.06 * clarity) },
+                glow: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.065) } else { Color::WHITE.alpha(0.085) },
+                line: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.09) } else { Color::WHITE.alpha(0.11 + 0.04 * clarity) },
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
+                tint: (base.alpha(strength), deep.alpha((strength + if finish == GlassFinish::Classic { 0.08 } else { 0.09 }).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: (Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.048)),
+                rim: (Color::WHITE.alpha(rim_a), Color::WHITE.alpha(rim_a * 0.3)),
+                rim_stops: if finish == GlassFinish::Prism { prism_rim(0.78) } else { [Color::WHITE.alpha(rim_a); 5] },
+                specular: Color::WHITE.alpha(spec_a),
                 edge: None,
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
             }
         } else {
-            // White glass needs more body than black, or a dark wallpaper makes it look dirty.
-            let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            let body = match finish {
+                GlassFinish::Prism | GlassFinish::Liquid => (0.14 + strength * 0.78).clamp(0.14, 0.92),
+                GlassFinish::Classic => 1.0 - (1.0 - strength) * 0.62,
+            };
+            let base = match finish {
+                GlassFinish::Prism => Color::from_hsl(h, 0.12, 0.97),
+                GlassFinish::Liquid => Color::from_hsl(h, 0.28, 0.97),
+                GlassFinish::Classic => Color::from_hsl(h, 0.30, 0.97),
+            };
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
             }
+            let clarity = if finish == GlassFinish::Classic { 0.0 } else { ((0.24 - strength) / 0.19).clamp(0.0, 1.0) };
+            let rim_a = match finish {
+                GlassFinish::Prism => 0.94,
+                GlassFinish::Liquid => 0.92,
+                GlassFinish::Classic => 0.70,
+            };
+            let spec_a = match finish {
+                GlassFinish::Prism => 0.36,
+                GlassFinish::Liquid => 0.32,
+                GlassFinish::Classic => 0.0,
+            };
             Self {
                 dark,
-                text: rgb(0x16161a),
-                dim: Color::BLACK.alpha(0.68),
-                faint: Color::BLACK.alpha(0.56),
-                card: Color::WHITE.alpha(0.46),
-                track: Color::BLACK.alpha(0.08),
-                well: Color::BLACK.alpha(0.055),
+                finish,
+                text: if finish == GlassFinish::Classic { rgb(0x16161a) } else { rgb(0x12141a) },
+                dim: if finish == GlassFinish::Classic { Color::BLACK.alpha(0.68) } else { Color::BLACK.alpha(0.74 + 0.08 * clarity) },
+                faint: if finish == GlassFinish::Classic { Color::BLACK.alpha(0.56) } else { Color::BLACK.alpha(0.54 + 0.10 * clarity) },
+                card: if finish == GlassFinish::Classic { Color::WHITE.alpha(0.46) } else { Color::BLACK.alpha(0.055) },
+                track: if finish == GlassFinish::Classic { Color::BLACK.alpha(0.08) } else { Color::BLACK.alpha(0.09 + 0.04 * clarity) },
+                well: if finish == GlassFinish::Classic { Color::BLACK.alpha(0.055) } else { Color::BLACK.alpha(0.065 + 0.03 * clarity) },
                 raised: Color::WHITE.alpha(0.88),
-                glow: Color::BLACK.alpha(0.045),
-                line: Color::BLACK.alpha(0.08),
+                glow: if finish == GlassFinish::Classic { Color::BLACK.alpha(0.045) } else { Color::BLACK.alpha(0.055) },
+                line: if finish == GlassFinish::Classic { Color::BLACK.alpha(0.08) } else { Color::BLACK.alpha(0.10 + 0.04 * clarity) },
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
-                solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: (Color::WHITE.alpha(0.7), Color::WHITE.alpha(0.21)),
+                tint: if finish == GlassFinish::Classic {
+                    (base.alpha(body), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((body + 0.06).min(0.97)))
+                } else {
+                    (base.alpha(body), base.mix(Color::from_hsl(h, 0.18, 0.91), 0.45).alpha((body + 0.07).min(0.97)))
+                },
+                solid: Color::from_hsl(h, if finish == GlassFinish::Classic { 0.16 } else { 0.14 }, 0.95),
+                rim: (Color::WHITE.alpha(rim_a), Color::WHITE.alpha(rim_a * 0.3)),
+                rim_stops: if finish == GlassFinish::Prism { prism_rim(0.95) } else { [Color::WHITE.alpha(rim_a); 5] },
+                specular: Color::WHITE.alpha(spec_a),
                 edge: None,
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
@@ -236,6 +310,7 @@ impl Palette {
         let warn = if c.link.contrast(c.window) >= 4.5 { c.link } else { c.text };
         Self {
             dark: c.window.luminance() < c.text.luminance(),
+            finish: GlassFinish::Classic,
             text: c.text,
             dim: c.text,
             faint: c.text,
@@ -250,6 +325,8 @@ impl Palette {
             tint: (c.window, c.window),
             solid: c.window,
             rim: (c.text, c.text),
+            rim_stops: [c.text; 5],
+            specular: Color::WHITE.alpha(0.0),
             edge: Some(c.text),
             good: c.text,
             warn,
@@ -298,7 +375,7 @@ mod tests {
     fn small_grey_text_is_readable() {
         for h in (0..360).step_by(15) {
             for dark in [true, false] {
-                let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
+                let p = Palette::with_finish(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7, GlassFinish::Classic);
                 let on = |c: Color, below: Color| below.mix(c.alpha(1.0), c.a);
                 for below in [p.solid, on(p.card, p.solid), on(p.well, p.solid)] {
                     let (dim, faint) = (on(p.dim, below).contrast(below), on(p.faint, below).contrast(below));
@@ -340,7 +417,7 @@ mod tests {
     fn text_is_readable_on_every_accent() {
         for h in (0..360).step_by(15) {
             for dark in [true, false] {
-                let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
+                let p = Palette::with_finish(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.18, GlassFinish::Liquid);
                 assert!(p.text.contrast(p.solid) > 7.0);
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }

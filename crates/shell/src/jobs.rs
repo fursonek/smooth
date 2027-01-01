@@ -797,7 +797,7 @@ static LOOK: AtomicU64 = AtomicU64::new(0);
 /// The longer side of the small picture of a desktop.
 const SMALL: f32 = 480.0;
 /// `screens`: all with a bar, the main one first, as id, x, y, width, height. `blur`: whether the glass needs pictures too.
-pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool) {
+pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool, liquid: bool, light: bool) {
     let link = link.clone();
     let turn = LOOK.fetch_add(1, SeqCst) + 1;
     thread("wallpaper", move || {
@@ -811,8 +811,16 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
             }
             small.push((id, p));
             if blur {
-                let mut p = os::wallpaper::pixels(&now, (w / 8).max(1) as u32, (h / 8).max(1) as u32);
-                p.blur(9);
+                let p = if liquid {
+                    let mut p = os::wallpaper::pixels(&now, (w / 2).max(1) as u32, (h / 2).max(1) as u32);
+                    p.blur(2);
+                    p.calm_glass(light);
+                    p
+                } else {
+                    let mut p = os::wallpaper::pixels(&now, (w / 8).max(1) as u32, (h / 8).max(1) as u32);
+                    p.blur(9);
+                    p
+                };
                 blurred.push((id, p));
             }
         }

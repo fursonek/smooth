@@ -299,6 +299,7 @@ pub enum Kind {
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         p.mirror(st.rtl);
+        p.set_text_shadow(None);
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
     }
     /// What the view declared, where it really is on the page. Until then all places count from the side where one begins to

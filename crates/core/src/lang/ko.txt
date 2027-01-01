@@ -950,3 +950,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Finish = 마감
+Liquid = 리퀴드
+Prism = 프리즘
+Classic = 클래식

@@ -344,6 +344,8 @@ pub struct Painter<'a> {
     mirrored: bool,
     /// Texts keep the digits they have.
     verbatim: Cell<bool>,
+    /// Subtle legibility shadow behind light text/icons on ultra-clear Liquid Glass.
+    text_shadow: Option<Color>,
 }
 
 fn c(v: Color) -> D2D1_COLOR_F {
@@ -362,7 +364,10 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, verbatim: Cell::new(false) }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], mirrored: false, verbatim: Cell::new(false), text_shadow: None }
+    }
+    pub fn set_text_shadow(&mut self, shadow: Option<Color>) {
+        self.text_shadow = shadow;
     }
     /// Lay everything out from right to left. Who draws goes on counting from the left; only here it is turned around.
     /// Pictures, rings and the letters themselves stay as they are.
@@ -572,6 +577,14 @@ impl<'a> Painter<'a> {
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             // The marks above and below Arabic letters may stick out of a line; its sides are kept by the ellipsis.
             let clip = if rtl && !t.wrap { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_CLIP };
+            if let Some(sh_col) = self.text_shadow.filter(|_| t.color.luminance() > 0.35 && t.color.a > 0.1) {
+                let sa = sh_col.a * t.color.a;
+                for (dx, dy, k) in [(0.0f32, 0.9f32, 0.85f32), (-0.45, 0.45, 0.45), (0.45, 0.45, 0.45)] {
+                    if let Some(sb) = self.brush(sh_col.alpha((sa * k).min(0.85))) {
+                        self.dc.DrawTextLayout(v2(a.x + dx, a.y + dy), &l, &sb, clip);
+                    }
+                }
+            }
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | clip);
         }
     }
@@ -614,6 +627,14 @@ impl<'a> Painter<'a> {
             if sh.old_icons {
                 if let Ok(o) = sh.dwrite.CreateTextLayout(text, &f, grow.w, grow.h).and_then(|l| l.GetOverhangMetrics()) {
                     grow = grow.offset((o.left - o.right) / 2.0, (o.top - o.bottom) / 2.0);
+                }
+            }
+            if let Some(sh_col) = self.text_shadow.filter(|_| col.luminance() > 0.35 && col.a > 0.1) {
+                let sa = sh_col.a * col.a;
+                for (dx, dy, k) in [(0.0f32, 0.9f32, 0.80f32), (-0.45, 0.45, 0.42), (0.45, 0.45, 0.42)] {
+                    if let Some(sb) = self.brush(sh_col.alpha((sa * k).min(0.85))) {
+                        self.dc.DrawText(text, &f, &r(grow.offset(dx, dy)), &sb, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+                    }
                 }
             }
             self.dc.DrawText(text, &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
@@ -676,6 +697,7 @@ impl<'a> Painter<'a> {
         let r = self.at(r);
         let base = Matrix3x2 { M31: self.base.M31 + r.x * self.scale, M32: self.base.M32 + r.y * self.scale, ..self.base };
         let mut p = Painter::new(self.dc, self.gfx, base, self.scale, (r.w, r.h));
+        p.text_shadow = self.text_shadow;
         // Things may stick out of `r`, so only the outer limits count.
         p.seen = self.seen.offset(-r.x, -r.y);
         p.mirrored = self.mirrored;
