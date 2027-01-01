@@ -310,6 +310,46 @@ impl Tile {
     }
 }
 
+/// A button at the bottom of Start, next to the name of the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Shortcut {
+    Documents,
+    Downloads,
+    Pictures,
+    Music,
+    Videos,
+    Files,
+    RecycleBin,
+    Terminal,
+    TaskManager,
+    Screenshot,
+    Smooth,
+    Settings,
+    Lock,
+    Sleep,
+    Power,
+}
+impl Shortcut {
+    pub const ALL: &'static [Shortcut] = &[
+        Shortcut::Documents,
+        Shortcut::Downloads,
+        Shortcut::Pictures,
+        Shortcut::Music,
+        Shortcut::Videos,
+        Shortcut::Files,
+        Shortcut::RecycleBin,
+        Shortcut::Terminal,
+        Shortcut::TaskManager,
+        Shortcut::Screenshot,
+        Shortcut::Smooth,
+        Shortcut::Settings,
+        Shortcut::Lock,
+        Shortcut::Sleep,
+        Shortcut::Power,
+    ];
+}
+
 /// A list without the names that this version does not know. They come from a newer one, or are typos.
 fn known<'a, D: Deserializer<'a>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     Ok(Vec::<toml::Value>::deserialize(d)?.into_iter().filter_map(|v| v.try_into().ok()).collect())
@@ -990,8 +1030,9 @@ pub struct SearchCfg {
     pub start_size: StartSize,
     pub pinned: bool,
     pub recent: bool,
-    /// Buttons for the user's own folders at the bottom of Start.
-    pub places: bool,
+    /// The buttons at the bottom of Start, in their order.
+    #[serde(deserialize_with = "known")]
+    pub buttons: Vec<Shortcut>,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
     pub apps_as: AppsAs,
@@ -1248,6 +1289,24 @@ impl Default for WeatherCfg {
         Self { town: None, units: Units::Celsius, air: false }
     }
 }
+impl SearchCfg {
+    pub fn toggle(&mut self, s: Shortcut) {
+        if self.buttons.contains(&s) {
+            self.buttons.retain(|x| *x != s);
+        } else {
+            // The one for the power stays in its corner until somebody takes it from there.
+            let at = self.buttons.len() - (self.buttons.last() == Some(&Shortcut::Power)) as usize;
+            self.buttons.insert(at, s);
+        }
+    }
+    /// Change places with the one before or after it.
+    pub fn step(&mut self, s: Shortcut, back: bool) {
+        let Some(n) = self.buttons.iter().position(|x| *x == s) else { return };
+        if let Some(to) = if back { n.checked_sub(1) } else { Some(n + 1) }.filter(|m| *m < self.buttons.len()) {
+            self.buttons.swap(n, to);
+        }
+    }
+}
 impl Default for SearchCfg {
     fn default() -> Self {
         Self {
@@ -1260,7 +1319,7 @@ impl Default for SearchCfg {
             start_size: StartSize::Normal,
             pinned: true,
             recent: true,
-            places: false,
+            buttons: vec![Shortcut::Settings, Shortcut::Lock, Shortcut::Power],
             all_apps: true,
             apps_as: AppsAs::Grid,
             folders: false,
@@ -1398,6 +1457,10 @@ impl Config {
         if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
             c.general.week = if monday { Week::Monday } else { Week::Sunday };
         }
+        // Up to 0.7 there was one switch for three folders, in front of the other buttons.
+        if t.get("search").is_some_and(|s| s.get("buttons").is_none() && s.get("places").and_then(|p| p.as_bool()) == Some(true)) {
+            c.search.buttons.splice(0..0, [Shortcut::Documents, Shortcut::Downloads, Shortcut::Pictures]);
+        }
         c.repair();
         c
     }
@@ -1422,6 +1485,8 @@ impl Config {
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
+        let mut seen = std::collections::HashSet::new();
+        self.search.buttons.retain(|b| seen.insert(*b));
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
@@ -1525,6 +1590,32 @@ mod tests {
         assert_eq!(Config::parse("[quick]\ntiles = []").quick.tiles, []);
         assert_eq!(Config::parse("[quick]\ntiles = 3").quick, QuickCfg::default());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn the_buttons_of_start_are_a_matter_of_taste() {
+        use Shortcut::*;
+        let of = |t: &str| Config::parse(t).search.buttons;
+        assert_eq!(of(""), [Settings, Lock, Power]);
+        // The switch for folders there once was.
+        assert_eq!(of("[search]\nplaces = true"), [Documents, Downloads, Pictures, Settings, Lock, Power]);
+        assert_eq!(of("[search]\nplaces = false"), [Settings, Lock, Power]);
+        assert_eq!(of("[search]\nplaces = true\nbuttons = [\"music\", \"teleport\", \"music\"]"), [Music]);
+        assert_eq!(of("[search]\nbuttons = []"), []);
+        let mut c = Config::parse("[search]\nplaces = true");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c, "only once");
+        let s = &mut c.search;
+        for b in [Documents, Pictures, Lock, Terminal] {
+            s.toggle(b);
+        }
+        assert_eq!(s.buttons, [Downloads, Settings, Terminal, Power]);
+        for (b, back) in [(Downloads, true), (Power, false), (Music, true), (Terminal, true), (Power, true)] {
+            s.step(b, back);
+        }
+        assert_eq!(s.buttons, [Downloads, Terminal, Power, Settings]);
+        s.toggle(Power);
+        s.toggle(Power);
+        assert_eq!(s.buttons, [Downloads, Terminal, Settings, Power]);
+        assert!(Shortcut::ALL.iter().all(|b| of(&format!("[search]\nbuttons = [{}]", toml::Value::try_from(b).unwrap())) == [*b]));
     }
     #[test]
     fn a_tile_changes_places_only_with_its_like() {

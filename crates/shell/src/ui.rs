@@ -81,6 +81,8 @@ pub mod g {
     pub const LINK: char = '\u{E71B}';
     pub const SHIELD: char = '\u{EA18}';
     pub const PICTURE: char = '\u{E8B9}';
+    pub const MUSIC: char = '\u{E8D6}';
+    pub const VIDEO: char = '\u{E714}';
     pub const TEXT: char = '\u{E8D2}';
     pub const MORE: char = '\u{E712}';
     pub const LEAF: char = '\u{EC0A}';

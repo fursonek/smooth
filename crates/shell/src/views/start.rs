@@ -3,10 +3,11 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
-use smooth_core::config::{AppsAs, StartAt, StartSize};
+use smooth_core::config::{AppsAs, Shortcut, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::Tile;
 use smooth_core::{rect, Rect};
+use smooth_platform::util;
 
 const PAD: f32 = 18.0;
 const TILE: f32 = 92.0;
@@ -132,6 +133,30 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1)
 }
 
+/// How a button at the bottom looks, what it is called and what it does.
+pub fn shortcut(s: Shortcut) -> (char, &'static str, Act) {
+    let open = |at: &str| Act::Url(at.into());
+    match s {
+        // By the names Windows has for them, wherever they are.
+        Shortcut::Documents => (g::FILE, tr("Documents"), open("shell:Personal")),
+        Shortcut::Downloads => (g::DOWNLOAD, tr("Downloads"), open("shell:Downloads")),
+        Shortcut::Pictures => (g::PICTURE, tr("Pictures"), open("shell:My Pictures")),
+        Shortcut::Music => (g::MUSIC, tr("Music"), open("shell:My Music")),
+        Shortcut::Videos => (g::VIDEO, tr("Videos"), open("shell:My Video")),
+        Shortcut::Files => (g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
+        Shortcut::RecycleBin => (g::DELETE, tr("Recycle Bin"), open(super::bar::BIN)),
+        Shortcut::Terminal => (g::CODE, tr("Terminal"), Act::Terminal(false)),
+        Shortcut::TaskManager => (g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
+        Shortcut::Screenshot => (g::CAMERA, tr("Screenshot"), open("ms-screenclip:")),
+        Shortcut::Smooth => (g::SLIDERS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+        Shortcut::Settings => (g::SETTINGS, tr("Windows settings"), open("ms-settings:")),
+        Shortcut::Lock => (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
+        Shortcut::Sleep => (g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
+        // Behind a menu, so that no single click turns the computer off.
+        Shortcut::Power => (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
+    }
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -144,16 +169,8 @@ pub fn draw(ui: &mut Ui) {
     a.cut_bottom(10.0);
     ui.out.body = Some((a, list_height(st)));
 
-    // From the right. The first one behind a menu, so that no single click turns the computer off.
-    let mut buttons =
-        vec![(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))), (g::LOCK, tr("Lock"), Act::Session(Session::Lock)), (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into()))];
-    if st.cfg.search.places {
-        // By the names Windows has for them, wherever they are.
-        buttons.extend(
-            [(g::PICTURE, tr("Pictures"), "shell:My Pictures"), (g::DOWNLOAD, tr("Downloads"), "shell:Downloads"), (g::FILE, tr("Documents"), "shell:Personal")]
-                .map(|(gl, l, at)| (gl, l, Act::Url(at.into()))),
-        );
-    }
+    // As many as there is room for next to the picture of the user, from the right.
+    let buttons: Vec<Shortcut> = st.cfg.search.buttons.iter().rev().copied().take(((foot.w - 40.0) / 40.0).max(0.0) as usize).collect();
     let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
@@ -165,11 +182,16 @@ pub fn draw(ui: &mut Ui) {
             ui.center(&initial, pic, 13.5, 600, c.on_accent);
         }
     }
-    ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
+    // A letter or two would say nothing.
+    if me.w >= 80.0 {
+        ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
+    }
     ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
-    for (gl, l, act) in buttons {
-        let b = foot.cut_right(40.0);
-        ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
+    for s in buttons {
+        let (gl, l, act) = shortcut(s);
+        let b = ui.icon_button(foot.cut_right(40.0).center(36.0, 36.0), gl, l, act);
+        b.tip = Some(l.into());
+        b.alt = Act::Open(What::Settings(Page::Search));
     }
 }
 fn recent(st: &State) -> usize {
@@ -541,6 +563,27 @@ mod tests {
         assert_eq!(list_height(&st), 0.0);
     }
 
+    #[test]
+    fn the_buttons_at_the_bottom_stand_in_their_order_as_far_as_there_is_room() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, ctx, mut st) = (Easel::new(), screen(1080.0), state());
+        for size_of in [StartSize::Small, StartSize::Normal, StartSize::Large] {
+            st.cfg.search.start_size = size_of;
+            for n in 0..=Shortcut::ALL.len() {
+                st.cfg.search.buttons = Shortcut::ALL[..n].to_vec();
+                let (w, h) = size(&st, ctx);
+                let out = easel.draw(&st, ctx, (w, h), draw);
+                let me = out.spots.iter().position(|s| matches!(&s.act, Act::Url(u) if u == "ms-settings:yourinfo")).unwrap();
+                let mut row: Vec<_> = out.spots[me + 1..].iter().collect();
+                row.sort_by(|a, b| a.r.x.total_cmp(&b.r.x));
+                let names: Vec<_> = row.iter().map(|s| s.label.as_str()).collect();
+                let all: Vec<_> = Shortcut::ALL[..n].iter().map(|s| shortcut(*s).1).collect();
+                // Only the first ones are left out, and what is there touches nothing.
+                assert!(all.ends_with(&names) && (names.len() == n || names.len() > 9), "{n}: {names:?}");
+                assert!(row.windows(2).all(|p| p[0].r.right() <= p[1].r.x) && row.iter().all(|s| s.r.x >= out.spots[me].r.right() - 4.0 && s.r.right() <= w - PAD));
+            }
+        }
+    }
     #[test]
     fn folder_previews_centre_each_row_inside_the_tile() {
         let r = rect(31.5, 72.0, ICON_SIZE, ICON_SIZE);
