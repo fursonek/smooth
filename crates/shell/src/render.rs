@@ -99,6 +99,22 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        // Sample a settings transition with expanded [collapse] elapsed=<ms>.
+        if let [What::Settings(page)] = list.as_slice() {
+            if has("expanded") {
+                let start = Instant::now();
+                for &group in SettingsGroup::on(*page) {
+                    if group.enabled(&st.cfg) {
+                        if has("collapse") {
+                            st.settings_groups.toggle(group, start, smooth_motion::Motion { reduced: true, ..Default::default() });
+                        }
+                        st.settings_groups.toggle(group, start, Default::default());
+                    }
+                }
+                let ms = val("elapsed").and_then(|s| s.parse().ok()).unwrap_or(1000);
+                st.settings_groups.advance(start + Duration::from_millis(ms), &st.cfg, Default::default());
+            }
+        }
         let open = val("open").and_then(|name| pick(&mut st, name)).and_then(|v| v.into_iter().next()).filter(|w| !matches!(w, What::Island(_)));
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {

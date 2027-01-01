@@ -27,6 +27,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod settings;
+pub use settings::{SettingsGroup, SettingsGroups};
+
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -388,6 +391,7 @@ pub enum Act {
     /// The weather is to be that of where the computer is.
     Here,
     Set(Change),
+    ToggleSettingsGroup(SettingsGroup),
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
     Install,
@@ -602,6 +606,7 @@ impl TrayDrag {
 
 pub struct State {
     pub cfg: Config,
+    pub settings_groups: SettingsGroups,
     pub look: os::util::SystemLook,
     /// The language is read from right to left, and so everything is laid out.
     pub rtl: bool,
@@ -847,6 +852,7 @@ impl State {
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
+            settings_groups: SettingsGroups::new(),
             look,
             rtl: false,
             week: 0,

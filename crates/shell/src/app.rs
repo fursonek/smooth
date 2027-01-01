@@ -91,6 +91,7 @@ fn clicked() -> bool {
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    SettingsGroups,
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -979,8 +980,20 @@ impl App {
         }
     }
 
+    pub fn advance_settings_groups(&mut self) {
+        let visible = matches!(self.panel(), Some(What::Settings(_)));
+        let motion = Motion { reduced: !visible || self.motion.reduced, ..self.motion };
+        if self.st.settings_groups.advance(Instant::now(), &self.st.cfg, motion) {
+            self.after(Tick::SettingsGroups, 10);
+        }
+        if visible {
+            self.dirty |= topic::VIEW;
+        }
+    }
+
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::SettingsGroups => self.advance_settings_groups(),
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 self.st.now = util::local_now();
@@ -3859,6 +3872,10 @@ impl App {
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
         }
+        if let Some(&What::Settings(page)) = self.panel() {
+            self.st.settings_groups.changed(page, &was, &now, Instant::now(), self.motion);
+        }
+        self.advance_settings_groups();
         self.dirty = topic::ALL;
     }
 

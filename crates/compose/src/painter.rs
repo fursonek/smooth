@@ -340,7 +340,7 @@ pub struct Painter<'a> {
     pub size: (f32, f32),
     /// What can really be seen of the area; anything outside is not worth drawing.
     seen: Rect,
-    clips: Vec<Rect>,
+    clips: Vec<(Rect, bool)>,
     mirrored: bool,
     /// Texts keep the digits they have.
     verbatim: Cell<bool>,
@@ -684,16 +684,28 @@ impl<'a> Painter<'a> {
         unsafe { self.dc.SetTransform(&self.base) }
     }
     pub fn clip(&mut self, a: Rect) {
+        self.clip_faded(a, 1.0);
+    }
+    /// Clip a group and fade its text, controls and outlines together.
+    pub fn clip_faded(&mut self, a: Rect, opacity: f32) {
         let a = self.at(a);
         unsafe { self.dc.PushAxisAlignedClip(&r(a), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }
-        self.clips.push(self.seen);
+        let fade = opacity < 1.0;
+        if fade {
+            let layer = D2D1_LAYER_PARAMETERS1 { contentBounds: r(a), opacity, ..Default::default() };
+            unsafe { self.dc.PushLayer(&layer, None) }
+        }
+        self.clips.push((self.seen, fade));
         let s = self.seen;
         let (x, y) = (s.x.max(a.x), s.y.max(a.y));
         self.seen = rect(x, y, (s.right().min(a.right()) - x).max(0.0), (s.bottom().min(a.bottom()) - y).max(0.0));
     }
     pub fn unclip(&mut self) {
-        if let Some(s) = self.clips.pop() {
+        if let Some((s, fade)) = self.clips.pop() {
             self.seen = s;
+            if fade {
+                unsafe { self.dc.PopLayer() }
+            }
             unsafe { self.dc.PopAxisAlignedClip() }
         }
     }

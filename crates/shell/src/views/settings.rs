@@ -95,7 +95,7 @@ pub fn finding(st: &State) -> bool {
 }
 /// The rows of a page, or those of all pages that have to do with what is looked for. Returns the height that is left.
 fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> f32 {
-    let mut l = List { ui, a, dry, warn: false, lost: None, find: None };
+    let mut l = List { ui, a, dry, level: Row::Single, warn: false, lost: None, find: None };
     if !finding(l.ui.st) {
         rows(&mut l, p);
         return l.a.h;
@@ -111,6 +111,7 @@ struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    level: Row,
     /// What the next row says below its title is a warning.
     warn: bool,
     /// The islands without room on the screen the settings are on, once somebody has asked.
@@ -118,6 +119,13 @@ struct List<'u, 'a, 'p> {
     /// Set while only the rows are wanted that have to do with what is looked for.
     find: Option<Find>,
 }
+#[derive(Clone, Copy)]
+enum Row {
+    Single,
+    Heading(SettingsGroup, f32),
+    Child { bottom: f32, fading: Option<usize> },
+}
+
 struct Find {
     /// Whose name goes above the next row; none once it stands there.
     page: Option<Page>,
@@ -161,6 +169,61 @@ impl List<'_, '_, '_> {
         }
         true
     }
+    /// Search lists matching options even if the group is folded on its own page.
+    fn group(&mut self, group: SettingsGroup, heading: impl FnOnce(&mut List), children: impl Fn(&mut List)) {
+        let enabled = group.enabled(&self.ui.st.cfg);
+        if self.find.is_some() {
+            heading(self);
+            if enabled {
+                children(self);
+            }
+            return;
+        }
+        let state = &self.ui.st.settings_groups;
+        let progress = state.progress(group);
+        let mut area = rect(self.a.x, 0.0, self.a.w, 1e5);
+        let height = if progress > 0.0 {
+            let level = Row::Child { bottom: 0.0, fading: None };
+            let mut measure = List { ui: self.ui, a: area, dry: true, level, warn: false, lost: None, find: None };
+            children(&mut measure);
+            measure.a.y
+        } else {
+            0.0
+        };
+        let extra = (height * progress).round();
+        self.level = Row::Heading(group, extra);
+        heading(self);
+        self.level = Row::Single;
+        let visible = self.a.cut_top(extra);
+        if self.dry || extra == 0.0 {
+            return;
+        }
+        area.y = visible.y;
+        let from = self.ui.out.spots.len();
+        let level = Row::Child { bottom: visible.bottom(), fading: None };
+        let mut list = List { ui: self.ui, a: area, dry: false, level, warn: false, lost: None, find: None };
+        children(&mut list);
+        // Keep clipped controls out of pointer, keyboard and accessibility navigation.
+        if let Row::Child { fading: Some(first), .. } = list.level {
+            self.ui.p.unclip();
+            self.ui.out.spots.truncate(first);
+        }
+        if !enabled || !state.open(group) {
+            self.ui.out.spots.truncate(from);
+        }
+    }
+
+    fn arrow(&mut self, group: SettingsGroup, title: &str, head: Rect) {
+        let state = &self.ui.st.settings_groups;
+        let arrow = head.inset(ROW_PAD, 0.0).cut_right(16.0).center(16.0, 16.0);
+        let (sin, cos) = (-std::f32::consts::PI * state.progress(group)).sin_cos();
+        let points = [(-5., -1.8), (-4.2, -2.6), (0., 1.6), (4.2, -2.6), (5., -1.8), (0., 3.2)].map(|(x, y)| (8.0 + x * cos - y * sin, 8.0 + x * sin + y * cos));
+        self.ui.p.contours(&[points.into()], arrow, self.ui.c.dim);
+        let button = self.ui.spot(head, title, ROW_RADIUS, Act::ToggleSettingsGroup(group));
+        button.detail = if state.open(group) { tr("Close") } else { tr("Open") }.into();
+        button.tip = Some(button.detail.clone());
+    }
+
     /// Inline controls use the padded content area. A switch uses the entire card.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
@@ -172,21 +235,67 @@ impl List<'_, '_, '_> {
         }
         // Away from its page a row says where it belongs. There is a network island and a symbol for the network.
         let sub = self.find.as_ref().filter(|_| sub.is_empty()).map_or(sub, |f| f.section);
-        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
+        let group = match self.level {
+            Row::Heading(g, _) if g.enabled(&self.ui.st.cfg) => Some(g),
+            _ => None,
+        };
+        let indent = if matches!(self.level, Row::Child { .. }) { 20.0 } else { 0.0 };
+        // Reserve the same space while disabled so long translations don't change height on click.
+        let arrow = if matches!(self.level, Row::Heading(..)) { 44.0 } else { 0.0 };
+        let w = self.a.w - 2.0 * ROW_PAD - ctl - 14.0 - indent - arrow;
+        let wrap = !matches!(self.level, Row::Single) && self.ui.p.measure(title, 13.5, 400) > w;
+        let extra = if wrap { (self.ui.p.shared().measure(title, 13.5, 400, Some(w)).1.ceil() - 18.0).max(0.0) } else { 0.0 };
+        let wrap_sub = !matches!(self.level, Row::Single) && !sub.is_empty() && self.ui.p.measure(sub, 12.0, 400) > w;
+        let sub_h = if wrap_sub { self.ui.p.shared().measure(sub, 12.0, 400, Some(w)).1.ceil() } else { 18.0 };
+        let slot = self.a.cut_top(extra + if sub.is_empty() { 50.0 } else { 44.0 + sub_h });
         if self.dry {
             return None;
         }
         let c = self.ui.c;
-        self.ui.plate(r, ROW_RADIUS, c.card);
-        let q = r.inset(ROW_PAD, 0.0);
-        let w = q.w - ctl - 14.0;
-        if sub.is_empty() {
-            self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
-        } else {
-            self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, if warn { c.warn } else { c.faint });
+        let mut r = slot.inset(0.0, 3.0);
+        if let Row::Child { bottom, ref mut fading } = self.level {
+            // Only the last visible row can be partial. It fades in as it reaches its full height.
+            let missing = slot.bottom() - bottom;
+            if missing >= 20.0 {
+                return None;
+            }
+            if missing > 0.0 {
+                *fading = Some(self.ui.out.spots.len());
+                self.ui.p.clip_faded(rect(slot.x, slot.y, slot.w, bottom - slot.y - 3.0), 1.0 - missing / 20.0);
+                r = r.offset(0.0, -(missing * 0.5).round());
+            }
         }
-        Some(r)
+        let mut control = r;
+        match self.level {
+            Row::Single => self.ui.plate(r, ROW_RADIUS, c.card),
+            Row::Heading(_, height) => {
+                self.ui.plate(rect(r.x, r.y, r.w, r.h + height), ROW_RADIUS, c.card);
+                if let Some(group) = group {
+                    let mut head = r;
+                    control = head.cut_right(ctl + 2.0 * ROW_PAD);
+                    self.ui.p.fill(rect(control.x, control.cy() - 10.0, 1.0, 20.0), 0.0, c.line);
+                    self.arrow(group, title, head);
+                }
+            }
+            Row::Child { .. } => self.ui.p.fill(rect(slot.x + ROW_PAD, slot.y, slot.w - 2.0 * ROW_PAD, 1.0), 0.0, c.line),
+        }
+        let x = r.x + ROW_PAD + indent;
+        let label = if sub.is_empty() { rect(x, r.y, w, r.h) } else { rect(x, r.y + 9.0, w, 20.0 + extra) };
+        if wrap {
+            self.ui.para(title, rect(x, label.cy() - 9.0 - extra * 0.5, w, 18.0 + extra), 13.5, c.text);
+        } else {
+            self.ui.text(title, label, 13.5, 400, c.text);
+        }
+        if !sub.is_empty() {
+            let description = rect(x, r.y + 29.0 + extra, w, sub_h);
+            let color = if warn { c.warn } else { c.faint };
+            if wrap_sub {
+                self.ui.para(sub, description, 12.0, color);
+            } else {
+                self.ui.text(sub, description, 12.0, 400, color);
+            }
+        }
+        Some(control)
     }
     /// What to say about an island on the screen the settings are on: nothing, or that it has no room there.
     fn room(&mut self, i: Island) -> &'static str {
@@ -673,19 +782,29 @@ fn bar(l: &mut List) {
     l.section(tr("Position"));
     l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
     l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
-    l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
-    if cfg.bar.all_screens {
-        l.pick(
-            tr("Open apps"),
-            tr("On the bar of each screen"),
-            picks!(cfg.bar.apps_on, bar.apps_on; tr("Every app") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
-        );
-    }
-    hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
-    if cfg.bar.hide == Hide::Never {
-        let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
-        l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
-    }
+    l.group(
+        SettingsGroup::Screens,
+        |l| {
+            l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+        },
+        |l| {
+            l.pick(
+                tr("Open apps"),
+                tr("On the bar of each screen"),
+                picks!(cfg.bar.apps_on, bar.apps_on; tr("Every app") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
+            );
+        },
+    );
+    l.group(
+        SettingsGroup::Reserve,
+        |l| {
+            hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
+        },
+        |l| {
+            let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
+            l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+        },
+    );
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
@@ -754,62 +873,18 @@ fn islands(l: &mut List) {
                 })
             })
             .collect();
-        match i {
-            Island::Tray if !cfg.bar.has_tray() => {}
-            _ => {
-                let sub = l.room(i);
-                l.pick(island_name(i), sub, &places)
-            }
+        if i == Island::Tray && !cfg.bar.has_tray() {
+            continue;
         }
-        if i == Island::Disk && now.is_some() {
-            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-            // Known since the island measures them.
-            if st.stats.disks.len() > 1 {
-                let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
-                let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
-                let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {
-                    [d] => d.name(),
-                    _ => all[0].clone(),
-                };
-                l.select(tr("Drive"), "", &name, widest, Menu::Drive);
-            }
-        }
-        if i == Island::Network && now.is_some() {
-            // Its name is known from the menu, and before that from measuring it.
-            let id = &cfg.bar.adapter;
-            let name = match st.adapters.iter().find(|a| a.id == *id) {
-                _ if id.is_empty() => tr("Automatic"),
-                Some(a) => &a.name,
-                None if st.stats.adapter.is_empty() => tr("Not connected"),
-                None => &st.stats.adapter,
-            };
-            let w = l.ui.p.measure(name, 13.0, 600);
-            l.select(tr("Network adapter"), "", name, w, Menu::Adapter);
-            let bytes = format!("{}{}", tr("MB"), tr("/s"));
-            l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
-        }
-        if i == Island::Gpu && now.is_some() {
-            let (cards, card) = (st.cards(), cfg.bar.card.as_str());
-            if cards.len() > 1 || !card.is_empty() {
-                let name = match card {
-                    "" => tr("Automatic"),
-                    _ if cards.contains(&card) || cards.is_empty() => card,
-                    _ => tr("Not connected"),
-                };
-                let w = l.ui.p.measure(name, 13.0, 600);
-                l.select(tr("Card to show"), "", name, w, Menu::Card);
-            }
-            // One that was chosen may only be asleep.
-            l.warn = cfg.bar.gpu == GpuShows::Temperature && card.is_empty() && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
-            let sub = if l.warn { tr("This card does not tell its temperature") } else { "" };
-            l.pick(
-                tr("On the graphics card island"),
-                sub,
-                picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
-            );
-        }
-        if i == Island::Desktops && now.is_some() {
-            l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
+        let place = |l: &mut List| {
+            let sub = l.room(i);
+            l.pick(island_name(i), sub, &places);
+        };
+        let group = SettingsGroup::IslandOptions(i);
+        if SettingsGroup::on(Page::Islands).contains(&group) {
+            l.group(group, place, |l| island_options(l, i));
+        } else {
+            place(l);
         }
     }
     // On an upright bar there is only room for the compact form.
@@ -831,10 +906,15 @@ fn islands(l: &mut List) {
         l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));
     };
     let clock = cfg.status.shows(Symbol::Clock);
-    symbol(l, tr("Clock"), Symbol::Clock);
-    if clock {
-        l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
-    }
+    l.group(
+        SettingsGroup::Clock,
+        |l| {
+            symbol(l, tr("Clock"), Symbol::Clock);
+        },
+        |l| {
+            l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
+        },
+    );
     let widest = DateShows::ALL.iter().map(|d| l.ui.p.measure(&date_name(st, *d), 13.0, 600)).fold(0.0, f32::max);
     l.select(tr("Date"), "", &date_name(st, cfg.status.date), widest, Menu::Date);
     if clock && cfg.status.date != DateShows::Off {
@@ -847,14 +927,19 @@ fn islands(l: &mut List) {
     symbol(l, tr("Network"), Symbol::Network);
     symbol(l, tr("Sound"), Symbol::Sound);
     if st.battery.is_some() {
-        symbol(l, tr("Battery"), Symbol::Battery);
-        if cfg.status.shows(Symbol::Battery) {
-            l.pick(
-                tr("Battery percentage"),
-                &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
-                picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
-            );
-        }
+        l.group(
+            SettingsGroup::Battery,
+            |l| {
+                symbol(l, tr("Battery"), Symbol::Battery);
+            },
+            |l| {
+                l.pick(
+                    tr("Battery percentage"),
+                    &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
+                    picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
+                );
+            },
+        );
     }
     if st.net.bluetooth.is_some() {
         l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
@@ -864,15 +949,78 @@ fn islands(l: &mut List) {
     }
     symbol(l, tr("Microphone in use"), Symbol::Microphone);
     symbol(l, tr("Camera in use"), Symbol::Camera);
-    l.pick(
-        tr("Keyboard language"),
-        tr("Automatic: when there is more than one"),
-        picks!(cfg.status.keyboard, status.keyboard; tr("Automatic") => Shows::Auto, tr("Always") => Shows::Always, tr("Never") => Shows::Never),
+    l.group(
+        SettingsGroup::Language,
+        |l| {
+            l.pick(
+                tr("Keyboard language"),
+                tr("Automatic: when there is more than one"),
+                picks!(cfg.status.keyboard, status.keyboard; tr("Automatic") => Shows::Auto, tr("Always") => Shows::Always, tr("Never") => Shows::Never),
+            );
+        },
+        |l| {
+            l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
+        },
     );
-    if cfg.status.keyboard != Shows::Never {
-        l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
-    }
     pill(l);
+}
+
+fn island_options(l: &mut List, i: Island) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    match i {
+        Island::Disk => {
+            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            // Known since the island measures them.
+            if st.stats.disks.len() > 1 {
+                let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
+                let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+                let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {
+                    [d] => d.name(),
+                    _ => all[0].clone(),
+                };
+                l.select(tr("Drive"), "", &name, widest, Menu::Drive);
+            }
+        }
+        Island::Network => {
+            // Its name is known from the menu, and before that from measuring it.
+            let id = &cfg.bar.adapter;
+            let name = match st.adapters.iter().find(|a| a.id == *id) {
+                _ if id.is_empty() => tr("Automatic"),
+                Some(a) => &a.name,
+                None if st.stats.adapter.is_empty() => tr("Not connected"),
+                None => &st.stats.adapter,
+            };
+            let w = l.ui.p.measure(name, 13.0, 600);
+            l.select(tr("Network adapter"), "", name, w, Menu::Adapter);
+            let bytes = format!("{}{}", tr("MB"), tr("/s"));
+            l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
+        }
+        Island::Gpu => {
+            let (cards, card) = (st.cards(), cfg.bar.card.as_str());
+            if cards.len() > 1 || !card.is_empty() {
+                let name = match card {
+                    "" => tr("Automatic"),
+                    _ if cards.contains(&card) || cards.is_empty() => card,
+                    _ => tr("Not connected"),
+                };
+                let w = l.ui.p.measure(name, 13.0, 600);
+                l.select(tr("Card to show"), "", name, w, Menu::Card);
+            }
+            // One that was chosen may only be asleep.
+            l.warn = cfg.bar.gpu == GpuShows::Temperature && card.is_empty() && st.stats.gpus.first().is_some_and(|g| g.celsius.is_none());
+            let sub = if l.warn { tr("This card does not tell its temperature") } else { "" };
+            l.pick(
+                tr("On the graphics card island"),
+                sub,
+                picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
+            );
+        }
+        Island::Desktops => {
+            l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
+        }
+        _ => {}
+    }
 }
 
 fn pill(l: &mut List) {
@@ -889,24 +1037,27 @@ fn pill(l: &mut List) {
         AtRest::Weather if cfg.weather.town.is_none() => l.button(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), tr("Choose"), Act::Open(What::Settings(Page::Feeds))),
         _ => {}
     }
-    l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
-    if cfg.pill.music {
-        let mut all: Vec<&String> = cfg.pill.quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();
-        all.sort();
-        all.dedup();
-        for app in all {
-            let (on, app) = (!cfg.pill.quiet.contains(app), app.clone());
-            let title = tr("Music from {}").replace("{}", &super::home::player_name(st, &app));
-            l.switch(&title, "", on, Act::Set(Rc::new(move |c| if on { c.pill.quiet.push(app.clone()) } else { c.pill.quiet.retain(|q| *q != app) })));
-        }
-        l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
-    }
-    if cfg.pill.music {
-        l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
-        l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
-        l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
-        l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
-    }
+    l.group(
+        SettingsGroup::Music,
+        |l| {
+            l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
+        },
+        |l| {
+            let mut all: Vec<&String> = cfg.pill.quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();
+            all.sort();
+            all.dedup();
+            for app in all {
+                let (on, app) = (!cfg.pill.quiet.contains(app), app.clone());
+                let title = tr("Music from {}").replace("{}", &super::home::player_name(st, &app));
+                l.switch(&title, "", on, Act::Set(Rc::new(move |c| if on { c.pill.quiet.push(app.clone()) } else { c.pill.quiet.retain(|q| *q != app) })));
+            }
+            l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
+            l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
+            l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
+            l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
+            l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
+        },
+    );
     if st.bright.is_some() {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
@@ -941,11 +1092,16 @@ fn apps(l: &mut List) {
     l.section(tr("Icons of the apps"));
     let size = cfg.bar.icon_size;
     l.amount(tr("App icon size"), &format!("{} px", size as u32), (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN), Slide::IconSize);
-    l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
-    if cfg.bar.magnify {
-        let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
-        l.amount(tr("How much they grow"), &smooth_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
-    }
+    l.group(
+        SettingsGroup::Magnify,
+        |l| {
+            l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+        },
+        |l| {
+            let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
+            l.amount(tr("How much they grow"), &smooth_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
+        },
+    );
     if cfg.look.style == MotionStyle::Springy {
         l.toggle(tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), cfg.bar.hop, |c| c.bar.hop ^= true);
     }
@@ -1058,10 +1214,15 @@ fn search(l: &mut List) {
         let fits = cfg.search.own.is_empty() || site(&cfg.search.own).is_some();
         l.field(tr("Address of the search"), if fits { tr("With %s where your words go") } else { tr("This is not an address with %s in it") }, Field::Engine, "https://example.com/?q=%s");
     }
-    l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
-    if cfg.search.files {
-        l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
-    }
+    l.group(
+        SettingsGroup::Files,
+        |l| {
+            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+        },
+        |l| {
+            l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
+        },
+    );
     l.section(tr("Start"));
     let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));
     let now = cfg.bar.start_button;
@@ -1083,23 +1244,33 @@ fn search(l: &mut List) {
     let put = |to: StartAt| -> Change { Rc::new(move |c: &mut Config| c.search.start_at = to) };
     l.pick(tr("Where Start opens"), "", &places.iter().map(|(name, to)| (*name, now == *to, put(*to))).collect::<Vec<_>>());
     l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
-    l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
-    if cfg.search.pinned {
-        l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
-    }
+    l.group(
+        SettingsGroup::Pinned,
+        |l| {
+            l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
+        },
+        |l| {
+            l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
+        },
+    );
     l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
-    l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
-    if cfg.search.all_apps {
-        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
-        if cfg.search.apps_as == AppsAs::List {
-            l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
-        }
-        for id in &cfg.search.hidden {
-            let k = id.clone();
-            l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
-        }
-    }
+    l.group(
+        SettingsGroup::AllApps,
+        |l| {
+            l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+        },
+        |l| {
+            l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+            if cfg.search.apps_as == AppsAs::List {
+                l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
+            }
+            for id in &cfg.search.hidden {
+                let k = id.clone();
+                l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
+            }
+        },
+    );
     l.section(tr("Good to know"));
     l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
 }
@@ -1113,7 +1284,16 @@ fn alerts(l: &mut List) {
     let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), ("↖", Some(Corner::TopLeft)), ("↗", Some(Corner::TopRight)), ("↙", Some(Corner::BottomLeft)), ("↘", Some(Corner::BottomRight))];
     let place = cfg.alerts.in_pill.then_some(cfg.alerts.card);
     let set = |p: Option<Corner>| Rc::new(move |c: &mut Config| (c.alerts.in_pill, c.alerts.card) = (p.is_some(), p.unwrap_or(Corner::Off))) as Change;
-    l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
+    l.group(
+        SettingsGroup::Notifications,
+        |l| {
+            l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
+        },
+        |l| {
+            l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+            l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
+        },
+    );
     if cfg.bar.all_screens {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
     }
@@ -1156,28 +1336,34 @@ fn alerts(l: &mut List) {
     if st.notes_denied {
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
     }
-    if cfg.alerts.in_pill {
-        l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
-        l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
-    }
 }
 
 fn keys(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Taken over from Windows"));
-    l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
-    l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del or Ctrl+W closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
-    if cfg.general.alt_tab {
-        l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);
-    }
+    l.group(
+        SettingsGroup::WinKey,
+        |l| {
+            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
+        },
+        |l| {
+            l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
+        },
+    );
+    l.group(
+        SettingsGroup::AltTab,
+        |l| {
+            l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del or Ctrl+W closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+        },
+        |l| {
+            l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);
+        },
+    );
     l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
     l.toggle("Win+V", if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") }, cfg.general.clips_key, |c| {
         c.general.clips_key ^= true
     });
-    if cfg.general.win_key {
-        l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
-    }
     l.section(tr("All shortcuts"));
     for (k, t) in [
         ("Win", tr("Start and search")),
@@ -1352,10 +1538,15 @@ fn privacy(l: &mut List) {
     l.section(tr("What stays here"));
     l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
     l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
-    l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
-    if cfg.feeds.clipboard {
-        l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
-    }
+    l.group(
+        SettingsGroup::Clipboard,
+        |l| {
+            l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
+        },
+        |l| {
+            l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
+        },
+    );
     // Things can also be dragged there while copying is not remembered.
     l.pick(tr("Forget copied things after"), tr("What you keep stays"), picks!(cfg.feeds.forget_days, feeds.forget_days; tr("Never") => 0, tr("1 day") => 1, tr("1 week") => 7, tr("1 month") => 30));
     l.pick(
@@ -1443,6 +1634,56 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::tests::{screen, state, Easel};
+    use smooth_motion::Motion;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_folded_setting_is_searchable_and_only_fully_visible_controls_take_clicks() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.cfg.search.files = false;
+        let draw = |st: &State| {
+            easel.draw(st, screen(1080.0), (612.0, 1500.0), |ui| {
+                let area = ui.p.area();
+                let end = fill(ui, area, true, Page::Search);
+                assert!(ui.out.spots.is_empty());
+                assert_eq!(fill(ui, area, false, Page::Search), end);
+            })
+        };
+        let below = |out: &Out| out.spots.iter().find(|s| s.detail == tr("Start button")).unwrap().r.y;
+        let has_child = |out: &Out| out.spots.iter().any(|s| s.label == "Everything");
+        let off = draw(&st);
+        assert!(!has_child(&off));
+        let switch = off.spots.iter().find(|s| s.label == tr("Find files")).unwrap();
+        let Act::Set(enable) = &switch.act else { panic!() };
+        let before = st.cfg.clone();
+        enable(&mut st.cfg);
+        let now = Instant::now();
+        let motion = Motion::default();
+        st.settings_groups.changed(Page::Search, &before, &st.cfg, now, motion);
+        assert!(st.settings_groups.advance(now + Duration::from_millis(55), &st.cfg, motion));
+        let opening = draw(&st);
+        assert!(!has_child(&opening));
+        let end = now + Duration::from_secs(1);
+        assert!(!st.settings_groups.advance(end, &st.cfg, motion));
+        let on = draw(&st);
+        assert!(has_child(&on));
+        assert!(below(&off) < below(&opening) && below(&opening) < below(&on));
+        let arrow = on.spots.iter().find(|s| matches!(s.act, Act::ToggleSettingsGroup(SettingsGroup::Files))).unwrap();
+        let switch = on.spots.iter().find(|s| s.label == arrow.label && matches!(s.role, Role::Toggle(true))).unwrap();
+        assert!(arrow.r.right() <= switch.r.x);
+        st.settings_groups.toggle(SettingsGroup::Files, end, motion);
+        assert!(!has_child(&draw(&st)));
+        assert!(!st.settings_groups.advance(end + Duration::from_secs(1), &st.cfg, motion));
+        assert_eq!(below(&draw(&st)), below(&off));
+        assert!(st.cfg.search.files);
+        st.drafts.insert(Field::Find, smooth_core::edit::TextBox::new("Everything"));
+        assert!(has_child(&draw(&st)));
+        st.cfg.search.files = false;
+        assert!(!has_child(&draw(&st)));
+    }
+
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
