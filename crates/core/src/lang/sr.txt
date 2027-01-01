@@ -747,6 +747,7 @@ New folder with {} = Nova fascikla sa {}
 Right-click an app to pin it here = Desnim klikom na aplikaciju zakači je ovde
 Recent = Nedavno
 All apps = Sve aplikacije
+By name = По називу
 Go to a letter = Idi na slovo
 As administrator = Kao administrator
 Nothing found = Ništa nije pronađeno

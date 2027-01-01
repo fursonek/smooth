@@ -744,6 +744,7 @@ New folder with {} = Νέος φάκελος με {}
 Right-click an app to pin it here = Κάνε δεξί κλικ σε μια εφαρμογή για να την καρφιτσώσεις εδώ
 Recent = Πρόσφατα
 All apps = Όλες οι εφαρμογές
+By name = Κατά όνομα
 Go to a letter = Μετάβαση σε γράμμα
 As administrator = Ως διαχειριστής
 Nothing found = Δεν βρέθηκε τίποτα

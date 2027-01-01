@@ -750,6 +750,7 @@ New folder with {} = Nova pasta com {}
 Right-click an app to pin it here = Clique com o botão direito em um aplicativo para fixá-lo aqui
 Recent = Recentes
 All apps = Todos os aplicativos
+By name = Por nome
 Go to a letter = Ir para uma letra
 As administrator = Como administrador
 Nothing found = Nada encontrado

@@ -750,6 +750,7 @@ New folder with {} = پوشه جدید با {}
 Right-click an app to pin it here = روی یک برنامه راست‌کلیک کنید تا اینجا پین شود
 Recent = اخیر
 All apps = همه برنامه‌ها
+By name = بر اساس نام
 Go to a letter = رفتن به یک حرف
 As administrator = به‌عنوان مدیر
 Nothing found = چیزی پیدا نشد

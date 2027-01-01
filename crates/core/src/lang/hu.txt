@@ -742,6 +742,7 @@ New folder with {} = Új mappa ezzel: {}
 Right-click an app to pin it here = Kattints jobb gombbal egy alkalmazásra, hogy ide tűzd
 Recent = Legutóbbi
 All apps = Minden alkalmazás
+By name = Név szerint
 Go to a letter = Ugrás egy betűhöz
 As administrator = Rendszergazdaként
 Nothing found = Nincs találat

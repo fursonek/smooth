@@ -1701,6 +1701,13 @@ impl App {
         }
         // The time goes to the browser, not to a profile that may be gone tomorrow.
         self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
+        if self.st.cfg.search.recent_first && self.st.cfg.search.apps_as == AppsAs::Grid {
+            let id = &self.used.0;
+            if self.st.app(id).is_some() && self.st.screen.remember(id) {
+                self.unsaved.screen = true;
+                self.after(Tick::Save, 60_000);
+            }
+        }
     }
 
     fn track(&mut self, t: Option<media::Track>) {
@@ -3818,6 +3825,21 @@ impl App {
         }
         if was.status.keyboard != now.status.keyboard {
             self.look_at_keyboard();
+        }
+        if was.search.recent_first != now.search.recent_first {
+            self.st.screen.recent.clear();
+            if now.search.recent_first {
+                // Start with the windows we have already seen, newest last.
+                for h in self.recent.iter().rev() {
+                    if let Some(id) = self.st.owner.get(h) {
+                        let id = self.st.profile(id).map_or(id, |p| &p.app).clone();
+                        if self.st.app(&id).is_some() {
+                            self.st.screen.remember(&id);
+                        }
+                    }
+                }
+            }
+            self.unsaved.screen = true;
         }
         if (was.search.folders, was.search.apps_as) != (now.search.folders, now.search.apps_as) {
             self.apps_at = None;

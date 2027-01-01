@@ -228,7 +228,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Home
         }
-        "start" => What::Start,
+        "start" | "start-recent" => {
+            if name == "start-recent" {
+                st.cfg.search.recent_first = true;
+                for a in st.apps.iter().take(5) {
+                    st.screen.remember(&a.id);
+                }
+            }
+            st.apps.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
+            What::Start
+        }
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
             What::Start

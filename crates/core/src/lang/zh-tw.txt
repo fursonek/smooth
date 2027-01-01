@@ -744,6 +744,7 @@ New folder with {} = 與 {} 建立新資料夾
 Right-click an app to pin it here = 在應用程式上按一下滑鼠右鍵，即可釘選到這裡
 Recent = 最近
 All apps = 所有應用程式
+By name = 按名稱
 Go to a letter = 移至字母
 As administrator = 以系統管理員身分
 Nothing found = 找不到結果

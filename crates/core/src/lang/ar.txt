@@ -750,6 +750,7 @@ New folder with {} = مجلد جديد مع {}
 Right-click an app to pin it here = انقر بزر الماوس الأيمن على تطبيق لتثبيته هنا
 Recent = الأخيرة
 All apps = كل التطبيقات
+By name = حسب الاسم
 Go to a letter = انتقل إلى حرف
 As administrator = كمسؤول
 Nothing found = لا نتائج

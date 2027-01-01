@@ -748,6 +748,7 @@ New folder with {} = Carpeta nova amb {}
 Right-click an app to pin it here = Fes clic amb el botó dret sobre l'aplicació per ancorar-la aquí
 Recent = Recents
 All apps = Totes les aplicacions
+By name = Per nom
 Go to a letter = Ves a una lletra
 As administrator = Com a administrador
 Nothing found = No s'ha trobat res

@@ -745,6 +745,7 @@ New folder with {} = Nieuwe map met {}
 Right-click an app to pin it here = Klik met rechts op een app om die hier vast te maken
 Recent = Recent
 All apps = Alle apps
+By name = Op naam
 Go to a letter = Naar een letter gaan
 As administrator = Als administrator
 Nothing found = Niets gevonden

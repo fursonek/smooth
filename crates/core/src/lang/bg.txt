@@ -747,6 +747,7 @@ New folder with {} = Нова папка с {}
 Right-click an app to pin it here = Щракни с десния бутон върху приложение, за да го закачиш тук
 Recent = Скорошни
 All apps = Всички приложения
+By name = По име
 Go to a letter = Към буква
 As administrator = Като администратор
 Nothing found = Нищо не е намерено

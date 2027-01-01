@@ -746,6 +746,7 @@ New folder with {} = Jauna mape ar {}
 Right-click an app to pin it here = Ar peles labo pogu noklikšķini uz lietotnes, lai to piespraustu šeit
 Recent = Nesenie
 All apps = Visas lietotnes
+By name = Pēc nosaukuma
 Go to a letter = Pāriet uz burtu
 As administrator = Kā administratoram
 Nothing found = Nekas nav atrasts

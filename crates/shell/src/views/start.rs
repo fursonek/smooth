@@ -63,6 +63,9 @@ fn row_height(r: &Row) -> f32 {
 }
 /// The letters all apps begin with, and how far down each of them is.
 pub fn letters(st: &State) -> Vec<(char, f32)> {
+    if st.cfg.search.apps_as == AppsAs::Grid && st.cfg.search.recent_first {
+        return vec![];
+    }
     let mut y = pins_height(st, usize::MAX) + files_height(st) + HEADING;
     match st.cfg.search.apps_as {
         AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
@@ -369,20 +372,34 @@ pub fn body(ui: &mut Ui) {
         }
     }
     // The list takes a moment after the start.
-    if listed(st).is_empty() {
+    let mut apps = listed(st);
+    if apps.is_empty() {
         return;
     }
     let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
-    let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
-    let az = top.cut_right(w).center(w, 24.0);
-    ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
-    ui.center(AZ, az, 12.0, 600, c.dim);
+    let grid = st.cfg.search.apps_as == AppsAs::Grid;
+    let recent = grid && st.cfg.search.recent_first;
+    if grid {
+        let order = |on| Act::Set(std::rc::Rc::new(move |c| c.search.recent_first = on));
+        let choices = [(tr("By name").into(), !recent, order(false)), (tr("Recent").into(), recent, order(true))];
+        let width = [tr("By name"), tr("Recent")].iter().map(|s| ui.p.measure(s, 12.5, 600) + 26.0).sum::<f32>();
+        ui.segments(top.cut_right(width.min(top.w * 0.65)).inset(0.0, 2.0), &choices);
+        if recent {
+            st.screen.by_last_use(&mut apps, |a| &a.id);
+        }
+    }
+    if !recent {
+        let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
+        let az = top.cut_right(w).center(w, 24.0);
+        ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
+        ui.center(AZ, az, 12.0, 600, c.dim);
+    }
     ui.text(tr("All apps"), top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
     let cols = cols(st, false);
-    for row in listed(st).chunks(cols) {
+    for row in apps.chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
             ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
@@ -532,6 +549,11 @@ mod tests {
         st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
         let top = pins_height(&st, usize::MAX) + HEADING;
         assert_eq!(letters(&st).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
+        st.cfg.search.recent_first = true;
+        assert!(letters(&st).is_empty());
+        st.cfg.search.recent_first = false;
+        assert_eq!(letters(&st).last(), Some(&('G', top + TILE)));
+        st.cfg.search.recent_first = true;
         st.cfg.search.apps_as = AppsAs::List;
         assert_eq!(letters(&st)[1], ('B', top + LETTER + APP));
         assert_eq!(list_height(&st), top + 7.0 * LETTER + 8.0 * APP);

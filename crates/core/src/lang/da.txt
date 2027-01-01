@@ -744,6 +744,7 @@ New folder with {} = Ny mappe med {}
 Right-click an app to pin it here = Højreklik på en app for at fastgøre den her
 Recent = Seneste
 All apps = Alle apps
+By name = Efter navn
 Go to a letter = Gå til et bogstav
 As administrator = Som administrator
 Nothing found = Intet fundet

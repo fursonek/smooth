@@ -743,6 +743,7 @@ New folder with {} = {}와(과) 새 폴더
 Right-click an app to pin it here = 앱을 마우스 오른쪽 버튼으로 클릭해 여기에 고정하세요
 Recent = 최근 항목
 All apps = 모든 앱
+By name = 이름순
 Go to a letter = 글자로 이동
 As administrator = 관리자 권한으로 실행
 Nothing found = 검색 결과 없음

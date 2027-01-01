@@ -744,6 +744,7 @@ New folder with {} = Nowy folder z: {}
 Right-click an app to pin it here = Kliknij aplikację prawym przyciskiem, żeby ją tu przypiąć
 Recent = Ostatnie
 All apps = Wszystkie aplikacje
+By name = Według nazwy
 Go to a letter = Przejdź do litery
 As administrator = Jako administrator
 Nothing found = Nic nie znaleziono

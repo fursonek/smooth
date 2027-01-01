@@ -278,9 +278,26 @@ impl OwnEvent {
 pub struct ScreenTime {
     /// Day → app → seconds.
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Only for the optional recent order in Start. No window titles or timestamps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<String>,
 }
 
 impl ScreenTime {
+    pub fn remember(&mut self, id: &str) -> bool {
+        if id.is_empty() || self.recent.first().is_some_and(|s| s == id) {
+            return false;
+        }
+        self.recent.retain(|s| s != id);
+        self.recent.insert(0, id.to_owned());
+        self.recent.truncate(256);
+        true
+    }
+    /// Move known apps to the front, preserving name order among the others.
+    pub fn by_last_use<T>(&self, apps: &mut [T], id: impl Fn(&T) -> &str) {
+        let rank: std::collections::HashMap<_, _> = self.recent.iter().enumerate().map(|(n, s)| (s.as_str(), n)).collect();
+        apps.sort_by_key(|a| rank.get(id(a)).copied().unwrap_or(usize::MAX));
+    }
     pub fn add(&mut self, day: Date, app: &str, secs: i64) {
         *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
         let oldest = day.add(-60).key();
@@ -327,6 +344,25 @@ pub fn forget(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn last_use_keeps_untouched_apps_in_name_order() {
+        let mut time: ScreenTime = serde_json::from_str(r#"{"days":{}}"#).unwrap();
+        assert_eq!(serde_json::to_string(&time).unwrap(), r#"{"days":{}}"#);
+        for id in ["c", "removed", "d", "c"] {
+            assert!(time.remember(id));
+        }
+        assert!(!time.remember("c"));
+        assert!(!time.remember(""));
+        let saved: ScreenTime = serde_json::from_str(&serde_json::to_string(&time).unwrap()).unwrap();
+        let mut apps = ["a", "b", "c", "d", "e"];
+        saved.by_last_use(&mut apps, |s| *s);
+        assert_eq!(apps, ["c", "d", "a", "b", "e"]);
+        for i in 0..300 {
+            time.remember(&i.to_string());
+        }
+        assert_eq!(time.recent.len(), 256);
+        assert_eq!(time.recent[0], "299");
+    }
     #[test]
     fn the_last_of_many_writes_stays() {
         let dir = std::env::temp_dir().join(format!("smooth-writer-{}", std::process::id()));

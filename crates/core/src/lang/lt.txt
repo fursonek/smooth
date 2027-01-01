@@ -746,6 +746,7 @@ New folder with {} = Naujas aplankas su {}
 Right-click an app to pin it here = Spustelėk programą dešiniuoju mygtuku, kad ją čia prisegtum
 Recent = Paskutiniai
 All apps = Visos programos
+By name = Pagal pavadinimą
 Go to a letter = Pereiti prie raidės
 As administrator = Kaip administratorių
 Nothing found = Nieko nerasta

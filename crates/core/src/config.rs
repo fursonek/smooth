@@ -995,6 +995,8 @@ pub struct SearchCfg {
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
     pub apps_as: AppsAs,
+    /// Order of the grid in All apps. The grouped list always follows the alphabet.
+    pub recent_first: bool,
     /// The list has the folders of the Start menu of Windows.
     pub folders: bool,
     /// App ids that are not among them; the search still finds those.
@@ -1263,6 +1265,7 @@ impl Default for SearchCfg {
             places: false,
             all_apps: true,
             apps_as: AppsAs::Grid,
+            recent_first: false,
             folders: false,
             hidden: vec![],
         }

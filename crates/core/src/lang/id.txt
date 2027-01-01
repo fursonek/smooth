@@ -743,6 +743,7 @@ New folder with {} = Folder baru dengan {}
 Right-click an app to pin it here = Klik kanan aplikasi untuk menyematkannya di sini
 Recent = Terbaru
 All apps = Semua aplikasi
+By name = Nama
 Go to a letter = Lompat ke huruf
 As administrator = Sebagai administrator
 Nothing found = Tidak ada yang ditemukan

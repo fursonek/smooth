@@ -748,6 +748,7 @@ New folder with {} = Thư mục mới với {}
 Right-click an app to pin it here = Nhấp chuột phải vào ứng dụng để ghim ứng dụng đó vào đây
 Recent = Gần đây
 All apps = Tất cả ứng dụng
+By name = Theo tên
 Go to a letter = Đến một chữ cái
 As administrator = Quyền quản trị viên
 Nothing found = Không tìm thấy gì

@@ -744,6 +744,7 @@ New folder with {} = Uus kaust koos: {}
 Right-click an app to pin it here = Siia kinnitamiseks paremklõpsa rakendust
 Recent = Hiljutised
 All apps = Kõik rakendused
+By name = Nime järgi
 Go to a letter = Mine täheni
 As administrator = Administraatorina
 Nothing found = Midagi ei leitud

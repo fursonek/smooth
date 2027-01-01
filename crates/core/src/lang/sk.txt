@@ -746,6 +746,7 @@ New folder with {} = Nový priečinok s {}
 Right-click an app to pin it here = Aplikáciu sem pripnete pravým tlačidlom myši
 Recent = Nedávne
 All apps = Všetky aplikácie
+By name = Podľa názvu
 Go to a letter = Prejsť na písmeno
 As administrator = Ako správca
 Nothing found = Nič sa nenašlo

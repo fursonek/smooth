@@ -622,7 +622,8 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | | |
 |---|---|
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
-| `todos.json`, `events.json`, `stash.json`, `screen.json` | your data; `stash.json` is sealed |
+| `todos.json`, `events.json`, `stash.json` | your data. `stash.json` is sealed |
+| `screen.json` | daily screen time. With **Recent** selected in the All apps grid it also keeps up to 256 app IDs in order of use. Choosing **By name** clears this order. |
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |

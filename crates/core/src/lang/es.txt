@@ -748,6 +748,7 @@ New folder with {} = Nueva carpeta con {}
 Right-click an app to pin it here = Haz clic derecho en una aplicación para anclarla aquí
 Recent = Recientes
 All apps = Todas las aplicaciones
+By name = Por nombre
 Go to a letter = Ir a una letra
 As administrator = Como administrador
 Nothing found = No se encontró nada

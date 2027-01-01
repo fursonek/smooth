@@ -742,6 +742,7 @@ New folder with {} = Folder nou cu {}
 Right-click an app to pin it here = Clic dreapta pe o aplicație ca să o fixezi aici
 Recent = Recente
 All apps = Toate aplicațiile
+By name = După nume
 Go to a letter = Mergi la o literă
 As administrator = Ca administrator
 Nothing found = Nu s-a găsit nimic

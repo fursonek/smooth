@@ -743,6 +743,7 @@ New folder with {} = {}-কে নিয়ে নতুন ফোল্ডা�
 Right-click an app to pin it here = এখানে পিন করতে অ্যাপে রাইট-ক্লিক করো
 Recent = সাম্প্রতিক
 All apps = সব অ্যাপ
+By name = নাম অনুসারে
 Go to a letter = একটি অক্ষরে যাও
 As administrator = অ্যাডমিন হিসেবে
 Nothing found = কিছু পাওয়া যায়নি

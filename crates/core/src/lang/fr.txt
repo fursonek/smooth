@@ -747,6 +747,7 @@ New folder with {} = Nouveau dossier avec {}
 Right-click an app to pin it here = Clic droit sur une application pour l'épingler ici
 Recent = Récents
 All apps = Toutes les applications
+By name = Par nom
 Go to a letter = Aller à une lettre
 As administrator = En tant qu'administrateur
 Nothing found = Aucun résultat

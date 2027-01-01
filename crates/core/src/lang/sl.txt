@@ -746,6 +746,7 @@ New folder with {} = Nova mapa z: {}
 Right-click an app to pin it here = Z desnim klikom na aplikacijo jo pripni sem
 Recent = Nedavno
 All apps = Vse aplikacije
+By name = Po imenu
 Go to a letter = Pojdi na črko
 As administrator = Kot skrbnik
 Nothing found = Nič ni najdeno

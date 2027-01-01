@@ -744,6 +744,7 @@ New folder with {} = {} と新しいフォルダー
 Right-click an app to pin it here = アプリを右クリックするとここにピン留めできます
 Recent = 最近
 All apps = すべてのアプリ
+By name = 名前順
 Go to a letter = 文字へ移動
 As administrator = 管理者として実行
 Nothing found = 見つかりませんでした
