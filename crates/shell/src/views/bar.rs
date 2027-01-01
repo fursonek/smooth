@@ -33,6 +33,8 @@ pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out along the bar: from left to right, or `down`. Without a painter it only measures.
 struct Flow<'u, 'a, 'p> {
+    leading: f32,
+    span: Option<(f32, f32)>,
     ui: Option<&'u mut Ui<'a, 'p>>,
     sh: &'u Shared,
     c: Palette,
@@ -50,7 +52,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
-        Flow { ui, sh, c: st.pal, x: 0.0, h, down }
+        Flow { leading: ctx.offsets[i as usize] as f32, span: None, ui, sh, c: st.pal, x: 0.0, h, down }
     }
     fn size(&self) -> (f32, f32) {
         if self.down {
@@ -61,14 +63,33 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
     /// All from there to here, but not the outermost `side` of it.
     fn since(&self, from: f32, side: f32) -> Rect {
+        let extent = self.ui.as_ref().map_or(f32::INFINITY, |ui| {
+            let r = ui.p.area();
+            if self.down {
+                r.h
+            } else {
+                r.w
+            }
+        });
+        let start = (from - self.leading).max(0.0);
+        let len = ((self.x - self.leading).min(extent) - start).max(0.0);
         if self.down {
-            rect(side, from, self.h - 2.0 * side, self.x - from)
+            rect(side, start, self.h - 2.0 * side, len)
         } else {
-            rect(from, side, self.x - from, self.h - 2.0 * side)
+            rect(start, side, len, self.h - 2.0 * side)
         }
     }
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
-        let r = if self.down { rect(0.0, self.x, self.h, w) } else { rect(self.x, 0.0, w, self.h) };
+        self.slot(w, 0.0, 0.0, f);
+    }
+    // Edge whitespace is measured separately from advances. Interior space stays untouched.
+    fn slot(&mut self, w: f32, blank_start: f32, blank_end: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+        if w > 0.0 {
+            let start = self.span.map_or(self.x + blank_start, |s| s.0);
+            self.span = Some((start, self.x + w - blank_end));
+        }
+        let at = self.x - self.leading;
+        let r = if self.down { rect(0.0, at, self.h, w) } else { rect(at, 0.0, w, self.h) };
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
@@ -87,13 +108,21 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             let fit = (self.h - 7.0) / self.wide(s, size, weight).max(self.wide(like, size, weight)).max(1.0);
             return self.add((size * 1.2).ceil(), |ui, r| ui.center(s, r, (size * fit.min(1.0) * 4.0).floor().max(32.0) / 4.0, weight, col));
         }
-        let w = self.wide(s, size, weight).max(self.wide(like, size, weight)).ceil() + 1.0;
+        let ink = self.wide(s, size, weight).ceil() + 1.0;
+        let w = ink.max(self.wide(like, size, weight).ceil() + 1.0);
         let sh = self.sh;
-        self.add(w, |ui, r| {
+        self.slot(w, 0.0, self.reserve(s, w, ink, size, weight), |ui, r| {
             // Each in the middle of the island, two sizes next to each other could be a pixel apart. What is bigger stands alone.
             let up = if size < 14.0 { sh.baseline(s, size, weight) - sh.baseline("0", 13.0, 400) } else { 0.0 };
             ui.text(s, r.offset(0.0, -up), size, weight, col)
         });
+    }
+    // Keep at least two digit positions at a live numeric edge, so 9 -> 10
+    // does not resize it. No change to the full slot or to the drawn text.
+    fn reserve(&self, s: &str, w: f32, ink: f32, size: f32, weight: u16) -> f32 {
+        let digits = s.chars().filter(char::is_ascii_digit).take(2).count();
+        let guard = if digits == 1 { self.wide("0", size, weight) } else { 0.0 };
+        (w - (ink + guard).ceil()).max(0.0)
     }
     fn wide(&self, s: &str, size: f32, weight: u16) -> f32 {
         self.sh.measure(s, size, weight, None).0
@@ -107,6 +136,14 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+pub use smooth_core::joined::Bounds;
+pub fn bounds(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> Bounds {
+    let mut f = Flow::new(None, sh, st, ctx, i);
+    island(&mut f, st, ctx, i);
+    let natural = f.x.ceil();
+    let (a, b) = f.span.unwrap_or((0.0, natural));
+    Bounds { natural, front: a.floor().max(0.0), back: (natural - b).floor().max(0.0) }
+}
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let mut f = Flow::new(None, sh, st, ctx, i);
     island(&mut f, st, ctx, i);
@@ -114,13 +151,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    let mut f = Flow { leading: 0.0, span: None, ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { leading: 0.0, span: None, ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
@@ -612,7 +649,8 @@ fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str
     let c = f.c;
     if form == Meters::Number {
         let w = f.wide(says, 13.0, 600).max(f.wide(like, 13.0, 600)).ceil() + 1.0;
-        return f.add(w, |ui, r| ui.center(says, r, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text }));
+        let slack = f.reserve(says, w, f.wide(says, 13.0, 600).ceil() + 1.0, 13.0, 600) / 2.0;
+        return f.slot(w, slack, slack, |ui, r| ui.center(says, r, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text }));
     }
     gauge(f, v, glyph);
     f.step(6.0);
@@ -887,8 +925,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         // One above the other, and the one that comes in at the bottom.
         Island::Network if form != Meters::Full => {
             let lines = [('↑', st.stats.up, -14.5), ('↓', st.stats.down, 0.5)].map(|(way, v, y)| (way.to_string(), speed(&st.cfg.bar, v), y));
-            let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&wide_speed(&st.cfg.bar), 11.5, 400), f32::max).ceil() + 1.0;
-            f.add(13.0 + w, |ui, r| {
+            let ink = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(0.0, f32::max).ceil() + 1.0;
+            let w = ink.max(f.wide(&wide_speed(&st.cfg.bar), 11.5, 400).ceil() + 1.0);
+            let slack = lines.iter().map(|l| f.reserve(&l.1, w, f.wide(&l.1, 11.5, 400).ceil() + 1.0, 11.5, 400)).fold(w, f32::min);
+            f.slot(13.0 + w, 0.0, slack, |ui, r| {
                 for (way, v, y) in &lines {
                     let l = rect(r.x, r.cy() + y, r.w, 14.0);
                     ui.text(way, l, 11.5, 600, c.accent);
@@ -1296,7 +1336,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
+        let mut below = Flow { leading: 0.0, span: None, ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
@@ -1813,7 +1853,7 @@ mod tests {
             st.cfg.bar.desktops = look;
             let w = [0, 1, 2].map(|n| {
                 st.desks.shown = n;
-                size(&st, &sh, Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
+                size(&st, &sh, Ctx { offsets: Default::default(), apps: 4, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
             });
             assert!(w[0] == w[1] && w[1] == w[2], "{w:?}");
         }
@@ -1884,7 +1924,7 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         st.cfg.bar.recycle_bin = true;
         st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
-        let mut ctx = Ctx { apps: 0, monitor: 1, w: 900.0, h: 600.0 };
+        let mut ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 1, w: 900.0, h: 600.0 };
         let all = crate::layout::islands(&st, &sh, &mut ctx, None);
         assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
         let wide = size(&st, &sh, ctx, Island::Apps).0;
@@ -1897,7 +1937,7 @@ mod tests {
         use super::*;
         use smooth_core::config::GpuShows;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.stats.gpus = vec![Gpu { celsius: Some(50.0), total: 8 << 30, ..Default::default() }];
         for shows in GpuShows::ALL {
@@ -1918,7 +1958,7 @@ mod tests {
     fn nothing_on_an_upright_bar_is_wider_than_the_bar() {
         use super::*;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { offsets: Default::default(), apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.cfg.status.seconds = true;
         st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
@@ -1979,7 +2019,7 @@ mod tests {
         assert_eq!(says(&st), "Recorder is listening");
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         st.cfg.status.date = smooth_core::config::DateShows::Off;
         st.cfg.status.hidden = vec![Symbol::Clock];
         let whole = size(&st, &sh, ctx, Island::Status).0;
@@ -2000,7 +2040,7 @@ mod tests {
         // Hidden there it is hidden here.
         st.cfg.status.show(Symbol::Network, false);
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         assert_eq!((size(&st, &sh, ctx, Island::Connection).0, quick_home(&st)), (0.0, Island::Sound));
         // The time has gone with the clock, and the status is not there without anything to tell.
         assert!(size(&st, &sh, ctx, Island::Status).0 > 40.0);

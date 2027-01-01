@@ -113,7 +113,7 @@ mod tests {
             st.switch.push(hwnd);
         }
         let st = &*st;
-        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(st, ctx);
         let mut out = Out::default();
         let gfx = smooth_compose::Gfx::new().unwrap();
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn any_number_of_windows_fits_the_screen() {
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {
-            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            let ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 0, w, h };
             for n in 1..60 {
                 let (cols, tw, th) = grid(n, ctx);
                 assert!(cols as f32 * tw + 2.0 * PAD <= w && n.div_ceil(cols) as f32 * th + 2.0 * PAD <= h * 0.8, "{n} on {w}x{h}");
@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn nine_windows_use_two_centered_rows_on_landscape_screens() {
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (2560.0, 1440.0), (3840.0, 2160.0)] {
-            let ctx = Ctx { apps: 0, monitor: 0, w, h };
+            let ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 0, w, h };
             assert_eq!(grid(8, ctx).0, 4);
             let (cols, tw, th) = grid(9, ctx);
             assert_eq!(cols, 5);
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn wide_rather_than_tall() {
-        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { offsets: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let cols = |n| grid(n, ctx).0;
         assert_eq!((cols(1), cols(2), cols(3), cols(4)), (1, 2, 3, 2));
         assert_eq!((cols(5), cols(6), cols(7), cols(8), cols(9)), (3, 3, 4, 4, 5));

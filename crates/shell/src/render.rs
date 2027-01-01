@@ -102,7 +102,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let open = val("open").and_then(|name| pick(&mut st, name)).and_then(|v| v.into_iter().next()).filter(|w| !matches!(w, What::Island(_)));
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
-            let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
+            let ctx = Ctx { offsets: Default::default(), apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
             st.keys = Some(Keys { width: views::bar::pill_width(&st, &gfx.shared, ctx), ..k });
         }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
@@ -708,7 +708,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { offsets: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -884,7 +884,7 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
+    let mut ctx = Ctx { offsets: Default::default(), apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
     let (mut all, mut beside) = (vec![], None);
     let (w, h) = match list.first() {
@@ -1217,4 +1217,63 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+#[cfg(test)]
+#[test]
+fn spacing_pixels_and_text_stay_inside_their_owner() {
+    use smooth_core::config::Meters;
+    use Island::*;
+    let _queue =
+        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }) }
+            .unwrap();
+    let gfx = Gfx::new().unwrap();
+    let mut st = demo(true, None, None);
+    st.cfg.bar.left.clear();
+    st.cfg.bar.right.clear();
+    st.cfg.bar.edge = Edge::Top;
+    let mut total = 0;
+    for (pct, up, down, temp) in [(53, 2048.0, 43008.0, 3.0), (100, 1280123456.0, 987000000.0, -18.0), (9, 0.0, 1.0, 39.0)] {
+        st.stats.mem_total = 100 << 30;
+        st.stats.mem_used = pct << 30;
+        st.stats.cpu = pct as f32 / 100.0;
+        st.stats.up = up;
+        st.stats.down = down;
+        st.weather.as_mut().unwrap().temp = temp;
+        for form in [Meters::Compact, Meters::Full, Meters::Number] {
+            st.cfg.bar.meters = form;
+            for group in [vec![Network, Memory, Status], vec![Disk, Cpu, Network, Memory], vec![Sound, Clock, Weather, Connection, Battery], vec![Gpu, Ai, Github, ScreenTime]] {
+                st.cfg.bar.order = [vec![Apps, Pill], group.clone()].concat();
+                st.cfg.bar.joined = group[1..].to_vec();
+                let mut ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 1, w: 4000.0, h: 1200.0 };
+                let all = layout::islands(&st, &gfx.shared, &mut ctx, None);
+                for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                    for &i in &group {
+                        let r = all.iter().find(|p| p.0 == i).expect("visible").1;
+                        let (w, h) = (((r.w + 32.0) * scale).ceil() as u32, (80.0 * scale) as u32);
+                        gfx.shared.cut();
+                        let px = gfx
+                            .offscreen(w, h, scale, |p| {
+                                view(p, &st, ctx, &What::Island(i), rect(16.0, 18.0, r.w, r.h), 0.0);
+                            })
+                            .unwrap();
+                        let cuts = gfx.shared.cut();
+                        assert!(cuts.is_empty(), "ellipsis: {i:?} {scale} {form:?} {cuts:?}");
+                        let mut any = false;
+                        for (j, pixel) in px.chunks_exact(4).enumerate() {
+                            if pixel[3] < 8 {
+                                continue;
+                            }
+                            any = true;
+                            let x = (j % w as usize) as f32;
+                            assert!(x >= (16.0 * scale).floor() && x < ((r.w + 16.0) * scale).ceil(), "overflow {i:?} {scale} {form:?} x={x} rect={r:?}");
+                        }
+                        assert!(any, "empty {i:?} {scale} {form:?}");
+                        total += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(total, 720);
 }

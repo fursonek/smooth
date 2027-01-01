@@ -2623,7 +2623,7 @@ mod tests {
         for x in (0..=n).map(|i| from + i as f32 * way) {
             // Holding still changes nothing more, however often it is asked.
             for again in 0..6 {
-                let mut ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: all.0, h: all.1 };
+                let mut ctx = crate::ui::Ctx { offsets: Default::default(), apps: 0, monitor: 0, w: all.0, h: all.1 };
                 let places = crate::layout::islands(st, sh, &mut ctx, None);
                 let Some(s) = step(st, sh, st.cfg.bar.edge, all, &places, who, x, true) else { break };
                 assert!(again < 5, "to and fro at {x}: {s:?} after {out:?}");
@@ -2640,7 +2640,7 @@ mod tests {
         (st, smooth_compose::Gfx::fonts().unwrap())
     }
     fn place(st: &State, sh: &Shared, i: Island) -> Rect {
-        let mut ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let mut ctx = crate::ui::Ctx { offsets: Default::default(), apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         crate::layout::islands(st, sh, &mut ctx, None).into_iter().find(|p| p.0 == i).unwrap().1
     }
     #[test]
@@ -2697,7 +2697,7 @@ mod tests {
         let mut m = Moved::new(vec![who], 0.0);
         let (from, mut now, mut out) = (place(st, sh, who).cx(), Instant::now(), vec![]);
         for i in 0..=(by.abs() / 4.0) as i32 {
-            let mut ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+            let mut ctx = crate::ui::Ctx { offsets: Default::default(), apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
             let places = crate::layout::islands(st, sh, &mut ctx, None);
             let at = from + by.signum() * i as f32 * 4.0;
             let way = m.next(&st.cfg.bar, now, |takes| step(st, sh, Edge::Top, (1920.0, 1080.0), &places, &[who], at, takes));
@@ -2743,7 +2743,7 @@ mod tests {
         let (mut st, sh) = bar(&[]);
         (st.cfg.bar.left, st.cfg.bar.right) = (vec![Cpu, Memory, Disk], vec![Status]);
         st.cfg.bar.joined = vec![Memory, Disk];
-        let mut ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: all.0, h: all.1 };
+        let mut ctx = crate::ui::Ctx { offsets: Default::default(), apps: 0, monitor: 0, w: all.0, h: all.1 };
         let places = crate::layout::islands(&st, &sh, &mut ctx, None);
         let (first, w) = (place(&st, &sh, Cpu), place(&st, &sh, Disk).w);
         let ask = |who, at| step(&st, &sh, Edge::Top, all, &places, &[who], at, true);

@@ -22,6 +22,7 @@ pub mod habits;
 pub mod hush;
 pub mod i18n;
 pub mod ics;
+pub mod joined;
 pub mod jumps;
 pub mod keyboard;
 pub mod layout;

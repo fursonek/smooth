@@ -39,17 +39,27 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let bar = &st.cfg.bar;
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
+    ctx.offsets.fill(0);
     let order: Vec<_> = st.islands_on(ctx.monitor).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
-    let long = |ctx: Ctx, i: Island| match i {
-        Island::Pill if edge.upright() => bar::pill_slot(st, sh),
-        _ => edge.turn(bar::size(st, sh, ctx, i)).0,
-    };
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) }, near: false }).collect();
+    let mut metrics = [bar::Bounds::default(); Island::ALL.len()];
+    let mut items: Vec<_> = order
+        .iter()
+        .map(|&i| {
+            let m = match i {
+                Island::Apps => bar::Bounds::default(),
+                Island::Pill if edge.upright() => bar::Bounds { natural: bar::pill_slot(st, sh), ..Default::default() },
+                _ => bar::bounds(st, sh, *ctx, i),
+            };
+            metrics[i as usize] = m;
+            Item { kind: i, w: m.natural, near: false }
+        })
+        .collect();
     // Keep the user's position in the order even when all favourite apps are closed, or there is no battery.
     items.retain(|i| i.w > 0.0 || i.kind == Island::Apps || grown.is_some_and(|g| g.0 == i.kind));
-    let tall = |i: Island| i == Island::Pill && !edge.upright() && bar::pill_height(st, ctx.monitor) > bar::PILL_H;
+    let raised = bar::pill_height(st, ctx.monitor) > bar::PILL_H;
+    let tall = |i: Island| i == Island::Pill && !edge.upright() && raised;
     // A panel that grows out of the pill brings it back while it is open.
     if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
@@ -60,6 +70,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
     loop {
         join(bar, &mut items, tall);
+        if !bar.joined.is_empty() {
+            smooth_core::joined::share_edges(&mut items, &metrics, &mut ctx.offsets, owner);
+        }
         let others: f32 = items.iter().map(|i| if i.near { 0.0 } else { GAP } + i.w).sum::<f32>() - GAP;
         let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
@@ -75,7 +88,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = long(*ctx, Island::Apps);
+        i.w = edge.turn(bar::size(st, sh, *ctx, Island::Apps)).0;
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin);
@@ -305,7 +318,7 @@ mod tests {
     use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { offsets: Default::default(), apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -725,6 +738,50 @@ mod tests {
             assert_eq!(told[..rest.len()], rest[..]);
             let pill = told.last().unwrap();
             assert!(pill.0 == Island::Pill && on_screen(ctx, pill.1) && rest.iter().all(|o| apart(o.1, pill.1)), "{told:?}");
+        }
+    }
+    #[test]
+    fn spacing_live_islands_reorder_and_restore() {
+        use Island::*;
+        let sh = shared();
+        for edge in Edge::ALL {
+            for rtl in [false, true] {
+                for group in [[Network, Memory, Status], [Cpu, Disk, Memory], [Ai, Network, Cpu], [Status, Memory, Network], [Github, ScreenTime, Gpu]] {
+                    let (mut ctx, mut st) = screen(3200.0, 2200.0);
+                    st.cfg.bar.edge = *edge;
+                    st.rtl = rtl;
+                    st.stats.up = 2048.0;
+                    st.stats.down = 43008.0;
+                    st.stats.mem_total = 100;
+                    st.stats.mem_used = 53;
+                    st.cfg.bar.order = [vec![Apps, Pill], group.to_vec()].concat();
+                    st.cfg.bar.left.clear();
+                    st.cfg.bar.right.clear();
+                    let original = islands(&st, &sh, &mut ctx, None);
+                    st.cfg.bar.joined = group[1..].to_vec();
+                    let compact = islands(&st, &sh, &mut ctx, None);
+                    let measure = |row: &[(Island, Rect)], i| edge.seat((ctx.w, ctx.h), row.iter().find(|x| x.0 == i).unwrap().1);
+                    let length = |row: &[(Island, Rect)]| group.iter().map(|&i| measure(row, i).len).sum::<f32>();
+                    assert!(length(&compact) <= length(&original));
+                    if !edge.upright() && group == [Network, Memory, Status] {
+                        assert!(length(&original) - length(&compact) > 20.0);
+                    }
+                    assert_eq!(pieces(&st, ctx, &compact).len(), 1);
+                    assert_eq!(ctx.offsets[group[0] as usize], 0);
+                    for i in group {
+                        let old = measure(&original, i);
+                        let new = measure(&compact, i);
+                        assert_eq!(old.deep, new.deep);
+                        assert!(new.len >= old.len.min(32.0));
+                        let m = bar::bounds(&st, &sh, ctx, i);
+                        let front = ctx.offsets[i as usize] as f32;
+                        assert!(front <= m.front && old.len - new.len - front <= m.back);
+                    }
+                    st.cfg.bar.joined.clear();
+                    assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+                    assert!(ctx.offsets.iter().all(|&x| x == 0));
+                }
+            }
         }
     }
     #[test]

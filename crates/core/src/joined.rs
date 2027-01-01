@@ -1,0 +1,77 @@
+//! Space between neighbours sharing a single piece of glass.
+use crate::config::Island;
+use crate::layout::Item;
+// Empty space that may be shared with a neighbour. Reserve space inside an
+// island is never borrowed unless the slot is first or last.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Bounds {
+    pub natural: f32,
+    pub front: f32,
+    pub back: f32,
+}
+
+/// Trim only empty space facing another island. Use the same leading
+/// displacement for the painter and its hit targets. Refit from original
+/// widths each time the screen loses a widget.
+pub fn share_edges(items: &mut [Item<Island>], metrics: &[Bounds; Island::ALL.len()], offsets: &mut [u8; Island::ALL.len()], owner: Option<Island>) {
+    let width = 16.0_f32;
+    offsets.fill(0);
+    for item in items.iter_mut() {
+        item.w = metrics[item.kind as usize].natural;
+    }
+    for n in 1..items.len() {
+        if !items[n].near {
+            continue;
+        }
+        let (a, b) = (items[n - 1].kind, items[n].kind);
+        if owner == Some(a) || owner == Some(b) {
+            continue;
+        }
+        let left = metrics[a as usize].back;
+        let right = metrics[b as usize].front;
+        let trim = (left + right - width).floor().max(0.0);
+        if trim == 0.0 {
+            continue;
+        }
+        // Leave a safety inset and an independently clickable area per island.
+        let limit = |i: &Item<Island>, pad: f32| (pad - 4.0).min(i.w - 32.0).floor().max(0.0);
+        let amax = limit(&items[n - 1], left);
+        let bmax = limit(&items[n], right);
+        let first = (left - width * 0.5).round().clamp(0.0, trim.min(amax));
+        let second = (trim - first).min(bmax).min(u8::MAX as f32);
+        let first = (trim - second).min(amax);
+        items[n - 1].w -= first;
+        items[n].w -= second;
+        offsets[b as usize] = second as u8;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn spacing_all_ordered_pairs_preserve_exteriors_and_hit_areas() {
+        let mut offsets = [0; Island::ALL.len()];
+        for &a in Island::ALL {
+            for &b in Island::ALL {
+                if a == b {
+                    continue;
+                }
+                let mut items = [Item { kind: a, w: 66.0, near: false }, Item { kind: b, w: 51.0, near: true }];
+                let mut metrics = [Bounds::default(); Island::ALL.len()];
+                metrics[a as usize] = Bounds { natural: 66.0, front: 12.0, back: 21.0 };
+                metrics[b as usize] = Bounds { natural: 51.0, front: 15.0, back: 9.0 };
+                share_edges(&mut items, &metrics, &mut offsets, None);
+                assert_eq!(offsets[a as usize], 0);
+                assert_eq!(offsets[b as usize], 7);
+                assert_eq!((items[0].w, items[1].w), (53.0, 44.0));
+                share_edges(&mut items, &metrics, &mut offsets, Some(b));
+                assert_eq!((items[0].w, items[1].w), (66.0, 51.0));
+                items[1].near = false;
+                share_edges(&mut items, &metrics, &mut offsets, None);
+                assert_eq!((items[0].w, items[1].w), (66.0, 51.0));
+                assert!(offsets.iter().all(|&x| x == 0));
+            }
+        }
+    }
+}

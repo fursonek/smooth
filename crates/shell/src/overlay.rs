@@ -368,7 +368,7 @@ impl Overlay {
         desk.Children()?.InsertAtTop(&bars)?;
         desk.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx: Ctx { offsets: Default::default(), apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
             show,
@@ -1568,7 +1568,31 @@ impl Overlay {
                 Some((r.x, r.y))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
-            Some((s, f.page.hit(lx, ly)))
+            // Keep the actual action first. A small empty border within a joined
+            // island can belong to its own nearest control, never to the next island.
+            let place = f.page.hit(lx, ly).or_else(|| {
+                let What::Island(i) = f.what else { return None };
+                if !self.joints.iter().any(|g| g.who.contains(&i)) {
+                    return None;
+                }
+                let axis = |v: f32, a: f32, b: f32| (a - v).max(v - b).max(0.0);
+                f.page
+                    .out
+                    .spots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(n, spot)| {
+                        if !matches!(spot.act, Act::Toggle(_) | Act::Open(What::Menu(_))) {
+                            return None;
+                        }
+                        let r = spot.r;
+                        let distance = axis(lx, r.x, r.right()).hypot(axis(ly, r.y, r.bottom()));
+                        (distance <= 8.0).then_some((n, distance))
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(n, _)| Place::Chrome(n))
+            });
+            Some((s, place))
         })
     }
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
@@ -2029,6 +2053,56 @@ mod tests {
         }
     }
     #[test]
+    fn spacing_mouse_targets_follow_content() {
+        use Island::*;
+        let motion = Motion { style: smooth_motion::Style::Springy, speed: smooth_motion::Speed::Normal, reduced: true };
+        for edge in [Edge::Top, Edge::Left] {
+            far_away(edge, |o, st| {
+                st.cfg.bar.meters = smooth_core::config::Meters::Compact;
+                st.cfg.bar.left.clear();
+                st.cfg.bar.right.clear();
+                o.side = Side::Here;
+                for group in [vec![Network, Memory, Status], vec![Disk, Cpu, Network, Memory], vec![Status, Memory, Network], vec![Weather, Sound, Connection, Clock], vec![Gpu, Ai, Cpu]] {
+                    st.cfg.bar.order = [vec![Apps, Pill], group.clone()].concat();
+                    for joined in [false, true, false, true] {
+                        st.cfg.bar.joined = if joined { group[1..].to_vec() } else { vec![] };
+                        for (v, up) in [(53, 2048.0), (100, 1234567890.0), (7, 0.0)] {
+                            st.stats.mem_total = 100;
+                            st.stats.mem_used = v;
+                            st.stats.up = up;
+                            o.refresh(st, motion, &Shown::default(), views::topic::ALL).unwrap();
+                            for &kind in &group {
+                                let slot = Slot::Bar(kind);
+                                let surface = o.surface(slot).unwrap();
+                                let r = surface.rect;
+                                for (index, spot) in surface.page.out.spots.iter().enumerate() {
+                                    let (x, y) = spot.r.offset(r.x, r.y).center_point();
+                                    let hit = o.hit(st, x, y);
+                                    assert_eq!(hit, Some((slot, Some(Place::Chrome(index)))), "{kind:?} {edge:?} {}", spot.label);
+                                    assert!(!matches!(spot.act, Act::None));
+                                }
+                                if !joined {
+                                    continue;
+                                }
+                                let len = edge.turn((r.w, r.h)).0;
+                                for j in 0..len as usize {
+                                    let (x, y) = if edge.upright() { (r.cx(), r.y + j as f32 + 0.5) } else { (r.x + j as f32 + 0.5, r.cy()) };
+                                    let (owner, where_at) = o.hit(st, x, y).expect("no owner");
+                                    assert_eq!(owner, slot, "{kind:?} {edge:?} {j}");
+                                    let (spot, _) = o.spot(owner, where_at.unwrap_or_else(|| panic!("no action {kind:?} {edge:?} {j} / {len}"))).unwrap();
+                                    if matches!(kind, Network | Memory | Disk | Cpu | Gpu | Ai) {
+                                        assert!(matches!(spot.act,Act::Toggle(What::Widget(k)) if k==kind));
+                                        assert!(matches!(spot.alt, Act::Open(What::Menu(_))));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+    #[test]
     fn glass_flows_together_and_comes_apart() {
         let motion = Motion { style: smooth_motion::Style::Springy, speed: smooth_motion::Speed::Normal, reduced: false };
         for edge in [Edge::Top, Edge::Left] {
@@ -2182,7 +2256,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         for (edge, w, h) in [(Edge::Left, 1920.0, 1080.0), (Edge::Right, 1920.0, 1080.0), (Edge::Left, 1366.0, 768.0), (Edge::Right, 1080.0, 1920.0)] {
             let mut st = State::new(Default::default(), look);
-            let mut ctx = Ctx { apps: 0, monitor: 0, w, h };
+            let mut ctx = Ctx { offsets: Default::default(), apps: 0, monitor: 0, w, h };
             st.cfg.bar.edge = edge;
             st.volume_until = Some(Instant::now() + Duration::from_secs(60));
             let place = |all: &[(Island, Rect)], i: Island| all.iter().find(|p| p.0 == i).map(|p| p.1).unwrap();

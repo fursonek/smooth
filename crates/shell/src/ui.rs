@@ -282,6 +282,8 @@ pub struct Ui<'a, 'p> {
 /// What depends on the screen the view is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ctx {
+    // Leading inset removed by the same layout pass that positioned the visible islands.
+    pub offsets: [u8; smooth_core::config::Island::ALL.len()],
     /// How many app buttons fit in the bar.
     pub apps: usize,
     pub monitor: isize,
@@ -683,7 +685,7 @@ pub mod tests {
         State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
     pub fn screen(h: f32) -> Ctx {
-        Ctx { apps: 0, monitor: 0, w: 1920.0, h }
+        Ctx { offsets: Default::default(), apps: 0, monitor: 0, w: 1920.0, h }
     }
 
     #[test]
