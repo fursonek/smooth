@@ -93,8 +93,17 @@ impl Plan {
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
         let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
-        let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().map(|w| w.current(now));
+        if whole.is_empty() && !self.windows.is_empty() {
+            // Every window has a name of its own, as an own source writes them: the order in the
+            // file says which one stands outside and which inside, so honest lengths keep their
+            // meaning for the pace marker instead of being bent to steer the choice.
+            return match which {
+                Number::Fullest => self.windows.iter().map(|w| w.current(now)).max_by(|a, b| a.used.total_cmp(&b.used)),
+                Number::Session => self.windows.first().map(|w| w.current(now)),
+                Number::Week => self.windows.get(1).or_else(|| self.windows.first()).map(|w| w.current(now)),
+            };
+        }
+        let from = whole.into_iter().map(|w| w.current(now));
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
             Number::Session => from.min_by_key(|w| w.length),
@@ -649,6 +658,24 @@ mod tests {
         let all = vec![win(30.0, 0, 7 * DAY), win(20.0, 0, 18000), model];
         assert_eq!((lengths(all.clone(), true), lengths(all, false)), (vec![(20.0, 18000), (30.0, 7 * DAY)], vec![(30.0, 7 * DAY)]));
         assert_eq!((lengths(vec![win(5.0, 0, 30 * DAY)], true), lengths(vec![], true)), (vec![(5.0, 30 * DAY)], vec![]));
+    }
+    #[test]
+    fn named_windows_stand_in_file_order() {
+        // An own source with a weekly limit first and spare tokens second: the file order decides,
+        // not the lengths, so the week can be the number and the outer ring with honest lengths.
+        let named = |label: &str, used, length| Window { label: label.into(), ..win(used, 0, length) };
+        let plan = Plan { windows: vec![named("Week", 100.0, 7 * DAY), named("Spare", 1.0, 18000)], ..Default::default() };
+        let shown = plan.shown(&Ai { both: true, ..Default::default() }, 0);
+        assert_eq!(shown.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["Week", "Spare"]);
+        assert_eq!(plan.main(Number::Session, 0).map(|w| w.label), Some("Week".into()));
+        assert_eq!(plan.main(Number::Week, 0).map(|w| w.label), Some("Spare".into()));
+        assert_eq!(plan.main(Number::Fullest, 0).map(|w| w.label), Some("Week".into()));
+        // One named window alone still answers both choices, and unnamed ones keep the old rule.
+        let one = Plan { windows: vec![named("Only", 5.0, 30 * DAY)], ..Default::default() };
+        assert_eq!(one.shown(&Ai { both: true, ..Default::default() }, 0).len(), 1);
+        let asked = Plan { windows: vec![win(30.0, 0, 7 * DAY), win(20.0, 0, 18000)], ..Default::default() };
+        assert_eq!(asked.main(Number::Session, 0).map(|w| w.length), Some(18000));
+        assert_eq!(asked.main(Number::Week, 0).map(|w| w.length), Some(7 * DAY));
     }
     #[test]
     fn reads_what_antigravity_prints() {
