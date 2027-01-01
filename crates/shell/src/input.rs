@@ -9,7 +9,7 @@ use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
 use crate::ui::{g, Role};
 use crate::uia::Ask;
-use crate::views::topic;
+use crate::views::{topic, widgets};
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::reading::starts_rtl;
 use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
@@ -264,7 +264,9 @@ impl App {
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
                         self.grab = Grab::Window;
-                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
+                        // A title is wider than the picture that hangs on the pointer.
+                        let grip = ((px - r.x).min(widgets::PREVIEW.0 - 20.0), py - r.y);
+                        self.shown.cargo = Some(Cargo { win, at: self.last, grip, home, to: None });
                         self.haul();
                     }
                     _ => {}

@@ -17,6 +17,8 @@ const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+/// The same as a line with its title.
+const TITLE: (f32, f32) = (320.0, 34.0);
 
 /// How many windows of an app stand next to each other: not so many that they cover the icon at an upright bar.
 fn abreast(st: &State, ctx: Ctx) -> usize {
@@ -35,6 +37,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let most = abreast(st, ctx);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
+            if st.cfg.bar.preview_titles {
+                return (TITLE.0 + 20.0, (n as f32 * TITLE.1 + 20.0 + keys).min(max));
+            }
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
@@ -696,7 +701,7 @@ fn plays(st: &State, id: &str, w: &Win) -> bool {
     st.owner.values().filter(|o| *o == id).count() < 2 || st.track.as_ref().is_some_and(|t| smooth_core::tasks::names(&w.title, &t.title))
 }
 
-/// All windows of one app, as live pictures.
+/// All windows of one app, as live pictures or as a list of titles.
 fn app_windows(ui: &mut Ui, id: &str) {
     let st = ui.st;
     let list = st.windows_on(id, ui.ctx.monitor);
@@ -707,6 +712,9 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let cmd = |b| Cmd::Preview(p.key, b);
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
+    }
+    if st.cfg.bar.preview_titles {
+        return titles(ui, &list, area.inset(10.0, 10.0));
     }
     let most = abreast(st, ui.ctx);
     let rows = list.len().div_ceil(most).max(1);
@@ -721,12 +729,32 @@ fn app_windows(ui: &mut Ui, id: &str) {
         preview(ui, w, r, true, player.filter(|_| plays(st, id, w)));
     }
 }
+/// The lines get lower when there are too many of them for the screen.
+fn titles(ui: &mut Ui, list: &[&Win], mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let h = (a.h / list.len().max(1) as f32).min(TITLE.1);
+    for w in list {
+        let mut r = a.cut_top(h);
+        let on = w.hwnd == st.active;
+        if on {
+            ui.chosen(r, 10.0, 0.18);
+        }
+        ui.spot(r, &w.title, 10.0, Act::Window(w.hwnd)).role = Role::Radio(on);
+        r.cut_left(12.0);
+        let side = h.min(24.0);
+        close(ui, w, r.cut_right(32.0).center(side, side));
+        ui.text(&w.title, r, 13.0, 400, if w.minimized { c.dim } else { c.text });
+    }
+}
+fn close(ui: &mut Ui, w: &Win, r: Rect) {
+    ui.icon_button(r, g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+}
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
     let x = h.cut_right(26.0);
     if closes {
-        ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+        close(ui, w, x.center(24.0, 24.0));
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
@@ -865,6 +893,29 @@ mod tests {
         }
         st.cfg.bar.edge = Edge::Bottom;
         assert_eq!(size(&st, Ctx { apps: 10, monitor: 1, w: 720.0, h: 1280.0 }, &what).0, 4.0 * 236.0 + 20.0);
+    }
+
+    #[test]
+    fn windows_can_be_a_list_of_titles() {
+        let mut st = example();
+        st.cfg.home.media = false;
+        st.cfg.bar.preview_titles = true;
+        let (what, easel) = (What::Windows("Player".into()), Easel::new());
+        for (n, h) in [(1, 1080.0), (5, 1080.0), (30, 768.0)] {
+            st.wins.truncate(1);
+            for hwnd in 2..=n {
+                st.owner.insert(hwnd, "Player".into());
+                st.wins.push(Win { hwnd, ..st.wins[0].clone() });
+            }
+            let ctx = Ctx { apps: 10, monitor: 1, w: 1366.0, h };
+            let (w, tall) = size(&st, ctx, &what);
+            let out = easel.draw(&st, ctx, (w, tall), |ui| draw(ui, &what));
+            assert!(out.thumbs.is_empty(), "no pictures");
+            let rows: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::Window(_))).map(|s| s.r).collect();
+            let closes = out.spots.iter().filter(|s| matches!(s.act, Act::CloseWindow(_))).count();
+            assert_eq!((rows.len(), closes), (n as usize, n as usize));
+            assert!(tall <= h - 90.0 && rows.windows(2).all(|r| r[0].bottom() <= r[1].y) && rows.iter().all(|r| r.bottom() <= tall), "{n} on {h}");
+        }
     }
 
     fn example() -> State {
