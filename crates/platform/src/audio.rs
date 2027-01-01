@@ -574,6 +574,63 @@ fn together(frame: &[f32]) -> f32 {
     sum / loud.max(frame.len().min(2)) as f32
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sample {
+    Float32,
+    Pcm16,
+    Pcm24,
+    Pcm32,
+}
+
+impl Sample {
+    fn bytes(self) -> usize {
+        match self {
+            Sample::Pcm16 => 2,
+            Sample::Pcm24 => 3,
+            Sample::Float32 | Sample::Pcm32 => 4,
+        }
+    }
+}
+
+const WAVE_PCM: u16 = 1;
+const WAVE_IEEE_FLOAT: u16 = 3;
+const WAVE_EXTENSIBLE: u16 = 0xFFFE;
+const SUBTYPE_PCM: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+
+fn sample_format(tag: u16, bits: u16, is_pcm: bool, is_float: bool) -> Option<Sample> {
+    let float = tag == WAVE_IEEE_FLOAT || tag == WAVE_EXTENSIBLE && is_float;
+    let pcm = tag == WAVE_PCM || tag == WAVE_EXTENSIBLE && is_pcm;
+    match (float, pcm, bits) {
+        (true, _, 32) => Some(Sample::Float32),
+        (_, true, 16) => Some(Sample::Pcm16),
+        (_, true, 24) => Some(Sample::Pcm24),
+        (_, true, 32) => Some(Sample::Pcm32),
+        _ => None,
+    }
+}
+
+fn decode_sample(bytes: &[u8], fmt: Sample) -> f32 {
+    match fmt {
+        Sample::Float32 => f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        Sample::Pcm16 => i16::from_le_bytes([bytes[0], bytes[1]]) as f32 / 32768.0,
+        Sample::Pcm24 => {
+            let v = (bytes[0] as i32) | ((bytes[1] as i32) << 8) | ((bytes[2] as i32) << 16);
+            ((v << 8) >> 8) as f32 / 8_388_608.0
+        }
+        Sample::Pcm32 => i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f32 / 2_147_483_648.0,
+    }
+}
+
+fn decode_frame(bytes: &[u8], channels: usize, fmt: Sample, buf: &mut Vec<f32>) -> f32 {
+    buf.clear();
+    let step = fmt.bytes();
+    for ch in 0..channels {
+        buf.push(decode_sample(&bytes[ch * step..(ch + 1) * step], fmt));
+    }
+    together(buf)
+}
+
 const N: usize = 1024;
 fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {
@@ -582,19 +639,27 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         let here = take(d.GetId()?);
         let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
         let f = c.GetMixFormat()?;
-        let (channels, rate, bits) = ((*f).nChannels as usize, (*f).nSamplesPerSec as f32, (*f).wBitsPerSample);
+        let (channels, rate, bits, tag) = ((*f).nChannels as usize, (*f).nSamplesPerSec as f32, (*f).wBitsPerSample, (*f).wFormatTag);
+        let (is_pcm, is_float) = if tag == WAVE_EXTENSIBLE && (*f).cbSize >= 22 {
+            // SubFormat sits 24 bytes into WAVEFORMATEXTENSIBLE (after the 18-byte WAVEFORMATEX, 2-byte samples, 4-byte channel mask).
+            let sub = std::ptr::read_unaligned((f as *const u8).add(24) as *const GUID);
+            (sub == SUBTYPE_PCM, sub == SUBTYPE_IEEE_FLOAT)
+        } else {
+            (false, false)
+        };
         let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, None);
         CoTaskMemFree(Some(f as _));
         r?;
-        // The shared mix is always 32-bit float.
-        if bits != 32 || channels == 0 {
+        let Some(sample) = sample_format(tag, bits, is_pcm, is_float).filter(|_| channels > 0) else {
             return Ok(());
-        }
+        };
         let cap: IAudioCaptureClient = c.GetService()?;
         c.Start()?;
         let mut ring = vec![0f32; N];
+        let mut frame = Vec::with_capacity(channels);
         let mut at = 0;
         let mut dance = Dance::default();
+        let stride = channels * sample.bytes();
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
             if LISTENING.load(Relaxed) != me {
@@ -605,10 +670,17 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
                 cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null();
-                for i in 0..n as usize {
-                    let s = if silent { 0.0 } else { together(std::slice::from_raw_parts((p as *const f32).add(i * channels), channels)) };
-                    ring[at] = s;
-                    at = (at + 1) % N;
+                if silent {
+                    for _ in 0..n as usize {
+                        ring[at] = 0.0;
+                        at = (at + 1) % N;
+                    }
+                } else {
+                    let raw = std::slice::from_raw_parts(p as *const u8, n as usize * stride);
+                    for i in 0..n as usize {
+                        ring[at] = decode_frame(&raw[i * stride..(i + 1) * stride], channels, sample, &mut frame);
+                        at = (at + 1) % N;
+                    }
                 }
                 any |= n > 0 && !silent;
                 cap.ReleaseBuffer(n)?;
@@ -772,6 +844,33 @@ mod tests {
         assert!(rank(app, &[s("Spotify.exe", false)], 0.0, false) < rank(app, &game, 0.9, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) < rank("308046B0AF4A39CB", &game, 0.1, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) > rank("308046B0AF4A39CB", &[], 0.0, true));
+    }
+    #[test]
+    fn visualizer_decodes_pcm_and_float_mix_formats() {
+        assert_eq!(sample_format(WAVE_IEEE_FLOAT, 32, false, false), Some(Sample::Float32));
+        assert_eq!(sample_format(WAVE_EXTENSIBLE, 32, false, true), Some(Sample::Float32));
+        assert_eq!(sample_format(WAVE_PCM, 16, false, false), Some(Sample::Pcm16));
+        assert_eq!(sample_format(WAVE_EXTENSIBLE, 16, true, false), Some(Sample::Pcm16));
+        assert_eq!(sample_format(WAVE_PCM, 24, false, false), Some(Sample::Pcm24));
+        assert_eq!(sample_format(WAVE_EXTENSIBLE, 24, true, false), Some(Sample::Pcm24));
+        assert_eq!(sample_format(WAVE_PCM, 32, false, false), Some(Sample::Pcm32));
+        assert_eq!(sample_format(WAVE_EXTENSIBLE, 32, true, false), Some(Sample::Pcm32));
+        assert_eq!(sample_format(WAVE_PCM, 8, false, false), None);
+
+        assert!((decode_sample(&0.5f32.to_le_bytes(), Sample::Float32) - 0.5).abs() < 1e-6);
+        assert!((decode_sample(&16384i16.to_le_bytes(), Sample::Pcm16) - 0.5).abs() < 1e-4);
+        assert!((decode_sample(&(-16384i16).to_le_bytes(), Sample::Pcm16) + 0.5).abs() < 1e-4);
+        let p24_pos = (4_194_304i32).to_le_bytes();
+        let p24_neg = (-4_194_304i32).to_le_bytes();
+        assert!((decode_sample(&p24_pos[..3], Sample::Pcm24) - 0.5).abs() < 1e-6);
+        assert!((decode_sample(&p24_neg[..3], Sample::Pcm24) + 0.5).abs() < 1e-6);
+        assert!((decode_sample(&(1_073_741_824i32).to_le_bytes(), Sample::Pcm32) - 0.5).abs() < 1e-6);
+
+        let mut buf = Vec::new();
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&16384i16.to_le_bytes());
+        frame.extend_from_slice(&16384i16.to_le_bytes());
+        assert!((decode_frame(&frame, 2, Sample::Pcm16, &mut buf) - 0.5).abs() < 1e-4);
     }
     #[test]
     fn store_package_siblings_match_same_audio_app() {
