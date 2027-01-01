@@ -1,5 +1,5 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
+use super::bar::{reading, utc, words};
 use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
@@ -481,7 +481,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.estimate_claude", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1237,6 +1237,7 @@ fn ai(l: &mut List) {
         l.toggle("Orca", &sub, cfg.ai.orca, |c| c.ai.orca ^= true);
     }
     let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
+        (true, _, true) if cfg.ai.estimate_claude => (Claude::Tokens, tr("Estimated from the logs of Claude Code")),
         (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
         (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
         (false, _, true) => (Claude::Off, tr("Nothing is read")),
@@ -1244,12 +1245,14 @@ fn ai(l: &mut List) {
         (true, ..) if cfg.ai.ask_claude => (Claude::Code, tr("Reads your limits from Claude Code, never your account")),
         _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
     };
-    let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
-    ways.retain(|w| w.1 != Claude::App || st.found.claude);
+    let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code), (tr("Tokens"), Claude::Tokens)];
+    ways.retain(|w| !matches!(w.1, Claude::App | Claude::Tokens) || st.found.claude);
     l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
     l.toggle(tr("Ask Claude Code for its limits"), &asked(st.found.asked[Who::Claude as usize], Who::Claude), cfg.ai.claude && cfg.ai.ask_claude, |c| {
         c.ai.ask_claude = !(c.ai.claude && c.ai.ask_claude);
         c.ai.claude |= c.ai.ask_claude;
+        // It is one or the other.
+        c.ai.estimate_claude &= !c.ai.ask_claude;
     });
     l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| {
         c.ai.codex ^= true;
@@ -1276,8 +1279,8 @@ fn ai(l: &mut List) {
         for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
             let left = match &p.shown(&cfg.ai, utc(st))[..] {
                 [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
-                [w] => limit(&cfg.ai, w.used),
-                all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
+                [w] => words(&cfg.ai).replace("{}", &reading(&cfg.ai, w)),
+                all => all.iter().map(|w| reading(&cfg.ai, w)).collect::<Vec<_>>().join(" · "),
             };
             let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(smooth_core::i18n::comma());
             let to = |s: Showing| -> Change {

@@ -315,6 +315,18 @@ pub fn words(ai: &Ai) -> &'static str {
         tr("{} used")
     }
 }
+/// What is left or used of a limit, and whether that is only an estimate.
+pub fn reading(ai: &Ai, w: &Window) -> String {
+    about(w.guessed.is_some(), percent(ai.shown(w.used / 100.0)))
+}
+/// Something that nobody has told for sure.
+pub fn about(guessed: bool, text: String) -> String {
+    if guessed {
+        format!("≈{text}")
+    } else {
+        text
+    }
+}
 /// How far a limit is used, in words.
 pub fn limit(ai: &Ai, used: f32) -> String {
     words(ai).replace("{}", &percent(ai.shown(used / 100.0)))
@@ -888,7 +900,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 for (i, w) in windows.iter().enumerate() {
                     f.step(if i > 0 { 6.0 } else { 0.0 });
                     // A limit changes every few minutes, not all the time like a load, so no room is kept for more digits.
-                    f.sized(&percent(cfg.shown(w.used / 100.0)), "", 13.0, 600, if i > 0 { c.dim } else { c.text });
+                    f.sized(&reading(cfg, w), "", 13.0, 600, if i > 0 { c.dim } else { c.text });
                 }
                 if let Some(b) = p.balance.as_ref().filter(|_| !ringed) {
                     f.text(&b.text(), 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
@@ -1858,6 +1870,9 @@ mod tests {
         use super::*;
         let says = |count| limit(&Ai { count, ..Default::default() }, 62.0);
         assert_eq!((says(Count::Used), says(Count::Left)), ("62% used".into(), "38% left".into()));
+        let told = Window { used: 62.0, ..Default::default() };
+        let guessed = Window { guessed: Some(4.0), ..told.clone() };
+        assert_eq!([told, guessed].map(|w| reading(&Ai::default(), &w)), ["38%", "≈38%"]);
     }
 
     #[test]

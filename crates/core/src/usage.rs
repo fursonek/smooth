@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 mod asked;
+mod estimate;
 mod money;
 mod orca;
 mod saved;
 pub use asked::{claude_report, codex_report, Report};
+pub use estimate::{estimate, Ledger, Told};
 pub use money::Money;
 pub use orca::orca;
 
@@ -24,6 +26,10 @@ pub struct Window {
     pub length: i64,
     /// What all of it is worth, where the limit is on spending.
     pub worth: Option<Money>,
+    /// The per cents of `used` that nobody told. See `estimate`.
+    pub guessed: Option<f32>,
+    /// Nobody told `resets_at` either.
+    pub resets_guessed: bool,
 }
 
 /// One account somewhere.
@@ -203,7 +209,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length, worth: None })
+        Some(Window { label: String::new(), used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length, ..Default::default() })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
@@ -309,7 +315,7 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     let (seen, last) = v.get("samples")?.as_array()?.iter().filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s.get("u")?))).max_by_key(|s| s.0)?;
     let win = |k: &str, length: i64| {
         let used = num(last, &[k])?.clamp(0.0, 100.0) as f32;
-        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length, worth: None })
+        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length, ..Default::default() })
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
@@ -336,7 +342,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let Some(used) = percentage(w, &["used_percent", "usedPercent"]) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
-            windows.push(Window { label: String::new(), used, resets_at, length: long, worth: None });
+            windows.push(Window { label: String::new(), used, resets_at, length: long, ..Default::default() });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, ..Default::default() })
     })
@@ -361,7 +367,7 @@ pub fn t3(json: &str) -> Option<Plan> {
                 used: percentage(w, &["usedPercent"])?,
                 resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["windowDurationMins"])),
-                worth: None,
+                ..Default::default()
             })
         })
         .collect();
@@ -417,6 +423,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["minutes"])),
                 worth: of.and_then(|o| Money::new(o, w.get("currency")?.as_str()?)),
+                ..Default::default()
             })
         };
         let windows: Vec<_> = v.get("windows").and_then(Value::as_array).into_iter().flatten().filter_map(one).collect();

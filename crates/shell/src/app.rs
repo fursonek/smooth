@@ -3499,7 +3499,8 @@ impl App {
         let seats = usage::seats(&self.st.cfg.ai, &self.st.accounts);
         let mut news = vec![];
         for (p, seat) in self.st.accounts.iter().zip(seats) {
-            for w in &p.windows {
+            // An estimate is no news. Somebody will tell soon enough.
+            for w in p.windows.iter().filter(|w| w.guessed.is_none()) {
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
                 if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Showing::Hidden) {
@@ -3512,9 +3513,10 @@ impl App {
                 let what = views::widgets::window_name(&w);
                 let limit = |used| views::bar::limit(&self.st.cfg.ai, used);
                 match t {
-                    Turn::NearlyOut if w.resets_at > now => {
-                        self.say(&pair(name, tr("limit nearly used up")), &pair(&what, limit(w.used) + comma() + &tr("resets in {}").replace("{}", &smooth_core::i18n::span(w.resets_at - now))))
-                    }
+                    Turn::NearlyOut if w.resets_at > now => self.say(
+                        &pair(name, tr("limit nearly used up")),
+                        &pair(&what, limit(w.used) + comma() + &tr("resets in {}").replace("{}", &views::bar::about(w.resets_guessed, smooth_core::i18n::span(w.resets_at - now)))),
+                    ),
                     Turn::NearlyOut => self.say(&pair(name, tr("limit nearly used up")), &pair(&what, limit(w.used))),
                     Turn::Fresh => self.say(&pair(name, tr("limit is back")), &what),
                 }

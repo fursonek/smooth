@@ -42,7 +42,7 @@ fn reading<'a>(key: &'a str, series: &Value) -> Option<Reading<'a>> {
         Some((moment(p.get(0)?)?, used.clamp(0.0, 100.0) as f32, p.get(2).and_then(moment).unwrap_or(0)))
     })?;
     let length = num(series, &["windowMinutes"]).map_or(usual, |m| length(Some(m)));
-    Some(Reading { provider, account: (host, account), seen, window: Window { label, used, resets_at, length, worth: None } })
+    Some(Reading { provider, account: (host, account), seen, window: Window { label, used, resets_at, length, ..Default::default() } })
 }
 
 /// Of each provider only the account that was read last: the others are from before somebody else signed in.
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
 
     fn win(label: &str, used: f32, resets_at: i64, length: i64) -> Window {
-        Window { label: label.into(), used, resets_at, length, worth: None }
+        Window { label: label.into(), used, resets_at, length, ..Default::default() }
     }
     #[test]
     fn reads_what_orca_keeps() {

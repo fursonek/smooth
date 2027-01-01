@@ -396,8 +396,12 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().map(|w| w.current(now)).filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| pair(window_name(&w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
+/// What was used since somebody told, as far as tokens say it: of the session, or else of the week.
+fn since_told(p: &Plan) -> Option<f32> {
+    p.windows.iter().filter_map(|w| w.guessed).find(|g| *g >= 1.0)
+}
 fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8;
+    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8 + since_told(p).is_some() as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE
 }
 /// The accounts of the panel by service.
@@ -464,7 +468,8 @@ fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
     (h, q)
 }
 fn old(p: &Plan, now: i64) -> Option<String> {
-    (now - p.seen > 1800).then(|| tr("Last seen {} ago").replace("{}", &span(now - p.seen)))
+    // Of an estimate it is always worth knowing what it goes by.
+    (now - p.seen > 1800 || p.windows.iter().any(|w| w.guessed.is_some())).then(|| tr("Last seen {} ago").replace("{}", &span(now - p.seen)))
 }
 /// How full a limit is, and where an even pace would be by now.
 fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
@@ -500,12 +505,13 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
                 let mut t = rect(r.x, r.y, r.w, 20.0);
                 // There is no room to say when it will be over, only that it will be too early.
                 let col = if v > 0.8 { load_color(&c, v) } else { w.runs_out(now).map_or(c.text, |_| c.warn) };
-                ui.right(&percent(st.cfg.ai.shown(v)), t.cut_right(40.0), 12.5, 600, col);
+                let says = reading(&st.cfg.ai, &w);
+                ui.right(&says, t.cut_right((ui.p.measure(&says, 12.5, 600) + 6.0).max(40.0)), 12.5, 600, col);
                 let name = window_name(&w);
                 let long = ui.p.measure(&name, 12.5, 400) + 6.0;
                 ui.text(&name, t.cut_left(long), 12.5, 400, c.dim);
                 // Of a limit on spending the sum says more than the time.
-                let more = w.money(st.cfg.ai.shown(v)).map(|m| m.text()).or_else(|| (w.resets_at > now).then(|| span(w.resets_at - now)));
+                let more = w.money(st.cfg.ai.shown(v)).map(|m| m.text()).or_else(|| (w.resets_at > now).then(|| about(w.resets_guessed, span(w.resets_at - now))));
                 ui.text(&more.unwrap_or_default(), t, 12.0, 400, c.faint);
                 limit_bar(ui, rect(r.x, r.y + 22.0, r.w, 5.0), &w);
             }
@@ -546,11 +552,11 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        ui.right(&reading(&st.cfg.ai, &w), t.cut_right(if w.guessed.is_some() { 50.0 } else { 42.0 }), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
-            1.. => tr("resets in {}").replace("{}", &span(left)),
+            1.. => tr("resets in {}").replace("{}", &about(w.resets_guessed, span(left))),
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
@@ -569,6 +575,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let w = ui.p.measure(&b.0, 13.0, 600) + 4.0;
         ui.right(&b.0, l.cut_right(w), 13.0, 600, b.1);
         ui.text(tr("Balance"), l, 13.0, 400, c.dim);
+    }
+    if let Some(g) = since_told(p) {
+        ui.text(&tr("Estimated since the last reading: {}").replace("{}", &percent(g / 100.0)), q.cut_top(LINE), 12.0, 400, c.dim);
     }
     if let Some(t) = trouble(p, now) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);

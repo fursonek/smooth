@@ -504,6 +504,25 @@ thirty while they are only on the bar, and not when a file has newer ones. `plat
 live in a job that ends them with everything they started. Neither the keys they sign in with nor the addresses they call are any business of Smooth: a service that has no such
 command, or whose terms do not allow another program to start it, is left out.
 
+The Claude app writes its percentages down every quarter of an hour at best, and with gaps of hours. In between the tokens in the logs of Claude Code
+can say the rest (`Tokens` in the settings, instead of asking Claude Code). `core/usage/estimate.rs` does that. How Anthropic counts a limit is not
+public, so it assumes little: each token counts by its list price, and what one per cent of a limit costs is learned from the readings there are, the
+middle one of the last three sessions, and for the week from this or the last one. The newest reading always counts, and only what was spent after it
+is added. A session begins with the first question, at the last full ten minutes, and ends five hours later; a week starts over where its percentage
+was seen to fall. What nobody told has a ≈ in front, the panel says how old the reading is, and no notification goes by an estimate. If there is too
+little to learn from, it stays with what was told. It cannot see chats outside of Claude Code until the next reading shows them.
+
+The logs do not say which account they are about. The app keeps its conversations in a folder for each account, with the ids of their logs, and that
+decides whose tokens they are. A conversation from a terminal is not in there. It belongs to the account that `.claude.json` named at that time, which
+can be wrong where somebody uses two at once. The same file has the last answer to `/usage`, if there ever was one. The week of an account starts over
+at the same hour every time, so even an old answer tells when.
+
+The logs are in `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`) and can have gigabytes. `platform/claude.rs` reads each one once, from where it gets
+newer than nine days, then only what was added, at most once a minute and in the job that reads the limits anyway. Of a line it takes the model, the
+time, the ids and the numbers, and skips the words. How far it got and what was spent in which minute is kept in `tokens.json`, with hashes instead of
+ids and paths; it goes when something else is chosen. Nine days, because the week before still tells what a per cent costs when a new one has just
+begun.
+
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
 database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
 titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
@@ -629,6 +648,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |
+| `tokens.json` | there only while limits are estimated: what the logs of Claude Code say about tokens, as numbers |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.

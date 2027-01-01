@@ -216,12 +216,14 @@ pub enum Session {
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 
-/// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
+/// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then. With `Tokens` it is the app, and the
+/// logs of Claude Code say what was used since.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Claude {
     Off,
     App,
     Code,
+    Tokens,
 }
 
 impl Act {

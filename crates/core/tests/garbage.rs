@@ -111,8 +111,52 @@ fn plan_limits() {
         usage::claude(t, 1_782_290_000).into_iter().for_each(look)
     });
     feed(&[r#"{"version":2,"samples":[{"t":1782280000000,"org":"x","u":{"fh":9,"sd":28}},{"t":1782289000000,"org":"x","u":{"fh":12,"sd":28}}]}"#], |t| {
-        usage::claude_app(t, 1_782_290_000).into_iter().for_each(look)
+        usage::claude_app(t, 1_782_290_000).into_iter().for_each(look);
+        // The same history with tokens that were spent before, in between and after.
+        let mut l = usage::Ledger::default();
+        for (id, at) in [("a", 1_782_279_000), ("b", 1_782_285_000), ("c", 1_782_289_500)] {
+            l.read(&format!(r#"{{"type":"assistant","timestamp":{at},"message":{{"id":"{id}","model":"claude","usage":{{"output_tokens":900}}}}}}"#), 0);
+        }
+        let mut p = usage::Plan { windows: [5 * 3600, 7 * 86400].map(|length| usage::Window { used: 12.0, length, ..Default::default() }).into(), ..Default::default() };
+        usage::estimate(&mut p, usage::Told::new(t, [].iter()), &l, 1_782_290_000);
+        assert!(p.windows.iter().all(|w| (0.0..=100.0).contains(&w.used)));
+        look(p);
     });
+    feed(
+        &[
+            r#"{"parentUuid":null,"message":{"model":"claude-opus-5-6","id":"a","content":[],"usage":{"input_tokens":2,"cache_creation_input_tokens":90,"cache_read_input_tokens":800,"cache_creation":{"ephemeral_1h_input_tokens":90},"output_tokens":7}},"type":"assistant","timestamp":"2026-12-24T10:00:00.123Z"}"#,
+            r#"{"message":{"model":"<synthetic>"},"type":"assistant","timestamp":"2026-12-24T10:00:00Z","quotaLimits":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1782300000}}"#,
+        ],
+        |t| {
+            let mut l = usage::Ledger::default();
+            l.read(t, 0);
+            let mut p = usage::Plan { windows: vec![usage::Window { length: 5 * 3600, ..Default::default() }], ..Default::default() };
+            usage::estimate(&mut p, Default::default(), &l, 1_782_290_000);
+            look(p);
+            let kept = l.save();
+            assert_eq!(usage::Ledger::load(&kept).save().len(), kept.len());
+        },
+    );
+    feed(
+        &[
+            r#"{"read":{"7":70},"talks":{"8":{"owner":3,"spent":{"29704000":5},"session":[{"at":1782280000,"used":100,"resets_at":1782290000}],"week":[]}},"seen":{"9":[8,29704000,5]},"signed":[[0,3]],"told":{"3":[[604800,{"at":1782280000,"used":7,"resets_at":1782290000}]]}}"#,
+        ],
+        |t| drop(usage::Ledger::load(t)),
+    );
+    feed(
+        &[
+            r#"{"oauthAccount":{"accountUuid":"a","organizationUuid":"b"},"cachedUsageUtilization":{"fetchedAtMs":1782280000000,"accountUuid":"a","utilization":{"five_hour":{"utilization":7,"resets_at":"2026-12-24T10:00:00.9+00:00"},"seven_day":{"utilization":51,"resets_at":1782300000}}}}"#,
+            r#"{"cliSessionId":"a","priorCliSessionIds":["b"]}"#,
+        ],
+        |t| {
+            let mut l = usage::Ledger::default();
+            l.signed_in(t, 1_782_290_000);
+            l.belongs(t, "b");
+            let mut p = usage::Plan { windows: vec![usage::Window { length: 7 * 86400, ..Default::default() }], ..Default::default() };
+            usage::estimate(&mut p, usage::Told::new(r#"{"samples":[{"t":1782289000000,"org":"b","u":{"sd":28}}]}"#, [].iter()), &l, 1_782_290_000);
+            look(p);
+        },
+    );
     feed(
         &[
             r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"usageLimits":{"checkedAt":"2026-12-24T21:05:33.309Z","windows":[{"label":"Overall","usedPercent":66.6,"resetsAt":"2027-01-16T12:10:54.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":1}}}"#,

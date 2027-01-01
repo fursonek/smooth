@@ -760,7 +760,8 @@ impl App {
                     self.set(|c| {
                         c.ai.claude = to != Claude::Off;
                         // Off is off: nothing is started either.
-                        c.ai.ask_claude &= c.ai.claude;
+                        c.ai.ask_claude &= c.ai.claude && to != Claude::Tokens;
+                        c.ai.estimate_claude = to == Claude::Tokens;
                     });
                 }
                 self.after(Tick::Limits, 0);

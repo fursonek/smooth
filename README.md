@@ -67,6 +67,7 @@ quiet until little is left. A click shows how much of every limit is left, when 
 this pace. Those who want more on the bar can have a ring with the symbol of the service for each account, numbers, names, and the session together
 with the week. With many accounts the panel can put those of one service together. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, Orca, or [any file or address of your own](#limits-from-anywhere).
+When nobody has told about Claude for a while, Smooth can [estimate the rest](#limits-between-readings). Off until you switch it on.
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
@@ -238,7 +239,8 @@ you drag out or open is an ordinary file from then on. The list can be switched 
 leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
 switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
 also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
-and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
+and never reads the keys of another program. Only if you choose *Tokens* for Claude does it read the logs of Claude Code, of which it keeps numbers and no
+text, and the ids of your account in what the Claude app and Claude Code keep, to know whose tokens they are. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 
 A program in the place of the taskbar sees more than most. None of this leaves your computer:
@@ -260,6 +262,17 @@ A program in the place of the taskbar sees more than most. None of this leaves y
 If you keep them apart with `CLAUDE_CONFIG_DIR`, each account shows up on its own, named after its folder: `.claude-work` is *Claude work*.
 Smooth connects one folder by itself. For the others, copy the `statusLine` part of that `settings.json` into theirs. Claude Code inside
 WSL can use the same command, with the path of Linux and `WSLENV=CLAUDE_CONFIG_DIR` in front of it.
+
+## Limits between readings
+
+The Claude app writes down how much of your plan is used, but sometimes hours apart. With *Settings → AI limits → Claude → Tokens* Smooth adds what was used
+since then, by the tokens in the logs Claude Code keeps in `~/.claude/projects`. You need not be signed in to Claude Code in a terminal for that. Such a
+number has a ≈ in front, and so has the time of a reset that nobody told. The panel also says how old the last reading is; as soon as there is a new
+one, that counts.
+
+How Anthropic counts is not public. Smooth learns from your own readings what one per cent is worth, for which it needs two sessions with at least 15 % used.
+Chats outside of Claude Code are in no log, so they only show with the next reading. If you have several accounts, only the tokens of the one the app
+is signed in with count. Smooth knows them apart by the conversations of the app; those from a terminal go to the account Claude Code named last.
 
 ## Limits from anywhere
 

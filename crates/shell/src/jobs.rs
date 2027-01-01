@@ -598,7 +598,10 @@ pub fn agents(link: &Link, by: Maker) {
 pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
-        let Some((all, found)) = read_limits(&cfg) else { return };
+        if !estimates(&cfg) {
+            os::claude::forget(&tokens_file());
+        }
+        let Some((all, found)) = read_limits(&cfg, |all, found| link.send(Msg::Limits(all, found))) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
         let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
         // Nobody waits for the answers.
@@ -616,17 +619,29 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
         }
     });
 }
+/// Whether tokens are counted.
+fn estimates(cfg: &Ai) -> bool {
+    cfg.claude && cfg.estimate_claude
+}
+/// Where what was read in the logs of Claude Code is kept: numbers, and nothing else.
+fn tokens_file() -> PathBuf {
+    data_dir().join("tokens.json")
+}
 /// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
-fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
+/// `early` gets what is known already when the rest will take a while.
+fn read_limits(cfg: &Ai, early: impl FnOnce(Vec<Plan>, Found)) -> Option<(Vec<Plan>, Found)> {
     let app = claude_app_file();
     let claude = app.is_some();
+    let app_folder = app.as_ref().and_then(|a| Some(a.1.parent()?.to_path_buf()));
     let mut all = vec![];
+    let mut history = String::new();
     if cfg.claude {
         // An account nobody has used for a month is probably gone.
         let recent = os::util::now() - 30 * 86400;
         let told = smooth_core::store::claude_files(&data_dir()).into_iter().filter_map(|(account, f)| usage::claude_of(&account, &os::util::read(&f)?, age(&f)?));
         all.extend(told.filter(|p| p.id == "claude" || p.seen > recent));
-        all.extend(app.and_then(claude_app));
+        history = app.and_then(claude_app).unwrap_or_default();
+        all.extend(usage::claude_app(&history, os::util::now()));
         all.extend(ask::known(Who::Claude).0.filter(|_| cfg.ask_claude));
     }
     let home = cfg.codex.then(codex_home).flatten();
@@ -667,8 +682,19 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         found.own.push(own.len());
         all.extend(own);
     }
-    // A slow custom source may have kept this worker alive across an account switch.
-    (since() == codex_since).then(|| (usage::in_order(usage::merge(all)), found))
+    let logs = os::claude::root().filter(|_| estimates(cfg));
+    let told = logs.is_some().then(|| usage::Told::new(&history, all.iter().filter(|p| p.id == "claude")));
+    let mut all = usage::in_order(usage::merge(all));
+    if let (Some(logs), Some(told), Some(i)) = (logs, told, all.iter().position(|p| p.id == "claude")) {
+        // The first look at the logs reads all of them.
+        if !os::claude::ready() && since() == codex_since {
+            early(all.clone(), found.clone());
+        }
+        let now = os::util::now();
+        os::claude::follow(&logs, app_folder.as_deref(), &tokens_file(), now, |tokens| usage::estimate(&mut all[i], told, tokens, now));
+    }
+    // A slow custom source, or a long log, may have kept this worker alive across an account switch.
+    (since() == codex_since).then_some((all, found))
 }
 /// Tells when a file with limits of one's own changes, for as long as the answer is kept. Others may be written all the time next to it.
 pub fn watch_source(link: &Link, path: &str) -> Option<os::files::Watch> {
@@ -756,7 +782,7 @@ fn claude_app_file_in(local: Option<&Path>, roaming: Option<&Path>) -> Option<Da
     let files = editions.chain(msix).chain(roaming.map(|d| d.join("Claude"))).map(|d| d.join(NAME));
     files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
 }
-fn claude_app(f: Dated) -> Option<Plan> {
+fn claude_app(f: Dated) -> Option<String> {
     // It is written a few times an hour and looked at more often.
     static KEPT: Mutex<Option<(Dated, String)>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap();
@@ -764,7 +790,7 @@ fn claude_app(f: Dated) -> Option<Plan> {
         let text = os::util::read(&f.1)?;
         *kept = Some((f, text));
     }
-    usage::claude_app(&kept.as_ref()?.1, os::util::now())
+    kept.as_ref().map(|k| k.1.clone())
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
