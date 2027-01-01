@@ -1009,6 +1009,8 @@ pub struct Alerts {
     pub only_ours: bool,
     /// Tell about a window that flashes, too.
     pub flashing: bool,
+    /// Opt-in sender enrichment for `Weixin.exe` flash alerts via Windows UI Automation.
+    pub weixin: WeixinAlerts,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
     pub codes: bool,
@@ -1027,6 +1029,15 @@ pub struct Alerts {
     pub muted: Vec<String>,
     /// Apps whose flashing means nothing. Their notifications still count.
     pub no_flash: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeixinAlerts {
+    /// Read the sender of a flashing `Weixin.exe` alert through Windows UI Automation.
+    pub enabled: bool,
+    /// Include the message preview alongside the sender.
+    pub preview: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1283,6 +1294,7 @@ impl Default for Alerts {
             card: Corner::Off,
             only_ours: false,
             flashing: false,
+            weixin: WeixinAlerts::default(),
             screen: TellOn::All,
             codes: true,
             over_full: false,
@@ -1902,5 +1914,16 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn weixin_alerts_are_opt_in_and_preview_defaults_off() {
+        let def = Config::default().alerts.weixin;
+        assert!(!def.enabled && !def.preview);
+        let on = Config::parse("[alerts.weixin]\nenabled = true\n").alerts.weixin;
+        assert!(on.enabled && !on.preview);
+        let both = Config::parse("[alerts.weixin]\nenabled = true\npreview = true\n").alerts.weixin;
+        assert!(both.enabled && both.preview);
+        let partial = Config::parse("[alerts.weixin]\nenabled = true\npreview = \"bad\"\n").alerts.weixin;
+        assert!(partial.enabled && !partial.preview);
     }
 }

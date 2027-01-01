@@ -190,6 +190,7 @@ fn typed_text() {
         drop((calc::eval(t, false, false).map(|v| calc::show(v, false)), calc::eval(t, true, true).map(|v| calc::show(v, true))))
     });
     feed(&["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"], |t| drop(codes::find(t)));
+    feed(&["Alice\n[3条] hello\n14:23", "群\n已置顶\n[99+条] Bob: hi\n消息免打扰\n14:23"], |t| drop(weixin::Session::parse(t)));
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
         let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::shortcut(t), search::as_url(t), search::encode(t));
     });

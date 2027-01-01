@@ -292,6 +292,19 @@ it is: a script that asks them every now and then and saves the answer is enough
 and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
 that one, because Google does not want other programs to.
 
+## Weixin flash alerts
+
+`Weixin.exe` flashes its window or tray icon instead of sending Windows notifications. With `alerts.flashing = true`, you can opt in to reading the sender from its session list via Windows UI Automation in `config.toml` (message previews stay off unless enabled separately):
+
+```toml
+[alerts]
+flashing = true
+
+[alerts.weixin]
+enabled = true
+preview = false
+```
+
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows. The island for them presses its shortcuts, which does nothing while a program that runs as

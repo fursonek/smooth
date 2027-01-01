@@ -469,6 +469,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.card",
             "alerts.only_ours",
             "alerts.flashing",
+            "alerts.weixin",
             "alerts.screen",
             "alerts.codes",
             "alerts.over_full",

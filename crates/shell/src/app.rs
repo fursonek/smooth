@@ -26,6 +26,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
+use smooth_core::weixin;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
@@ -231,6 +232,7 @@ pub struct Services {
     pub notes: Option<Sender<notify::Cmd>>,
     /// The same for the numbers on the icons.
     pub badges: Option<Sender<notify::Cmd>>,
+    pub weixin: Option<Sender<os::weixin::Ask>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
     pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
@@ -291,6 +293,7 @@ pub struct App {
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     blinks: Blinks<(isize, u32)>,
+    weixin_checked: Option<Instant>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Another program's file or text hangs on it, over our windows.
@@ -461,6 +464,7 @@ impl App {
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
+            weixin: (st.cfg.alerts.flashing && st.cfg.alerts.weixin.enabled).then(|| os::weixin::start(link.post(Msg::Weixin))),
             keyboard: None,
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
@@ -499,6 +503,7 @@ impl App {
             agents: Default::default(),
             unanswered: None,
             blinks: Default::default(),
+            weixin_checked: None,
             hover: None,
             edge: None,
             dropping: false,
@@ -1342,11 +1347,18 @@ impl App {
             return;
         }
         if code == FLASH {
-            if h != self.st.active && self.st.attention.insert(h) {
-                self.dirty |= topic::APPS;
-                if let Some(id) = self.st.owner.get(&h).cloned() {
-                    self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
-                    self.flashes(&id);
+            if h != self.st.active {
+                let fresh = self.st.attention.insert(h);
+                if fresh {
+                    self.dirty |= topic::APPS;
+                    if let Some(id) = self.st.owner.get(&h).cloned() {
+                        self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
+                        self.flashes_for(&id, Some(h), None, fresh);
+                    }
+                } else if self.st.cfg.alerts.weixin.enabled && self.weixin_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                    if let Some(id) = self.st.owner.get(&h).cloned().filter(|id| self.is_weixin(id, Some(h), None)) {
+                        self.flashes_for(&id, Some(h), None, fresh);
+                    }
                 }
             }
             return;
@@ -1524,11 +1536,15 @@ impl App {
         let own = self.st.wins.iter().any(|w| w.hwnd == front);
         smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
         if self.st.active != h {
+            let was = self.st.active;
             self.screen_time();
             self.st.active = h;
             self.st.attention.remove(&h);
             if let Some(id) = self.st.owner.get(&h) {
                 self.st.blinking.remove(id);
+            }
+            if self.to.weixin.is_some() && was != 0 && self.is_weixin_hwnd(was) {
+                self.seed_weixin();
             }
             self.dirty |= topic::APPS;
         }
@@ -1969,6 +1985,7 @@ impl App {
                 self.after(Tick::Drives, 500);
             }
             Msg::Recycled(what) => self.say(tr("Moved to the Recycle Bin"), &what),
+            Msg::Weixin(reply) => self.weixin_reply(reply),
         }
     }
 
@@ -3060,31 +3077,93 @@ impl App {
             self.dirty |= topic::NOTES;
         }
     }
-    /// Whoever only flashes says nothing, but can be named.
-    fn flashes(&mut self, id: &str) {
-        let told = self.st.toast.as_ref().is_some_and(|t| self.st.sender(&t.note) == id);
+    fn can_flash(&self, id: &str) -> bool {
         let alerts = &self.st.cfg.alerts;
-        if alerts.flashing && !told && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id) {
+        alerts.flashing && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id)
+    }
+    fn is_weixin_hwnd(&self, h: isize) -> bool {
+        self.st.wins.iter().find(|w| w.hwnd == h).is_some_and(|w| weixin::is_weixin_exe(&w.exe)) || self.st.owner.get(&h).is_some_and(|id| self.is_weixin(id, None, None))
+    }
+    fn is_weixin(&self, id: &str, hwnd: Option<isize>, exe: Option<&str>) -> bool {
+        exe.is_some_and(weixin::is_weixin_exe)
+            || weixin::is_weixin_exe(id)
+            || self.st.app(id).is_some_and(|a| weixin::is_weixin_exe(&a.target))
+            || hwnd.and_then(|h| self.st.wins.iter().find(|w| w.hwnd == h)).is_some_and(|w| weixin::is_weixin_exe(&w.exe))
+            || self.st.wins.iter().any(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id) && weixin::is_weixin_exe(&w.exe))
+    }
+    fn seed_weixin(&self) {
+        if let Some(to) = &self.to.weixin {
+            let _ = to.send(os::weixin::Ask::Seed);
+        }
+    }
+    fn flash_toast(&mut self, id: &str, title: String, body: String) {
+        let app = self.st.app_name(id);
+        self.toast(notify::Note { id: 0, app, aumid: id.into(), title, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
+        if let Some(t) = self.st.toast.as_mut().filter(|t| t.note.aumid == id) {
+            t.to = To::Flash;
+        }
+    }
+    fn flash_generic(&mut self, id: &str) {
+        let told = self.st.toast.as_ref().is_some_and(|t| self.st.sender(&t.note) == id);
+        if self.can_flash(id) && !told {
             let app = self.st.app_name(id);
-            let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
-            if let Some(t) = self.st.toast.as_mut().filter(|t| t.note.aumid == id) {
-                t.to = To::Flash;
+            self.flash_toast(id, app, tr("Wants your attention").into());
+        }
+    }
+    /// Whoever only flashes says nothing, but can be named.
+    fn flashes_for(&mut self, id: &str, hwnd: Option<isize>, exe: Option<&str>, fresh: bool) {
+        if !self.can_flash(id) {
+            return;
+        }
+        if self.st.cfg.alerts.weixin.enabled && self.is_weixin(id, hwnd, exe) {
+            if let Some(to) = &self.to.weixin {
+                self.weixin_checked = Some(Instant::now());
+                if to.send(os::weixin::Ask::Flash(id.into(), fresh)).is_ok() {
+                    return;
+                }
             }
+        }
+        self.flash_generic(id);
+    }
+    fn weixin_reply(&mut self, reply: os::weixin::Reply) {
+        let id = reply.id;
+        if self.to.weixin.is_none() || self.st.owner.get(&self.st.active) == Some(&id) || !self.can_flash(&id) || self.quiet() || !self.st.cfg.alerts.in_pill {
+            return;
+        }
+        let Some(changes) = reply.changes else { return self.flash_generic(&id) };
+        if let Some(alert) = weixin::format(&changes, self.st.cfg.alerts.weixin.preview) {
+            // Keep chat text out of history and saved verification codes.
+            let app = self.st.app_name(&id);
+            let (title, body) = (alert.title, alert.body);
+            let note = notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false };
+            let until = Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+            self.st.toast = Some(Toast { note, until, to: To::Flash });
+            self.st.told_on = self.teller();
+            self.dirty |= topic::NOTES;
         }
     }
     /// An icon in the notification area went blank. Some messengers let it blink when somebody writes.
     fn blank(&mut self, i: tray::Icon) {
         self.after(Tick::Blinks, REST.as_millis() as u64);
-        if !self.blinks.blank((i.hwnd, i.uid), Instant::now()) {
+        let key = (i.hwnd, i.uid);
+        if !self.blinks.blank(key, Instant::now()) {
+            // A second message need not start a new round of blinking.
+            if self.to.weixin.is_some() && self.blinks.on(&key) && self.weixin_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                if let Some(id) = self.st.blinking.iter().find(|(_, icon)| (icon.hwnd, icon.uid) == key).map(|(id, _)| id.clone()) {
+                    if self.is_weixin(&id, None, None) {
+                        self.flashes_for(&id, None, None, false);
+                    }
+                }
+            }
             return;
         }
-        let id = self.app_behind(&i);
+        let exe = util::process_path(tray::owner_pid(&i)).unwrap_or_default();
+        let id = self.st.app_of(exe.clone());
         if id.is_empty() || self.st.owner.get(&self.st.active) == Some(&id) {
             return;
         }
         self.poke(&id, Poke::Hop(LEAP));
-        self.flashes(&id);
+        self.flashes_for(&id, None, Some(&exe), true);
         self.st.blinking.insert(id, i);
         self.dirty |= topic::APPS;
     }
@@ -3538,6 +3617,15 @@ impl App {
             os::downloads::stop();
             if now.alerts.downloads {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
+            }
+        }
+        let read_weixin = now.alerts.flashing && now.alerts.weixin.enabled;
+        if self.to.weixin.is_some() != read_weixin {
+            self.to.weixin = None;
+            self.weixin_checked = None;
+            if read_weixin {
+                let tx = os::weixin::start(self.link.post(Msg::Weixin));
+                self.to.weixin = Some(tx);
             }
         }
         if was.pill != now.pill {

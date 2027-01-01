@@ -427,6 +427,7 @@ panel with the icons. No window is asked more than eight times, so all of this c
 
 Some messengers let their icon blink when somebody writes, and do nothing else. No message says so, but the picture is blank every other
 time. Twice within 2.5 seconds is blinking (`core/blink.rs`): the app turns amber on the bar like one whose window flashes, and the pill names it if it does so for windows.
+For `Weixin.exe`, opting in via `[alerts.weixin]` (`enabled = true`, with `preview = false` by default) reads its `session_list` on a dedicated UI Automation worker thread (`platform/weixin.rs`) only on flash or blink events and focus changes, tracks unread deltas in `core/weixin.rs` while skipping muted and duplicate chats, and falls back to the generic flash alert if UI Automation is unavailable.
 If the app has no window, a click on either is passed on to that icon, because starting some of these programs again gives a second one. When nothing
 has come of it after a second, it is started after all. In general a click on an icon in the notification area may just as well open a menu, so for an app that
 does not blink this is a line in its menu, off at first.

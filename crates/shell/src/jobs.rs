@@ -139,6 +139,8 @@ pub enum Msg {
     Loaded(Option<Box<Config>>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// Unread chats in `Weixin.exe` via Windows UI Automation.
+    Weixin(os::weixin::Reply),
 }
 
 /// A way back to the interface's thread, which it wakes up.
