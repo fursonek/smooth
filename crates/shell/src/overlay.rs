@@ -9,9 +9,9 @@ use crate::win;
 use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_compose::{Backdrop, BandStyle, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, BackingStyle, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -454,7 +454,7 @@ impl Overlay {
             done = done.and(s.redo(&cx, &self.style));
         }
         if let Some(b) = &self.band {
-            b.style(&self.style, &st.pal)?;
+            self.style_band(b, st)?;
         }
         self.target = None;
         if let Some((l, _)) = self.line.take() {
@@ -505,6 +505,17 @@ impl Overlay {
         };
         wanted && self.side == Side::Here
     }
+    /// The strip behind the bar, in the look that was chosen for it.
+    fn style_band(&self, b: &Glass, st: &State) -> Result<()> {
+        b.style(&self.style, &st.pal)?;
+        match st.cfg.bar.backing_style {
+            BackingStyle::Glass => {}
+            BackingStyle::Blur => b.band(BandStyle::Blur, &st.pal, self.scale)?,
+            BackingStyle::Acrylic => b.band(BandStyle::Acrylic, &st.pal, self.scale)?,
+            BackingStyle::Opaque => b.band(BandStyle::Opaque, &st.pal, self.scale)?,
+        }
+        Ok(())
+    }
     /// All that is kept free for the bar, in pixels: exactly as deep as `reserve` has it, or a line of the desktop would show.
     /// `over`: so much larger on all sides but the one towards the windows.
     fn band_place(&self, st: &State, over: f32) -> Rect {
@@ -534,7 +545,7 @@ impl Overlay {
         let (whole, time) = (self.whole(st), motion.popover());
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
-            b.style(&self.style, &st.pal)?;
+            self.style_band(&b, st)?;
             b.flat()?;
             self.bars.Children()?.InsertAtBottom(&b.root)?;
             self.band = Some(b);

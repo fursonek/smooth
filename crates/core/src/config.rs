@@ -56,6 +56,10 @@ choice!(
     Backing { Off, Filled, Always }
 );
 choice!(
+    /// How the strip behind the bar is painted while `backing` shows one.
+    BackingStyle { Glass, Blur, Acrylic, Opaque }
+);
+choice!(
     /// Where Alt+Tab opens.
     SwitcherAt { Middle, Bar }
 );
@@ -497,6 +501,8 @@ pub struct Bar {
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     pub backing: Backing,
+    /// The look of that strip. Glass is the glass of the islands.
+    pub backing_style: BackingStyle,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -1152,6 +1158,7 @@ impl Default for Bar {
             reserve_space: true,
             distance: 8.0,
             backing: Backing::Off,
+            backing_style: BackingStyle::Glass,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
@@ -1663,6 +1670,20 @@ mod tests {
         let mut c = Config::default();
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn the_backing_style_keeps_glass_unless_told_otherwise() {
+        let c = Config::default();
+        assert_eq!((c.bar.backing, c.bar.backing_style), (Backing::Off, BackingStyle::Glass));
+        for style in BackingStyle::ALL {
+            let mut c = Config::default();
+            c.bar.backing = Backing::Always;
+            c.bar.backing_style = *style;
+            let text = toml::to_string_pretty(&c).unwrap();
+            assert_eq!(Config::parse(&text).bar.backing_style, *style);
+        }
+        assert_eq!(Config::parse("[bar]\nbacking = 'always'\nbacking_style = 'acrylic'").bar.backing_style, BackingStyle::Acrylic);
+        assert_eq!(Config::parse("[bar]\nbacking_style = 'later'").bar.backing_style, BackingStyle::Glass);
     }
     #[test]
     fn tray_icons_stay_where_they_are_dropped() {

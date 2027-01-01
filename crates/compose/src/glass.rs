@@ -6,7 +6,7 @@ use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::springs::{run, swing};
 use smooth_motion::{Animated, Spring};
-use smooth_shapes::color::{Color, Palette};
+use smooth_shapes::color::{rgb, Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -36,6 +36,14 @@ pub enum Backdrop {
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
     Solid,
+}
+
+/// How the strip behind the bar is painted, apart from the glass of the islands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandStyle {
+    Blur,
+    Acrylic,
+    Opaque,
 }
 
 pub struct GlassStyle {
@@ -278,6 +286,63 @@ impl Glass {
         let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay - {}, 0)", r - dx, r - dy)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// The strip behind the bar, in one of the styles that sits beside the glass of the islands. `k` follows the scale.
+    pub fn band(&self, style: BandStyle, p: &Palette, k: f32) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        // A contrast theme keeps its own solid colours and its thick outline.
+        if let Some(edge) = p.edge {
+            self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+            self.tint.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(0.0)))?)?;
+            line.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(edge))?)?;
+            return line.SetStrokeThickness(2.0);
+        }
+        match style {
+            BandStyle::Opaque => {
+                let (top, bottom) = if p.dark { (rgb(0x222227), rgb(0x141418)) } else { (rgb(0xf6f6f8), rgb(0xebebf0)) };
+                let shade = c.CreateLinearGradientBrush()?;
+                shade.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                shade.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+                shade.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(top))?)?;
+                shade.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(bottom))?)?;
+                self.backdrop.SetBrush(&shade)?;
+                self.tint.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(0.0)))?)?;
+            }
+            BandStyle::Blur | BandStyle::Acrylic => {
+                let (sigma, saturate, veil) = match style {
+                    BandStyle::Blur => (16.0 * k, None, if p.dark { rgb(0x121216).alpha(0.50) } else { rgb(0xf4f4f8).alpha(0.50) }),
+                    _ => (28.0 * k, Some(1.45), if p.dark { rgb(0x18181d).alpha(0.72) } else { rgb(0xf2f2f6).alpha(0.76) }),
+                };
+                let frosted = || -> Result<CompositionEffectBrush> {
+                    let behind = c.CreateHostBackdropBrush()?;
+                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?.cast::<IGraphicsEffectSource>()?;
+                    let blur = Effect::blur(src, sigma);
+                    let fx = match saturate {
+                        Some(amount) => Effect::saturation(blur.cast::<IGraphicsEffectSource>()?, amount),
+                        None => blur,
+                    };
+                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                    brush.SetSourceParameter(h!("behind"), &behind)?;
+                    Ok(brush)
+                };
+                match frosted() {
+                    Ok(brush) => {
+                        self.backdrop.SetBrush(&brush)?;
+                        self.tint.SetBrush(&c.CreateColorBrushWithColor(ui_color(veil))?)?;
+                    }
+                    Err(_) => {
+                        // Without a host backdrop, a solid in the same tint keeps the bar readable.
+                        self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid.mix(veil.alpha(1.0), veil.a)))?)?;
+                        self.tint.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(0.0)))?)?;
+                    }
+                }
+            }
+        }
+        let hairline = if p.dark { Color::WHITE.alpha(0.16) } else { Color::BLACK.alpha(0.10) };
+        line.SetStrokeBrush(&c.CreateColorBrushWithColor(ui_color(hairline))?)?;
+        line.SetStrokeThickness(1.0)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
