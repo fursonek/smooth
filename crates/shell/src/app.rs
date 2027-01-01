@@ -3062,6 +3062,10 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                for (i, p) in self.st.accounts.iter().enumerate() {
+                    let t = c.ai.open.get(&p.id).map_or("", String::as_str);
+                    self.st.drafts.insert(Field::Open(i), TextBox::new(t));
+                }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }

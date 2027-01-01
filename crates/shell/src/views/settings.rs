@@ -1273,7 +1273,7 @@ fn ai(l: &mut List) {
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
-        for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
+        for (i, (p, seat)) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)).enumerate() {
             let left = match &p.shown(&cfg.ai, utc(st))[..] {
                 [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
                 [w] => limit(&cfg.ai, w.used),
@@ -1287,6 +1287,7 @@ fn ai(l: &mut List) {
                 })
             };
             l.pick(&p.name, &sub, &[(tr("On the bar"), Showing::Bar), (tr("In the panel"), Showing::Panel), (tr("Hidden"), Showing::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
+            l.field(tr("Open with"), tr("A click on its card opens this program or https:// address"), Field::Open(i), "C:\\…\\app.exe");
         }
     }
     l.section(tr("On the bar"));

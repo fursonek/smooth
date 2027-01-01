@@ -1099,7 +1099,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::Open(_) => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1121,6 +1121,21 @@ impl App {
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::Open(i) => {
+                let Some(id) = self.st.accounts.get(i).map(|p| p.id.clone()) else { return };
+                let to = t.trim_matches('"').to_string();
+                if to.is_empty() {
+                    self.set(|c| {
+                        c.ai.open.remove(&id);
+                    });
+                } else if to.starts_with("https://") || std::path::Path::new(&to).is_file() {
+                    self.set(|c| {
+                        c.ai.open.insert(id, to);
+                    });
+                } else {
+                    self.say(tr("Only a program path or an https:// address opens"), &to);
+                }
             }
             _ => {}
         }

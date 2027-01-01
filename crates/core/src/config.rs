@@ -1081,6 +1081,8 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Showing>,
+    /// By account id: what a click on its card opens, a program path or an https address.
+    pub open: BTreeMap<String, String>,
 }
 
 impl General {
@@ -1331,11 +1333,16 @@ impl Default for Ai {
             grouped: false,
             warn: true,
             accounts: BTreeMap::new(),
+            open: BTreeMap::new(),
         }
     }
 }
 impl Ai {
     /// What to show for a limit of which this share, 0–1, is used.
+    /// What a click on this account's card opens, if it is an https address or a file that is there.
+    pub fn opens(&self, id: &str) -> Option<&str> {
+        self.open.get(id).map(|t| t.trim()).filter(|t| t.starts_with("https://") || Path::new(t).is_file())
+    }
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {
             Count::Left => 1.0 - used,
@@ -1981,5 +1988,14 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn a_card_opens_only_a_program_or_an_https_address() {
+        let c = Config::parse("[ai.open]\nclaude = \"https://claude.ai\"\ncodex = \"calc.exe; rm\"\nold = \"http://example.com\"\n");
+        assert_eq!(c.ai.opens("claude"), Some("https://claude.ai"));
+        assert_eq!(c.ai.opens("codex"), None);
+        assert_eq!(c.ai.opens("old"), None);
+        assert_eq!(c.ai.opens("missing"), None);
+        assert_eq!(Config::parse("").ai.open.len(), 0);
     }
 }

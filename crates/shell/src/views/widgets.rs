@@ -481,6 +481,9 @@ fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
 }
 fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
+    if let Some(to) = group.iter().find_map(|p| st.cfg.ai.opens(&p.id)) {
+        ui.spot(r, tr("Open"), 14.0, Act::Url(to.to_string()));
+    }
     let (mut head, mut q) = service(ui, r, &group[0].maker);
     let named = named(group);
     if !named {
@@ -530,6 +533,9 @@ fn rest(ui: &Ui, line: &mut Rect, p: &Plan, size: f32) {
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
+    if let Some(to) = st.cfg.ai.opens(&p.id) {
+        ui.spot(r, tr("Open"), 14.0, Act::Url(to.to_string()));
+    }
     let (mut h, mut q) = service(ui, r, &p.maker);
     if let Some(old) = old(p, now) {
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;

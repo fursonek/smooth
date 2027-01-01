@@ -175,6 +175,8 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    /// What a click on this account's card opens, by its place among the accounts.
+    Open(usize),
     Name,
     /// What the pill says at rest.
     Words,
