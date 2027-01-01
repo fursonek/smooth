@@ -371,6 +371,7 @@ impl App {
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
+            Act::Rewrite(id, how) => self.paste_rewritten(id, how),
             Act::Words(path) => {
                 self.close(true);
                 jobs::words(&self.link, path);

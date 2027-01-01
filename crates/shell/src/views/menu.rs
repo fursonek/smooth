@@ -7,6 +7,7 @@ use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engi
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
+use smooth_core::rewrite::Rewrite;
 use smooth_core::start::Tile;
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
@@ -367,6 +368,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 }
                 _ => {}
             }
+            let name = |r| match r {
+                Rewrite::Upper => (g::TEXT, tr("UPPER CASE")),
+                Rewrite::Lower => (g::TEXT, tr("lower case")),
+                Rewrite::Spaces => (g::TEXT, tr("Without extra spaces")),
+                Rewrite::Json => (g::CODE, tr("JSON in lines")),
+                Rewrite::Link => (g::LINK, tr("Without tracking")),
+            };
+            v.extend(Rewrite::ALL.into_iter().filter(|r| x.rewritten(*r).is_some()).map(|r| i(name(r).0, name(r).1, Act::Rewrite(*id, r))));
             if v.last().is_some_and(|l| l.is_some()) {
                 v.push(None);
             }

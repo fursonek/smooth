@@ -14,6 +14,7 @@ use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
+use smooth_core::rewrite::Rewrite;
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -308,6 +309,8 @@ pub enum Act {
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
+    /// Paste another version of a text, and keep that one too.
+    Rewrite(u64, Rewrite),
     StashPin(u64),
     StashDelete(u64),
     StashClear,
