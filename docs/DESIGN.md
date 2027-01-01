@@ -250,6 +250,25 @@ A picture counts as a screenshot if it comes from a program that takes them, or 
 the pointer to its place in the pill. While the editor of the Snipping Tool is in front, each stroke copies the picture again;
 only the last version is worth keeping, so it replaces the one before.
 
+Blip is an optional bar island. A drop opens its device list. Without the island, Home offers the same picker in its header
+during a file drag. A drop elsewhere keeps the usual stash behavior.
+
+The Windows client follows the local DRPC protocol used by the [Raycast extension](https://github.com/raycast/extensions/tree/main/extensions/blip-raycast).
+This is a private interface tested with Blip 1.2.10. Smooth only decodes the device and transfer fields it needs, checks
+state version 1 and restricts destinations to the user's other devices. Blip must be running and signed in. The worker keeps
+the selected paths and device IDs off the command line. It starts a transfer only after a choice, asks Blip to dismiss
+its window, and watches active transfers by ID. The island long-polls for changes even while collapsed. A new
+snapshot after restart recovers work in progress. The collapsed status clears after five seconds. The open panel keeps Blip’s history, newest first. Speed and time left
+depend on the rate reported by Blip. The worker checks the account, device and invitation state again before accepting
+or declining. Closing the panel leaves the transfer running. Stop requests
+cancellation. Smooth never retries a send after a timeout or reports delivery based on the number of bytes alone.
+
+When the Blip island is visible, Smooth requests dismissal of incoming transfer windows for the user's other devices.
+This is separate from accepting or declining an invitation. The first snapshot establishes history so old windows are
+left alone. New arrivals open a temporary panel without taking keyboard focus, including transfers that finish
+between snapshots. View all opens the complete history. File actions use Blip’s saved disk locations so a renamed
+download opens the right copy. Each card has inline file actions. Use the arrows within a group to choose a file or copy the whole group.
+
 A download is complete when a browser gives the file its real name, after one such as `.crdownload` or `.part`. While the switch for it is on, a
 thread sleeps until a name in that folder changes (`platform/downloads.rs`); it never looks by itself. A click opens the file, but one that would
 start something is only shown in its folder.

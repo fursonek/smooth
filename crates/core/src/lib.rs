@@ -3,6 +3,7 @@ pub mod agents;
 pub mod applist;
 pub mod banner;
 pub mod blink;
+pub mod blip;
 pub mod bluetooth;
 pub mod bubble;
 pub mod calc;

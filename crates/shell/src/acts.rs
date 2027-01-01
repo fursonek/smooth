@@ -107,7 +107,7 @@ impl App {
         }
         let done = chosen && brings_nothing(&a);
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::BlipDrop => {}
             Act::Open(What::Menu(m)) => {
                 let mut point = (at.x, at.y);
                 // A menu of the bar has nothing to do with the panel that is open next to it.
@@ -141,6 +141,50 @@ impl App {
                 } else {
                     let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
+                }
+            }
+            Act::BlipControl(id, c) => {
+                let link = self.link.clone();
+                util::thread("blip command", move || crate::blip::command(link, id, c));
+            }
+            Act::BlipPaste => self.paste_blip(),
+            Act::BlipHistory => {
+                self.open(What::Widget(Island::Blip), Some(at.monitor), None);
+            }
+            Act::BlipFile(id, index) => {
+                self.cancel(Tick::BlipHide);
+                self.soft = false;
+                self.st.feed.file_index.insert(id, index);
+                self.dirty |= topic::VIEW;
+            }
+            Act::BlipCopy(paths) => {
+                if !paths.is_empty() && paths.iter().all(|p| std::path::Path::new(p).exists()) && (self.run.hands_off || clipboard::write(self.link_host(), &clipboard::Clip::Files(paths))) {
+                    self.close(true);
+                    self.say(tr("Copied"), "Blip");
+                } else {
+                    self.say(tr("That did not work"), "Blip");
+                }
+            }
+            Act::BlipPrevious => {
+                self.st.feed.page = self.st.feed.page.saturating_sub(1);
+                self.dirty |= topic::VIEW;
+            }
+            Act::BlipNext => {
+                self.st.feed.page = (self.st.feed.page + 1).min(self.st.feed.count().saturating_sub(1) / 3);
+                self.dirty |= topic::VIEW;
+            }
+            Act::BlipChoose(i) => {
+                if let Some(p) = self.st.blip_picker.take() {
+                    if p.reply.send(i).is_err() {
+                        self.say("Blip", "Check Blip");
+                    }
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::BlipPage(page) => {
+                if let Some(p) = &mut self.st.blip_picker {
+                    p.page = page;
+                    self.dirty |= topic::VIEW;
                 }
             }
             Act::Close => self.close(true),

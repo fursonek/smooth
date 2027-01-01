@@ -13,3 +13,5 @@ windows.workspace = true
 windows-core.workspace = true
 windows-collections.workspace = true
 windows-future.workspace = true
+uds_windows = "1.2.1"
+prost = "0.14.6"

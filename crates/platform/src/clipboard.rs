@@ -100,6 +100,15 @@ pub fn reader() -> isize {
     unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
 }
 
+/// Explicit paste for sharing. Respect private clipboard formats.
+pub fn paste(owner: isize) -> Option<Clip> {
+    let _open = Open::new(owner)?;
+    if secret() {
+        return None;
+    }
+    read_open()
+}
+
 /// For keeping, so secrets are left out.
 /// Several notifications may refer to the same clipboard contents. Check while
 /// open, before copying or decoding a potentially large bitmap. Zero is unknown.

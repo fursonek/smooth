@@ -287,6 +287,16 @@ pub enum Act {
     CloseDesktop,
     TaskView,
     EmptyRecycleBin,
+    BlipDrop,
+    BlipControl(String, smooth_platform::blip::Control),
+    BlipCopy(Vec<String>),
+    BlipFile(String, usize),
+    BlipNext,
+    BlipPrevious,
+    BlipHistory,
+    BlipPaste,
+    BlipChoose(usize),
+    BlipPage(usize),
     /// Say nothing more about that app, or only not when it flashes; or do it again.
     Hush(String, bool),
     /// Let go of the drive with that number, so that it can be pulled out.
@@ -744,6 +754,10 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub blip_offered: bool,
+    pub blip_picker: Option<crate::blip::Picker>,
+    pub blip_id: u64,
+    pub feed: crate::blip::Feed,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -941,6 +955,10 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
+            blip_offered: false,
+            blip_picker: None,
+            blip_id: 0,
+            feed: Default::default(),
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

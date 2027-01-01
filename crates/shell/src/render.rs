@@ -205,6 +205,52 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        "blip-transfers" | "blip-arrival" | "blip-history" => {
+            use smooth_platform::blip::{Row, Status};
+            let history = name == "blip-history";
+            let samples = if history {
+                [("Beach.jpg", false, Status::Sent), ("Notes.pdf", false, Status::Sent), ("Photos", false, Status::Sent)]
+            } else {
+                [("Photo.jpg", true, Status::Waiting), ("Project.zip", false, Status::Sending(40000000, 100000000)), ("Documents", false, Status::Paused)]
+            };
+            let rows = samples
+                .into_iter()
+                .map(|(title, invite, status)| Row {
+                    paths: if !history {
+                        vec![]
+                    } else if title == "Photos" {
+                        vec!["Sunrise.jpg".into(), "Sunset.jpg".into()]
+                    } else {
+                        vec![title.into()]
+                    },
+                    managed: true,
+                    updated: (0, 0),
+                    id: title.into(),
+                    title: title.into(),
+                    dismissed: false,
+                    incoming: invite || history,
+                    invite,
+                    name: "iPhone".into(),
+                    status,
+                    rate: 2000000,
+                })
+                .collect();
+            let now = std::time::Instant::now();
+            st.feed.merge(rows, now);
+            if name == "blip-arrival" {
+                st.feed.alert = Some("Photo.jpg".into());
+            }
+            while st.feed.frame(now) {}
+            What::Widget(Island::Blip)
+        }
+        "blip-picker" => {
+            st.blip_picker = Some(crate::blip::Picker { loading: false, title: "Sample file.txt".into(), names: vec!["iPhone".into(), "Laptop".into()], page: 0, reply: std::sync::mpsc::channel().0 });
+            What::Widget(Island::Blip)
+        }
+        "home-blip" => {
+            st.blip_offered = true;
+            What::Home
+        }
         "calendar" => What::Calendar,
         "month" => {
             st.month = true;

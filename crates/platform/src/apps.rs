@@ -530,7 +530,7 @@ pub fn listener(id: &str) -> Option<GUID> {
     [&FOLDERID_Programs, &FOLDERID_CommonPrograms].into_iter().filter_map(known_dir).find_map(|d| find(&d, id, 0))
 }
 /// Written with or without the braces around it.
-fn class(s: &str) -> Option<GUID> {
+pub(crate) fn class(s: &str) -> Option<GUID> {
     let digits: String = s.trim().trim_start_matches('{').trim_end_matches('}').split('-').collect();
     (digits.len() == 32).then(|| u128::from_str_radix(&digits, 16).ok()).flatten().map(GUID::from_u128)
 }

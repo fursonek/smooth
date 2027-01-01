@@ -257,6 +257,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Blip => w("Blip"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -890,6 +891,42 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
                 f.x += edge;
                 return;
+            }
+        }
+        Island::Blip => {
+            let feed = &st.feed;
+            let active =
+                feed.rows.iter().find(|t| t.row.invite).or_else(|| feed.rows.iter().find(|t| matches!(t.row.status, smooth_platform::blip::Status::Sending(..)))).or_else(|| feed.rows.first());
+            let count = feed.rows.iter().filter(|t| t.row.active()).count();
+            f.icon(
+                match active {
+                    Some(t) if t.row.invite => g::DOWNLOAD,
+                    Some(t) if t.row.status == smooth_platform::blip::Status::Sent => g::CHECK,
+                    _ => g::PHONE,
+                },
+                16.,
+                c.accent,
+            );
+            if !f.down {
+                f.gap(6.);
+                let label = if feed.error.is_some() && active.is_some() {
+                    "Check Blip".into()
+                } else if active.is_some_and(|t| t.row.invite) {
+                    "Incoming".into()
+                } else if count > 1 {
+                    format!("{count} transfers")
+                } else {
+                    active.map_or_else(|| "Blip".into(), |t| t.label())
+                };
+                f.text(&label, 13., 600, c.text);
+            }
+            if let Some(t) = active.filter(|t| matches!(t.row.status, smooth_platform::blip::Status::Sending(..))) {
+                f.gap(4.);
+                f.add(32., |ui, r| {
+                    let b = r.center(28., 4.);
+                    ui.chosen(b, 2., 0.18);
+                    ui.p.fill(rect(b.x, b.y, b.w * t.shown, b.h), 2., c.accent);
+                });
             }
         }
         // The week is a line below the number.

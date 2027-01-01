@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Add Blip to the bar to send files to another of your devices. Drop them on Blip, choose a device and follow the transfer
+  in the same place. Pause, resume or cancel transfers and answer requests from your devices. Keep Blip running and signed in.
+
 ## 0.7.1
 
 ### Fixed

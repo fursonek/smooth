@@ -129,12 +129,8 @@ fn no_words(ui: &mut Ui, list: Rect) {
     ui.empty(list, g::TEXT, title, tr("They come from lrclib.net"));
 }
 
-pub fn draw(ui: &mut Ui) {
+fn header(ui: &mut Ui, mut head: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let parts = parts(st, ui.ctx);
-    let mut a = ui.p.area().inset(PAD, PAD);
-    let mut head = a.cut_top(50.0);
-    a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
@@ -154,6 +150,161 @@ pub fn draw(ui: &mut Ui) {
         date += &format!(" · {}", d.full);
     }
     ui.text(&date, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+}
+fn blip_drop_target(ui: &mut Ui, r: Rect) {
+    let c = ui.c;
+    let text = tr("Open with {}").replace("{}", smooth_core::blip::NAME);
+    ui.chosen(r, 14.0, 0.18);
+    let mut a = r.inset(14.0, 0.0);
+    ui.p.icon(g::PHONE, a.cut_left(24.0), 16.0, c.accent);
+    a.cut_left(8.0);
+    ui.text(&text, a.center(a.w, 22.0), 14.0, 600, c.text);
+    ui.spot(r, &text, 14.0, Act::BlipDrop);
+}
+
+fn card_height(files: usize) -> f32 {
+    match files {
+        0 => 78.,
+        1 => 112.,
+        _ => 146.,
+    }
+}
+pub fn blip_panel(ui: &mut Ui) {
+    if let Some(p) = &ui.st.blip_picker {
+        let mut a = ui.p.area().inset(PAD, PAD);
+        let mut h = a.cut_top(48.);
+        ui.icon_button(h.cut_right(32.).center(32., 32.), g::CLOSE, tr("Dismiss"), Act::Close);
+        if p.names.len() > 5 {
+            let next = (p.page + 1) % p.names.len().div_ceil(5);
+            ui.icon_button(h.cut_right(32.).center(32., 32.), g::RIGHT, tr("Show everything"), Act::BlipPage(next));
+        }
+        let badge = h.cut_left(44.).center(40., 40.);
+        ui.chosen(badge, 13., 0.18);
+        ui.p.icon(g::PHONE, badge, 19., ui.c.accent);
+        h.cut_left(10.);
+        ui.text("Blip", h.cut_top(25.), 18., 600, ui.c.text);
+        ui.text(&p.title, h, 12.5, 400, ui.c.dim);
+        a.cut_top(10.);
+        if p.names.is_empty() {
+            ui.text(if p.loading { "…" } else { ui.st.feed.error.unwrap_or("No other devices found") }, a, 14., 400, ui.c.dim);
+        }
+        for (i, name) in p.names.iter().enumerate().skip(p.page * 5).take(5) {
+            let mut r = a.cut_top(52.).inset(0., 3.);
+
+            ui.chosen(r, 13., 0.09);
+            ui.spot(r, name, 13., Act::BlipChoose(i));
+            r = r.inset(14., 0.);
+            ui.p.icon(g::PHONE, r.cut_left(24.), 16., ui.c.accent);
+            r.cut_left(10.);
+            ui.p.icon(g::RIGHT, r.cut_right(20.), 12., ui.c.dim);
+            ui.text(name, r, 14., 600, ui.c.text);
+        }
+    } else {
+        let mut a = ui.p.area().inset(PAD, PAD);
+        let mut h = a.cut_top(34.);
+        ui.icon_button(h.cut_right(32.), g::CLOSE, tr("Dismiss"), Act::Close);
+        use smooth_platform::blip::{Control, Status};
+        let feed = &ui.st.feed;
+        let popup = feed.popup();
+        ui.p.icon(if popup.is_some() { g::DOWNLOAD } else { g::PHONE }, h.cut_left(30.), 18., ui.c.accent);
+        h.cut_left(6.);
+        if popup.is_some() {
+            ui.button(h.cut_right(94.), None, "View all", Kind::Quiet, Act::BlipHistory);
+        } else if feed.count() > 3 {
+            let pages = feed.count().div_ceil(3);
+            let right = h.cut_right(32.);
+            if feed.page + 1 < pages {
+                ui.icon_button(right, g::RIGHT, "Next transfers", Act::BlipNext);
+            }
+            ui.center(&format!("{} / {}", feed.page + 1, pages), h.cut_right(66.), 13., 500, ui.c.dim);
+            let left = h.cut_right(32.);
+            if feed.page > 0 {
+                ui.icon_button(left, g::LEFT, "Previous transfers", Act::BlipPrevious);
+            }
+        }
+        ui.text(if popup.is_some() { "Incoming transfer" } else { "Blip transfers" }, h, 17., 600, ui.c.text);
+        a.cut_top(12.);
+        if let Some(msg) = feed.error {
+            ui.text(msg, a.cut_top(26.), 13., 600, ui.c.bad);
+        }
+        if popup.is_none() {
+            let mut hint = a.cut_top(36.);
+            ui.button(hint.cut_right(90.).inset(0., 3.), None, tr("Paste"), Kind::Normal, Act::BlipPaste);
+            ui.text(if feed.pending.is_empty() { "Drop files on the Blip pill" } else { "Preparing transfer…" }, hint, 14., 400, ui.c.dim);
+            ui.spot(hint, "Drop files on the Blip pill", 10., Act::BlipDrop);
+        }
+        for t in feed.cards() {
+            let paths = &t.row.paths;
+            let mut r = a.cut_top(card_height(paths.len())).inset(0., 3.);
+            ui.card(r);
+            r = r.inset(10., 6.);
+            let mut name = t.row.title.as_str();
+            if !paths.is_empty() {
+                let i = feed.file_index.get(&t.row.id).copied().unwrap_or(0).min(paths.len() - 1);
+                let p = &paths[i];
+                let mut buttons = r.cut_bottom(32.);
+                for (label, width, act) in [
+                    ("Open", 68., Act::Url(p.clone())),
+                    ("Copy", 68., Act::BlipCopy(vec![p.clone()])),
+                    ("Show in folder", 124., Act::Reveal(p.clone())),
+                    ("Copy path", buttons.w - 260., Act::Copy(p.clone())),
+                ] {
+                    ui.button(buttons.cut_left(width).inset(2., 1.), None, label, Kind::Normal, act);
+                }
+                if paths.len() > 1 {
+                    name = std::path::Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p);
+                    let mut group = r.cut_bottom(34.);
+                    ui.icon_button(group.cut_left(32.), g::LEFT, "Previous file", Act::BlipFile(t.row.id.clone(), (i + paths.len() - 1) % paths.len()));
+                    ui.center(&format!("{} / {}", i + 1, paths.len()), group.cut_left(86.), 13., 500, ui.c.dim);
+                    ui.icon_button(group.cut_left(32.), g::RIGHT, "Next file", Act::BlipFile(t.row.id.clone(), (i + 1) % paths.len()));
+                    ui.button(group.cut_right(108.), None, "Copy all files", Kind::Quiet, Act::BlipCopy(paths.clone()));
+                }
+            }
+            let action = |c| Act::BlipControl(t.row.id.clone(), c);
+            if feed.error.is_none() && t.row.managed && t.row.active() {
+                if t.row.invite {
+                    ui.icon_button(r.cut_right(34.).center(32., 32.), g::CLOSE, "Decline", action(Control::Decline));
+                    ui.icon_button(r.cut_right(34.).center(32., 32.), g::CHECK, "Accept", action(Control::Accept));
+                } else {
+                    ui.icon_button(r.cut_right(34.).center(32., 32.), g::STOP, "Cancel transfer", action(Control::Cancel));
+                    if t.row.status == Status::Paused {
+                        ui.icon_button(r.cut_right(34.).center(32., 32.), g::PLAY, "Resume", action(Control::Resume));
+                    } else if matches!(t.row.status, Status::Sending(..)) {
+                        ui.icon_button(r.cut_right(34.).center(32., 32.), g::PAUSE, "Pause", action(Control::Pause));
+                    }
+                }
+            }
+            let mut title = r.cut_top(24.);
+            ui.p.icon(if t.row.incoming { g::DOWNLOAD } else { g::UP }, title.cut_left(20.), 12., ui.c.dim);
+            title.cut_left(4.);
+            ui.text(name, title, 14., 600, ui.c.text);
+            ui.text(&t.detail(), r.cut_top(25.), 12.5, 500, ui.c.accent);
+            if matches!(t.row.status, Status::Sending(..)) {
+                let b = r.cut_bottom(4.);
+                ui.chosen(b, 2., 0.15);
+                ui.p.fill(rect(b.x, b.y, b.w * t.shown, b.h), 2., ui.c.accent);
+            }
+        }
+    }
+}
+pub fn blip_size(st: &State) -> (f32, f32) {
+    if let Some(p) = &st.blip_picker {
+        return (356., 94. + 52. * p.names.len().clamp(1, 5) as f32);
+    }
+    let height = st.feed.cards().map(|t| card_height(t.row.paths.len())).sum::<f32>();
+    (408., 82. + height + if st.feed.popup().is_some() { 0. } else { 36. } + if st.feed.error.is_some() { 26. } else { 0. })
+}
+pub fn draw(ui: &mut Ui) {
+    let st = ui.st;
+    let parts = parts(st, ui.ctx);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let head = a.cut_top(50.0);
+    a.cut_top(12.0);
+    if st.blip_offered && st.cfg.bar.zone(smooth_core::config::Island::Blip).is_none() {
+        blip_drop_target(ui, head);
+    } else {
+        header(ui, head);
+    }
 
     if parts.media {
         media(ui, a.cut_top(116.0));
@@ -737,6 +888,97 @@ mod tests {
         let (list, total) = out.body.unwrap();
         assert!(clear(&out).unwrap().y >= list.bottom());
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
+    }
+    #[test]
+    fn files_held_over_the_bar_find_blip_whatever_else_is_shown() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        let targets = |st: &State| easel.draw(st, ctx, size(st, ctx), draw).spots.iter().filter(|s| matches!(s.act, Act::BlipDrop)).count();
+        assert_eq!(targets(&st), 0, "only while files are held");
+        let before = size(&st, ctx);
+        st.blip_offered = true;
+        assert_eq!((targets(&st), size(&st, ctx)), (1, before));
+        (st.cfg.home.stash, st.cfg.home.todo, st.cfg.home.notifications, st.month) = (false, false, false, true);
+        assert_eq!(targets(&st), 1);
+    }
+    #[test]
+    fn blip_choices_keep_their_command_indices_across_pages() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.blip_picker = Some(crate::blip::Picker { loading: false, title: "Notes.txt".into(), names: (0..7).map(|i| format!("Device {i}")).collect(), page: 1, reply: std::sync::mpsc::channel().0 });
+        let out = easel.draw(&st, ctx, blip_size(&st), blip_panel);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Close)));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::BlipPage(0))));
+        assert_eq!(out.spots.iter().filter_map(|s| if let Act::BlipChoose(i) = s.act { Some(i) } else { None }).collect::<Vec<_>>(), [5, 6]);
+    }
+    #[test]
+    fn blip_cards_act_on_the_selected_file() {
+        use smooth_platform::blip::{Row, Status};
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.), state());
+        let p = String::from(r"C:\Downloads\Photo (2).jpg");
+        let files = vec![String::from(r"C:\Downloads\Other.jpg"), p.clone()];
+        st.feed.merge(
+            vec![Row {
+                paths: files.clone(),
+                managed: true,
+                updated: (0, 0),
+                id: "one".into(),
+                title: "Photos".into(),
+                name: "Device".into(),
+                dismissed: false,
+                incoming: true,
+                invite: false,
+                status: Status::Sent,
+                rate: 0,
+            }],
+            std::time::Instant::now(),
+        );
+        st.feed.file_index.insert("one".into(), 1);
+        let out = easel.draw(&st, ctx, blip_size(&st), blip_panel);
+        let mut acts = out.spots.iter().map(|s| &s.act);
+        assert!(acts.clone().any(|a| matches!(a,Act::Url(path) if path==&p)));
+        assert!(acts.clone().any(|a| matches!(a,Act::Reveal(path) if path==&p)));
+        assert!(acts.clone().any(|a| matches!(a,Act::Copy(path) if path==&p)));
+        assert!(acts.clone().any(|a| matches!(a,Act::BlipCopy(v) if v==std::slice::from_ref(&p))));
+        assert!(acts.clone().any(|a| matches!(a,Act::BlipCopy(v) if v==&files)));
+        assert!(acts.any(|a| matches!(a,Act::BlipFile(id,0) if id=="one")));
+    }
+    #[test]
+    fn incoming_blip_has_only_explicit_accept_and_decline() {
+        use smooth_platform::blip::{Control, Row, Status};
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.), state());
+        st.feed.merge(
+            vec![Row {
+                paths: vec![],
+                managed: true,
+                updated: (0, 0),
+                id: "one".into(),
+                title: "A".into(),
+                name: "Device".into(),
+                dismissed: false,
+                incoming: true,
+                invite: true,
+                status: Status::Waiting,
+                rate: 0,
+            }],
+            std::time::Instant::now(),
+        );
+        let out = easel.draw(&st, ctx, blip_size(&st), blip_panel);
+        let actions = out
+            .spots
+            .iter()
+            .filter_map(|s| {
+                if let Act::BlipControl(id, c) = &s.act {
+                    assert_eq!(id, "one");
+                    Some(*c)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actions, [Control::Decline, Control::Accept]);
     }
     #[test]
     fn older_ones_of_a_sender_wait_behind_the_newest() {
