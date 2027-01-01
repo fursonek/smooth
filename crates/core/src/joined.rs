@@ -1,6 +1,58 @@
 //! Space between neighbours sharing a single piece of glass.
 use crate::config::Island;
 use crate::layout::Item;
+use std::time::{Duration, Instant};
+
+// Per monitor, only across unchanged seams. Fit the apps and live text before
+// spending any spare pixels on a temporary width. Never reserve a worst case.
+#[derive(Clone, Copy)]
+struct Recent {
+    neighbours: (Option<Island>, Option<Island>),
+    width: f32,
+    until: Option<Instant>,
+}
+#[derive(Default, Clone)]
+pub struct Widths {
+    last: [Option<Recent>; Island::ALL.len()],
+    pub held: bool,
+}
+impl Widths {
+    pub fn clear(&mut self) {
+        self.last.fill(None);
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.last.iter().flatten().filter_map(|w| w.until).min()
+    }
+    pub fn keep(&mut self, items: &mut [Item<Island>], mut spare: f32, now: Instant) {
+        let old = std::mem::take(&mut self.last);
+        for n in 0..items.len() {
+            let i = items[n].kind;
+            if !i.meter() && !matches!(i, Island::Ai | Island::Github | Island::ScreenTime) {
+                continue;
+            }
+            let before = items[n].near.then(|| items[n - 1].kind);
+            let after = items.get(n + 1).filter(|v| v.near).map(|v| v.kind);
+            if before.is_none() && after.is_none() {
+                continue;
+            }
+            let neighbours = (before, after);
+            let w = items[n].w;
+            let mut next = Recent { neighbours, width: w, until: None };
+            if let Some(prev) = old[i as usize].filter(|p| p.neighbours == neighbours && p.width > w) {
+                let until = prev.until.unwrap_or(now + Duration::from_millis(2500));
+                let extra = prev.width - w;
+                if (self.held || now < until) && extra <= spare && extra <= 16.0 {
+                    next.width = prev.width;
+                    next.until = Some(until);
+                    spare -= extra;
+                    items[n].w = prev.width;
+                }
+            }
+            self.last[i as usize] = Some(next);
+        }
+    }
+}
+
 // Empty space that may be shared with a neighbour. Reserve space inside an
 // island is never borrowed unless the slot is first or last.
 #[derive(Clone, Copy, Debug, Default)]
@@ -73,5 +125,30 @@ mod tests {
                 assert!(offsets.iter().all(|&x| x == 0));
             }
         }
+    }
+    #[test]
+    fn steady_width_expiry_capture_and_room() {
+        use Island::*;
+        let mut memory = Widths::default();
+        let now = Instant::now();
+        let measure = |memory: &mut Widths, w, ms, spare, next| {
+            let mut items = [Item { kind: Network, w, near: false }, Item { kind: next, w: 76.0, near: true }];
+            memory.keep(&mut items, spare, now + Duration::from_millis(ms));
+            items[0].w
+        };
+        assert_eq!(measure(&mut memory, 73., 0, 100., Memory), 73.);
+        assert_eq!(measure(&mut memory, 85., 1, 100., Memory), 85.);
+        assert_eq!(measure(&mut memory, 73., 2, 100., Memory), 85.);
+        assert_eq!(measure(&mut memory, 75., 2000, 100., Memory), 85.);
+        assert_eq!(memory.deadline(), Some(now + Duration::from_millis(2502)));
+        memory.held = true;
+        assert_eq!(measure(&mut memory, 73., 3500, 100., Memory), 85.);
+        memory.held = false;
+        assert_eq!(measure(&mut memory, 73., 3501, 100., Memory), 73.);
+        assert!(memory.deadline().is_none());
+        assert_eq!(measure(&mut memory, 85., 4000, 100., Memory), 85.);
+        assert_eq!(measure(&mut memory, 73., 4100, 10., Memory), 73.);
+        assert_eq!(measure(&mut memory, 85., 4200, 100., Memory), 85.);
+        assert_eq!(measure(&mut memory, 73., 4300, 100., Cpu), 73.);
     }
 }

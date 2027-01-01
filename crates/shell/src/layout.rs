@@ -4,9 +4,11 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Symbol, Zone};
+pub use smooth_core::joined::Widths;
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
+use std::time::Instant;
 
 pub const GAP: f32 = 8.0;
 /// How far panels stay from the edges of the screen at least.
@@ -36,6 +38,9 @@ pub fn mirrored(st: &State) -> bool {
 /// in `ctx.apps`. `grown`: an island that has turned into a panel of that size; the others make room for it. Beside an
 /// upright bar there is room enough without that.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    live_islands(st, sh, ctx, grown, None)
+}
+pub fn live_islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, widths: Option<&mut Widths>) -> Vec<(Island, Rect)> {
     let bar = &st.cfg.bar;
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
@@ -89,6 +94,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = edge.turn(bar::size(st, sh, *ctx, Island::Apps)).0;
+    }
+    if let Some(memory) = widths {
+        if grown.is_some() || edge.upright() || bar.joined.is_empty() {
+            memory.clear();
+        } else {
+            let used = items.iter().map(|i| i.w + if i.near { 0.0 } else { GAP }).sum::<f32>() - GAP;
+            memory.keep(&mut items, (width - 2.0 * margin - used).floor(), Instant::now());
+        }
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin);
