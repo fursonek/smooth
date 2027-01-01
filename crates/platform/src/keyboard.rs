@@ -173,12 +173,27 @@ pub enum Ask {
 }
 /// Tells what the keyboard types, whenever it is asked and something is new. Sleeps in between, and ends with the sender.
 pub fn start(post: Post<Now>) -> Sender<Ask> {
-    // A change comes a moment after the keys for it, and with an input method a longer one.
-    const LOOKS: [u64; 2] = [60, 240];
+    // Check immediately on trigger, then follow up briefly for asynchronous IME mode switches.
+    const LOOKS: [u64; 3] = [25, 80, 220];
     let (tx, rx) = channel();
     crate::util::thread("keyboard", move || {
         let mut now = Now::default();
         let (mut window, mut looks) = (0, LOOKS.len());
+        let read = |window: isize, new: &mut Now| {
+            let (part, thread) = typed_into(hwnd(window));
+            // Nothing for a window that is gone, so nobody is asked about it either.
+            if let Some(k) = layout(thread) {
+                let mut all = ids();
+                if !all.contains(&k) {
+                    all.push(k);
+                }
+                if !new.layouts.iter().map(|l| l.id).eq(all.iter().copied()) {
+                    new.layouts = list(&all);
+                }
+                let mode = if writes_two_ways(k) { mode(part) } else { None };
+                (new.window, new.id, new.sign) = (window, k, mode.and_then(|(on, bits)| sign(k, on, bits)));
+            }
+        };
         loop {
             let ask = match LOOKS.get(looks) {
                 Some(ms) => rx.recv_timeout(Duration::from_millis(*ms)),
@@ -196,24 +211,15 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                     (window, looks) = (h, 0);
                     if let Some(id) = to {
                         new.refused = !choose(h, id);
+                    } else {
+                        new.refused = false;
+                        read(window, &mut new);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     looks += 1;
                     new.refused = false;
-                    let (part, thread) = typed_into(hwnd(window));
-                    // Nothing for a window that is gone, so nobody is asked about it either.
-                    if let Some(k) = layout(thread) {
-                        let mut all = ids();
-                        if !all.contains(&k) {
-                            all.push(k);
-                        }
-                        if !new.layouts.iter().map(|l| l.id).eq(all.iter().copied()) {
-                            new.layouts = list(&all);
-                        }
-                        let mode = if writes_two_ways(k) { mode(part) } else { None };
-                        (new.window, new.id, new.sign) = (window, k, mode.and_then(|(on, bits)| sign(k, on, bits)));
-                    }
+                    read(window, &mut new);
                 }
             }
             if new != now {

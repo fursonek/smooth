@@ -416,8 +416,8 @@ fn may_change_language(vk: u16, down: bool, h: Held, modes: bool) -> bool {
     match VIRTUAL_KEY(vk) {
         // Win+Space changes it when Win is let go.
         VK_LWIN | VK_RWIN => !down,
-        VK_LSHIFT | VK_RSHIFT | VK_SHIFT => !down && (several || modes),
-        VK_LMENU | VK_RMENU | VK_MENU | VK_LCONTROL | VK_RCONTROL | VK_CONTROL => !down && several,
+        VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL | VK_CONTROL => !down && (several || modes),
+        VK_LMENU | VK_RMENU | VK_MENU => !down && several,
         VK_SPACE => !down && (h.win || modes && (h.ctrl || h.shift)),
         // The key above Tab does it in Thailand.
         VK_OEM_3 => !down,
@@ -726,7 +726,9 @@ mod tests {
         for (v, h) in [(VK_LSHIFT, Held { alt: true, ..shift }), (VK_LMENU, Held { alt: true, ..shift }), (VK_LCONTROL, Held { ctrl: true, ..shift }), (VK_LWIN, Held { win: true, ..none })] {
             assert_eq!([says(v, true, h, false), says(v, false, h, false)], [false, true]);
         }
-        // Capital letters are written all the time. Only an input method takes Shift for more.
+        // Capital letters are written all the time. Only an input method takes Shift or Ctrl alone for more.
+        let ctrl = Held { ctrl: true, ..none };
+        assert!(!says(VK_LCONTROL, false, ctrl, false) && says(VK_LCONTROL, false, ctrl, true));
         assert_eq!([says(VK_LSHIFT, false, shift, false), says(VK_LSHIFT, false, shift, true)], [false, true]);
         assert_eq!([says(VK_KANJI, true, none, false), says(VK_KANJI, true, none, true)], [false, true]);
         assert!(!says(VK_ESCAPE, true, none, true) && !says(VK_A, false, shift, true) && !says(VK_SPACE, false, none, true));
