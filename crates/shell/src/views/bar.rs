@@ -916,8 +916,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Github => {
             let (today, week) = week(st, day);
-            f.icon(g::CODE, 14.0, c.dim);
-            f.gap(8.0);
+            f.gap(4.0);
             f.text(&today.to_string(), 13.0, 600, c.text);
             f.gap(5.0);
             f.text(tr("today"), 12.5, 400, c.dim);
