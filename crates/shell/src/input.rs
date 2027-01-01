@@ -1348,6 +1348,14 @@ impl App {
                     }
                 }
             }
+            // AltGr is Ctrl and Alt together, and types: a ż on a Polish keyboard.
+            VK_Z | VK_Y if ctrl && !win::held(VK_MENU) => {
+                if k == VK_Y || shift {
+                    t.redo()
+                } else {
+                    t.undo()
+                }
+            }
             VK_V if ctrl => {
                 if let Some(s) = clipboard::read_text(host) {
                     t.insert(&s);
