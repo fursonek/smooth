@@ -144,6 +144,7 @@ End = 结束
 Focus: alerts are quiet = 专注中，通知已静音
 Set a timer = 设置计时器
 Stopwatch = 秒表
+Until {} = 到 {}
 Timer: 1h 30… = 计时 1小时30分
 Delete = 删除
 Clear everything = 全部清除

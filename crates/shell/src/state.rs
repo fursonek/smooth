@@ -448,6 +448,12 @@ impl Timer {
     pub fn over(&self) -> bool {
         !self.counts_up() && self.paused.is_none() && self.left().is_zero()
     }
+    /// When it will be over, in seconds of UTC. Nobody knows while it is paused.
+    pub fn until(&self) -> Option<i64> {
+        // Both clocks are read at once: the one of the state may be a second behind, and the minute would jump to and fro.
+        let goes = !self.counts_up() && self.paused.is_none();
+        goes.then(|| (std::time::SystemTime::now() + self.left()).duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64))
+    }
     /// The time to show, and how much of the ring is full.
     pub fn shown(&self) -> (String, f32) {
         let left = self.left().as_secs_f32();
@@ -1795,6 +1801,17 @@ pub mod tests {
         assert!(st.pill_away(0));
         st.volume_until = Some(Instant::now() + Duration::from_secs(60));
         assert!(!st.pill_away(0));
+    }
+    #[test]
+    fn a_timer_knows_when_it_ends_unless_it_is_paused() {
+        let mut t = Timer::new(900, false);
+        let end = t.until().unwrap() - os::util::now();
+        assert!((899..=901).contains(&end), "{end}");
+        t.paused = Some(t.left());
+        assert_eq!(t.until(), None);
+        t.go_on();
+        assert!(t.until().is_some());
+        assert_eq!(Timer::up(Duration::from_secs(60)).until(), None, "a stopwatch has no end");
     }
     #[test]
     fn previews_can_be_kept_for_apps_with_several_windows() {

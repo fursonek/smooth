@@ -143,6 +143,7 @@ End = Încheie
 Focus: alerts are quiet = Focus: notificările sunt silențioase
 Set a timer = Setează un temporizator
 Stopwatch = Cronometru
+Until {} = Până la {}
 Timer: 1h 30… = Timer: 1h 30…
 Delete = Șterge
 Clear everything = Golește tot

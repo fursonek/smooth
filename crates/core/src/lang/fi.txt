@@ -146,6 +146,7 @@ End = Lopeta
 Focus: alerts are quiet = Fokus: ilmoitukset ovat äänettömiä
 Set a timer = Aseta ajastin
 Stopwatch = Sekuntikello
+Until {} = {} asti
 Timer: 1h 30… = Ajastin: 1t 30…
 Delete = Poista
 Clear everything = Tyhjennä kaikki

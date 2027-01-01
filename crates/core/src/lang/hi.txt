@@ -141,6 +141,7 @@ End = रोकें
 Focus: alerts are quiet = फ़ोकस: सूचनाएँ शांत हैं
 Set a timer = टाइमर सेट करें
 Stopwatch = स्टॉपवॉच
+Until {} = {} तक
 Timer: 1h 30… = टाइमर: 1घं 30…
 Delete = हटाएँ
 Clear everything = सब साफ़ करें

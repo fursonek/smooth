@@ -149,6 +149,7 @@ End = Acaba
 Focus: alerts are quiet = Concentració: les alertes estan silenciades
 Set a timer = Posa un temporitzador
 Stopwatch = Cronòmetre
+Until {} = Fins a les {}
 Timer: 1h 30… = Temps: 1h 30…
 Delete = Suprimeix
 Clear everything = Esborra-ho tot

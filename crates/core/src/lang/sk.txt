@@ -147,6 +147,7 @@ End = Ukončiť
 Focus: alerts are quiet = Sústredenie: oznámenia sú stíšené
 Set a timer = Nastaviť časovač
 Stopwatch = Stopky
+Until {} = Do {}
 Timer: 1h 30… = Časovač: 1h 30…
 Delete = Odstrániť
 Clear everything = Vymazať všetko

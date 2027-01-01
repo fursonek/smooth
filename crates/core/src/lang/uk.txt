@@ -146,6 +146,7 @@ End = Завершити
 Focus: alerts are quiet = Фокус: сповіщення без звуку
 Set a timer = Установити таймер
 Stopwatch = Секундомір
+Until {} = До {}
 Timer: 1h 30… = Таймер: 1г 30хв…
 Delete = Видалити
 Clear everything = Очистити все

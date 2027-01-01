@@ -146,6 +146,7 @@ End = Avslutt
 Focus: alerts are quiet = Fokus: varsler er stille
 Set a timer = Still en timer
 Stopwatch = Stoppeklokke
+Until {} = Til {}
 Timer: 1h 30… = Timer: 1t 30…
 Delete = Slett
 Clear everything = Tøm alt

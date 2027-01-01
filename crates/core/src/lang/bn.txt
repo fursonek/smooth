@@ -144,6 +144,7 @@ End = শেষ করো
 Focus: alerts are quiet = ফোকাস: নোটিফিকেশন নীরব
 Set a timer = টাইমার চালাও
 Stopwatch = স্টপওয়াচ
+Until {} = {} পর্যন্ত
 Timer: 1h 30… = 1ঘ 30…
 Delete = মুছে ফেলো
 Clear everything = সব মুছে ফেলো

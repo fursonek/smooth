@@ -146,6 +146,7 @@ End = Stoppen
 Focus: alerts are quiet = Focus: meldingen zijn stil
 Set a timer = Timer instellen
 Stopwatch = Stopwatch
+Until {} = Tot {}
 Timer: 1h 30… = Timer: 1u 30…
 Delete = Verwijderen
 Clear everything = Alles wissen
