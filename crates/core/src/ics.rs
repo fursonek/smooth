@@ -240,9 +240,9 @@ fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
 /// `PT1H30M`, `P2D`, `P1W` → seconds. Negative lengths and months are not lengths an event can have.
 fn length(v: &str) -> Option<i64> {
     let v = v.trim();
-    let v = v.strip_prefix('+').unwrap_or(v).strip_prefix('P')?;
+    let v = v.strip_prefix('+').unwrap_or(v).strip_prefix(['P', 'p'])?;
     let (mut total, mut num, mut time, mut any) = (0i64, String::new(), false, false);
-    for c in v.chars() {
+    for c in v.chars().map(|c| c.to_ascii_uppercase()) {
         let k = match c {
             '0'..='9' => {
                 num.push(c);
@@ -337,7 +337,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
                 let end = if let Some(len) = length(until).filter(|&len| len > 0) {
                     // Days and weeks advance the clock of the event's zone. Hours, minutes and
                     // seconds are elapsed time, even when the clocks change (RFC 5545, 3.3.6).
-                    let nominal = length(until.split('T').next()?).unwrap_or(0).min(len);
+                    let nominal = length(until.split(['T', 't']).next()?).unwrap_or(0).min(len);
                     zone.map_or(start + len, |z| to_local(z.utc(start + nominal) + len - nominal))
                 } else {
                     let (end, day, there) = read(params, until)?;
@@ -381,7 +381,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             "DTEND" => r.end = read(params, val).map(|(t, _, zone)| (t, zone)),
             "DURATION" => {
                 r.length = length(val);
-                r.elapsed_length = length(val.split('T').next().unwrap_or("")).unwrap_or(0) == 0;
+                r.elapsed_length = length(val.split(['T', 't']).next().unwrap_or("")).unwrap_or(0) == 0;
             }
             "RRULE" => r.rule = val.to_ascii_uppercase(),
             "EXDATE" => r.skip.extend(val.split(',').filter_map(|v| local(params, v))),
@@ -813,6 +813,7 @@ mod tests {
         };
         assert_eq!(times("P1D"), (day.at(11 * 60), day.add(1).at(11 * 60)));
         assert_eq!(times("PT24H"), (day.at(11 * 60), day.add(1).at(12 * 60)));
+        assert_eq!(times("pt24h"), times("PT24H"));
         assert_eq!(times("PT1440M"), times("PT24H"));
         assert_eq!(times("PT86400S"), times("PT24H"));
         assert_eq!(times("PT48H"), (day.at(11 * 60), day.add(2).at(12 * 60)));
@@ -999,6 +1000,7 @@ mod tests {
             events(&t, Date::new(2026, 12, 20), Date::new(2026, 12, 31), &|u| u).into_iter().map(|e| (e.end - e.start) / 60).collect::<Vec<_>>()
         };
         assert_eq!(len("DTSTART:20261222T090000\r\nDURATION:PT1H30M"), [90]);
+        assert_eq!(len("DTSTART:20261222T090000\r\nDURATION:pt1H30m\r\nRDATE;VALUE=PERIOD:20261223T090000/pt1h30m"), [90, 90]);
         assert_eq!(len("DTSTART;VALUE=DATE:20261222\r\nDURATION:P2D"), [2 * 24 * 60]);
         assert_eq!(len("DTSTART:20261222T090000\r\nDURATION:P1W"), [7 * 24 * 60]);
         assert_eq!(len("DTSTART:20261222T090000\r\nDTEND:20261222T100000\r\nDURATION:PT5H"), [60], "DTEND wins");
