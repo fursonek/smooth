@@ -384,6 +384,18 @@ fn restore(w: HWND) {
     }
 }
 
+/// Windows asks which app opens a file in a window that waits for its turn while somebody is busy elsewhere. What stands on
+/// the taskbar until then is a minimized window without any size, and only the command of its menu brings the real one.
+fn stands_in(w: HWND) -> bool {
+    class(w) == "Open With Dummy Window Class For Interim Dialog"
+}
+/// Without the right to come to the front it would give up at the command, and the question would be gone.
+fn call_real(w: HWND, allow: impl FnOnce(u32) -> bool) {
+    if allow(pid(w)) {
+        let _ = unsafe { PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0)) };
+    }
+}
+
 /// A hidden popup can still be the last one used. A separate taskbar window has its own button.
 fn activation_target(w: HWND) -> HWND {
     unsafe {
@@ -431,6 +443,10 @@ fn switch_to(h: isize, bring_back: bool) -> Option<Activation> {
     let w = hwnd(h);
     let process = pid(w);
     if process == 0 || !unsafe { IsWindowVisible(w) }.as_bool() {
+        return None;
+    }
+    if stands_in(w) {
+        call_real(w, crate::util::let_front);
         return None;
     }
     let previous = foreground();
@@ -1372,6 +1388,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_stand_in_of_open_with_gets_its_command_and_is_not_shown() {
+        thread_local!(static COMMANDS: RefCell<Vec<usize>> = const { RefCell::new(vec![]) });
+        unsafe extern "system" fn heard(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if m == WM_SYSCOMMAND {
+                COMMANDS.with_borrow_mut(|c| c.push(w.0));
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            let name = w!("Open With Dummy Window Class For Interim Dialog");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(heard), lpszClassName: name, ..Default::default() });
+            let w = CreateWindowExW(WINDOW_EX_STYLE(0), name, w!("Select an app"), WS_POPUP | WS_CAPTION | WS_SYSMENU, 0, 0, 0, 0, None, None, None, None).unwrap();
+            let _ = ShowWindow(w, SW_SHOWMINNOACTIVE);
+            let commands = || {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+                COMMANDS.take()
+            };
+            activate(id(w));
+            commands();
+            assert!(IsIconic(w).as_bool(), "shown, it has nothing to show and goes on waiting");
+            call_real(w, |p| p == std::process::id());
+            assert_eq!(commands(), [SC_RESTORE as usize]);
+            call_real(w, |_| false);
+            assert!(commands().is_empty(), "it would give up");
+            DestroyWindow(w).unwrap();
+        }
+    }
     #[test]
     fn a_covered_window_can_be_raised_without_activating_or_pinning_it() {
         unsafe {
