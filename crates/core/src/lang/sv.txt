@@ -221,6 +221,7 @@ Colour picker = Färgväljare
 Night light = Nattläge
 Battery saver = Batterisparläge
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Stäng av mikrofoner
 Microphone = Mikrofon
 Dark mode = Mörkt läge

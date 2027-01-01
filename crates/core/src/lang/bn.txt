@@ -220,6 +220,7 @@ Colour picker = কালার পিকার
 Night light = নাইট লাইট
 Battery saver = ব্যাটারি সেভার
 Hotspot = হটস্পট
+Ethernet = ইথারনেট
 Mute microphones = মাইক্রোফোন মিউট করো
 Microphone = মাইক্রোফোন
 Dark mode = ডার্ক মোড

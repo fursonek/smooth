@@ -220,6 +220,7 @@ Colour picker = カラーピッカー
 Night light = 夜間モード
 Battery saver = バッテリー節約
 Hotspot = ホットスポット
+Ethernet = イーサネット
 Mute microphones = マイクをミュート
 Microphone = マイク
 Dark mode = ダーク モード

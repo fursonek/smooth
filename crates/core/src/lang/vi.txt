@@ -224,6 +224,7 @@ Colour picker = Bộ chọn màu
 Night light = Ánh sáng đêm
 Battery saver = Tiết kiệm pin
 Hotspot = Điểm truy cập
+Ethernet = Ethernet
 Mute microphones = Tắt tiếng micrô
 Microphone = Micrô
 Dark mode = Chế độ tối

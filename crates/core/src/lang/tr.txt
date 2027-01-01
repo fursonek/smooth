@@ -221,6 +221,7 @@ Colour picker = Renk seçici
 Night light = Gece ışığı
 Battery saver = Pil tasarrufu
 Hotspot = Etkin nokta
+Ethernet = Ethernet
 Mute microphones = Mikrofonları kapat
 Microphone = Mikrofon
 Dark mode = Koyu mod

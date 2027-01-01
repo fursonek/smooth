@@ -226,6 +226,7 @@ Colour picker = منتقي الألوان
 Night light = الإضاءة الليلية
 Battery saver = توفير البطارية
 Hotspot = نقطة اتصال
+Ethernet = إيثرنت
 Mute microphones = كتم الميكروفونات
 Microphone = الميكروفون
 Dark mode = الوضع الداكن

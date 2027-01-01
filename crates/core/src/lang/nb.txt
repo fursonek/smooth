@@ -222,6 +222,7 @@ Colour picker = Fargevelger
 Night light = Nattlys
 Battery saver = Batterisparing
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Demp mikrofoner
 Microphone = Mikrofon
 Dark mode = Mørk modus

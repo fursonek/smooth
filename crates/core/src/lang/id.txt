@@ -220,6 +220,7 @@ Colour picker = Pemilih warna
 Night light = Cahaya malam
 Battery saver = Hemat baterai
 Hotspot = Hotspot
+Ethernet = Ethernet
 Mute microphones = Bisukan mikrofon
 Microphone = Mikrofon
 Dark mode = Mode gelap

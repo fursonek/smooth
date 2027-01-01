@@ -1,6 +1,6 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::vpn::{self, Vpn};
-use crate::{headset, hotspot, Post};
+use crate::{ethernet, headset, hotspot, Post};
 pub use smooth_core::bluetooth::Bluetooth;
 use smooth_core::bluetooth::{devices, kind, Level, Paired};
 use std::collections::HashMap;
@@ -56,6 +56,8 @@ pub struct Net {
     pub flight: bool,
     /// Whether the connection is shared, as far as that is watched.
     pub hotspot: Option<bool>,
+    /// Whether a wired adapter is switched on, as far as that is watched.
+    pub ethernet: Option<bool>,
     /// Also only those that are watched.
     pub vpns: Vec<Vpn>,
     /// The one that is being connected, or let go.
@@ -142,6 +144,7 @@ impl Seen {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Watch {
     pub hotspot: bool,
+    pub ethernet: bool,
     pub vpn: bool,
 }
 #[derive(Clone, Debug)]
@@ -159,6 +162,7 @@ pub enum Cmd {
     /// Switch off everything that sends, or bring back what was on.
     Airplane(bool),
     Hotspot(bool),
+    Ethernet(bool),
     /// Connect a VPN, or let it go.
     Vpn(String, bool),
     /// Whether that worked.
@@ -625,6 +629,19 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         crate::util::open(hotspot::PAGE);
                     }
                 }
+                Cmd::Ethernet(on) => {
+                    let own = own.clone();
+                    // Nothing else waits while Windows asks for the rights.
+                    crate::util::thread("ethernet", move || {
+                        if ethernet::switch(on) {
+                            // It takes a moment, and without a cable nobody tells of it.
+                            for ms in [1000, 2000, 4000] {
+                                std::thread::sleep(Duration::from_millis(ms));
+                                let _ = own.send(Cmd::Refresh);
+                            }
+                        }
+                    });
+                }
                 Cmd::Vpn(name, on) => {
                     net.dialing = Some((name.clone(), on));
                     let own = own.clone();
@@ -737,6 +754,9 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             net.flight = net.airplane.unwrap_or_else(|| crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1));
             if watch.hotspot {
                 net.hotspot = hotspot::get();
+            }
+            if watch.ethernet {
+                net.ethernet = ethernet::get();
             }
             if watch.vpn {
                 net.vpns = vpn::list();

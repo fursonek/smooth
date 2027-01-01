@@ -222,6 +222,7 @@ Colour picker = Пипетка
 Night light = Ночной свет
 Battery saver = Экорежим
 Hotspot = Хот-спот
+Ethernet = Ethernet
 Mute microphones = Отключить микрофоны
 Microphone = Микрофон
 Dark mode = Тёмный режим
