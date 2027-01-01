@@ -487,6 +487,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-rest" => What::Menu(Menu::AtRest),
         "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
+        "memory-list" => {
+            for (i, name) in ["mspaint", "calc", "charmap", "magnify"].iter().enumerate() {
+                st.top.push(os::stats::Process { exe: format!(r"C:\Windows\System32\{name}.exe"), memory: (64 - i as u64 * 12) << 20, window: true, ..Default::default() });
+            }
+            What::Widget(Island::Memory)
+        }
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),

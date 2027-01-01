@@ -28,6 +28,15 @@ pub enum By {
     Cpu,
     Gpu,
 }
+impl By {
+    /// CPU and GPU show a short ranking. In Memory the rest can be reached by scrolling.
+    pub fn panel_limit(self) -> usize {
+        match self {
+            Self::Memory => usize::MAX,
+            Self::Cpu | Self::Gpu => 6,
+        }
+    }
+}
 #[derive(Debug, PartialEq)]
 pub struct Sample {
     pub id: Instance,
@@ -207,6 +216,16 @@ mod tests {
         (exe.into(), cpu, memory)
     }
 
+    #[test]
+    fn smaller_programs_stay_reachable_in_memory() {
+        let all: Vec<_> = (1..=10).map(|i| sample(i, 0, &format!("app{i}.exe"), 0.1, i.into())).collect();
+        let programs = |by: By| top(&all, &HashSet::new(), by.panel_limit(), by, |_| 0.1);
+        let memory = programs(By::Memory);
+        assert_eq!(memory.len(), 10);
+        assert_eq!((memory[0].memory, memory[9].memory), (10, 1));
+        assert_eq!(programs(By::Cpu).len(), 6);
+        assert_eq!(programs(By::Gpu).len(), 6);
+    }
     #[test]
     fn helpers_and_their_helpers_count_to_the_app() {
         // In no order, as Windows lists them.

@@ -14,6 +14,7 @@ use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
+const PROGRAM: f32 = 38.0;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -38,7 +39,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * PROGRAM).min(max)),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -258,13 +259,20 @@ fn top(ui: &mut Ui, mut a: Rect, by: By) {
     };
     ui.text(head, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
-    for p in st.top.iter().take(TOP.min((a.h / 38.0) as usize)) {
-        let mut r = a.cut_top(38.0);
+    if by == By::Memory {
+        ui.out.body = Some((a.inset(-8.0, 0.0), PROGRAM * st.top.len() as f32));
+    } else {
+        programs(ui, a, by);
+    }
+}
+
+fn programs(ui: &mut Ui, mut a: Rect, by: By) {
+    let (st, c) = (ui.st, ui.c);
+    for p in st.top.iter().take((a.h / PROGRAM) as usize) {
+        let mut r = a.cut_top(PROGRAM);
         let name = st.app_name(&p.exe);
         let act = super::menu::program(p);
-        ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         let all = rect(a.x - 8.0, r.y, a.w + 16.0, r.h);
-        r.cut_left(10.0);
         let says = match by {
             By::Memory => bytes(p.memory),
             By::Cpu => share(p.cpu),
@@ -274,6 +282,12 @@ fn top(ui: &mut Ui, mut a: Rect, by: By) {
             let s = ui.spot(all, &name, 11.0, act.clone());
             (s.alt, s.detail) = (act, says.clone());
         }
+        // Keep the menu and keyboard target, but request icons only where they are visible.
+        if !ui.p.sees(all) {
+            continue;
+        }
+        ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
+        r.cut_left(10.0);
         ui.right(&says, r.cut_right(74.0), 12.5, 600, c.text);
         ui.text(&name, r, 13.0, 400, c.text);
     }
@@ -755,6 +769,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Memory) {
+        return programs(ui, a.inset(8.0, 0.0), By::Memory);
+    }
     if *w == What::Widget(Island::Ai) {
         if st.cfg.ai.grouped {
             for g in groups(st) {
