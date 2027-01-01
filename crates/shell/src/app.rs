@@ -3335,6 +3335,9 @@ impl App {
     }
     /// The screen that tells about what has just come; none if all of them do.
     fn teller(&self) -> Option<isize> {
+        if let Some(one) = self.st.teller() {
+            return Some(one.monitor);
+        }
         let on = match self.st.cfg.alerts.screen {
             TellOn::All => return None,
             TellOn::Main => self.st.main,

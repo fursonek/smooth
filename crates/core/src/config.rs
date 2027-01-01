@@ -1017,6 +1017,8 @@ pub struct Alerts {
     pub flashing: bool,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
+    /// Only on this one, by its key in `Bar::screens`. Empty, or while it has no bar: `screen` counts.
+    pub one_screen: String,
     pub codes: bool,
     /// Also over a video or a game.
     pub over_full: bool,
@@ -1290,6 +1292,7 @@ impl Default for Alerts {
             only_ours: false,
             flashing: false,
             screen: TellOn::All,
+            one_screen: String::new(),
             codes: true,
             over_full: false,
             seconds: 6,

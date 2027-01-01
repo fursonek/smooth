@@ -476,6 +476,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-calendars" => What::Menu(Menu::SecondCalendar),
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
+        "menu-tell-on" => What::Menu(Menu::TellOn),
         "menu-power" => What::Menu(Menu::Power),
         "menu-bar" => What::Menu(Menu::Bar),
         "menu-date" => What::Menu(Menu::Date),

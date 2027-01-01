@@ -273,6 +273,13 @@ macro_rules! picks {
     };
 }
 
+pub fn tell_on_name(on: TellOn) -> &'static str {
+    match on {
+        TellOn::All => tr("All screens"),
+        TellOn::Main => tr("Main screen"),
+        TellOn::Used => tr("The one in use"),
+    }
+}
 pub fn calendar_name(of: Calendar) -> &'static str {
     match of {
         Calendar::Off => tr("Off"),
@@ -471,6 +478,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.only_ours",
             "alerts.flashing",
             "alerts.screen",
+            "alerts.one_screen",
             "alerts.codes",
             "alerts.over_full",
             "alerts.seconds",
@@ -1115,7 +1123,10 @@ fn alerts(l: &mut List) {
     let set = |p: Option<Corner>| Rc::new(move |c: &mut Config| (c.alerts.in_pill, c.alerts.card) = (p.is_some(), p.unwrap_or(Corner::Off))) as Change;
     l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
     if cfg.bar.all_screens {
-        l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
+        let names = st.tellers().map(|d| d.name.as_str()).chain(TellOn::ALL.iter().map(|on| tell_on_name(*on)));
+        let widest = names.map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+        let now = st.teller().map_or(tell_on_name(cfg.alerts.screen), |d| &d.name);
+        l.select(tr("On which screen"), "", now, widest, Menu::TellOn);
     }
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
     l.toggle(tr("Over full screen"), tr("New ones and login codes also show over a video or a game"), cfg.alerts.over_full, |c| c.alerts.over_full ^= true);

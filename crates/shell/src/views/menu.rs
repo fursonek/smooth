@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, TellOn};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -257,6 +257,18 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let now = st.only().map(|d| &d.key);
             let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));
             [line(None, tr("All screens"))].into_iter().chain(st.choice().iter().map(|d| line(Some(&d.key), &d.name))).collect()
+        }
+        Menu::TellOn => {
+            let one = st.teller().map(|d| &d.key);
+            let line = |on: TellOn, key: Option<&String>, label: &str| {
+                let name = key.cloned().unwrap_or_default();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| (c.alerts.screen, c.alerts.one_screen) = (on, name.clone())));
+                i(if one == key && (key.is_some() || st.cfg.alerts.screen == on) { g::CHECK } else { NONE }, label, act)
+            };
+            let kinds = TellOn::ALL.iter().map(|on| line(*on, None, super::settings::tell_on_name(*on)));
+            // Without the one that was chosen, all of them tell.
+            let ones = st.tellers().map(|d| line(TellOn::All, Some(&d.key), &d.name));
+            kinds.chain(st.tellers().next().map(|_| None)).chain(ones).collect()
         }
         Menu::Date => {
             let line = |d: DateShows| {

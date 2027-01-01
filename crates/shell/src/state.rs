@@ -97,6 +97,8 @@ pub enum Menu {
     Fonts,
     /// The screens to change the settings for.
     Screens,
+    /// The screens that can tell about what is new.
+    TellOn,
     /// The ways to show the date.
     Date,
     /// The layouts of the keyboard to choose from.
@@ -1201,6 +1203,14 @@ impl State {
             &[]
         }
     }
+    /// The screens that could tell alone about what is new.
+    pub fn tellers(&self) -> impl Iterator<Item = &Display> {
+        self.choice().iter().filter(|d| self.bars.contains(&d.monitor))
+    }
+    /// The one that was chosen for it, if it is there.
+    pub fn teller(&self) -> Option<&Display> {
+        self.tellers().find(|d| d.key == self.cfg.alerts.one_screen)
+    }
     pub fn only(&self) -> Option<&Display> {
         self.choice().iter().find(|d| Some(&d.key) == self.only.as_ref())
     }
@@ -1676,6 +1686,25 @@ pub mod tests {
         // The volume belongs to whoever turns it, wherever they look.
         st.volume_until = Some(until);
         assert_eq!([st.pill(1), st.pill(2)], [Pill::Volume, Pill::Volume]);
+    }
+    #[test]
+    fn a_screen_chosen_for_news_tells_while_it_has_a_bar() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.displays = [(1, "desk"), (2, "tv"), (3, "wall")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into() }).to_vec();
+        st.bars = vec![1, 2];
+        assert_eq!(st.teller(), None);
+        let mut choose = |key: &str| {
+            st.cfg.alerts.one_screen = key.into();
+            st.teller().map(|d| d.monitor)
+        };
+        assert_eq!([choose("tv"), choose("wall"), choose("gone")], [Some(2), None, None]);
+        st.cfg.alerts.one_screen = "tv".into();
+        st.bars = vec![1];
+        assert_eq!(st.teller(), None, "it is not there now, but still chosen");
+        st.bars = vec![1, 2];
+        assert_eq!(st.teller().map(|d| d.monitor), Some(2));
+        st.cfg.bar.all_screens = false;
+        assert_eq!(st.teller(), None, "there is one bar, and nothing to choose");
     }
     #[test]
     fn a_stopwatch_counts_up_and_never_ends() {
