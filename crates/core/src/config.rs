@@ -162,6 +162,7 @@ impl Calendar {
     pub const MAIN: [Self; 4] = [Self::Gregorian, Self::Persian, Self::Islamic, Self::Hebrew];
 }
 choice!(Units { Celsius, Fahrenheit });
+choice!(WeatherModel { Auto, Cma, Ecmwf, Gfs });
 choice!(
     /// How Start shows all apps: as tiles, or as a list under letters.
     AppsAs { Grid, List }
@@ -971,6 +972,7 @@ pub struct Home {
 pub struct WeatherCfg {
     pub town: Option<Town>,
     pub units: Units,
+    pub model: WeatherModel,
     /// How clean the air is, too.
     pub air: bool,
 }
@@ -1245,7 +1247,7 @@ impl Default for Home {
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius, air: false }
+        Self { town: None, units: Units::Celsius, model: WeatherModel::Auto, air: false }
     }
 }
 impl Default for SearchCfg {
@@ -1645,6 +1647,7 @@ mod tests {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
+        c.weather.model = WeatherModel::Cma;
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.always_show.push("chat".into());
         c.bar.profiles.insert("a".into(), Profile { name: "Work".into(), command: "\"C:\\b.exe\" --profile=2".into(), ..Default::default() });

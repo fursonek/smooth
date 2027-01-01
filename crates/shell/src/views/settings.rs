@@ -482,7 +482,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
-        Page::Feeds => &["weather.units", "weather.air"],
+        Page::Feeds => &["weather.units", "weather.model", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
     }
@@ -1324,6 +1324,7 @@ fn feeds(l: &mut List) {
         }
     }
     l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
+    l.pick("Open-Meteo", "", picks!(cfg.weather.model, weather.model; tr("Auto") => WeatherModel::Auto, "CMA" => WeatherModel::Cma, "ECMWF" => WeatherModel::Ecmwf, "GFS" => WeatherModel::Gfs));
     if cfg.weather.town.is_some() {
         l.toggle(tr("Air quality"), tr("With °C by the European index, with °F by the American one"), cfg.weather.air, |c| c.weather.air ^= true);
     }
