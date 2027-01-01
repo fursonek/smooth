@@ -12,6 +12,8 @@ use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::stats::{By, Gpu};
 use smooth_platform::wins::Win;
 
+mod history;
+
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
@@ -42,6 +44,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Ai if st.selected_limit().is_some() => (404., 338f32.min(max)),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -373,6 +376,8 @@ pub fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
 /// What a limit is on, in words.
 pub fn window_name(w: &Window) -> String {
     match w.length / DAY {
+        _ if w.length == 7 * DAY && w.label == "Week" => tr("Week"),
+        _ if w.length == 5 * 3600 && w.label == "Session" => tr("Session"),
         _ if !w.label.is_empty() => &w.label,
         _ if w.length == 0 => tr("Limit"),
         0 | 1 => tr("Session"),
@@ -430,6 +435,9 @@ fn plans_height(st: &State) -> f32 {
 
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
+    if let Some((p, w)) = st.selected_limit() {
+        return history::draw(ui, a, p, w);
+    }
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
@@ -445,21 +453,23 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, plans_height(st)));
 }
-/// The card of a service, with its icon. What is left of its first line, and what is below.
-fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
+fn plan_icon(ui: &mut Ui, maker: &str, icon: Rect) {
     let st = ui.st;
-    ui.card(r);
-    let mut q = r.inset(15.0, 13.0);
-    let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
-    h.h = 22.0;
     // The program of that service lends its icon, if it is here.
     let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(maker)));
-    let icon = h.cut_left(22.0);
     match app {
         Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
         None if super::marks::known(maker).is_some() => super::marks::draw(ui.p, maker, icon.center(18.0, 18.0), ui.c.text),
         None => letter(ui.p, &ui.c, maker, icon),
     }
+}
+/// The card of a service, with its icon. What is left of its first line, and what is below.
+fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
+    ui.card(r);
+    let mut q = r.inset(15.0, 13.0);
+    let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
+    h.h = 22.0;
+    plan_icon(ui, maker, h.cut_left(22.0));
     h.cut_left(9.0);
     (h, q)
 }
@@ -495,6 +505,9 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
         }
         for pair in p.windows.chunks(2) {
             for (w, r) in pair.iter().zip(q.cut_top(PAIR).columns(2, 14.0)) {
+                let spot = ui.spot(r, &window_name(w), 7., Act::UsageHistory(Some(HistoryView::new(p, w))));
+                spot.detail = percent(st.cfg.ai.shown(w.current(now).used / 100.0));
+                spot.tip = Some(tr("Usage history").into());
                 let w = w.current(now);
                 let v = w.used / 100.0;
                 let mut t = rect(r.x, r.y, r.w, 20.0);
@@ -542,6 +555,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     for w in &p.windows {
         let mut l = q.cut_top(LIMIT);
+        let spot = ui.spot(l, &window_name(w), 8., Act::UsageHistory(Some(HistoryView::new(p, w))));
+        spot.detail = percent(st.cfg.ai.shown(w.current(now).used / 100.0));
+        spot.tip = Some(tr("Usage history").into());
         let w = w.current(now);
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
@@ -558,6 +574,11 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let name = window_name(&w);
         let long = ui.p.measure(&name, 13.0, 400) + 8.0;
         ui.text(&name, t.cut_left(long), 13.0, 400, c.dim);
+        if t.w >= 18. && w.money(shown).is_none() {
+            for (i, h) in [4., 7., 10.].into_iter().enumerate() {
+                ui.p.fill(rect(t.x + 4. * i as f32, t.cy() + 5. - h, 2.5, h), 1.2, c.dim);
+            }
+        }
         if let Some(m) = w.money(shown) {
             ui.text(&words(&st.cfg.ai).replace("{}", &m.text()), t, 12.0, 400, c.faint);
         }

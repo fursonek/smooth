@@ -497,6 +497,10 @@ folder. A session that waits keeps repeating the limits it heard last, so a read
 The symbols of services (`views/marks.rs`) are outlines of Simple Icons, which are in the public domain (CC0), as short lists of points and always in the
 colour of the text. A service without one has its first letter. Where its program is installed, the panel shows the icon of that.
 
+The history panel uses the readings that are already coming in. Each refresh prunes old periods and queues a save only if the
+history changed. A known reset marks the right edge. The line stops at the last reading. On a weekly plan the five-hour close-up
+can shorten the empty stretch after the present, with a visible break. Without a reset the axis covers the readings alone.
+
 Claude Code and Codex can be asked for the numbers of right now (`shell/ask.rs`, two switches, both off at first). Codex is asked through the server it brings
 for editors, `codex app-server`. Claude Code is asked `/usage`, which it answers by itself, with `--safe-mode` so that hooks and plugins stay out of it; if the
 answer ever says that it cost something, it is not asked again until Smooth starts anew. Both only while somebody can see the numbers: at most every ten minutes while the panel is open, every
@@ -628,6 +632,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
+| `usage-history.json` | time, percentage and reset boundaries per plan and limit, keyed by a hash of the source and window |
 | `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 

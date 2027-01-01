@@ -18,7 +18,7 @@ use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
-use smooth_core::usage::Plan;
+use smooth_core::usage::{Plan, Window};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::{Cell, RefCell};
@@ -224,6 +224,21 @@ pub enum Claude {
     Code,
 }
 
+/// Selection in the AI panel. A weekly-only account can zoom in without inventing a session quota.
+#[derive(Clone)]
+pub struct HistoryView {
+    pub account: String,
+    pub window: String,
+    pub recent: bool,
+    /// UTC time under the pointer. The observed span can grow at either end during a refresh.
+    pub hover: Option<i64>,
+}
+impl HistoryView {
+    pub fn new(p: &Plan, w: &Window) -> Self {
+        Self { account: p.id.clone(), window: w.key(), recent: false, hover: None }
+    }
+}
+
 impl Act {
     /// The app that an icon stands for.
     pub fn app(&self) -> Option<&String> {
@@ -237,6 +252,11 @@ impl Act {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    UsageHistory(Option<HistoryView>),
+    InspectUsage {
+        first: i64,
+        last: i64,
+    },
     None,
     Open(What),
     Toggle(What),
@@ -734,6 +754,8 @@ pub struct State {
     pub screen: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
+    pub history: smooth_core::usage::history::History,
+    pub history_open: Option<HistoryView>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
@@ -935,6 +957,8 @@ impl State {
             screen: Default::default(),
             habits: Default::default(),
             accounts: vec![],
+            history: Default::default(),
+            history_open: None,
             found: Default::default(),
             github: vec![],
             update: Update::default(),
@@ -1019,6 +1043,11 @@ impl State {
             Clock::H24 => true,
             Clock::H12 => false,
         }
+    }
+    pub fn selected_limit(&self) -> Option<(&Plan, &Window)> {
+        let view = self.history_open.as_ref()?;
+        let plan = self.accounts.iter().find(|p| p.id == view.account)?;
+        Some((plan, plan.windows.iter().find(|w| w.key() == view.window)?))
     }
     /// The day weeks begin with: 0 = Monday … 6 = Sunday.
     pub fn first_day(&self) -> usize {

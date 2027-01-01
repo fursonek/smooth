@@ -398,6 +398,20 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        if let Some(view) = &mut self.st.history_open {
+            let hover = hit.and_then(|(_, slot, place)| {
+                let (s, r) = self.screens[n].spot(slot, place?)?;
+                let Act::InspectUsage { first, last } = s.act else { return None };
+                let x = at?.0;
+                let offset = if self.st.rtl { r.right() - x } else { x - r.x };
+                let fraction = (offset / r.w).clamp(0., 1.);
+                Some(first + (fraction * (last - first) as f32).round() as i64)
+            });
+            if hover != view.hover {
+                view.hover = hover;
+                self.dirty |= topic::LIMITS;
+            }
+        }
         let edge = hit.zip(at).filter(|((_, s, _), (x, y))| self.screens[n].edge(*s, *x, *y).is_some()).map(|(h, _)| (h.0, h.1));
         if edge != self.edge {
             for ((w, slot), on) in [(self.edge, false), (edge, true)].into_iter().filter_map(|(e, on)| Some((e?, on))) {
@@ -1474,6 +1488,12 @@ impl App {
                 return self.show_folder(None);
             }
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
+            VK_ESCAPE if self.st.history_open.is_some() => {
+                self.st.history_open = None;
+                self.show_focus(None);
+                self.dirty |= topic::LIMITS;
+                return;
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.query(f).is_empty() && live_field(f) => {

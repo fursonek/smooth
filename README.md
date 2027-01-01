@@ -68,6 +68,9 @@ this pace. Those who want more on the bar can have a ring with the symbol of the
 with the week. With many accounts the panel can put those of one service together. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, Orca, or [any file or address of your own](#limits-from-anywhere).
 
+Click a limit to see how much you have used since it started over. Point at the line to read the time and percentage.
+If a plan only has a weekly limit, *Last 5h* shows a closer look at that same week.
+
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
 under *Notifications*.
@@ -254,6 +257,11 @@ A program in the place of the taskbar sees more than most. None of this leaves y
 - **Files of others.** The list of notifications of Windows, the recent files, the names of new downloads if you want to be told, the lists of games of Steam, and
   what T3 Code, the Claude app, Codex, Copilot, OpenCode and Orca keep about limits and sessions. Changed are only the status line of Claude Code when you connect it, with a copy of the old
   file beside it, and the shortcut to a recent file that you take off the list.
+
+Smooth saves the percentages it sees and their times in `usage-history.json` on this computer. The graph starts with the first reading.
+It shows the current period, with up to 32 days of readings. The file uses a number for each account and limit.
+When the Codex sign-in file changes, its graph starts over to keep accounts separate. To clear all history,
+quit Smooth and delete `usage-history.json` from its data folder.
 
 ## Several accounts of Claude Code
 

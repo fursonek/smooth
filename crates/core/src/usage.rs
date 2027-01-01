@@ -1,4 +1,5 @@
 //! How much of an AI plan is used up, read from what the tools leave on this PC.
+pub mod history;
 use crate::config::{Ai, Number, Showing};
 use crate::date::{Date, DAY};
 use serde_json::Value;
@@ -61,6 +62,10 @@ pub fn turn(was: f32, is: f32) -> Option<Turn> {
 }
 
 impl Window {
+    /// Tells the limits of one account apart, whatever their numbers are.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.label, self.length / 60)
+    }
     /// The window as of `now`: after its reset nothing is used.
     pub fn current(&self, now: i64) -> Window {
         let over = self.resets_at > 0 && now >= self.resets_at;
