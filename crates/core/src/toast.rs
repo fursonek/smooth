@@ -125,6 +125,36 @@ pub fn face(xml: &str) -> Option<Face> {
     visual(xml, &[]).face
 }
 
+/// Extract the mirrored app name from Phone Link's `<action arguments="...">` XML, if present.
+pub fn phone_app(xml: &str) -> Option<String> {
+    let mut rest = xml;
+    while let Some(i) = rest.find("<action") {
+        rest = &rest[i + 7..];
+        let tag = &rest[..end_of_tag(rest)?];
+        let Some(args) = attr(tag, "arguments") else { continue };
+        for pair in args.split('&') {
+            if let Some(val) = pair.strip_prefix("ToastNotificationAppName=") {
+                let name = decode(val).trim().to_string();
+                if !name.is_empty() {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether an incoming Phone Link stub (empty body) is weaker than an active rich desktop notification for the same app.
+pub fn weaker_phone_mirror(current_aumid: &str, current_app: &str, current_body: &str, incoming_aumid: &str, incoming_app: &str, incoming_title: &str, incoming_body: &str) -> bool {
+    if current_body.is_empty() || current_aumid.contains("!YourPhoneNotifications_") {
+        return false;
+    }
+    if !incoming_aumid.contains("!YourPhoneNotifications_") || !incoming_body.is_empty() {
+        return false;
+    }
+    !current_app.is_empty() && (incoming_app.eq_ignore_ascii_case(current_app) || incoming_title.to_lowercase().contains(&current_app.to_lowercase()))
+}
+
 /// Whether it waits for an answer, as a call, an alarm and a reminder do. That takes its buttons.
 pub fn asks(xml: &str) -> bool {
     head(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "reminder", "incomingCall"].iter().any(|a| s.eq_ignore_ascii_case(a)))
@@ -315,6 +345,24 @@ pub(crate) fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extracts_phone_link_app_name() {
+        let phone = r#"<toast activationType="protocol"><visual><binding template="ToastGeneric"><text id="1"></text><text id="2">ChatGPT has a new notification</text><text id="3"></text></binding></visual><actions><action placement="contextMenu" content="Mute 1 hour" arguments="ToastNotificationSettingAction=MuteNotificationOneHourSettings&amp;ToastNotificationPackageId=com.openai.chat&amp;ToastNotificationAppName=ChatGPT&amp;deviceId=123" activationType="background"/></actions></toast>"#;
+        assert_eq!(phone_app(phone).as_deref(), Some("ChatGPT"));
+        let normal = r#"<toast><visual><binding template="ToastGeneric"><text>Hi</text><text>there</text></binding></visual></toast>"#;
+        assert_eq!(phone_app(normal), None);
+    }
+    #[test]
+    fn phone_link_stub_does_not_overwrite_rich_desktop_toast() {
+        let desktop = "OpenAI.Codex_2p2nqsd0c76g0!App";
+        let phone = "Microsoft.YourPhone_8wekyb3d8bbwe!YourPhoneNotifications_com.openai.chat";
+        assert!(weaker_phone_mirror(desktop, "ChatGPT", "Actual reply text", phone, "ChatGPT", "ChatGPT new notification", ""));
+        assert!(weaker_phone_mirror(desktop, "ChatGPT", "Actual reply text", phone, "Phone Link", "ChatGPT new notification", ""));
+        assert!(!weaker_phone_mirror(desktop, "ChatGPT", "Actual reply text", phone, "Slack", "Slack new notification", ""));
+        assert!(!weaker_phone_mirror(desktop, "ChatGPT", "Actual reply text", phone, "ChatGPT", "ChatGPT", "Full mirrored body"));
+        assert!(!weaker_phone_mirror(desktop, "ChatGPT", "", phone, "ChatGPT", "ChatGPT new notification", ""));
+        assert!(!weaker_phone_mirror(phone, "ChatGPT", "Mirrored body", phone, "ChatGPT", "ChatGPT new notification", ""));
+    }
     #[test]
     fn comments_are_not_visible_notification_text() {
         let xml = "<toast><visual><binding template=\"ToastGeneric\"><!-- <text>not visible</text> --><text>Real message</text><!-- </visual> --><text>Second line</text></binding></visual></toast>";

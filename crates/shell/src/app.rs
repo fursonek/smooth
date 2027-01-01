@@ -3292,7 +3292,12 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+            let now = Instant::now();
+            if self.st.toast.as_ref().is_some_and(|cur| cur.until > now && smooth_core::toast::weaker_phone_mirror(&cur.note.aumid, &cur.note.app, &cur.note.body, &n.aumid, &n.app, &n.title, &n.body))
+            {
+                return;
+            }
+            self.st.toast = Some(Toast { note: n, until: now + secs, to: To::Sender });
             self.st.told_on = self.teller();
             self.dirty |= topic::NOTES;
         }

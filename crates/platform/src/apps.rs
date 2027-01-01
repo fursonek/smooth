@@ -582,9 +582,23 @@ pub fn draw_on(path: &str) -> bool {
 }
 /// What a program that sends notifications calls itself; empty if nobody knows.
 pub fn sender_name(id: &str) -> String {
-    let key = format!(r"Software\Classes\AppUserModelId\{id}");
-    let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
-    own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@')).or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }).unwrap_or_default()
+    let lookup = |aumid: &str| {
+        let key = format!(r"Software\Classes\AppUserModelId\{aumid}");
+        let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
+        own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@'))
+            .or_else(|| unsafe { item(aumid).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) })
+            .unwrap_or_default()
+    };
+    let found = lookup(id);
+    if !found.is_empty() {
+        return found;
+    }
+    if let Some((pkg, rest)) = id.split_once('!') {
+        if rest.starts_with("YourPhoneNotifications_") {
+            return lookup(&format!("{pkg}!App"));
+        }
+    }
+    String::new()
 }
 /// Who hears about clicks on the notifications of a program: a class it names in the registry, in its package or in its
 /// shortcut.
