@@ -123,6 +123,8 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// The virtual desktops.
     Desktops,
+    /// The sticky notes there are.
+    Stickies,
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
     Program(os::stats::Process),
     End(os::stats::Process),
@@ -293,6 +295,7 @@ pub enum Act {
     /// Let go of the drive with that number, so that it can be pulled out.
     Eject(u32),
     CloseWindow(isize),
+    Sticky(crate::sticky::Ask),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -731,6 +734,8 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    /// They live on a thread of their own.
+    pub stickies: crate::sticky::Shared,
     pub screen: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
@@ -874,6 +879,7 @@ impl State {
             agents: None,
             tasks: vec![],
             jumps: vec![],
+            stickies: Default::default(),
             in_tray: false,
             order: vec![],
             taskbar_pins: vec![],

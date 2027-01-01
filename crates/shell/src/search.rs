@@ -174,7 +174,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
+    let commands: [(&'static str, char, Act); 20] = [
+        ("Sticky notes", g::STICKY, Act::Open(What::Menu(Menu::Stickies))),
+        ("New sticky note", g::ADD, Act::Sticky(crate::sticky::Ask::New)),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),

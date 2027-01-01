@@ -5,6 +5,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
+use crate::sticky::Desk;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
 use crate::update::Answer;
@@ -309,6 +310,7 @@ pub struct App {
     rx: Receiver<Msg>,
     host: isize,
     pub to: Services,
+    pub stickies: Desk,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
     pub dirty: u32,
@@ -518,6 +520,7 @@ impl App {
         st.autostart = crate::install::autostart();
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
+        let stickies = Desk::start(st.stickies.clone(), file("stickies.json"), run.hands_off);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -546,6 +549,7 @@ impl App {
             rx,
             host,
             to,
+            stickies,
             screens: vec![],
             shown: Shown::default(),
             dirty: topic::ALL,
@@ -3952,6 +3956,7 @@ impl App {
         win::destroy(self.host);
         self.screen_time();
         self.save_now();
+        self.stickies.end();
         audio::stop_listening();
         keys::stop();
         tray::stop();
