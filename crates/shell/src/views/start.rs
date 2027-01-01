@@ -135,7 +135,17 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    let mut field = a.cut_top(48.0);
+    if st.cfg.search.local_ai {
+        let local = smooth_core::local_ai::question(&st.query(Field::Search)).is_some();
+        let button = field.cut_right(52.0);
+        field.cut_right(8.0);
+        let spot = ui.button(button.center(52.0, 40.0), None, "AI", if local { Kind::Primary } else { Kind::Normal }, Act::LocalMode);
+        spot.label = tr("Ask local AI").into();
+        spot.tip = Some(spot.label.clone());
+        spot.role = Role::Toggle(local);
+    }
+    ui.field(field, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
     if searching(st) {
         return results(ui, a);
@@ -425,7 +435,9 @@ fn list(ui: &mut Ui, mut a: Rect) {
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut foot = a.cut_bottom(20.0);
-    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
+    let local = st.cfg.search.local_ai && smooth_core::local_ai::question(&st.query(Field::Search)).is_some();
+    let hints = [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))];
+    for (key, what) in hints.into_iter().filter(|(k, _)| !local || *k == "Esc") {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
         ui.plate(k, 6.0, c.track);
@@ -471,6 +483,24 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
+    if local && st.selected == 0 {
+        ui.para(&h.title, side.cut_top(44.0), 15.0, c.text);
+        side.cut_top(8.0);
+        let label = match &h.act {
+            Act::LocalAsk(q) if !q.is_empty() => Some(if h.title == tr("Local AI unavailable") { tr("Try again") } else { tr("Ask local AI") }),
+            Act::Url(_) => Some(tr("Open")),
+            _ => None,
+        };
+        let button = label.map(|_| side.cut_bottom(36.0));
+        if label.is_some() {
+            side.cut_bottom(8.0);
+        }
+        ui.para(&h.sub, side, 13.0, c.dim);
+        if let (Some(label), Some(button)) = (label, button) {
+            ui.button(button, None, label, Kind::Primary, Act::Result(st.selected));
+        }
+        return;
+    }
     let file = matches!(h.icon, IconRef::File(_));
     let pic = side.cut_top(if file { 76.0 } else { 62.0 });
     match &h.icon {

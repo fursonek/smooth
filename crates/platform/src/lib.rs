@@ -23,6 +23,7 @@ pub mod indicator;
 pub mod jumps;
 pub mod keyboard;
 pub mod keys;
+pub mod local_ai;
 pub mod media;
 pub mod net;
 pub mod night;

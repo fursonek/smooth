@@ -451,6 +451,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Search => &[
             "search.engine",
             "search.files",
+            "search.local_ai",
             "search.everything",
             "search.windows_start",
             "search.start_at",
@@ -1059,6 +1060,7 @@ fn search(l: &mut List) {
         l.field(tr("Address of the search"), if fits { tr("With %s where your words go") } else { tr("This is not an address with %s in it") }, Field::Engine, "https://example.com/?q=%s");
     }
     l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+    l.toggle(tr("Local AI search"), tr("Find Windows settings with a local model server."), cfg.search.local_ai, |c| c.search.local_ai ^= true);
     if cfg.search.files {
         l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
     }

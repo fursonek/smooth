@@ -136,6 +136,17 @@ impl App {
         let done = chosen && brings_nothing(&a);
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::LocalMode => self.toggle_local_ai(),
+            Act::LocalAsk(q) => {
+                if self.st.cfg.search.local_ai && self.panel() == Some(&What::Start) && smooth_core::local_ai::question(&self.st.query(Field::Search)) == Some(q.as_str()) {
+                    if let Some(request) = smooth_core::local_ai::request(&q) {
+                        let row = if crate::jobs::local_ask(&self.link, q.clone(), request) { crate::search::local_busy_row(&q) } else { crate::search::local_error_row(&q) };
+                        self.st.results = vec![row];
+                        self.st.selected = 0;
+                        self.dirty |= topic::SEARCH;
+                    }
+                }
+            }
             Act::Open(What::Menu(m)) => {
                 let mut point = (at.x, at.y);
                 // A menu of the bar has nothing to do with the panel that is open next to it.
@@ -976,6 +987,9 @@ impl App {
     }
     /// Remember what was picked for what was typed.
     pub fn chose(&mut self, h: &Hit) {
+        if self.st.cfg.search.local_ai && smooth_core::local_ai::question(&self.st.query(Field::Search)).is_some() {
+            return;
+        }
         if let Some(what) = crate::search::habit(h) {
             let typed = self.st.query(Field::Search).into_owned();
             self.st.habits.learn(&typed, what, util::now());

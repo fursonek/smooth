@@ -40,6 +40,8 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
+pub static LOCAL_AI: Turn = Turn(AtomicU64::new(0));
+static AI_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -104,6 +106,7 @@ pub enum Msg {
     /// The last files of the app whose menu was opened.
     Documents(u64, Vec<String>),
     Files(String, Vec<os::files::Hit>),
+    LocalAnswer(u64, String, Option<smooth_core::local_ai::Answer>),
     Weather(u64, Option<Weather>),
     Towns(u64, Vec<Town>),
     /// Latitude and longitude of this computer, if Windows tells.
@@ -427,6 +430,31 @@ pub fn forget_recent(link: &Link, path: String) {
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+}
+
+/// Starts at most one explicitly requested inference job. A stale answer cannot update Start.
+pub fn local_ask(link: &Link, q: String, request: serde_json::Value) -> bool {
+    let Ok(key) = std::env::var("SMOOTH_AI_KEY") else { return false };
+    if AI_BUSY.swap(true, SeqCst) {
+        return false;
+    }
+    let turn = LOCAL_AI.next();
+    let link = link.clone();
+    let spawned = std::thread::Builder::new().name("local-ai".into()).spawn(move || {
+        let reply = serde_json::to_vec(&request)
+            .ok()
+            .and_then(|b| os::local_ai::ask(&b, smooth_core::local_ai::PORT, smooth_core::local_ai::MAX_RESPONSE, &key).ok())
+            .and_then(|b| smooth_core::local_ai::parse(&b));
+        AI_BUSY.store(false, SeqCst);
+        if LOCAL_AI.counts(turn) {
+            link.send(Msg::LocalAnswer(turn, q, reply));
+        }
+    });
+    if spawned.is_err() {
+        AI_BUSY.store(false, SeqCst);
+        return false;
+    }
+    true
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);

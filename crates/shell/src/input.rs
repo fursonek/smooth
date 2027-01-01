@@ -1424,13 +1424,31 @@ impl App {
         self.dirty |= topic::EDIT;
         self.edited(f);
     }
+    /// The AI button changes the search mode without sending anything to a model.
+    pub fn toggle_local_ai(&mut self) {
+        if self.panel() != Some(&What::Start) || !self.st.cfg.search.local_ai {
+            return;
+        }
+        self.cancel_ime();
+        let q = self.st.query(Field::Search).into_owned();
+        let text = smooth_core::local_ai::toggle_query(&q);
+        self.set_field(Some(Field::Search));
+        self.st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(&text));
+        self.focus = None;
+        self.dirty |= topic::EDIT;
+        self.edited(Field::Search);
+    }
+
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
+                crate::jobs::LOCAL_AI.next();
                 let q = self.st.query(f).into_owned();
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, &q), 0);
-                self.later(Tick::Files, 120);
+                if !(self.st.cfg.search.local_ai && smooth_core::local_ai::question(&q).is_some()) {
+                    self.later(Tick::Files, 120);
+                }
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),

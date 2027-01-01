@@ -978,6 +978,8 @@ pub struct WeatherCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchCfg {
+    /// Optional local assistant; explicit ai: or ии: requests only.
+    pub local_ai: bool,
     pub engine: Engine,
     /// The address of a search of one's own, with `%s` in it.
     pub own: String,
@@ -1251,6 +1253,7 @@ impl Default for WeatherCfg {
 impl Default for SearchCfg {
     fn default() -> Self {
         Self {
+            local_ai: false,
             engine: Engine::Google,
             own: String::new(),
             files: true,

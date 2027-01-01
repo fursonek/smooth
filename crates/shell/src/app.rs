@@ -1161,7 +1161,7 @@ impl App {
             }
             Tick::Files => {
                 let q = self.st.query(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
+                if self.st.cfg.search.files && q.chars().count() >= 2 && !(self.st.cfg.search.local_ai && smooth_core::local_ai::question(&q).is_some()) {
                     jobs::files(&self.link, q, self.st.cfg.search.everything);
                 }
             }
@@ -2015,8 +2015,19 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
+            Msg::LocalAnswer(turn, q, answer) => {
+                if jobs::LOCAL_AI.counts(turn)
+                    && st.cfg.search.local_ai
+                    && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Start)
+                    && smooth_core::local_ai::question(&st.query(Field::Search)) == Some(q.as_str())
+                {
+                    st.results = answer.map(crate::search::local_answer_rows).unwrap_or_else(|| vec![crate::search::local_error_row(&q)]);
+                    st.selected = 0;
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Msg::Files(q, v) => {
-                if st.query(Field::Search).trim() == q {
+                if st.query(Field::Search).trim() == q && !(st.cfg.search.local_ai && smooth_core::local_ai::question(&q).is_some()) {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
@@ -2889,6 +2900,9 @@ impl App {
         }
         if what != What::Start {
             self.st.start_folder = None;
+            if self.panel() == Some(&What::Start) {
+                jobs::LOCAL_AI.next();
+            }
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -3082,7 +3096,10 @@ impl App {
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
-            What::Start => self.theirs.closed(),
+            What::Start => {
+                self.theirs.closed();
+                jobs::LOCAL_AI.next();
+            }
             _ => {}
         }
         self.commit_field();
