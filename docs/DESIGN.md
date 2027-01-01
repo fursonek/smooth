@@ -537,7 +537,9 @@ A week begins with the day the region of Windows says, unless another one is cho
 
 ## Timers and events
 
-A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place. Each change is written down at once,
+A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place. Several can run at once, except that
+there is one stopwatch and one time to focus. The pill shows the next one to end and how many others there are, and only that one is counted down by the
+second: for the others the program wakes up when they end. Each change is written down at once,
 so they also outlive an update and a restart. The sound at the end is the alarm of Windows, played once. Reminders go with the minute of the clock too,
 and one that was slept through is still told while its event has not begun. An event only gets a button to join when its text holds an `https` address
 of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
@@ -611,7 +613,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
-| `timer.json` | there only during an update: the timer that was running |
+| `timer.json` | there only during an update: the timers that were running; the first one is written as it was when there could only be one |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
@@ -621,7 +623,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`, `home-timers`,
   `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.

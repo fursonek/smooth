@@ -205,6 +205,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Home
             }
         }
+        "home-timers" => {
+            let end = |secs, t| Timer { ends: Instant::now() + Duration::from_secs(secs), ..t };
+            let _ = [end(1112, Timer::new(1500, true)), end(203, Timer::new(600, false)), Timer::up(Duration::from_secs(754))].map(|t| st.timers.start(t));
+            st.timer_more = true;
+            What::Home
+        }
         "calendar" => What::Calendar,
         "month" => {
             st.month = true;
@@ -579,8 +585,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                             _ => AtRest::Greeting,
                         };
                     }
-                    "stopwatch" => st.timer = Some(Timer::up(Duration::from_secs(754))),
-                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "stopwatch" => st.timers.start(Timer::up(Duration::from_secs(754))),
+                    "timers" => [600, 1500].map(|s| st.timers.start(Timer { ends: Instant::now() + Duration::from_secs(s - 388), ..Timer::new(s as i64, false) })).into_iter().collect(),
+                    "timer" => st.timers.start(Timer { ends: Instant::now() + Duration::from_secs(1112), ..Timer::new(1500, true) }),
                     _ => {}
                 }
                 (st.cfg.alerts.agents, st.cfg.alerts.copilot) = (Agents::All, Agents::All);
@@ -682,7 +689,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
-            ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
+            ("pill-timer", Some(v)) => st.timers.start(Timer { ends: Instant::now() + Duration::from_secs_f32(v), ..Timer::new(600, false) }),
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);

@@ -47,7 +47,8 @@ fn weeks(st: &State) -> usize {
 /// What there is room for.
 struct Parts {
     media: bool,
-    timer: bool,
+    /// How many rows there are for timers: those that are going, and the one to set another.
+    timers: usize,
     /// How tall the list under the tabs is.
     list: Option<f32>,
     events: usize,
@@ -58,8 +59,8 @@ impl Parts {
         if self.media {
             y += 116.0 + 10.0;
         }
-        if self.timer {
-            y += 52.0 + 10.0;
+        if self.timers > 0 {
+            y += timers_height(self.timers) + 10.0;
         }
         if let Some(list) = self.list {
             // A single list needs no switch above it.
@@ -71,14 +72,23 @@ impl Parts {
         y
     }
 }
+/// So many timers are shown at once: the next ones to end.
+const TIMERS: usize = 5;
+fn timers_height(rows: usize) -> f32 {
+    52.0 + (rows.max(1) - 1) as f32 * 40.0
+}
+/// Is there a row to set a timer?
+fn sets_timer(st: &State) -> bool {
+    st.timers.is_empty() || st.timer_more
+}
 /// The field for a new event is at the very end. To keep it in reach on a low screen the day shows fewer events and the
 /// list gets shorter. What is above the calendar leaves only for the whole month, and is back when that is closed.
 fn parts(st: &State, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
-    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let mut p = Parts { media: h.media && st.track.is_some(), timers: if h.timer { st.timers.len().min(TIMERS) + sets_timer(st) as usize } else { 0 }, list: tab(st).map(|_| SHORT), events: 1 };
     if h.calendar && st.month {
         // As for the longest month, so that nothing comes and goes from one to the next.
-        let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
+        let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timers = 0, |p| p.media = false];
         for leave in leaving {
             if p.height(st, 6) > room {
                 leave(&mut p);
@@ -86,6 +96,9 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
         }
     }
     let weeks = weeks(st);
+    while p.timers > 1 + sets_timer(st) as usize && p.height(st, weeks) > room {
+        p.timers -= 1;
+    }
     let more = ((room - p.height(st, weeks)) / EVENT).max(0.0) as usize;
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
     let most = SHORT + room - p.height(st, weeks);
@@ -159,8 +172,8 @@ pub fn draw(ui: &mut Ui) {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
     }
-    if parts.timer {
-        timer(ui, a.cut_top(52.0));
+    if parts.timers > 0 {
+        timers(ui, a.cut_top(timers_height(parts.timers)), parts.timers);
         a.cut_top(10.0);
     }
     if let (Some(on), Some(height)) = (tab(st), parts.list) {
@@ -400,28 +413,44 @@ pub(super) fn transport_keys(
     }
 }
 
-fn timer(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
+fn timers(ui: &mut Ui, r: Rect, rows: usize) {
+    let st = ui.st;
     ui.card(r);
-    let mut a = r.inset(10.0, 9.0);
-    if let Some(t) = &st.timer {
-        let (time, full) = t.shown();
-        let ring = a.cut_left(34.0);
-        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, full, c.accent, c.track);
-        a.cut_left(10.0);
-        ui.text(&time, a.cut_left(86.0), 20.0, 600, c.text);
-        ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("End"), Act::TimerStop);
-        a.cut_right(4.0);
-        let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
-        ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        let what = match t {
-            t if t.focus => tr("Focus: alerts are quiet"),
-            t if t.counts_up() => tr("Stopwatch"),
-            _ => tr("Timer"),
-        };
-        ui.text(what, a, 12.5, 400, c.dim);
-        return;
+    let mut all = r.inset(10.0, 9.0);
+    let sets = sets_timer(st);
+    for (i, t) in st.timers.iter().take(rows - sets as usize).enumerate() {
+        timer(ui, all.cut_top(34.0), t, i == 0);
+        all.cut_top(6.0);
     }
+    if sets {
+        set_timer(ui, all.cut_top(34.0));
+    }
+}
+fn timer(ui: &mut Ui, mut a: Rect, t: &Timer, first: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let (time, full) = t.shown();
+    let ring = a.cut_left(34.0);
+    ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, full, c.accent, c.track);
+    a.cut_left(10.0);
+    ui.text(&time, a.cut_left(86.0), 20.0, 600, c.text);
+    // With several of them the buttons say which one is meant.
+    let length = if t.counts_up() { t.name().to_string() } else { pair(t.name(), smooth_core::i18n::exact(t.total)) };
+    let of = |l: &str| if st.timers.len() > 1 { format!("{l} {length}") } else { l.into() };
+    ui.icon_button(a.cut_right(34.0), g::CLOSE, &of(tr("End")), Act::TimerStop(t.id));
+    a.cut_right(4.0);
+    let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
+    ui.icon_button(a.cut_right(34.0), gl, &of(l), Act::TimerPause(t.id));
+    if first {
+        a.cut_right(4.0);
+        let (gl, l) = if st.timer_more { (g::UP, tr("Close")) } else { (g::ADD, tr("Set a timer")) };
+        ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerMore);
+    }
+    let what = if t.focus { tr("Focus: alerts are quiet") } else { &length };
+    ui.text(what, a, 12.5, 400, c.dim);
+}
+/// Everything that starts one.
+fn set_timer(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
     let label = format!("{} {}", tr("Focus"), st.cfg.home.focus_minutes);
     let focus = a.cut_right((ui.p.measure(&label, 13.0, 600) + 40.0).max(118.0));
     ui.button(focus, Some(g::FOCUS), &label, Kind::Primary, Act::Focus);
@@ -761,6 +790,27 @@ mod tests {
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let buttons: Vec<_> = out.spots.iter().filter(|s| s.label == tr("Set a timer") && s.role != Role::Field).map(|s| &s.act).collect();
         assert!(matches!(buttons[..], [Act::Submit(Field::Timer)]), "{} buttons", buttons.len());
+    }
+    #[test]
+    fn several_timers_have_a_row_each() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        let none = size(&st, ctx).1;
+        st.timers.start(Timer::new(600, false));
+        assert_eq!(size(&st, ctx).1, none, "a single one takes the place of the buttons that set it");
+        st.timer_more = true;
+        st.timers.start(Timer::new(60, false));
+        assert_eq!(size(&st, ctx).1, none + 80.0);
+        let acts = |st: &State, ctx| easel.draw(st, ctx, size(st, ctx), draw).spots.into_iter().map(|s| s.act).collect::<Vec<_>>();
+        let stops = |v: &[Act]| v.iter().filter_map(|a| if let Act::TimerStop(id) = a { Some(*id) } else { None }).collect::<Vec<_>>();
+        let all = acts(&st, ctx);
+        assert_eq!(stops(&all), st.timers.iter().map(|t| t.id).collect::<Vec<_>>());
+        assert!(all.iter().any(|a| matches!(a, Act::Field(Field::Timer))));
+        (0..9).for_each(|i| st.timers.start(Timer::new(700 + i, false)));
+        assert_eq!(stops(&acts(&st, ctx)).len(), TIMERS);
+        let low = screen(680.0);
+        let all = acts(&st, low);
+        assert!((1..TIMERS).contains(&stops(&all).len()) && all.iter().any(|a| matches!(a, Act::Field(Field::Agenda))), "a low screen still has room for the day");
     }
     #[test]
     fn the_list_grows_with_what_waits_in_it() {
