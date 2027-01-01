@@ -113,7 +113,7 @@ pub fn player_size(st: &State) -> (f32, f32) {
 }
 pub fn draw_player(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
-    media(ui, a.cut_top(116.0));
+    media(ui, a.cut_top(116.0), true);
     a.cut_top(10.0);
     if tab(ui.st) == Some(Tab::Lyrics) {
         match rows(ui.st, Tab::Lyrics) {
@@ -156,7 +156,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&date, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if parts.media {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(116.0), false);
         a.cut_top(10.0);
     }
     if parts.timer {
@@ -261,7 +261,7 @@ pub fn player_name(st: &State, source: &str) -> String {
     }
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+fn media(ui: &mut Ui, r: Rect, standalone: bool) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
@@ -285,6 +285,11 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    if standalone {
+        let b = top.cut_right(30.0);
+        ui.icon_button(rect(b.cx() - 14.0, b.y - 3.0, 28.0, 28.0), g::HOME, tr("Home"), Act::Open(What::Home));
+        top.cut_right(4.0);
+    }
     if t.sources > 1 {
         use smooth_platform::media::Cmd;
         // With a dot for each, one goes straight to the right one. A long row of them says nothing.
@@ -788,6 +793,30 @@ mod tests {
         assert_eq!(all, Some(vec![1, 3, 4, 5]), "what cannot be seen goes as well");
         st.unfolded = st.note_rows()[0].group.clone();
         assert_eq!(shown(&st), [1, 3, 4, 5, 2]);
+    }
+    #[test]
+    fn player_panel_offers_button_to_open_home() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.0), state());
+        st.track = Some(smooth_platform::media::Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 180.0,
+            at: std::time::Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: false,
+            sources: 1,
+            source: None,
+        });
+        let player_out = easel.draw(&st, ctx, player_size(&st), draw_player);
+        assert!(player_out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Home))));
+        let home_out = easel.draw(&st, ctx, size(&st, ctx), draw);
+        assert!(!home_out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Home))));
     }
     #[test]
     fn a_typed_time_has_one_button_to_start_it() {
