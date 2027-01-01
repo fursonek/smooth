@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{Alerts, AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -269,6 +269,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let now = &st.keyboard;
             let mut v: Vec<_> = now.layouts.iter().map(|l| i(if l.id == now.id { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.id))).collect();
             v.extend([None, i(g::SETTINGS, tr("Language settings"), Act::Url("ms-settings:regionlanguage".into()))]);
+            v
+        }
+        Menu::Quiet => {
+            let line = |end: i64| i(g::BELL, &st.until(end), Act::Set(std::rc::Rc::new(move |c| c.alerts.quiet_for_now(end))));
+            let mut v: Vec<_> = Alerts::quiet_ends_at(st.now).into_iter().map(line).collect();
+            v.extend([None, i(g::SETTINGS, tr("Settings"), super::quick::page(smooth_core::config::Tile::Quiet))]);
             v
         }
         Menu::AtRest => {

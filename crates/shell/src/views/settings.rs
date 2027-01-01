@@ -465,6 +465,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Alerts => &[
             "alerts.do_not_disturb",
+            "alerts.quiet_until",
             "alerts.quiet_shared",
             "alerts.in_pill",
             "alerts.card",
@@ -1108,7 +1109,8 @@ fn alerts(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Notifications"));
-    l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
+    let ends = cfg.alerts.quiet_ends().map(|end| st.until(end));
+    l.toggle(tr("Do not disturb"), ends.as_deref().unwrap_or(tr("New ones wait quietly in the home panel")), cfg.alerts.do_not_disturb, |c| c.alerts.switch_quiet());
     l.toggle(tr("Quiet while the screen is shared"), tr("Or recorded, or shown the same by a projector"), cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
     let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), ("↖", Some(Corner::TopLeft)), ("↗", Some(Corner::TopRight)), ("↙", Some(Corner::BottomLeft)), ("↘", Some(Corner::BottomRight))];
     let place = cfg.alerts.in_pill.then_some(cfg.alerts.card);

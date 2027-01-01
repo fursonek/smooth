@@ -350,6 +350,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.ejecting = vec![3];
             What::Quick(Quick::Main)
         }
+        "quick-quiet" => {
+            st.cfg.alerts.quiet_for_now(st.now + 3600);
+            What::Quick(Quick::Main)
+        }
         "quick-all" => {
             st.cfg.quick.tiles = smooth_core::config::Tile::ALL.to_vec();
             st.cfg.quick.percent = true;
@@ -484,6 +488,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-adapter" => What::Menu(Menu::Adapter),
         "menu-card" => What::Menu(Menu::Card),
         "menu-bin" => What::Menu(Menu::RecycleBin),
+        "menu-quiet" => What::Menu(Menu::Quiet),
         "menu-rest" => What::Menu(Menu::AtRest),
         "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),

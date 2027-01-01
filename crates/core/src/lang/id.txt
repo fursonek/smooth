@@ -144,6 +144,7 @@ End = Akhiri
 Focus: alerts are quiet = Fokus: pemberitahuan disenyapkan
 Set a timer = Setel timer
 Stopwatch = Stopwatch
+Until {} = Hingga {}
 Timer: 1h 30… = Timer: 1j 30…
 Delete = Hapus
 Clear everything = Hapus semua

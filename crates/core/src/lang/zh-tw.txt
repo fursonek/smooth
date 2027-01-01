@@ -144,6 +144,7 @@ End = 結束
 Focus: alerts are quiet = 專注中：通知已靜音
 Set a timer = 設定計時器
 Stopwatch = 碼錶
+Until {} = 到 {}
 Timer: 1h 30… = 計時器：1h 30…
 Delete = 刪除
 Clear everything = 全部清除

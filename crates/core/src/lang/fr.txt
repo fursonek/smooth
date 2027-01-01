@@ -147,6 +147,7 @@ End = Terminer
 Focus: alerts are quiet = Concentration : alertes muettes
 Set a timer = Régler un minuteur
 Stopwatch = Chronomètre
+Until {} = Jusqu'à {}
 Timer: 1h 30… = 1h 30 min…
 Delete = Supprimer
 Clear everything = Tout effacer
