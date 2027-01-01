@@ -953,3 +953,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Slide hover highlight = Slide hover highlight
+Glide between neighbouring buttons instead of appearing directly under the pointer = Glide between neighbouring buttons instead of appearing directly under the pointer

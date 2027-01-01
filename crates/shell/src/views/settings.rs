@@ -363,6 +363,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.marquee",
             "look.saving",
             "look.album_colour",
+            "look.hover_slide",
         ],
         Page::Bar => &[
             "bar.edge",
@@ -618,6 +619,7 @@ fn look(l: &mut List) {
     }
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+    l.toggle(tr("Slide hover highlight"), tr("Glide between neighbouring buttons instead of appearing directly under the pointer"), cfg.look.hover_slide, |c| c.look.hover_slide ^= true);
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
 }
 

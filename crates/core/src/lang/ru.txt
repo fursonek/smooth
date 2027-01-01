@@ -953,3 +953,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Slide hover highlight = Плавное скольжение подсветки
+Glide between neighbouring buttons instead of appearing directly under the pointer = Перемещать подсветку между соседними кнопками вместо мгновенного появления

@@ -953,3 +953,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Slide hover highlight = Slide hover highlight
+Glide between neighbouring buttons instead of appearing directly under the pointer = Glide between neighbouring buttons instead of appearing directly under the pointer

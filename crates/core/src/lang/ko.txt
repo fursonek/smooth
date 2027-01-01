@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Slide hover highlight = 호버 강조 슬라이드 이동
+Glide between neighbouring buttons instead of appearing directly under the pointer = 인접한 버튼 사이를 부드럽게 이동 (끄면 커서 위치에 바로 표시)

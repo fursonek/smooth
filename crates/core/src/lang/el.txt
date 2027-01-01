@@ -952,3 +952,5 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Slide hover highlight = Slide hover highlight
+Glide between neighbouring buttons instead of appearing directly under the pointer = Glide between neighbouring buttons instead of appearing directly under the pointer
