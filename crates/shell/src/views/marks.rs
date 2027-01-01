@@ -1,12 +1,13 @@
 //! Small symbols of the services with limits, in one colour. The outlines are those of Simple Icons (simpleicons.org, CC0 1.0), as points on a
-//! grid of 240. The names and logos belong to the services.
+//! grid of 240. The one of Antigravity, which is not among them, is from Lobe Icons (github.com/lobehub/lobe-icons, MIT, Copyright (c) 2023 LobeHub).
+//! The names and logos belong to the services.
 use crate::ui::Ui;
 use smooth_compose::Painter;
 use smooth_core::color::Color;
 use smooth_core::Rect;
 
 /// Words in the name of a service, and its outlines: `x y x y;x y`.
-const MARKS: [(&str, &str); 9] = [
+const MARKS: [(&str, &str); 10] = [
     (
         "claude|anthropic",
         "47 160 94 133 95 131 94 130 11 126 5 125 0 118 1 114 5 111 95 118 96 116 93 114 44 81 24 67 20 62 18 52 25 45 36 46 93 89 94 88 94 87 79 60 58 25 55 11 63 1 67 0 77 1 81 5 \
@@ -49,6 +50,12 @@ const MARKS: [(&str, &str); 9] = [
         "110 193 116 208 118 216 119 224 120 240 120 232 122 216 124 208 129 193 141 173 155 155 173 141 193 130 208 124 216 122 232 120 240 120 224 119 208 116 201 114 193 111 179 \
          104 167 95 155 85 145 73 136 61 129 47 124 32 121 16 120 0 119 16 118 24 116 32 110 47 99 67 85 85 73 95 61 104 47 111 32 116 24 118 16 119 0 120 16 121 32 124 39 127 54 \
          133 67 141 79 150 95 167 103 179",
+    ),
+    (
+        "antigravity",
+        "218 226 223 229 228 231 233 231 237 229 239 227 240 223 238 217 233 211 223 200 215 187 208 173 201 157 191 124 181 90 171 59 166 46 159 34 151 24 143 16 132 12 120 \
+         10 108 12 98 16 89 24 82 34 75 46 69 59 59 90 50 124 39 157 33 173 26 187 18 200 8 211 2 218 0 223 1 227 3 230 7 231 12 231 18 229 23 226 40 212 53 196 64 180 73 \
+         164 82 150 92 139 98 135 104 132 112 130 120 129 129 130 136 132 143 135 149 139 159 150 168 164 177 180 187 196 200 212",
     ),
     (
         "mistral",
@@ -107,7 +114,7 @@ mod tests {
     }
     #[test]
     fn services_are_known_by_their_names() {
-        assert!(["Claude", "OpenAI API", "GitHub Copilot", "Mistral Vibe", "DeepSeek"].iter().all(|m| known(m).is_some()));
+        assert!(["Claude", "OpenAI API", "Antigravity", "GitHub Copilot", "Mistral Vibe", "DeepSeek"].iter().all(|m| known(m).is_some()));
         assert!(known("Budget").is_none() && known("").is_none());
     }
 }
