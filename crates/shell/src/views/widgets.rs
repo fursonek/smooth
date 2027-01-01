@@ -126,9 +126,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.card(r);
             let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
             for (k, col) in [(0, c.accent), (1, c.good)] {
-                let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
-                while h.len() < 60 {
-                    h.insert(0, 0.0);
+                let mut h = [0.0; 60];
+                for (slot, t) in h.iter_mut().rev().zip(st.traffic.iter().rev()) {
+                    *slot = if k == 0 { t.0 } else { t.1 } / peak;
                 }
                 ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
             }
