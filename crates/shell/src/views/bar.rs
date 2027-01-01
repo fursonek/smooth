@@ -233,6 +233,11 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
     }
 }
 
+/// It takes clicks, but neither it nor its glass is to be seen.
+pub fn unseen(st: &State, i: Island) -> bool {
+    i == Island::ShowDesktop && st.cfg.bar.hide_show_desktop
+}
+
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
@@ -628,6 +633,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        // Its place stays as large as it was.
+        Island::ShowDesktop if unseen(st, i) => return f.add(H, |_, _| {}),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -1703,6 +1710,21 @@ mod tests {
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;
         let st = State::new(Default::default(), plain());
+        assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
+    }
+    #[test]
+    fn a_hidden_show_desktop_keeps_its_place_and_its_click() {
+        use super::*;
+        let gfx = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        let size = |st: &State| size(st, &gfx, crate::ui::tests::screen(1080.0), Island::ShowDesktop);
+        let key = |st: &State| crate::views::key(st, &What::Island(Island::ShowDesktop), 0);
+        let (seen, page) = (size(&st), key(&st));
+        assert!(!unseen(&st, Island::ShowDesktop));
+        st.cfg.bar.hide_show_desktop = true;
+        assert!(unseen(&st, Island::ShowDesktop) && !unseen(&st, Island::Status));
+        assert_eq!(size(&st), seen);
+        assert_eq!(crate::views::change(&page, &key(&st)), crate::views::Change::Content, "it is painted again");
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
     }
 

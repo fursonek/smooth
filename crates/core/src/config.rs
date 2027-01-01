@@ -532,6 +532,8 @@ pub struct Bar {
     /// Speeds as those who sell connections tell them, in bits.
     pub bits: bool,
     pub desktops: Desks,
+    /// Nothing is to be seen of the button that shows the desktop, but its place still takes clicks.
+    pub hide_show_desktop: bool,
     pub scrolling: Scrolling,
     pub gpu: GpuShows,
     /// The name of the graphics card to measure. Empty is the busiest one.
@@ -1169,6 +1171,7 @@ impl Default for Bar {
             adapter: String::new(),
             bits: false,
             desktops: Desks::Dots,
+            hide_show_desktop: false,
             scrolling: Scrolling::Volume,
             gpu: GpuShows::Load,
             card: String::new(),
