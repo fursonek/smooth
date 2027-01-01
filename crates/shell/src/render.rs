@@ -100,6 +100,9 @@ pub fn run(args: &[String]) -> Result<()> {
             std::process::exit(2);
         };
         let open = val("open").and_then(|name| pick(&mut st, name)).and_then(|v| v.into_iter().next()).filter(|w| !matches!(w, What::Island(_)));
+        if open == Some(What::Widget(Island::Tray)) {
+            st.tray_open = Some(1);
+        }
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
             let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
@@ -355,7 +358,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
-        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" => {
+        "tray-popup" => What::Widget(Island::Tray),
+        "tray-button" | "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -364,6 +368,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool"),
                 (r"C:\Windows\System32\mstsc.exe", "Remote Desktop"),
             ] {
+                if name == "tray-button" && id == "Microsoft.Windows.Explorer" {
+                    continue;
+                }
                 let Some(p) = crate::icons::load(id, None) else { continue };
                 let i = st.tray.len();
                 st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
@@ -377,7 +384,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
-                "tray-bar" => {
+                "tray-button" | "tray-bar" => {
+                    if name == "tray-button" {
+                        st.cfg.bar.tray_arrow = true;
+                        st.cfg.bar.tray_pins.clear();
+                    }
                     for i in [Island::Wallpaper, Island::Github, Island::Ai] {
                         st.cfg.bar.put(i, None);
                     }

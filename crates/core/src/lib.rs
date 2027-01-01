@@ -30,6 +30,7 @@ pub mod looks;
 pub mod lyrics;
 pub mod night;
 pub mod qr;
+pub mod quick_link;
 pub mod quickadd;
 pub mod release;
 pub mod removal;

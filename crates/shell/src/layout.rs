@@ -397,7 +397,11 @@ mod tests {
         assert!(!others.contains(&0) && others.contains(&1) && others.contains(&29));
         st.cfg.bar.tray_pins.clear();
         assert_eq!(bar::other_tray(&st, ctx).len(), 30);
-        assert!(bar::size(&st, &sh, ctx, Island::Tray).0 > 0.0);
+        for open in [None, Some(ctx.monitor)] {
+            st.tray_open = open;
+            assert_eq!(bar::size(&st, &sh, ctx, Island::Tray), (bar::H, bar::H));
+        }
+        st.tray_open = None;
         for i in 1..=30 {
             st.cfg.bar.toggle_tray_hidden(&format!("app:chat:{i}"));
         }

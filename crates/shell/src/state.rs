@@ -87,6 +87,7 @@ pub enum Menu {
     Bar,
     /// The tools of Windows, as under Win+X.
     System,
+    SystemPower,
     Power,
     /// The languages to choose from.
     Language,
@@ -721,6 +722,7 @@ pub struct State {
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
+    pub tray_open: Option<isize>,
     pub tray_drag: Option<TrayDrag>,
 
     pub weather: Option<Weather>,
@@ -924,6 +926,7 @@ impl State {
             keys: None,
             bright: None,
             tray: vec![],
+            tray_open: None,
             tray_drag: None,
             weather: None,
             forecast: 0,

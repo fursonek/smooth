@@ -248,7 +248,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
                 i(g::WINDOW, tr("Run"), Act::RunDialog),
                 None,
-                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
+                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::SystemPower))),
                 i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
             ]);
             v
@@ -319,7 +319,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (Detail, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = which)));
             super::settings::details().map(line).into()
         }
-        Menu::Power => {
+        Menu::Power | Menu::SystemPower => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
                 v.push(i(g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)));

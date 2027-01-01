@@ -527,20 +527,26 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         return;
     }
     let edge = edge(st);
-    f.gap(5.0);
     if others {
-        f.add(28.0, |ui, r| {
-            let q = cell(r, edge, 28.0, 32.0);
-            // To where they open.
-            let way = match edge {
-                Edge::Bottom => g::UP,
-                Edge::Top => g::DOWN,
-                Edge::Left => g::RIGHT,
-                Edge::Right => g::LEFT,
+        let open = st.tray_open == Some(ctx.monitor);
+        f.add(H, |ui, r| {
+            let way = match (edge, open) {
+                (Edge::Bottom, false) | (Edge::Top, true) => g::UP,
+                (Edge::Top, false) | (Edge::Bottom, true) => g::DOWN,
+                (Edge::Left, false) | (Edge::Right, true) => g::RIGHT,
+                (Edge::Right, false) | (Edge::Left, true) => g::LEFT,
             };
-            ui.p.icon(way, q, 11.0, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
+            ui.p.icon(way, r, 20.0, ui.c.text);
+            let label = if open { tr("Close") } else { tr("In the background") };
+            let spot = ui.spot(r, label, H / 2.0, Act::Toggle(What::Widget(Island::Tray)));
+            spot.alt = Act::Open(What::Quick(Quick::Tray));
+            spot.tip = Some(label.into());
         });
+        if pins.is_empty() {
+            return;
+        }
+    } else {
+        f.gap(5.0);
     }
     for &i in &pins[..visible] {
         f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));

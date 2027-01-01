@@ -155,7 +155,7 @@ impl App {
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
             // Somebody else may use it as well.
             Ev::Keyboard(h, at) if self.keyboard == Some(h) => self.make_room(h, at),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, repeat) => self.key_down(k, repeat),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -1442,7 +1442,35 @@ impl App {
 
     // The keyboard.
 
-    fn key_down(&mut self, k: u16) {
+    fn quick_link(&mut self, key: u16, repeat: bool) -> Option<()> {
+        use smooth_core::quick_link::{command, Command};
+        let m = self.shown.menu.as_ref()?;
+        let power = match &m.what {
+            What::Menu(Menu::System) => false,
+            What::Menu(Menu::SystemPower) => true,
+            _ => return None,
+        };
+        let act = match command(key, power, self.st.can_hibernate, repeat)? {
+            Command::Tool(name) => crate::search::tool(name)?.2,
+            Command::Terminal(admin) => Act::Terminal(admin),
+            Command::Tasks => Act::Url(util::system("taskmgr.exe")),
+            Command::Settings => Act::Url("ms-settings:".into()),
+            Command::Files => Act::Url(util::files()),
+            Command::Search => Act::Open(What::Start),
+            Command::Run => Act::RunDialog,
+            Command::Desktop => Act::ShowDesktop,
+            Command::Power => Act::Open(What::Menu(Menu::SystemPower)),
+            Command::Sleep => Act::Session(Session::Sleep),
+            Command::Hibernate => Act::Session(Session::Hibernate),
+            Command::SignOut => Act::Session(Session::SignOut),
+            Command::Restart => Act::Session(Session::Restart),
+            Command::ShutDown => Act::Session(Session::ShutDown),
+        };
+        let at = At { monitor: m.monitor, slot: Slot::Menu, from: m.from, x: m.from.x, y: m.from.y };
+        self.act(act, at);
+        Some(())
+    }
+    fn key_down(&mut self, k: u16, repeat: bool) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if matches!(self.grab, Grab::Start { .. }) {
@@ -1461,6 +1489,10 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        if menu && !ctrl && !shift && ![VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(win::held) && self.quick_link(k.0, repeat).is_some() {
+            self.key_used = true;
+            return;
+        }
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = self.panel() == Some(&What::Start) && !self.st.query(Field::Search).trim().is_empty();
         match k {
