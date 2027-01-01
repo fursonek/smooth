@@ -643,6 +643,8 @@ pub struct State {
     /// The numbers of apps from the Store.
     pub numbers: os::badges::Numbers,
     pub tasks: Vec<Task>,
+    /// The last set of title widths on each screen.
+    pub titles: RefCell<HashMap<isize, crate::views::bar::Titles>>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
     /// It runs without a window, but with an icon in the notification area.
@@ -870,6 +872,7 @@ impl State {
             numbers: Default::default(),
             agents: None,
             tasks: vec![],
+            titles: Default::default(),
             jumps: vec![],
             in_tray: false,
             order: vec![],

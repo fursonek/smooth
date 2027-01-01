@@ -61,8 +61,8 @@ pub enum Grab {
     Tray,
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
-    /// An island being moved, and how far from its middle it is held.
-    Island(Island, f32),
+    /// An island being moved, the grip from its middle and the width of the apps before the drag.
+    Island(Island, f32, Option<f32>),
     /// A window hanging on the pointer by its picture.
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
@@ -288,7 +288,7 @@ impl App {
                     self.take_island(n, *i, along((*px, *py)), at);
                 }
             }
-            Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
+            Grab::Island(i, grip, apps) => self.drag_island(n, *i, at - grip, *apps),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(from, was) => {
@@ -1064,16 +1064,20 @@ impl App {
         if self.soft {
             self.close(false);
         }
-        self.grab = Grab::Island(i, grip);
-        self.drag_island(n, i, x - grip);
+        // Titles fit their row. Recomputing drop targets with each new width could send the
+        // island straight back to the row it just left without the pointer moving.
+        let apps = self.screens[n].island(Island::Apps).filter(|_| crate::views::bar::show_titles(&self.st)).map(|r| r.w);
+        self.grab = Grab::Island(i, grip, apps);
+        self.drag_island(n, i, x - grip, apps);
     }
     /// The island is held with its middle at `x`, and the others make room where it would go.
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
+    fn drag_island(&mut self, n: usize, i: Island, x: f32, apps: Option<f32>) {
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
         let item = |i: Island, r: Rect| match i {
             Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
+            Island::Apps => Item { kind: i, w: apps.unwrap_or_else(|| s.seat(r).len) },
             _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };

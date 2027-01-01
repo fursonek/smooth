@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
-use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use smooth_core::layout::{centred_room, fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -46,20 +46,21 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         Island::Pill if edge.upright() => bar::pill_slot(st, sh),
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
+    // A panel that grows out of the pill brings it back while it is open.
+    let owner = grown.map(|(i, _)| i);
+    let no_pill = (st.pill_away(ctx.monitor) && owner != Some(Island::Pill)) || tells_beside(st, ctx.monitor);
+    let visible = order.iter().copied().filter(|i| *i != Island::Pill || !no_pill);
+    let mut items: Vec<_> = visible.map(|kind| Item { kind, w: if kind == Island::Apps { 0.0 } else { long(*ctx, kind) } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
-    // A panel that grows out of the pill brings it back while it is open.
-    if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
-        items.retain(|i| i.kind != Island::Pill);
-    }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
-    let owner = grown.map(|(i, _)| i);
-    let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
+    let tasks = st.tasks_on(ctx.monitor);
+    let n = tasks.len();
+    let least = bar::app_padding(st, n);
+    let span = width - margin * 2.0;
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
+        let room = span - others;
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -71,12 +72,32 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
     }
-    for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = long(*ctx, Island::Apps);
-    }
-    let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], width, GAP, margin);
-    if let Some((i, s)) = grown {
+    let mut parts = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
+    let icons = bar::app_icons(st, n, ctx.apps);
+    let apps = match bar.zone(Island::Apps).filter(|_| order.contains(&Island::Apps)) {
+        Some(zone) if bar::show_titles(st) && ctx.apps == n && owner != Some(Island::Apps) => {
+            // Count only visible neighbours, including an open panel at its full width.
+            let occupied = |i: &Item<Island>| match grown {
+                Some((k, (w, _))) if k == i.kind => i.w.max(w) + GAP,
+                _ => i.w + GAP,
+            };
+            let others = parts.each_ref().map(|row| row.iter().filter(|i| i.kind != Island::Apps).map(occupied).sum::<f32>());
+            let available = span - others.iter().sum::<f32>() - icons;
+            let free = centred_room(others, zone, span, GAP) - icons;
+            if available > 0.0 {
+                icons + bar::titles(st, sh, ctx.monitor, &tasks, free, available).used
+            } else {
+                icons
+            }
+        }
+        _ => icons,
+    };
+    let mut lay = |w| {
+        if let Some(i) = parts.iter_mut().flatten().find(|i| i.kind == Island::Apps) {
+            i.w = w;
+        }
+        let placed = rows(parts.each_ref().map(Vec::as_slice), width, GAP, margin);
+        let Some((i, s)) = grown else { return placed };
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
             Some(Zone::Left) => 0.0,
@@ -88,7 +109,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
                 Ordering::Greater => 0.0,
             },
         };
-        placed = grow(&placed, i, s.0, hold, width, GAP, margin);
+        grow(&placed, i, s.0, hold, width, GAP, margin)
+    };
+    let mut placed = lay(apps);
+    // An anchored panel can still run out of room on one side. Give up titles before a neighbour.
+    if grown.is_some() && apps > icons && placed.len() < items.len() {
+        placed = lay(icons);
     }
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
@@ -584,13 +610,111 @@ mod tests {
         (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
         let mut wide = |n: isize, on| {
             st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=n).collect(), pinned: true }];
+            st.names.insert("a".into(), "A window title longer than the cap".into());
             st.cfg.bar.titles = on;
             let all = islands(&st, &sh, &mut ctx, None);
             (all.iter().find(|i| i.0 == Island::Apps).unwrap().1.w, ctx.apps)
         };
-        assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
+        let full = wide(1, true).0 - wide(1, false).0;
+        assert!(full > 130.0);
+        assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (3.0 * full, 3));
         assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
         assert_eq!(wide(16, true), wide(16, false), "too many to read any");
+    }
+    #[test]
+    fn titles_use_the_space_between_the_rows_on_a_wide_screen() {
+        use smooth_core::tasks::Task;
+        let easel = crate::ui::tests::Easel::new();
+        let sh = shared();
+        let (mut ctx, mut st) = screen(3072.0, 1728.0);
+        spread(&mut st);
+        st.cfg.bar.several = smooth_core::config::Several::Apart;
+        st.tasks.truncate(2); // Two pins without windows.
+        st.tasks.push(Task { id: "a".into(), windows: (1..=16).collect(), pinned: false });
+        st.names.insert("a".into(), "A long title that needs all the available space".into());
+        for zone in Bar::ZONES {
+            st.cfg.bar.put(Island::Apps, Some(zone));
+            for grown in [None, Some((Island::Pill, (640.0, 615.0))), Some((Island::Status, (384.0, 500.0)))] {
+                st.cfg.bar.titles = false;
+                let icons = islands(&st, &sh, &mut ctx, grown);
+                st.cfg.bar.titles = true;
+                let titled = islands(&st, &sh, &mut ctx, grown);
+                assert_eq!(ctx.apps, 18);
+                assert!(icons.iter().map(|i| i.0).eq(titled.iter().map(|i| i.0)), "{zone:?} {grown:?}");
+                assert!(titled.iter().all(|i| on_screen(ctx, i.1)));
+                assert!(titled.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x));
+                if grown.is_none() {
+                    let area = titled.iter().find(|i| i.0 == Island::Apps).unwrap().1;
+                    let out = easel.draw(&st, ctx, (area.w, area.h), |ui| bar::draw(ui, Island::Apps));
+                    let cells: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).map(|s| s.r).collect();
+                    assert_eq!(cells.len(), 18);
+                    assert!(cells[..2].iter().all(|r| r.w == bar::SLOT - 4.0));
+                    assert!(cells[2..].iter().all(|r| r.w >= bar::SLOT + 44.0 - 4.0), "{zone:?}: {cells:?}");
+                    assert_eq!(cells[17].right() + 7.0, area.w);
+                }
+            }
+        }
+    }
+    #[test]
+    fn titles_make_room_only_for_a_visible_pill() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(3072.0, 1728.0);
+        spread(&mut st);
+        (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
+        st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=10).collect(), pinned: false }];
+        st.names.insert("a".into(), "A long title that needs all the available space".repeat(2));
+        // Only the remainder of dividing whole pixels between ten windows may be unused.
+        let filled = |row: &[(Island, Rect)]| {
+            assert_eq!(row[0].0, Island::Apps);
+            assert!((GAP..GAP + 10.0).contains(&(row[1].1.x - row[0].1.right())), "{row:?}");
+        };
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        let quiet = islands(&st, &sh, &mut ctx, None);
+        filled(&quiet);
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let volume = islands(&st, &sh, &mut ctx, None);
+        filled(&volume);
+        assert!(volume[0].1.w < quiet[0].1.w);
+        assert_eq!(volume[1].0, Island::Pill);
+        assert!((volume[1].1.cx() - ctx.w / 2.0).abs() <= 0.5);
+        st.volume_until = None;
+        assert_eq!(islands(&st, &sh, &mut ctx, None), quiet);
+        st.cfg.bar.put(Island::Pill, Some(Zone::Right));
+        assert_eq!(islands(&st, &sh, &mut ctx, None), quiet);
+        st.cfg.pill.at_rest = AtRest::Dot;
+        let dot = islands(&st, &sh, &mut ctx, None);
+        filled(&dot);
+        assert!(dot[0].1.w < quiet[0].1.w && dot[0].1.w > volume[0].1.w);
+        let panel = islands(&st, &sh, &mut ctx, Some((Island::Pill, (456.0, 700.0))));
+        filled(&panel);
+        assert!(panel[0].1.w < dot[0].1.w);
+        st.cfg.bar.put(Island::Pill, None);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), quiet);
+    }
+    #[test]
+    fn titles_give_way_to_icons_and_the_other_islands() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order = Island::ALL.to_vec();
+        st.cfg.bar.several = smooth_core::config::Several::Apart;
+        st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=6).collect(), pinned: true }];
+        st.names.insert("a".into(), "A long title that needs all the available space".into());
+        for edge in Edge::ALL {
+            st.cfg.bar.edge = *edge;
+            for span in [800.0, 1366.0, 1920.0, 2560.0] {
+                (ctx.w, ctx.h) = edge.turn((span, 1080.0));
+                st.cfg.bar.titles = false;
+                let icons = islands(&st, &sh, &mut ctx, None);
+                let n = ctx.apps;
+                st.cfg.bar.titles = true;
+                let titled = islands(&st, &sh, &mut ctx, None);
+                assert_eq!(ctx.apps, n);
+                assert!(icons.iter().map(|i| i.0).eq(titled.iter().map(|i| i.0)));
+                if edge.upright() || n < 6 {
+                    assert_eq!(icons, titled);
+                }
+            }
+        }
     }
     #[test]
     fn knows_when_there_are_more_apps() {
