@@ -1011,6 +1011,8 @@ pub struct Alerts {
     pub flashing: bool,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
+    /// The one in use is where the pointer is, whatever window is in front.
+    pub by_pointer: bool,
     pub codes: bool,
     /// Also over a video or a game.
     pub over_full: bool,
@@ -1284,6 +1286,7 @@ impl Default for Alerts {
             only_ours: false,
             flashing: false,
             screen: TellOn::All,
+            by_pointer: false,
             codes: true,
             over_full: false,
             seconds: 6,
@@ -1394,6 +1397,14 @@ impl Config {
         }
         c.repair();
         c
+    }
+    /// The screen that tells about something new; none if all of them do. `front` is the one with the window in front, if there is one.
+    pub fn told_on(&self, main: isize, front: Option<isize>, pointer: isize) -> Option<isize> {
+        match self.alerts.screen {
+            TellOn::All => None,
+            TellOn::Main => Some(main),
+            TellOn::Used => Some(front.filter(|_| !self.alerts.by_pointer).unwrap_or(pointer)),
+        }
     }
     /// Without ours, those of Windows are all there is.
     pub fn hides_banners(&self) -> bool {
@@ -1902,5 +1913,18 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+
+    #[test]
+    fn the_screen_in_use_has_the_window_in_front_or_the_pointer() {
+        let mut c = Config::default();
+        let (main, front, pointer) = (1, 2, 3);
+        assert_eq!(c.told_on(main, Some(front), pointer), None);
+        c.alerts.screen = TellOn::Main;
+        assert_eq!(c.told_on(main, Some(front), pointer), Some(main));
+        c.alerts.screen = TellOn::Used;
+        assert_eq!((c.told_on(main, Some(front), pointer), c.told_on(main, None, pointer)), (Some(front), Some(pointer)));
+        c.alerts.by_pointer = true;
+        assert_eq!(c.told_on(main, Some(front), pointer), Some(pointer));
     }
 }

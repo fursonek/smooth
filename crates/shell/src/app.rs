@@ -15,7 +15,7 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -3098,21 +3098,11 @@ impl App {
     }
     /// The screen that tells about what has just come; none if all of them do.
     fn teller(&self) -> Option<isize> {
-        let on = match self.st.cfg.alerts.screen {
-            TellOn::All => return None,
-            TellOn::Main => self.st.main,
-            TellOn::Used => {
-                // What is in front may be the desktop, which is on all of them.
-                let front = wins::foreground();
-                let window = self.st.wins.iter().any(|w| w.hwnd == front) || self.screens.iter().any(|s| s.input == front);
-                let at = self.pointer();
-                if window {
-                    wins::monitor_of(front)
-                } else {
-                    util::monitor_at(at.0, at.1)
-                }
-            }
-        };
+        // What is in front may be the desktop, which is on all of them.
+        let front = wins::foreground();
+        let window = self.st.wins.iter().any(|w| w.hwnd == front) || self.screens.iter().any(|s| s.input == front);
+        let at = self.pointer();
+        let on = self.st.cfg.told_on(self.st.main, window.then(|| wins::monitor_of(front)), util::monitor_at(at.0, at.1))?;
         self.screens.iter().any(|s| s.m.id == on).then_some(on)
     }
     /// A message of our own.

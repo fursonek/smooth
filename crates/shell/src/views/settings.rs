@@ -470,6 +470,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.only_ours",
             "alerts.flashing",
             "alerts.screen",
+            "alerts.by_pointer",
             "alerts.codes",
             "alerts.over_full",
             "alerts.seconds",
@@ -1104,6 +1105,9 @@ fn alerts(l: &mut List) {
     l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
     if cfg.bar.all_screens {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
+        if cfg.alerts.screen == TellOn::Used {
+            l.toggle(tr("The one the pointer is on"), "", cfg.alerts.by_pointer, |c| c.alerts.by_pointer ^= true);
+        }
     }
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
     l.toggle(tr("Over full screen"), tr("New ones and login codes also show over a video or a game"), cfg.alerts.over_full, |c| c.alerts.over_full ^= true);
