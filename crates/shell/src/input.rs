@@ -12,7 +12,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use smooth_core::config::{Bar, General, Island, Scrolling, Symbol, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
@@ -834,6 +834,10 @@ impl App {
                             _ => spot.alt,
                         };
                         self.act(act, at);
+                    }
+                    Button::Middle if mutes(&self.st, slot, &spot.act) => {
+                        self.act(Act::Mute, at);
+                        self.volume_shown();
                     }
                     Button::Middle => match spot.act {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
@@ -2420,6 +2424,11 @@ fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
     open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, _)))
 }
 
+/// Whether the middle button turns the sound off and on there: on the symbols by the clock, if the speaker is one of them.
+fn mutes(st: &State, slot: Slot, act: &Act) -> bool {
+    slot == Slot::Bar(Island::Status) && matches!(act, Act::Toggle(What::Quick(Quick::Main))) && st.cfg.status.shows(Symbol::Sound)
+}
+
 /// Whether that is in the open panel: beside the bar, or in the island `own` that has grown into it.
 fn inside(slot: Slot, own: Option<Island>) -> bool {
     slot == Slot::Pop || matches!(slot, Slot::Bar(i) if own == Some(i))
@@ -2528,6 +2537,18 @@ mod tests {
         assert_eq!(reach(&st, 1, bar, &Act::Toggle(more.clone())), Some(Reach::Panel(more)));
         assert_eq!(reach(&st, 1, Slot::Pop, &app), Some(Reach::Window(1)));
         assert_eq!(reach(&st, 1, Slot::Bar(Island::Status), &Act::ShowDesktop), Some(Reach::Desktop));
+    }
+
+    #[test]
+    fn the_middle_button_mutes_on_the_symbols_by_the_clock() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let (status, symbols) = (Slot::Bar(Island::Status), Act::Toggle(What::Quick(Quick::Main)));
+        assert!(mutes(&st, status, &symbols));
+        assert!(!mutes(&st, status, &Act::Toggle(What::Home)), "the clock has nothing to do with the sound");
+        assert!(!mutes(&st, Slot::Pop, &symbols));
+        st.cfg.status.show(Symbol::Sound, false);
+        assert!(!mutes(&st, status, &symbols), "nobody would see it there");
     }
 
     #[test]
