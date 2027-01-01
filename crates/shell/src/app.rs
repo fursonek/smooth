@@ -1456,7 +1456,7 @@ impl App {
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
-            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Call(Call::Show) => self.open(What::Settings(self.st.settings_page), None, None),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -2916,6 +2916,9 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
+        if let What::Settings(p) = &what {
+            self.st.settings_page = *p;
+        }
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.theirs.replaced(self.shown.panel.as_ref().map(|p| &p.what), &what);
