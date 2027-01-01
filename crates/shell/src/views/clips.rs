@@ -57,11 +57,10 @@ pub fn draw(ui: &mut Ui) {
     ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
     // With something typed, the space belongs to the search.
     let space = (!st.peek && st.draft(Field::Clips).is_empty()).then(|| (tr("Space"), tr("Enlarge")));
-    for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy"))].into_iter().chain(space).chain([
-        ("Ctrl + P", tr("Keep")),
-        ("Del", tr("Delete")),
-        ("Esc", if st.peek { tr("Back") } else { tr("Close") }),
-    ]) {
+    // While several are chosen, how to choose more takes the place of what is for a single one.
+    let select = format!("Ctrl + {}", tr("Space"));
+    let (space, second) = if st.marked.is_empty() { (space, ("Ctrl + Enter", tr("Only copy"))) } else { (None, (select.as_str(), tr("Select"))) };
+    for (key, what) in [("Enter", tr("Paste")), second].into_iter().chain(space).chain([("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", if st.peek { tr("Back") } else { tr("Close") })]) {
         if foot.w < ui.p.measure(key, 11.0, 600) + ui.p.measure(what, 11.5, 400) + 19.0 {
             break;
         }
@@ -165,11 +164,26 @@ fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
     if on {
         ui.out.ring = Some((q, radius));
     }
-    let label = format!("{}, {}", title(i), ago(ui.st, i.at));
+    let mut label = format!("{}, {}", title(i), ago(ui.st, i.at));
+    if let Some(n) = marked(ui.st, i) {
+        label += &format!(", {} {n}", tr("Selected"));
+    }
     let s = ui.spot(q, &label, radius, Act::Paste(i.id));
     s.role = Role::Radio(on);
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
+}
+/// Its place among those that are pasted together.
+fn marked(st: &State, i: &StashItem) -> Option<usize> {
+    st.marked.iter().position(|m| *m == i.id).map(|n| n + 1)
+}
+/// The number of its place, in the corner of its picture.
+fn badge(ui: &Ui, i: &StashItem, tile: Rect) {
+    if let Some(n) = marked(ui.st, i) {
+        let b = rect(tile.x - 2.0, tile.y - 2.0, 20.0, 20.0);
+        ui.p.fill(b, 10.0, ui.c.accent);
+        ui.center(&n.to_string(), b, 11.0, 600, ui.c.on_accent);
+    }
 }
 fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let (st, c) = (ui.st, ui.c);
@@ -179,7 +193,9 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
         return;
     }
     let mut r = q.inset(5.0, 0.0);
-    tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 10.0);
+    let face = r.cut_left(44.0).center(43.0, 43.0);
+    tile(ui, i, face, 10.0);
+    badge(ui, i, face);
     r.cut_left(12.0);
     r.cut_right(5.0);
     if n == st.selected {
@@ -202,6 +218,7 @@ fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let mut a = q.inset(5.0, 5.0);
     let line = a.cut_bottom(20.0);
     tile(ui, i, a, 11.0);
+    badge(ui, i, rect(a.x + 7.0, a.y + 7.0, a.w, a.h));
     if i.pinned {
         let b = rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0);
         ui.p.fill(b, 10.0, c.accent);
@@ -307,7 +324,10 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
     }
     row.cut_right(6.0);
-    ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
+    match st.marked.len() {
+        0 => ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id)),
+        n => ui.button(row, None, &format!("{} · {n}", tr("Paste")), Kind::Primary, Act::PasteMarked),
+    };
     a.cut_bottom(10.0);
 
     let mut facts = vec![ago(st, i.at), about(i)];

@@ -348,8 +348,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::PASTE, tr("Paste"), Act::Paste(*id)),
                 i(g::COPY, tr("Copy"), Act::StashCopy(*id)),
                 i(if x.pinned { g::UNPIN } else { g::PIN }, if x.pinned { tr("Unpin") } else { tr("Keep") }, Act::StashPin(*id)),
-                None,
             ];
+            // Several can be pasted at once.
+            v.extend(st.stash.go_together(*id, *id).then(|| i(g::CHECK, tr("Select"), Act::StashMark(*id))));
+            v.push(None);
             match &x.kind {
                 StashKind::Files(f) => {
                     if let Some(f) = f.first() {

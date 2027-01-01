@@ -294,6 +294,39 @@ impl Stash {
     pub fn get(&self, id: u64) -> Option<&StashItem> {
         self.items.iter().find(|i| i.id == id)
     }
+    /// Can these two be pasted as one? Texts become one text, files and pictures a list of files. A login code stays alone.
+    pub fn go_together(&self, a: u64, b: u64) -> bool {
+        let text = |id| {
+            self.get(id).and_then(|i| match i.kind {
+                StashKind::Text(_) => Some(true),
+                StashKind::Files(_) | StashKind::Image(_) => Some(false),
+                StashKind::Code { .. } => None,
+            })
+        };
+        text(a).is_some_and(|x| text(b) == Some(x))
+    }
+    /// All of these as one thing, in their order: each text on a line of its own.
+    pub fn together(&self, ids: &[u64]) -> Option<StashKind> {
+        let all: Vec<&StashItem> = ids.iter().filter_map(|id| self.get(*id)).collect();
+        let first = all.first()?.id;
+        if !all.iter().all(|i| self.go_together(first, i.id)) {
+            return None;
+        }
+        let (mut texts, mut files) = (vec![], vec![]);
+        for i in all {
+            match &i.kind {
+                // Whoever copies a whole line has its end already.
+                StashKind::Text(t) => texts.push(t.trim_end_matches(['\r', '\n'])),
+                StashKind::Files(f) => files.extend(f.iter().cloned()),
+                StashKind::Image(p) => files.push(p.clone()),
+                StashKind::Code { .. } => {}
+            }
+        }
+        // The same file twice would only be a question of the program that gets it.
+        let mut seen = HashSet::new();
+        files.retain(|f| seen.insert(f.clone()));
+        Some(if files.is_empty() { StashKind::Text(texts.join("\r\n")) } else { StashKind::Files(files) })
+    }
     pub fn remove(&mut self, id: u64) -> Vec<String> {
         let (gone, keep) = std::mem::take(&mut self.items).into_iter().partition(|i| i.id == id);
         self.items = keep;
@@ -376,6 +409,19 @@ mod tests {
         assert!(gone(31).is_empty());
         assert_eq!(gone(51).len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn several_things_become_one() {
+        let mut s = Stash::default();
+        let files = |f: &[&str]| StashKind::Files(f.iter().map(|f| f.to_string()).collect());
+        for k in [text("a\r\n"), text("b\nc"), files(&["x", "y"]), files(&["y"]), image(1), StashKind::Code { code: "1234".into(), from: "Bank".into() }] {
+            s.push(k, 1, None);
+        }
+        assert_eq!(s.together(&[2, 1]), Some(text("b\nc\r\na")), "in the order they were chosen");
+        assert_eq!(s.together(&[3, 5, 4]), Some(files(&["x", "y", "1.png"])));
+        assert_eq!([s.together(&[1, 3]), s.together(&[1, 6]), s.together(&[6]), s.together(&[]), s.together(&[99])], [const { None }; 5]);
+        assert_eq!(s.together(&[1, 99]), Some(text("a")), "one is gone by now");
+        assert!(s.go_together(3, 5) && !s.go_together(1, 3) && !s.go_together(6, 6));
     }
     #[test]
     fn a_number_is_never_given_twice() {

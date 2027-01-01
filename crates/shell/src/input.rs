@@ -812,6 +812,11 @@ impl App {
                 match button {
                     Button::Left => {
                         let opens = matches!(spot.act, Act::Toggle(_));
+                        if let Act::Paste(id) = spot.act {
+                            if win::held(VK_CONTROL) {
+                                return self.act(Act::StashMark(id), at);
+                            }
+                        }
                         self.act(spot.act.app().filter(|_| shift).cloned().map_or(spot.act, Act::NewWindow), at);
                         self.opened = opens.then(|| (self.pointer(), Instant::now()));
                     }

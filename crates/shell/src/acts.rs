@@ -371,6 +371,8 @@ impl App {
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
+            Act::StashMark(id) => self.mark_clip(id),
+            Act::PasteMarked => self.paste_marked(),
             Act::Words(path) => {
                 self.close(true);
                 jobs::words(&self.link, path);
