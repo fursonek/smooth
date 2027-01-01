@@ -439,6 +439,8 @@ pub struct Switcher {
     pub place: SwitcherAt,
     /// Pointing at a window does not choose it.
     pub by_click: bool,
+    /// Every window has its button to close it, not only the one that is pointed at.
+    pub close_all: bool,
     /// Leave out the windows on other screens.
     pub this_screen: bool,
     /// Alt and the key above Tab goes through the windows of the app in front.

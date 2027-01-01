@@ -330,7 +330,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Home
         }
-        "switcher" => {
+        "switcher" | "switcher-close" => {
+            st.cfg.switcher.close_all = name == "switcher-close";
             st.pointed = st.switch.get(st.selected).copied();
             What::Switcher
         }
