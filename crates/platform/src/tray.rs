@@ -178,9 +178,18 @@ impl Located {
         Self { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place }
     }
 }
-/// The one under the pointer, and the one clicked last: its menu stays after the pointer has gone.
+/// The one under the pointer, the one clicked last, and recently touched icons so async hover popups
+/// (e.g. QQ message preview) still receive Smooth's icon rect instead of Explorer's hidden top-right taskbar.
 static HOVERED: Mutex<Option<Located>> = Mutex::new(None);
 static CLICKED: Mutex<Option<Located>> = Mutex::new(None);
+static REMEMBERED: Mutex<Vec<Located>> = Mutex::new(Vec::new());
+
+fn remember_located(loc: Located) {
+    let mut list = REMEMBERED.lock().unwrap();
+    list.retain(|x| !(if loc.guid != 0 { x.guid == loc.guid } else { x.guid == 0 && x.hwnd == loc.hwnd && x.uid == loc.uid }));
+    list.insert(0, loc);
+    list.truncate(32);
+}
 
 /// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there. It asks
 /// twice, for the corner and for the size. Explorer would name a place on its hidden taskbar.
@@ -740,7 +749,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
                     let look = |i: &Mutex<Option<Located>>| i.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i));
-                    if let Some(at) = look(&HOVERED).or_else(|| look(&CLICKED)) {
+                    let remembered = || REMEMBERED.lock().unwrap().iter().find_map(|i| whereabouts(bytes, i));
+                    if let Some(at) = look(&HOVERED).or_else(|| look(&CLICKED)).or_else(remembered) {
                         return LRESULT(at);
                     }
                 }
@@ -1038,6 +1048,7 @@ impl Hover {
         let Some((_, at, _)) = &mut self.over else { return };
         // Known before the owner hears of the pointer, since it may ask at once.
         *HOVERED.lock().unwrap() = Some(Located::new(i, place));
+        remember_located(Located::new(i, place));
         if std::mem::replace(at, (x, y)) != (x, y) {
             tell(i, WM_MOUSEMOVE, x, y);
         }
@@ -1051,6 +1062,10 @@ impl Hover {
                 tell(i, NIN_POPUPOPEN, *x, *y);
             }
         }
+    }
+    /// Currently hovered tray icon owner window and PID, if any.
+    pub fn owner(&self) -> Option<(isize, u32)> {
+        self.over.as_ref().map(|(i, _, _)| (i.hwnd, owner_pid(i)))
     }
     pub fn end(&mut self) {
         let Some((i, (x, y), rested)) = self.over.take() else { return };
@@ -1069,6 +1084,7 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
             return;
         }
         *CLICKED.lock().unwrap() = Some(Located::new(i, place));
+        remember_located(Located::new(i, place));
         let _ = AllowSetForegroundWindow(owner_pid(i));
         let send = |msg| tell(i, msg, x, y);
         send(WM_MOUSEMOVE);
