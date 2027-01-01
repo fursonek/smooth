@@ -7,8 +7,8 @@ use smooth_core::config::Edge;
 use smooth_core::layout::Sides;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -137,6 +137,10 @@ fn set_state(state: u32) {
     }
 }
 
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Whoever asks Explorer for something waits for its answer, and on some computers that takes very long. So a thread
 /// of its own does the asking, one thing after the other, and the interface never stands still for it.
 fn ask(what: impl FnOnce() + Send + 'static) {
@@ -147,31 +151,27 @@ fn ask(what: impl FnOnce() + Send + 'static) {
         crate::util::thread("taskbar", move || {
             for job in rx {
                 job();
-                let mut open = OPEN.lock().unwrap();
-                *open = (open.0 - 1, Some(Instant::now()));
+                let mut open = lock_unpoisoned(&OPEN);
+                *open = (open.0.saturating_sub(1), Some(Instant::now()));
             }
         });
         tx
     });
-    OPEN.lock().unwrap().0 += 1;
+    lock_unpoisoned(&OPEN).0 += 1;
     let _ = asker.send(Box::new(what));
 }
 /// How many questions have no answer yet, and when the last answer came.
 static OPEN: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
 /// Has Explorer done all it was asked for, and that long ago? Until then the room it keeps can still be the old one.
 pub fn calm(time: Duration) -> bool {
-    let open = OPEN.lock().unwrap();
+    let open = lock_unpoisoned(&OPEN);
     open.0 == 0 && open.1.is_none_or(|t| t.elapsed() >= time)
 }
-/// Wait until all that was asked so far is done, but not for longer than that.
-pub fn finish(time: Duration) -> bool {
-    let (tx, rx) = channel();
-    ask(move || {
-        let _ = tx.send(());
-    });
+fn wait_pumping(rx: &Receiver<()>, time: Duration) -> bool {
     let since = Instant::now();
     loop {
-        match rx.recv_timeout(Duration::from_millis(5)) {
+        let left = time.saturating_sub(since.elapsed());
+        match rx.recv_timeout(left.min(Duration::from_millis(5))) {
             Ok(()) => return true,
             Err(RecvTimeoutError::Timeout) if since.elapsed() < time => unsafe {
                 // Explorer may be waiting for one of our windows itself. This lets them answer, and nothing else.
@@ -180,6 +180,32 @@ pub fn finish(time: Duration) -> bool {
             Err(_) => return false,
         }
     }
+}
+/// Run a task on a short-lived thread outside `ASKER`/`OPEN` and wait at most `time`, pumping sent messages.
+fn run_bounded(time: Duration, what: impl FnOnce() + Send + 'static) -> bool {
+    let (tx, rx) = channel();
+    if std::thread::Builder::new()
+        .name("taskbar-restore".into())
+        .spawn(move || {
+            what();
+            let _ = tx.send(());
+        })
+        .is_err()
+    {
+        return false;
+    }
+    if time.is_zero() {
+        return false;
+    }
+    wait_pumping(&rx, time)
+}
+/// Wait until all that was asked so far is done, but not for longer than that.
+pub fn finish(time: Duration) -> bool {
+    let (tx, rx) = channel();
+    ask(move || {
+        let _ = tx.send(());
+    });
+    wait_pumping(&rx, time)
 }
 
 /// Kept on a taskbar that was made clear, so whoever puts it back knows, also another process. The value says what
@@ -313,6 +339,11 @@ pub fn give_back(time: Duration) {
     if !time.is_zero() {
         finish(time);
     }
+}
+/// Put everything back directly on a short-lived thread, bypassing `ASKER` and `OPEN` so a dead or stuck
+/// taskbar worker during a panic cannot block recovery.
+pub fn give_back_now(time: Duration) {
+    let _ = run_bounded(time, restore);
 }
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
@@ -583,5 +614,33 @@ mod tests {
         drop(tx);
         assert!(finish(Duration::from_secs(5)));
         assert_eq!(order.iter().collect::<Vec<_>>(), [1, 2]);
+    }
+    #[test]
+    fn run_bounded_bypasses_open_lock_and_bounds_hang() {
+        // Even if OPEN is held (e.g. a panicked worker left it locked), direct recovery must not block on it.
+        let held = lock_unpoisoned(&OPEN);
+        assert!(run_bounded(Duration::from_secs(2), || {}));
+        drop(held);
+
+        // A hung restore still returns within the bounded wait instead of blocking panic exit.
+        let (tx, rx) = channel::<()>();
+        let since = Instant::now();
+        assert!(!run_bounded(Duration::from_millis(30), move || {
+            let _ = rx.recv();
+        }));
+        assert!(since.elapsed() < Duration::from_secs(1));
+        drop(tx);
+    }
+    #[test]
+    fn open_lock_recovers_after_poison() {
+        let m = std::sync::Arc::new(Mutex::new((1usize, None::<Instant>)));
+        let poisoned = m.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = poisoned.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(m.is_poisoned());
+        assert_eq!(lock_unpoisoned(&m).0, 1);
     }
 }
