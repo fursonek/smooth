@@ -475,20 +475,29 @@ fn symbols(st: &State) -> Vec<Symbol> {
 pub fn opens_quick(st: &State) -> bool {
     symbols(st).iter().any(|s| !matches!(s, Symbol::Microphone | Symbol::Camera))
 }
-/// What they say, in words.
-pub fn status(st: &State) -> Vec<String> {
-    let words = |s: &Symbol| match s {
+fn symbol_text(st: &State, s: Symbol) -> Option<String> {
+    match s {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
         Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
         Symbol::Network if st.net.name.is_empty() => Some(tr("Not connected").to_string()),
-        Symbol::Network => Some(st.net.name.clone()),
+        Symbol::Network => {
+            let mut out = st.net.name.clone();
+            if let Some(w) = st.net.networks.iter().find(|w| w.connected && !w.ssid.is_empty() && !w.ssid.eq_ignore_ascii_case(&out)) {
+                out.push('\n');
+                out.push_str(&w.ssid);
+            }
+            Some(out)
+        }
         Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
         Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
         Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
-    };
-    symbols(st).iter().filter_map(words).collect()
+    }
+}
+/// What they say, in words.
+pub fn status(st: &State) -> Vec<String> {
+    symbols(st).into_iter().filter_map(|s| symbol_text(st, s)).collect()
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
@@ -683,36 +692,55 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let shown = symbols(st);
             if !shown.is_empty() {
-                let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
-                        }
-                        match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
-                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
-                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
-                            (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
-                                let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
-                                if number {
-                                    f.step(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
-                                }
-                            }
-                            _ => {}
-                        }
+                let side = if f.down { 4.0 } else { 5.0 };
+                f.gap(4.0);
+                for (n, s) in shown.iter().enumerate() {
+                    if n > 0 {
+                        f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 1.0 } else { 2.0 });
                     }
-                });
+                    let from = f.x;
+                    f.gap(side);
+                    match (s, &st.battery) {
+                        (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
+                        (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
+                        // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+                        (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+                        (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+                        (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+                        (Symbol::Battery, Some(b)) => {
+                            f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                            let low = b.percent <= Status::LOW && !b.plugged;
+                            let number = match st.cfg.status.battery_percent {
+                                Percentage::Always => true,
+                                Percentage::Low => low,
+                                Percentage::Never => false,
+                            };
+                            if number {
+                                f.step(3.0);
+                                f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+                            }
+                        }
+                        _ => {}
+                    }
+                    f.gap(side);
+                    let r = f.since(from, 4.0);
+                    let detail = symbol_text(st, *s).unwrap_or_default();
+                    let label = match s {
+                        Symbol::Microphone => tr("Microphone"),
+                        Symbol::Camera => tr("Camera in use"),
+                        Symbol::Network => tr("Network"),
+                        Symbol::Sound => tr("Sound"),
+                        Symbol::Battery => tr("Battery"),
+                        _ => tr("Quick settings"),
+                    };
+                    if let Some(ui) = &mut f.ui {
+                        let spot = ui.spot(r, label, 14.0, Act::Toggle(What::Quick(Quick::Main)));
+                        spot.alt = Act::Open(What::Menu(Menu::Bar));
+                        spot.tip = (!detail.is_empty()).then_some(detail.clone());
+                        spot.detail = detail;
+                    }
+                }
+                f.gap(4.0);
             }
             // All of a date in numbers is too long for an upright bar.
             let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });

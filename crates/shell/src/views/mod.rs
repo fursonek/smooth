@@ -218,7 +218,12 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh),
-        What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Tip(t) => {
+            let lines: Vec<&str> = t.lines().collect();
+            let max_w = lines.iter().map(|l| sh.measure(l, 12.5, 400, None).0).fold(0.0f32, f32::max);
+            let h = if lines.len() <= 1 { 30.0 } else { 12.0 + lines.len() as f32 * 18.0 };
+            (max_w.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, h)
+        }
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
@@ -269,7 +274,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
-            ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+            let lines: Vec<&str> = t.lines().collect();
+            if lines.len() <= 1 {
+                ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text);
+            } else {
+                let mut box_r = a.inset(11.0, 6.0);
+                for (i, line) in lines.iter().enumerate() {
+                    ui.text(line, box_r.cut_top(18.0), 12.5, 400, if i == 0 { ui.c.text } else { ui.c.dim });
+                }
+            }
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
