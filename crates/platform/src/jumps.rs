@@ -174,9 +174,18 @@ mod tests {
                 end,
             ]
             .concat();
-            let j = Jump { label: "Project [SSH: box]".into(), exe: r"C:\Windows\explorer.exe".into(), args: "--folder x".into() };
-            let want = [Group::default(), Group { title: String::new(), jumps: vec![j.clone()] }, Group { title: "Recent".into(), jumps: vec![j.clone(), j] }];
-            assert_eq!(parse(&file), want);
+            // IShellLinkW::SetPath resolves the real NTFS casing (e.g. C:\WINDOWS on some installs).
+            let norm = |mut groups: Vec<Group>| {
+                for g in &mut groups {
+                    for j in &mut g.jumps {
+                        j.exe = j.exe.to_ascii_lowercase();
+                    }
+                }
+                groups
+            };
+            let j = Jump { label: "Project [SSH: box]".into(), exe: r"c:\windows\explorer.exe".into(), args: "--folder x".into() };
+            let want = vec![Group::default(), Group { title: String::new(), jumps: vec![j.clone()] }, Group { title: "Recent".into(), jumps: vec![j.clone(), j] }];
+            assert_eq!(norm(parse(&file)), want);
             // Cut off anywhere it gives what came before, and never more.
             for n in 0..file.len() {
                 assert!(parse(&file[..n]).len() <= 3);
