@@ -1255,6 +1255,14 @@ impl State {
         let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key).collect::<Vec<_>>();
         bar.tray_pins.iter().flat_map(of).collect()
     }
+    /// The graphics card an island or panel on that screen is about: the chosen one, which comes first, or the one of
+    /// the screen, or else the busiest, which comes first as well.
+    pub fn card_on(&self, monitor: isize) -> Option<&os::stats::Gpu> {
+        let all = &self.stats.gpus;
+        let chosen = all.first().filter(|g| g.name == self.cfg.bar.card);
+        let here = || smooth_core::gpu::of_screen(all.iter().map(|g| g.screens.as_slice()), monitor).map(|i| &all[i]);
+        chosen.or_else(here).or(all.first())
+    }
     /// The names of the graphics cards. Two of the same model cannot be told apart.
     pub fn cards(&self) -> Vec<&str> {
         let mut all: Vec<&str> = self.stats.gpus.iter().map(|g| g.name.as_str()).collect();

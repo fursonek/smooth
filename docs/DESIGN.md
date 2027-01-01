@@ -568,7 +568,8 @@ at work. Before, it was how much it got done compared with its normal clock (`% 
 Windows counts for every engine of every graphics card how long it ran for which program (`GPU Engine`), whoever made the card. `platform/counters.rs`
 asks for these counters directly. The library that is meant for it (PDH) gives the same numbers, but takes a third of a second and 6 MB to begin with; a
 reading takes less than a millisecond either way. `core/gpu.rs` adds up the programs on each engine, and the busiest engine stands for the card. With
-several cards the busiest one is shown, and it stays until another has clearly more to do, unless one was chosen by its name. The temperature comes from the
+several cards the busiest one is shown, and it stays until another has clearly more to do, unless one was chosen by its name. Where screens hang on
+more than one card, the island and the panel of a screen are about the card that drives it instead (`EnumOutputs` of DXGI says which). The temperature comes from the
 driver through Windows (`D3DKMT_ADAPTER_PERFDATA`), where it tells one, and is asked for only of the card that is shown: a card that sleeps in a laptop
 would wake up for it. So one that was chosen does not show it either while it has nothing to do, if it is not the one with the main screen.
 

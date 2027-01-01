@@ -1030,6 +1030,7 @@ impl App {
                     adapter: self.st.cfg.bar.adapter.clone(),
                     gpu: card || gpu,
                     card: self.st.cfg.bar.card.clone(),
+                    screen: self.shown.panel.as_ref().filter(|_| card).map_or(0, |p| p.monitor),
                     celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
                     top: match widget {
                         Some(Island::Memory) => Some(stats::By::Memory),

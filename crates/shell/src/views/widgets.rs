@@ -104,13 +104,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Gpu => {
             meter_title(ui, &mut a, tr("Graphics card"), "");
-            let Some((g, others)) = st.stats.gpus.split_first() else {
+            let Some(g) = st.card_on(ui.ctx.monitor) else {
                 return ui.empty(a, g::INFO, tr("No graphics card found"), "");
             };
             lately(ui, &mut a, g.load, st.gpu.of(g.id));
             let r = a.cut_top(CARD);
             card(ui, rect(r.x, r.y - 4.0, r.w, r.h - 4.0), g);
-            for g in others {
+            for g in st.stats.gpus.iter().filter(|o| o.id != g.id) {
                 let mut r = a.cut_top(LINE);
                 ui.right(&percent(g.load), r.cut_right(48.0).offset(-14.0, 0.0), 12.0, 600, c.dim);
                 ui.text(&g.name, r.inset(14.0, 0.0), 12.0, 400, c.dim);

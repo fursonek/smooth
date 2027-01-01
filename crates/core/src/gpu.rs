@@ -77,6 +77,13 @@ pub fn engine(name: &str) -> Option<(u32, u64, u32)> {
     Some((pid.parse().ok()?, id, part << 16 | engine))
 }
 
+/// The card a screen hangs on, by its place in `screens`, which lists those of each card. Only where screens hang on more
+/// than one card: otherwise the screen says nothing about which card is meant.
+pub fn of_screen<'a>(screens: impl Iterator<Item = &'a [isize]> + Clone, screen: isize) -> Option<usize> {
+    let several = screens.clone().filter(|s| !s.is_empty()).count() > 1;
+    several.then(|| screens.into_iter().position(|s| s.contains(&screen)))?
+}
+
 /// Which card stands for all of them: the busiest, but not a different one with every reading.
 #[derive(Default)]
 pub struct Choice {
@@ -125,6 +132,16 @@ impl Past {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_has_its_card_only_where_screens_hang_on_several() {
+        let at = |cards: &[&[isize]], screen| of_screen(cards.iter().copied(), screen);
+        assert_eq!((at(&[&[1], &[2]], 1), at(&[&[1], &[2]], 2)), (Some(0), Some(1)));
+        assert_eq!(at(&[&[], &[1], &[2, 3]], 3), Some(2));
+        // A laptop with one screen on the small card: the big one may still be the one to show.
+        assert_eq!(at(&[&[1], &[]], 1), None);
+        assert_eq!(at(&[&[1], &[2]], 9), None);
+    }
     #[test]
     fn names_say_who_works_which_engine() {
         assert_eq!(engine("pid_1328_luid_0x00000000_0x00015462_phys_0_eng_13_engtype_Video Codec 1"), Some((1328, 0x15462, 13)));

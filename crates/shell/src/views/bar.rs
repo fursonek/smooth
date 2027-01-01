@@ -170,14 +170,21 @@ pub fn draw(ui: &mut Ui, i: Island) {
 /// The meters, which need no new picture while what they say stays the same.
 pub fn meters(st: &State) -> [(u32, String); 5] {
     use super::topic::*;
-    [(MEMORY, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
+    [(MEMORY, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| {
+        // Each screen may have a card of its own, so all of them count.
+        let says = match i {
+            Island::Gpu => cards_on_bars(st).map(|g| card_says(st, shows(st, Some(g)))).collect::<Vec<_>>().join(" "),
+            _ => detail(st, i, 0),
+        };
+        (t, says)
+    })
 }
 /// Those with a curve. It moves on even then.
 pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
         _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
+        Meters::Full if cards_on_bars(st).any(|g| shows(st, Some(g)).1 == GpuShows::Load) => CPU | GPU,
         Meters::Full => CPU,
         _ => 0,
     }
@@ -191,8 +198,10 @@ fn disk(st: &State) -> Option<Disk> {
     Some(all.fold(one, |a, d| Disk { letter: ALL, free: a.free + d.free, total: a.total + d.total, busy: a.busy.max(d.busy), ..a }))
 }
 /// The graphics card, and what there is to tell about it. Not every one knows its temperature.
-fn gpu(st: &State) -> (Option<&Gpu>, GpuShows) {
-    let g = st.stats.gpus.first();
+fn gpu(st: &State, monitor: isize) -> (Option<&Gpu>, GpuShows) {
+    shows(st, st.card_on(monitor))
+}
+fn shows<'a>(st: &State, g: Option<&'a Gpu>) -> (Option<&'a Gpu>, GpuShows) {
     (g, if g.is_some_and(|g| g.celsius.is_none()) && st.cfg.bar.gpu == GpuShows::Temperature { GpuShows::Load } else { st.cfg.bar.gpu })
 }
 /// The downloaded file the pill tells about, in the list of what was copied.
@@ -201,18 +210,26 @@ pub fn offered(st: &State) -> Option<u64> {
     st.stash.items.iter().find(|i| matches!(&i.kind, StashKind::Files(f) if f[..] == [p.clone()])).map(|i| i.id)
 }
 
+fn card_says(st: &State, card: (Option<&Gpu>, GpuShows)) -> String {
+    match card {
+        (None, _) => String::new(),
+        (Some(g), GpuShows::Load) => percent(g.load),
+        (Some(g), GpuShows::Memory) => percent(part(g.used, g.total)) + comma() + &bytes(g.used),
+        (Some(g), GpuShows::Temperature) => g.celsius.map(|t| temperature(st, t)).unwrap_or_default(),
+    }
+}
+/// The cards some island can be about: the first, and those with a screen.
+fn cards_on_bars(st: &State) -> impl Iterator<Item = &Gpu> {
+    st.stats.gpus.iter().enumerate().filter(|(i, g)| *i == 0 || !g.screens.is_empty()).map(|c| c.1)
+}
+
 /// What an island says, in words.
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
         Island::Cpu => percent(s.cpu),
-        Island::Gpu => match gpu(st) {
-            (None, _) => String::new(),
-            (Some(g), GpuShows::Load) => percent(g.load),
-            (Some(g), GpuShows::Memory) => percent(part(g.used, g.total)) + comma() + &bytes(g.used),
-            (Some(g), GpuShows::Temperature) => g.celsius.map(|t| temperature(st, t)).unwrap_or_default(),
-        },
+        Island::Gpu => card_says(st, gpu(st, monitor)),
         Island::Disk => disk(st).map_or(String::new(), |d| {
             let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
             which
@@ -766,7 +783,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
-        Island::Gpu => match gpu(st) {
+        Island::Gpu => match gpu(st, ctx.monitor) {
             (Some(g), GpuShows::Memory) => filled(f, form, CARD, g.used, g.total),
             (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => {
                 if form != Meters::Number {

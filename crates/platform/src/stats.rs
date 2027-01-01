@@ -62,6 +62,8 @@ pub struct Ask {
     pub gpu: bool,
     /// The name of a graphics card; empty for the busiest.
     pub card: String,
+    /// The screen whose panel about the card is open, or 0. With no name, its card stands for all.
+    pub screen: isize,
     pub celsius: bool,
     /// The programs that take the most of something, and which processes have a window.
     pub top: Option<(By, HashSet<u32>)>,
@@ -147,7 +149,7 @@ impl Sampler {
         }
         self.disks = list.clone();
         let gpus = if ask.gpu {
-            self.cards.sample(ask.celsius, &ask.card)
+            self.cards.sample(ask.celsius, &ask.card, ask.screen)
         } else {
             self.cards.rest();
             vec![]
