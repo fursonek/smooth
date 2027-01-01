@@ -101,6 +101,9 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
+    fn weather(&mut self, s: Sky, day: bool, size: f32, col: Color) {
+        self.add(size + 2.0, |ui, r| ui.p.svg(sky_glyph(s, day), r, size, Align::Center, col));
+    }
     /// Between a sign and its number. They are closer below each other.
     fn step(&mut self, w: f32) {
         self.x += if self.down { 2.0 } else { w };
@@ -367,16 +370,17 @@ pub fn curve(ui: &Ui, r: Rect, loads: &std::collections::VecDeque<f32>, n: usize
     ui.p.chart(r, &all, width, load_color(&ui.c, last), true);
 }
 
-pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
+pub fn sky_glyph(s: Sky, day: bool) -> &'static [u8] {
     match s {
-        Sky::Clear if day => "☀️",
-        Sky::Clear => "🌙",
-        Sky::Partly if day => "⛅",
-        Sky::Partly | Sky::Cloudy => "☁️",
-        Sky::Fog => "🌫️",
-        Sky::Rain => "🌧️",
-        Sky::Snow => "🌨️",
-        Sky::Storm => "⛈️",
+        Sky::Clear if day => include_bytes!("../../assets/weather/sunny.svg"),
+        Sky::Clear => include_bytes!("../../assets/weather/moon.svg"),
+        Sky::Partly if day => include_bytes!("../../assets/weather/partly_cloudy_day.svg"),
+        Sky::Partly => include_bytes!("../../assets/weather/partly_cloudy_night.svg"),
+        Sky::Cloudy => include_bytes!("../../assets/weather/cloudy.svg"),
+        Sky::Fog => include_bytes!("../../assets/weather/fog.svg"),
+        Sky::Rain => include_bytes!("../../assets/weather/rain.svg"),
+        Sky::Snow => include_bytes!("../../assets/weather/snow.svg"),
+        Sky::Storm => include_bytes!("../../assets/weather/thunderstorm.svg"),
     }
 }
 fn in_units(st: &State, t: f32) -> (i32, &'static str) {
@@ -655,7 +659,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             };
             if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                    f.weather(w.sky, w.day, 16.0, c.text);
                     f.step(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
@@ -1272,7 +1276,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
             (AtRest::Weather, Some(w)) => {
                 f.gap(16.0);
-                f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
+                f.weather(w.sky, w.day, 18.0, c.text);
                 f.gap(8.0);
                 f.text(&degrees(st, w.temp), 13.5, 600, c.text);
                 f.gap(8.0);
@@ -1550,7 +1554,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             (AtRest::Weather, Some(w)) => {
                 f.gap(8.0);
-                f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
+                f.weather(w.sky, w.day, 18.0, c.text);
                 f.gap(1.0);
                 f.text(&degrees(st, w.temp), 13.5, 600, c.text);
                 f.gap(9.0);
