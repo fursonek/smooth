@@ -175,6 +175,7 @@ Hide from the bar = Skryť z lišty
 Close all windows = Zavrieť všetky okná
 Close window = Zavrieť okno
 All windows = Všetky okná
+Keep on top = Držať navrchu
 End task = Ukončiť úlohu
 End {}? = Ukončiť {}?
 What is not saved in it is lost = Čo v ňom nie je uložené, sa stratí

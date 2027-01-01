@@ -175,6 +175,7 @@ Hide from the bar = Paslēpt no joslas
 Close all windows = Aizvērt visus logus
 Close window = Aizvērt logu
 All windows = Visi logi
+Keep on top = Turēt virspusē
 End task = Beigt uzdevumu
 End {}? = Vai beigt {}?
 What is not saved in it is lost = Nesaglabātais tiks zaudēts

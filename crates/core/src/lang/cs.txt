@@ -173,6 +173,7 @@ Hide from the bar = Skrýt z lišty
 Close all windows = Zavřít všechna okna
 Close window = Zavřít okno
 All windows = Všechna okna
+Keep on top = Držet navrchu
 End task = Ukončit úlohu
 End {}? = Ukončit {}?
 What is not saved in it is lost = Co v ní není uloženo, bude ztraceno

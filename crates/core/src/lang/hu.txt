@@ -170,6 +170,7 @@ Hide from the bar = Elrejtés a sávról
 Close all windows = Minden ablak bezárása
 Close window = Ablak bezárása
 All windows = Minden ablak
+Keep on top = Mindig felül
 End task = Feladat befejezése
 End {}? = Befejezed: {}?
 What is not saved in it is lost = Ami nincs mentve, elvész

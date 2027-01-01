@@ -172,6 +172,7 @@ Hide from the bar = বার থেকে লুকাও
 Close all windows = সব উইন্ডো বন্ধ করো
 Close window = উইন্ডো বন্ধ করো
 All windows = সব উইন্ডো
+Keep on top = সবার উপরে রাখো
 End task = টাস্ক বন্ধ করো
 End {}? = {} বন্ধ করবে?
 What is not saved in it is lost = এতে যা সেভ করা হয়নি তা হারিয়ে যাবে

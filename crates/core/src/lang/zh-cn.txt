@@ -172,6 +172,7 @@ Hide from the bar = 从任务栏隐藏
 Close all windows = 关闭所有窗口
 Close window = 关闭窗口
 All windows = 所有窗口
+Keep on top = 保持置顶
 End task = 结束任务
 End {}? = 要结束 {} 吗？
 What is not saved in it is lost = 未保存的内容将会丢失

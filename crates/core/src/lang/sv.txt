@@ -173,6 +173,7 @@ Hide from the bar = Dölj från fältet
 Close all windows = Stäng alla fönster
 Close window = Stäng fönstret
 All windows = Alla fönster
+Keep on top = Håll överst
 End task = Avsluta aktivitet
 End {}? = Avsluta {}?
 What is not saved in it is lost = Det som inte är sparat i den går förlorat

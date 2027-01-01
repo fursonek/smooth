@@ -169,6 +169,7 @@ Hide from the bar = बार से छिपाएँ
 Close all windows = सभी विंडो बंद करें
 Close window = विंडो बंद करें
 All windows = सभी विंडो
+Keep on top = सबसे ऊपर रखें
 End task = कार्य समाप्त करें
 End {}? = {} को समाप्त करें?
 What is not saved in it is lost = जो सहेजा नहीं गया है, वह खो जाएगा

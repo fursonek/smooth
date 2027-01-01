@@ -171,6 +171,7 @@ Hide from the bar = 바에서 숨기기
 Close all windows = 모든 창 닫기
 Close window = 창 닫기
 All windows = 모든 창
+Keep on top = 항상 위에 표시
 End task = 작업 끝내기
 End {}? = {} 항목을 끝낼까요?
 What is not saved in it is lost = 저장하지 않은 내용은 사라집니다

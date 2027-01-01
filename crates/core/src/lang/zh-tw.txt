@@ -172,6 +172,7 @@ Hide from the bar = 從工具列隱藏
 Close all windows = 關閉所有視窗
 Close window = 關閉視窗
 All windows = 所有視窗
+Keep on top = 保持在最上層
 End task = 結束工作
 End {}? = 要結束 {} 嗎？
 What is not saved in it is lost = 未儲存的內容將會遺失

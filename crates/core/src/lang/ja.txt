@@ -172,6 +172,7 @@ Hide from the bar = バーに表示しない
 Close all windows = すべてのウィンドウを閉じる
 Close window = ウィンドウを閉じる
 All windows = すべてのウィンドウ
+Keep on top = 常に手前に表示
 End task = タスクの終了
 End {}? = {} を終了しますか？
 What is not saved in it is lost = 保存していない内容は失われます

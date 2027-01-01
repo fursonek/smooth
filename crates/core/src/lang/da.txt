@@ -173,6 +173,7 @@ Hide from the bar = Skjul fra linjen
 Close all windows = Luk alle vinduer
 Close window = Luk vinduet
 All windows = Alle vinduer
+Keep on top = Hold øverst
 End task = Afslut job
 End {}? = Afslut {}?
 What is not saved in it is lost = Det, der ikke er gemt i den, går tabt

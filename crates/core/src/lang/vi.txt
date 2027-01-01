@@ -176,6 +176,7 @@ Hide from the bar = Ẩn khỏi thanh
 Close all windows = Đóng tất cả các cửa sổ
 Close window = Đóng cửa sổ
 All windows = Tất cả cửa sổ
+Keep on top = Luôn ở trên cùng
 End task = Kết thúc tiến trình
 End {}? = Kết thúc {}?
 What is not saved in it is lost = Những gì chưa lưu sẽ bị mất

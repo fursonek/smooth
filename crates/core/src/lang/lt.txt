@@ -175,6 +175,7 @@ Hide from the bar = Slėpti iš juostos
 Close all windows = Uždaryti visus langus
 Close window = Uždaryti langą
 All windows = Visi langai
+Keep on top = Laikyti viršuje
 End task = Baigti užduotį
 End {}? = Baigti {}?
 What is not saved in it is lost = Bus prarasta tai, kas neįrašyta

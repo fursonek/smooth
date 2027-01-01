@@ -176,6 +176,7 @@ Hide from the bar = Sakrij s trake
 Close all windows = Zatvori sve prozore
 Close window = Zatvori prozor
 All windows = Svi prozori
+Keep on top = Drži na vrhu
 End task = Završi zadatak
 End {}? = Završiti {}?
 What is not saved in it is lost = Sve što nije spremljeno bit će izgubljeno

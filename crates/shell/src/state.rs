@@ -293,6 +293,8 @@ pub enum Act {
     /// Let go of the drive with that number, so that it can be pulled out.
     Eject(u32),
     CloseWindow(isize),
+    /// Keep a window above the others, or no longer.
+    OnTop(isize, bool),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -650,6 +652,8 @@ pub struct State {
     pub jumps: Vec<Group>,
     /// It runs without a window, but with an icon in the notification area.
     pub in_tray: bool,
+    /// The window that menu is about, and whether it stays above the others.
+    pub on_top: Option<(isize, bool)>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -875,6 +879,7 @@ impl State {
             tasks: vec![],
             jumps: vec![],
             in_tray: false,
+            on_top: None,
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],

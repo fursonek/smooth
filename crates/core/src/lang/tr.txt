@@ -173,6 +173,7 @@ Hide from the bar = Çubukta gizle
 Close all windows = Tüm pencereleri kapat
 Close window = Pencereyi kapat
 All windows = Tüm pencereler
+Keep on top = Üstte tut
 End task = Görevi sonlandır
 End {}? = {} sonlandırılsın mı?
 What is not saved in it is lost = Kaydedilmeyenler kaybolur

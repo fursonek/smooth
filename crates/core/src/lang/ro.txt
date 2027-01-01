@@ -171,6 +171,7 @@ Hide from the bar = Ascunde din bară
 Close all windows = Închide toate ferestrele
 Close window = Închide fereastra
 All windows = Toate ferestrele
+Keep on top = Păstrează deasupra
 End task = Încheie activitatea
 End {}? = Închei {}?
 What is not saved in it is lost = Ce nu este salvat în el se pierde

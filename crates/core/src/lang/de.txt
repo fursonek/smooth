@@ -173,6 +173,7 @@ Hide from the bar = Aus der Leiste ausblenden
 Close all windows = Alle Fenster schließen
 Close window = Fenster schließen
 All windows = Alle Fenster
+Keep on top = Im Vordergrund halten
 End task = Task beenden
 End {}? = {} beenden?
 What is not saved in it is lost = Nicht Gespeichertes geht verloren

@@ -176,6 +176,7 @@ Hide from the bar = Ocultar de la barra
 Close all windows = Cerrar todas las ventanas
 Close window = Cerrar ventana
 All windows = Todas las ventanas
+Keep on top = Mantener delante
 End task = Finalizar tarea
 End {}? = ¿Finalizar {}?
 What is not saved in it is lost = Se perderá lo que no esté guardado

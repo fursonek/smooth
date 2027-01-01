@@ -172,6 +172,7 @@ Hide from the bar = Ukryj na pasku
 Close all windows = Zamknij wszystkie okna
 Close window = Zamknij okno
 All windows = Wszystkie okna
+Keep on top = Zawsze na wierzchu
 End task = Zakończ zadanie
 End {}? = Zakończyć {}?
 What is not saved in it is lost = Niezapisane zmiany przepadną

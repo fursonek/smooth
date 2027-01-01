@@ -3180,6 +3180,9 @@ impl App {
         }
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
             self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
+            // Of several windows the one in front.
+            let window = if let What::Menu(Menu::One(_, w)) = &what { Some(*w) } else { self.windows_of(id, monitor).first().copied() };
+            self.st.on_top = window.and_then(|w| Some((w, wins::on_top(w)?)));
         }
         if what == What::Menu(Menu::Fonts) {
             self.st.fonts = self.gfx.shared.families();

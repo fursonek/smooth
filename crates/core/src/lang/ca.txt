@@ -177,6 +177,7 @@ Hide from the bar = Amaga de la barra
 Close all windows = Tanca totes les finestres
 Close window = Tanca la finestra
 All windows = Totes les finestres
+Keep on top = Mantén al davant
 End task = Acaba la tasca
 End {}? = Vols acabar {}?
 What is not saved in it is lost = El que no hi hagis desat es perdrà

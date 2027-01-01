@@ -178,6 +178,7 @@ Hide from the bar = پنهان کردن از نوار
 Close all windows = بستن همه پنجره‌ها
 Close window = بستن پنجره
 All windows = همه پنجره‌ها
+Keep on top = نگه داشتن در بالا
 End task = پایان کار
 End {}? = به {} پایان داده شود؟
 What is not saved in it is lost = هرچه در آن ذخیره نشده باشد از بین می‌رود

@@ -175,6 +175,7 @@ Hide from the bar = Skrij iz vrstice
 Close all windows = Zapri vsa okna
 Close window = Zapri okno
 All windows = Vsa okna
+Keep on top = Obdrži na vrhu
 End task = Končaj opravilo
 End {}? = Želiš končati {}?
 What is not saved in it is lost = Kar ni shranjeno, bo izgubljeno

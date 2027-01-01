@@ -116,7 +116,7 @@ language is [a small change](CONTRIBUTING.md#languages).
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | drop a file on an app | the app opens it. Wait instead, and its window comes forward, or its windows to choose from; over *Show desktop* the desktop does |
 | drop a program or a shortcut between the apps | it is pinned there |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
+| right click | menu; that of an app can keep its window on top of the others. <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 | <kbd>Shift</kbd>+*Restart* | restart into the recovery options of Windows |
 
 Each of these can be handed back to Windows in the settings.

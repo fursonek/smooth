@@ -172,6 +172,7 @@ Hide from the bar = Sembunyikan dari bilah
 Close all windows = Tutup semua jendela
 Close window = Tutup jendela
 All windows = Semua jendela
+Keep on top = Tetap di atas
 End task = Akhiri tugas
 End {}? = Akhiri {}?
 What is not saved in it is lost = Yang belum disimpan di dalamnya akan hilang

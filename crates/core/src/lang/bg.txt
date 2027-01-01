@@ -176,6 +176,7 @@ Hide from the bar = Скриване от лентата
 Close all windows = Затваряне на всички прозорци
 Close window = Затваряне на прозореца
 All windows = Всички прозорци
+Keep on top = Винаги отгоре
 End task = Край на задачата
 End {}? = Да се прекрати ли {}?
 What is not saved in it is lost = Незапазеното в него ще се загуби

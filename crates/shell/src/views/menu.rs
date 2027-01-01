@@ -55,8 +55,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
-            // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
-            let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
+            // Above the rest, as on the taskbar of Windows. The other lines need about 440 pixels.
+            let most = (((ctx.h - 520.0) / ROW) as usize).clamp(3, 12);
             for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
                 let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
                 if !group.title.is_empty() {
@@ -83,6 +83,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if windows > 1 {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
+            }
+            if let Some((w, on)) = st.on_top {
+                v.push(i(if on { g::CHECK } else { NONE }, tr("Keep on top"), Act::OnTop(w, !on)));
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
@@ -512,6 +515,18 @@ mod tests {
         assert_eq!(ends(Menu::App("a".into())), [100, 200]);
         assert_eq!((ends(Menu::One("a".into(), 10)), ends(Menu::One("a".into(), 11))), (vec![100], vec![200]));
         assert!(ends(Menu::One("a".into(), 13)).is_empty(), "one that is gone takes no other along");
+    }
+    #[test]
+    fn a_window_that_stays_on_top_has_a_mark_and_is_let_go() {
+        let mut st = crate::ui::tests::state();
+        let mut line = |on_top| {
+            st.on_top = on_top;
+            let all = items(&st, crate::ui::tests::screen(1080.0), &Menu::App("a".into()));
+            all.into_iter().flatten().find_map(|i| if let Act::OnTop(w, on) = i.act { Some((i.glyph == g::CHECK, w, on)) } else { None })
+        };
+        assert_eq!(line(Some((7, false))), Some((false, 7, true)));
+        assert_eq!(line(Some((7, true))), Some((true, 7, false)));
+        assert_eq!(line(None), None, "an app without a window, or one of the Store");
     }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {

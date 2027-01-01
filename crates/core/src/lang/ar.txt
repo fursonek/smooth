@@ -178,6 +178,7 @@ Hide from the bar = إخفاء من الشريط
 Close all windows = إغلاق كل النوافذ
 Close window = إغلاق النافذة
 All windows = كل النوافذ
+Keep on top = إبقاء في المقدمة
 End task = إنهاء المهمة
 End {}? = هل تريد إنهاء {}؟
 What is not saved in it is lost = ستفقد أي تغييرات غير محفوظة

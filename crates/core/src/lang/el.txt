@@ -173,6 +173,7 @@ Hide from the bar = Απόκρυψη από τη γραμμή
 Close all windows = Κλείσιμο όλων των παραθύρων
 Close window = Κλείσιμο παραθύρου
 All windows = Όλα τα παράθυρα
+Keep on top = Διατήρηση σε πρώτο πλάνο
 End task = Τέλος εργασίας
 End {}? = Τερματισμός του {};
 What is not saved in it is lost = Ό,τι δεν έχει αποθηκευτεί σε αυτό θα χαθεί

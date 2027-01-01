@@ -173,6 +173,7 @@ Hide from the bar = Nascondi dalla barra
 Close all windows = Chiudi tutte le finestre
 Close window = Chiudi finestra
 All windows = Tutte le finestre
+Keep on top = Tieni in primo piano
 End task = Termina attività
 End {}? = Terminare {}?
 What is not saved in it is lost = Ciò che non è salvato andrà perso

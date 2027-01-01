@@ -173,6 +173,7 @@ Hide from the bar = Peida ribalt
 Close all windows = Sule kõik aknad
 Close window = Sule aken
 All windows = Kõik aknad
+Keep on top = Hoia pealmisena
 End task = Lõpeta tegum
 End {}? = Kas lõpetada {}?
 What is not saved in it is lost = Salvestamata andmed lähevad kaotsi

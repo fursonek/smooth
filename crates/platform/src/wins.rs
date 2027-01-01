@@ -639,6 +639,16 @@ pub fn peek(target: Option<(isize, isize)>) -> bool {
     }
 }
 
+/// Does a window stay above the others? `None` for a Store app: that mark is how one in full screen is told here.
+pub fn on_top(h: isize) -> Option<bool> {
+    let w = hwnd(h);
+    (class(w) != "ApplicationFrameWindow").then(|| WINDOW_EX_STYLE(unsafe { GetWindowLongW(w, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST))
+}
+/// Whether Windows took it. It does not for a program that runs as administrator.
+pub fn keep_on_top(h: isize, on: bool) -> bool {
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }.is_ok()
+}
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
@@ -1386,6 +1396,24 @@ mod tests {
                 assert_ne!(GetForegroundWindow(), w);
                 DestroyWindow(w).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn a_window_can_be_kept_on_top_and_let_go_again() {
+        unsafe {
+            let make = || CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("top"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let (kept, other) = (make(), make());
+            assert_eq!(on_top(id(kept)), Some(false));
+            assert!(keep_on_top(id(kept), true));
+            SetWindowPos(other, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+            assert!(on_top(id(kept)) == Some(true) && above(id(kept), id(other)));
+            assert!(keep_on_top(id(kept), false));
+            assert_eq!(on_top(id(kept)), Some(false));
+            for w in [kept, other] {
+                DestroyWindow(w).unwrap();
+            }
+            assert!(!keep_on_top(id(kept), true), "it is gone");
         }
     }
 

@@ -178,6 +178,7 @@ Hide from the bar = Ocultar da barra
 Close all windows = Fechar todas as janelas
 Close window = Fechar janela
 All windows = Todas as janelas
+Keep on top = Manter por cima
 End task = Finalizar tarefa
 End {}? = Finalizar {}?
 What is not saved in it is lost = O que não foi salvo será perdido

@@ -75,6 +75,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::ResetIcon(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
+            | Act::OnTop(..)
             | Act::EndTask(..)
             | Act::EndProcess(_)
             | Act::EndProgram(_)
@@ -331,6 +332,11 @@ impl App {
                 }
             }
             Act::CloseWindow(h) => self.close_window(h),
+            Act::OnTop(h, on) => {
+                if !wins::keep_on_top(h, on) {
+                    self.say(tr("Windows did not allow it"), &wins::title(h));
+                }
+            }
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
