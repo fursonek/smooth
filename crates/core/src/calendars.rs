@@ -63,7 +63,7 @@ pub fn locale(of: Calendar, tag: &str) -> Option<String> {
         _ => "zh_CN",
     };
     let (language, calendar, numbers) = match of {
-        Calendar::Off | Calendar::Vietnamese => return None,
+        Calendar::Off | Calendar::Vietnamese | Calendar::BikramSambat => return None,
         Calendar::Gregorian => (tag, "gregorian", "latn"),
         Calendar::Persian => (tag, "persian", "latn"),
         Calendar::Islamic => (tag, "islamic-umalqura", "latn"),
@@ -77,7 +77,7 @@ pub fn locale(of: Calendar, tag: &str) -> Option<String> {
 /// The first day of the month a day is in, and how many days that has. `number`: which day of the month a day is.
 pub fn month(day: Date, number: impl Fn(Date) -> Option<i64>) -> Option<(Date, i64)> {
     let first = day.add(1 - number(day)?);
-    (28..=31).find(|n| number(first.add(*n)) == Some(1)).map(|n| (first, n))
+    (28..=32).find(|n| number(first.add(*n)) == Some(1)).map(|n| (first, n))
 }
 /// The same day so many months further, or the last one where a month has fewer.
 pub fn further(day: Date, months: i64, number: impl Fn(Date) -> Option<i64>) -> Option<Date> {
@@ -95,6 +95,44 @@ pub fn vietnamese(day: Date) -> Day {
     let (d, month) = (day.days() - m.first + 1, format!("{}{}", m.number, if m.leap { "N" } else { "" }));
     let full = format!("{d}/{month}");
     Day { number: d.to_string(), title: format!("1/{month}"), digits: full.clone(), year: String::new(), month, full }
+}
+
+const BS_START_YEAR: i32 = 1975;
+const BS_MONTH_NAMES: [&str; 12] = ["Baisakh", "Jestha", "Ashadh", "Shrawan", "Bhadra", "Ashwin", "Kartik", "Mangsir", "Poush", "Magh", "Falgun", "Chaitra"];
+/// Bit-packed month lengths (29..=32, stored as `len - 29` in 2 bits per month) for 1975..=2100 BS.
+const BS_MONTHS: [u32; 126] = [
+    0x5116fa, 0x9056ee, 0x8456ed, 0x511aba, 0x5116fa, 0x9056ee, 0x514aea, 0x511aba, 0x5116fa, 0x9056ee, 0x514aea, 0x511aba, 0x5116ee, 0x9056ee, 0x514aea, 0x511aba, 0x5056ee, 0x8456ee, 0x511aba,
+    0x511aba, 0x5056ee, 0x8456ee, 0x511aba, 0x511aba, 0x9056ee, 0x8456ed, 0x511aba, 0x5116fa, 0x9056ee, 0x8456ed, 0x511aba, 0x5116fa, 0x9056ee, 0x814aea, 0x511aba, 0x5116fa, 0x9056ee, 0x514aea,
+    0x511aba, 0x5116fa, 0x9056ee, 0x514aea, 0x511aba, 0x5116ee, 0x8456ee, 0x511aea, 0x511aba, 0x5056ee, 0x8456ee, 0x511aea, 0x511aba, 0x9056ee, 0x8456ed, 0x511aba, 0x5117ba, 0x9056ee, 0x8456ed,
+    0x511aba, 0x5116fa, 0x9056ee, 0x814aed, 0x511aba, 0x5116fa, 0x9056ee, 0x514aea, 0x511aba, 0x5116fa, 0x9056ee, 0x514aea, 0x511aba, 0x5116ee, 0x9056ee, 0x511aea, 0x511aba, 0x5056ee, 0x8456ee,
+    0x511aea, 0x511aba, 0x5056ee, 0x8456ee, 0x511aba, 0x5117ba, 0x9056ee, 0x8456ed, 0x511aba, 0x5116fa, 0x9056ee, 0x844aea, 0x511aba, 0x5116fa, 0x9056ee, 0x814aea, 0x511aba, 0x5116fa, 0x9056ee,
+    0x514aea, 0x511aba, 0x5116ee, 0x9056ee, 0x511aea, 0x511aba, 0x5056ee, 0x8456ee, 0x511aea, 0x511aba, 0x5056ee, 0x8456ee, 0x511aba, 0x511aba, 0x5456ba, 0x5459ee, 0x5456ed, 0x551aba, 0x5459f9,
+    0x5456ed, 0x5456ed, 0x545aba, 0x5456f9, 0x5456ed, 0x5456ba, 0x551aba, 0x5116f9, 0x5456ee, 0x844aba, 0x541aba, 0x5119ee,
+];
+
+/// A day in Bikram Sambat (1975..=2100 BS, 1918-04-13..=2044-04-12 AD).
+pub fn bikram_sambat(day: Date) -> Option<Day> {
+    let mut left = day.days() - Date::new(1918, 4, 13).days();
+    if left < 0 {
+        return None;
+    }
+    for (i, &packed) in BS_MONTHS.iter().enumerate() {
+        let year_days: i64 = (0..12).map(|m| 29 + ((packed >> (m * 2)) & 3) as i64).sum();
+        if left >= year_days {
+            left -= year_days;
+            continue;
+        }
+        let y = BS_START_YEAR + i as i32;
+        for (m, &name) in BS_MONTH_NAMES.iter().enumerate() {
+            let len = 29 + ((packed >> (m * 2)) & 3) as i64;
+            if left < len {
+                let d = left + 1;
+                return Some(Day { number: d.to_string(), month: name.into(), title: name.into(), year: y.to_string(), full: format!("{name} {d}"), digits: format!("{}/{d}/{y}", m + 1) });
+            }
+            left -= len;
+        }
+    }
+    None
 }
 
 /// Days are counted from 1970.
@@ -248,5 +286,19 @@ mod tests {
             assert!(if m.leap { m.number == before.number && !before.leap } else { m.number == before.number % 12 + 1 }, "{day}");
             before = m;
         }
+    }
+    #[test]
+    fn bikram_sambat_dates() {
+        assert_eq!(bikram_sambat(Date::new(1918, 4, 12)), None);
+        assert_eq!(bikram_sambat(Date::new(1918, 4, 13)).unwrap().digits, "1/1/1975");
+        let d = bikram_sambat(Date::new(2026, 4, 14)).unwrap();
+        assert_eq!((d.first(), d.title.as_str(), d.year.as_str(), d.full.as_str()), (true, "Baisakh", "2083", "Baisakh 1"));
+        let d = bikram_sambat(Date::new(2026, 12, 30)).unwrap();
+        assert_eq!((d.number.as_str(), d.month.as_str(), d.year.as_str(), d.digits.as_str()), ("15", "Poush", "2083", "9/15/2083"));
+        // Ashadh 2083 has 32 days.
+        let ashadh = Date::new(2026, 6, 15);
+        assert_eq!(month(ashadh, |d| bikram_sambat(d)?.number.parse().ok()), Some((ashadh, 32)));
+        assert_eq!(bikram_sambat(Date::new(2044, 4, 12)).unwrap().digits, "12/30/2100");
+        assert_eq!(bikram_sambat(Date::new(2044, 4, 13)), None);
     }
 }

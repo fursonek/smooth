@@ -283,6 +283,7 @@ pub fn calendar_name(of: Calendar) -> &'static str {
         Calendar::Chinese => tr("Chinese lunar calendar"),
         Calendar::Vietnamese => tr("Vietnamese lunar calendar"),
         Calendar::Korean => tr("Korean lunar calendar"),
+        Calendar::BikramSambat => "Bikram Sambat",
     }
 }
 
