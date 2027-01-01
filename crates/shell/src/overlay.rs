@@ -102,6 +102,11 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
             layout::above(st, ctx, edge.place(screen, middle), s, 10.0)
         }
+        What::Start if st.cfg.search.start_at == StartAt::Bar => {
+            let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+            let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
+            layout::above(st, ctx, edge.place(screen, middle), s, 10.0)
+        }
         w if in_the_middle(w) => layout::middle(ctx, s),
         w if centred(st, w) => views::start::middle(st, ctx, s),
         What::StartFolder(_) => p.from.center(s.0, s.1),
