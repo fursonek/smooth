@@ -63,6 +63,17 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
+            | Act::AirDropResident(_)
+            | Act::AirDropScan
+            | Act::AirDropSend(..)
+            | Act::AirDropPickPeer(_)
+            | Act::AirDropCancel(_)
+            | Act::AirDropAnswer(..)
+            | Act::AirDropCancelReceive(_)
+            | Act::AirDropHandback
+            | Act::AirDropClearPending
+            | Act::AirDropHistory(_)
+            | Act::AirDropClearHistory
     )
 }
 
@@ -136,6 +147,11 @@ impl App {
                 taskbar::open_start();
             }
             Act::Toggle(w) => {
+                if w == What::Widget(smooth_core::config::Island::AirDrop) {
+                    self.st.airdrop.shift_batch = None;
+                    self.st.airdrop.drop_hover = None;
+                    self.st.airdrop.absorb_until = None;
+                }
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
@@ -759,6 +775,69 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::AirDropResident(on) => {
+                self.set(|c| c.airdrop.resident = on);
+                self.airdrop_set_resident(on);
+            }
+            Act::AirDropScan => self.airdrop_scan(),
+            Act::AirDropHistory(show) => {
+                self.st.airdrop.history_page = show;
+                self.dirty |= topic::AIRDROP | topic::VIEW;
+            }
+            Act::AirDropFolder => {
+                self.expect();
+                self.close(false);
+                crate::airdrop::choose_folder(self.link.clone(), self.st.airdrop.receive_dir.clone());
+            }
+            Act::AirDropSend(files) => {
+                self.airdrop_drop(files, at.monitor, Some(at.from));
+            }
+            Act::AirDropPickPeer(id) => {
+                if !self.st.airdrop.peers.iter().any(|p| p.id == id || p.target_id == id) { return; }
+                self.st.airdrop.selected_peer = Some(id.clone());
+                let saved = id.clone();
+                self.set(|c| c.airdrop.last_peer = saved);
+                if !self.st.airdrop.pending_files.is_empty() && self.st.airdrop.active.is_none() {
+                    let files = std::mem::take(&mut self.st.airdrop.pending_files);
+                    self.airdrop_send(files, Some(id));
+                } else {
+                    self.dirty |= topic::AIRDROP;
+                }
+            }
+            Act::AirDropCancel(id) => {
+                self.to.airdrop.cancel(id);
+                self.dirty |= topic::AIRDROP;
+            }
+            Act::AirDropAnswer(id, accept) => {
+                self.airdrop_answer(id, accept);
+            }
+            Act::AirDropCancelReceive(id) => {
+                self.to.airdrop.cancel_receive(id);
+                self.dirty |= topic::AIRDROP;
+            }
+            Act::AirDropHandback => self.airdrop_handback(),
+            Act::AirDropOpenFile(p) => {
+                self.expect();
+                self.close(false);
+                util::thread("airdrop-open", move || {
+                    if !util::open(&p) {
+                        util::reveal(&p);
+                    }
+                });
+            }
+            Act::AirDropClearPending => {
+                self.st.airdrop.pending_files.clear();
+                self.st.airdrop.shift_batch = None;
+                self.st.airdrop.drop_hover = None;
+                self.st.airdrop.absorb_until = None;
+                self.dirty |= topic::AIRDROP;
+            }
+            Act::AirDropClearHistory => {
+                self.st.airdrop.history.items.clear();
+                self.unsaved.airdrop = true;
+                self.after(Tick::Save, 500);
+                self.dirty |= topic::AIRDROP;
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

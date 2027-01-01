@@ -221,6 +221,41 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     shine(&v, &[(0.0, 0.7), (0.15, 1.0), (0.4, 0.75), (1.0, 0.0)], time)?;
     Ok(spot)
 }
+/// Inward liquid-glass absorption wave pulling from `at` into the center of `r`.
+pub fn absorb(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: Duration) -> Result<ContainerVisual> {
+    let c = &gfx.compositor;
+    let spot = c.CreateContainerVisual()?;
+    spot.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+    spot.SetSize(Vector2 { X: r.w, Y: r.h })?;
+    let geo = c.CreateRoundedRectangleGeometry()?;
+    geo.SetSize(Vector2 { X: r.w, Y: r.h })?;
+    let q = radius.min(r.w / 2.0).min(r.h / 2.0);
+    geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
+    spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+
+    let (x, y) = ((at.0 - r.x).clamp(0.0, r.w), (at.1 - r.y).clamp(0.0, r.h));
+    let (cx, cy) = (r.w / 2.0, r.h / 2.0);
+    let reach = r.w.max(r.h) * 0.72;
+    let v = c.CreateSpriteVisual()?;
+    v.SetSize(Vector2 { X: reach * 2.0, Y: reach * 2.0 })?;
+    v.SetCenterPoint(Vector3 { X: reach, Y: reach, Z: 0.0 })?;
+    v.SetBrush(&light(c, col)?)?;
+    spot.Children()?.InsertAtTop(&v)?;
+
+    let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.18, Y: 0.0 }, Vector2 { X: 0.22, Y: 1.0 })?;
+    let slide = |name: &HSTRING, from: f32, to: f32| -> Result<()> {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, from)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+        a.SetDuration(span(time))?;
+        v.StartAnimation(name, &a)
+    };
+    slide(h!("Offset.X"), x - reach, cx - reach)?;
+    slide(h!("Offset.Y"), y - reach, cy - reach)?;
+    crate::glass::zoom(&v, Some(1.15), 0.16, time)?;
+    shine(&v, &[(0.0, 0.0), (0.14, 0.92), (0.52, 0.45), (1.0, 0.0)], time)?;
+    Ok(spot)
+}
 /// Brightness over time.
 fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {
     let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;

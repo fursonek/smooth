@@ -52,6 +52,7 @@ pub mod topic {
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
     pub const SECOND: u32 = 1 << 29;
+    pub const AIRDROP: u32 = 1 << 31;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -106,6 +107,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
+        What::Island(I::AirDrop) | What::Widget(I::AirDrop) => AIRDROP | VIEW | ICONS,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
@@ -183,6 +185,15 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                 }
             } + if st.pill_lies(monitor) { " lies" } else { "" },
         ),
+        What::Island(I::AirDrop) if st.airdrop.drop_hover == Some(monitor) => (
+            "AirDropOrb".into(),
+            format!(
+                "{}-{}-{}",
+                st.airdrop.pending_files.len(),
+                st.airdrop.shift_batch == Some(monitor),
+                st.airdrop.absorb_until.is_some()
+            ),
+        ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -193,6 +204,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Widget(I::AirDrop) => ("Widget(AirDrop)".into(), st.airdrop.history_page.to_string()),
         What::Tip(_) => ("tip".into(), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
@@ -202,6 +214,10 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
+        What::Island(smooth_core::config::Island::AirDrop) if st.airdrop.drop_hover == Some(ctx.monitor) => {
+            let d = crate::layout::drop_diameter(st.cfg.bar.edge);
+            (d, d)
+        }
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Player => home::player_size(st),
@@ -235,6 +251,9 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 
 /// Corner radius of glass of that size.
 pub fn radius(st: &State, what: &What, (w, h): (f32, f32)) -> f32 {
+    if matches!(what, What::Island(smooth_core::config::Island::AirDrop)) && w == h && w > bar::PILL_H {
+        return w / 2.0;
+    }
     let round = match what {
         What::Island(_) => (w.min(h) / 2.0).min(24.0),
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,

@@ -9,6 +9,30 @@ use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
+/// The orb grows inwards without reflowing the row. The hit area starts
+/// from the original capsule, so moving back over its ends never flickers.
+pub fn drop_orb(edge: Edge, screen: (f32, f32), rest: Rect, entry: (f32, f32)) -> Rect {
+    let s = edge.seat(screen, rest);
+    let span = edge.turn(screen).0;
+    let d = drop_diameter(edge).min(span);
+    // Lean into the approach, bounded by the original slot and half a gap.
+    let room = ((s.len + GAP - d) / 2.0).clamp(0.0, 18.0);
+    let pull = ((edge.turn(entry).0 - s.middle()) * 0.4).clamp(-room, room);
+    let at = (s.middle() + pull - d / 2.0).clamp(0.0, (span - d).max(0.0));
+    // A compact vertical button needs more clearance from its neighbours.
+    let off = s.off + if s.len < d - GAP { 24.0 } else { 0.0 };
+    edge.place(screen, Seat { at, len: d, off, deep: d })
+}
+
+pub fn drop_diameter(edge: Edge) -> f32 {
+    if edge.upright() { 68.0 } else { 84.0 }
+}
+
+pub fn drop_zone(edge: Edge, screen: (f32, f32), rest: Rect) -> Rect {
+    let s = edge.seat(screen, rest);
+    edge.place(screen, Seat { at: s.at - GAP / 2.0, len: s.len + GAP, off: s.off, deep: s.deep + 30.0 })
+}
+
 /// How far panels stay from the edges of the screen at least.
 const MARGIN: f32 = 8.0;
 /// How deep the strip is that is kept free for the bar.
@@ -253,6 +277,35 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airdrop_zone_is_local_and_orb_grows_inward_on_each_edge() {
+        let screen = (1440.0, 900.0);
+        for edge in [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left] {
+            let len = if edge.upright() { 40.0 } else { 102.0 };
+            let seat = Seat { at: 180.0, len, off: 12.0, deep: 40.0 };
+            let rest = edge.place(screen, seat);
+            let near = edge.seat(screen, drop_zone(edge, screen, rest));
+            let orb = edge.seat(screen, drop_orb(edge, screen, rest, rest.center_point()));
+            assert_eq!(near.middle(), seat.middle());
+            assert!(near.deep > seat.deep && near.deep <= seat.deep + 32.0);
+            assert!(near.at > seat.at - GAP && near.at + near.len < seat.at + len + GAP);
+            assert_eq!(orb.middle(), seat.middle());
+            let toward_start = edge.seat(screen, drop_orb(edge, screen, rest, (0.0, 0.0)));
+            if !edge.upright() {
+                assert!(toward_start.middle() < seat.middle() && toward_start.at >= near.at);
+            } else {
+                assert_eq!(toward_start.at, orb.at);
+            }
+            assert_eq!(orb.len, orb.deep);
+            assert!(orb.deep > seat.deep && orb.off >= seat.off);
+            for at in [0.0, edge.turn(screen).0 - len] {
+                let rest = edge.place(screen, Seat { at, ..seat });
+                let orb = drop_orb(edge, screen, rest, rest.center_point());
+                assert!(orb.x >= 0.0 && orb.y >= 0.0 && orb.right() <= screen.0 && orb.bottom() <= screen.1);
+            }
+        }
+    }
     use smooth_compose::Gfx;
     use smooth_core::config::DiskShows;
     use smooth_platform::power::Battery;

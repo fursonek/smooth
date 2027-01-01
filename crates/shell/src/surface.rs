@@ -920,6 +920,22 @@ impl Page {
         Ok(())
     }
 
+    /// Trigger a liquid-glass inward absorption wave inside this page.
+    pub fn absorb(&mut self, cx: &Cx, at: Option<(f32, f32)>) -> Result<()> {
+        let time = cx.motion.bloom().max(Duration::from_millis(240));
+        let k = cx.scale;
+        let r = rect(0.0, 0.0, self.size.w, self.size.h);
+        let q = r.w.min(r.h) / 2.0;
+        let (ax, ay) = at.unwrap_or((r.w / 2.0, r.h / 2.0));
+        let light = cx.st.pal.accent.mix(Color::WHITE, 0.45).alpha(0.55);
+        let host = self.root.clone();
+        let above: Visual = self.chrome.visual.cast()?;
+        let v = play::absorb(cx.gfx, px(r, k), q * k, (ax * k, ay * k), light, time)?;
+        host.Children()?.InsertAbove(&v, &above)?;
+        self.gone.push((host, v.cast()?, Instant::now() + time));
+        Ok(())
+    }
+
     pub fn drag_icon(&self, cx: &Cx, tile: &smooth_core::start::Tile) -> Result<DragIcon> {
         let layer = cx.gfx.layer()?;
         layer.paint(DRAG_SIZE, DRAG_SIZE, cx.scale, |p| views::start::drag_icon(&Ui::new(p, cx.st, cx.ctx), tile))?;
@@ -1193,6 +1209,11 @@ impl Surface {
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
+    }
+    /// Trigger a liquid-glass inward absorption wave and radial bounce on the orb.
+    pub fn absorb(&mut self, cx: &Cx, at: Option<(f32, f32)>) -> Result<()> {
+        self.glass.absorb(cx.motion.bounce())?;
+        self.page.absorb(cx, at)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, (r.w, r.h)) * cx.scale }

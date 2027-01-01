@@ -144,6 +144,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "airdrop-drop" => {
+            st.airdrop.drop_hover = Some(1);
+            What::Island(Island::AirDrop)
+        }
+        "airdrop-pick" => {
+            st.airdrop.queue_drop(vec!["Lake.jpg".into(), "Forest.jpg".into()]);
+            st.airdrop.receiving = true;
+            st.airdrop.card_taken = true;
+            for (id, model) in [("1", "iPhone"), ("2", "iPad")] {
+                st.airdrop.peers.push(crate::airdrop::AirDropPeer {
+                    id: id.into(), name: format!("Ada’s {model}"), model: model.into(),
+                    target_id: id.into(), address: String::new(), last_seen: 0,
+                });
+            }
+            What::Widget(Island::AirDrop)
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);

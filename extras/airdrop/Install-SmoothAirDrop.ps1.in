@@ -1,0 +1,138 @@
+# Smooth AirDrop x64. Use 64-bit Windows PowerShell 5.1 as the intended owner.
+# The packaging step pins the exact daemon. Never run an unverified script.
+[CmdletBinding()]
+param([switch]$Check)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess -or
+    [Environment]::SystemDirectory -ine 'C:\Windows\System32' -or
+    [Environment]::GetFolderPath('ProgramFiles') -ine 'C:\Program Files') {
+    throw 'Requires Windows PowerShell 5.1 x64 and standard Windows and Program Files paths.'
+}
+$env:PSModulePath = 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
+Set-Location -LiteralPath 'C:\Windows\System32'
+$root = 'C:\Program Files\SmoothAirDrop'
+$service = 'SmoothAirDropRadio'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$sid = $identity.User.Value
+if ($sid -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$') { throw 'Use the interactive Windows account.' }
+if (!$Check -and !([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Administrator confirmation required. Use the same account that runs Smooth.'
+}
+$runtime = 'C:\Program Files\nekodrop'
+if (Test-Path -LiteralPath "$PSScriptRoot\runtime" -PathType Container) { $runtime = "$PSScriptRoot\runtime" }
+
+$rules = @(
+    @{ Bus='PCI'; Pattern='PCI\VEN_10EC&DEV_(C852|B852|B85B|C822|C821)'; Radio='radio\nekodrop-radio-rtl.exe'; Proxy='winawdl_regproxy|winairdrop project' }
+    @{ Bus='PCI'; Pattern='PCI\VEN_10EC&DEV_(8922|892B)'; Radio='radio\nekodrop-radio-rtw89.exe'; Proxy='winawdl_regproxy|winairdrop project' }
+    @{ Bus='PCI'; Pattern='PCI\VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|272B|7740|A840|7E40|E440)'; Radio='radio\nekodrop-radio.exe'; Proxy='winawdl_regproxy|winairdrop project' }
+    @{ Bus='PCI'; Pattern='PCI\VEN_8086&DEV_(A370|2526|24FD)'; Radio='radio\nekodrop-radio-iwm.exe'; Proxy='winawdl_regproxy|winairdrop project' }
+    @{ Bus='PCI'; Pattern='PCI\VEN_14C3&DEV_(7902|7925|0717|7927|6639|0738)'; Radio='radio\nekodrop-radio-mt.exe'; Proxy='winawdl_regproxy|winairdrop project' }
+    @{ Bus='PCI'; Pattern='PCI\VEN_14C3&DEV_(7920|7961|0608|7922|0616)|PCI\VEN_0B48&DEV_7922'; Radio='radio\nekodrop-radio-mtk.exe'; Proxy='winawdl_regproxy|winairdrop project' }
+    @{ Bus='PCI'; Pattern='PCI\VEN_17CB&DEV_1107.*SUBSYS_(E0F7105B|80001EAC|E0E617AA)'; Radio='radio\nekodrop-radio-qca.exe'; Proxy='winawdl_regproxy|winairdrop project' }
+    @{ Bus='USB'; Pattern='USB\VID_(0DB0&PID_991D|2357&PID_0150|0BDA&PID_C820|0BDA&PID_C811|0BDA&PID_B851)'; Radio='radio\nekodrop-radio-rtl.exe'; Proxy='nekodrop_winusb|nekodrop project|winairdrop project' }
+    @{ Bus='USB'; Pattern='USB\VID_A69C&PID_88DE'; Radio='radio\nekodrop-radio-aic.exe'; Proxy='nekodrop_winusb|nekodrop project|winairdrop project' }
+)
+
+$pnpAll = Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE 'PCI%' OR DeviceID LIKE 'USB%'"
+$matched = @()
+foreach ($dev in $pnpAll) {
+    foreach ($rule in $rules) {
+        if ($dev.DeviceID -match $rule.Pattern) {
+            if ($dev.DeviceID -match '(PCI\\VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}|USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4})') {
+                $matched += [pscustomobject]@{
+                    DeviceId = $dev.DeviceID
+                    HwId     = $Matches[1]
+                    Radio    = $rule.Radio
+                    Proxy    = $rule.Proxy
+                }
+            }
+            break
+        }
+    }
+}
+if ($matched.Count -eq 0) { throw 'No supported Wi-Fi adapter (Realtek / Intel / MediaTek / Qualcomm / USB) detected.' }
+
+$oemTexts = Get-ChildItem -LiteralPath 'C:\Windows\INF' -Filter 'oem*.inf' | ForEach-Object {
+    [pscustomobject]@{
+        Path = $_.FullName
+        Text = [IO.File]::ReadAllText($_.FullName).Replace([string][char]0,'')
+    }
+}
+$verifiedCard = $matched | Where-Object {
+    $card = $_
+    $hwEsc = [regex]::Escape($card.HwId)
+    $oemTexts | Where-Object { $_.Text -match $card.Proxy -and $_.Text -match $hwEsc } | Select-Object -First 1
+} | Select-Object -First 1
+if (!$verifiedCard) { throw "No staged proxy driver found for detected adapter ($($matched[0].HwId)). This package cannot install drivers." }
+
+$pinned = @{
+    'airdrop-send.exe' = '@DAEMON_SHA256@'
+    'radio\nekodrop-radio-rtl.exe' = '9C2B68AE17751633649AC19D8C7533EE4A9104E26CBD95D60A36FADD904099DC'
+    'awdl\awdld.exe' = 'F0CF00ADEF78AEF0ADFDD3BE3148ED088D15E5E2777191D88356E4DC75DEC2A1'
+    'awdl\wintun.dll' = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
+}
+$fileList = [System.Collections.Generic.List[string]]::new()
+$fileList.Add('airdrop-send.exe')
+$fileList.Add('awdl\awdld.exe')
+$fileList.Add('awdl\wintun.dll')
+foreach ($relRadio in ($matched.Radio | Select-Object -Unique)) {
+    if (Test-Path -LiteralPath (Join-Path $runtime $relRadio) -PathType Leaf) {
+        $fileList.Add($relRadio)
+    }
+}
+if (!$fileList.Contains($verifiedCard.Radio)) {
+    throw "Missing required radio backend $($verifiedCard.Radio) under $runtime"
+}
+$fwDir = Join-Path $runtime 'radio\firmware'
+if (Test-Path -LiteralPath $fwDir -PathType Container) {
+    Get-ChildItem -LiteralPath $fwDir -File -Recurse | ForEach-Object {
+        $rel = $_.FullName.Substring($runtime.Length).TrimStart('\','/')
+        $fileList.Add($rel)
+    }
+}
+
+$payload = @{}
+$expectedHashes = @{}
+foreach ($name in $fileList) {
+    $source = if ($name -eq 'airdrop-send.exe') { Join-Path $PSScriptRoot $name } else { Join-Path $runtime $name }
+    $item = Get-Item -LiteralPath $source
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -eq 0 -or $item.Length -gt 32MB) { throw "Invalid input $name" }
+    $bytes = [IO.File]::ReadAllBytes($source)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','') } finally { $sha.Dispose() }
+    if ($pinned.ContainsKey($name) -and $digest -ne $pinned[$name]) { throw "Unexpected release hash for $name" }
+    $expectedHashes[$name] = $digest
+    $payload[$name] = $bytes
+}
+
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+$acl.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FRFX;;;$sid)")
+# Service start and query status only. No change-config, stop, or DACL rights.
+$serviceAcl = "D:P(A;;0xF01FF;;;SY)(A;;0xF01FF;;;BA)(A;;0x14;;;$sid)"
+$null = [Security.AccessControl.RawSecurityDescriptor]::new($serviceAcl)
+if ($Check) { Write-Output "Verified payloads ($($payload.Count)), adapter $($verifiedCard.HwId), staged proxy and service ACL. No changes made."; return }
+if (Get-Process -Name 'airdrop-send','nekodrop-radio','nekodrop-radio-rtl','nekodrop-radio-mt','nekodrop-radio-mtk','nekodrop-radio-qca','nekodrop-radio-iwm','nekodrop-radio-rtw89','nekodrop-radio-aic','awdld','nekodrop' -ErrorAction SilentlyContinue) { throw 'Close AirDrop before installation.' }
+if (Test-Path -LiteralPath $root) { throw 'Protected destination already exists. No overwrite.' }
+if (Get-Service -Name $service -ErrorAction SilentlyContinue) { throw 'Service already exists.' }
+if (Get-ScheduledTask -TaskPath '\' -TaskName 'SmoothAirDrop' -ErrorAction SilentlyContinue | Where-Object State -ne 'Disabled') {
+    throw 'Review and disable the legacy SmoothAirDrop task before installation.'
+}
+$null = [IO.Directory]::CreateDirectory($root, $acl)
+try {
+    foreach ($name in $payload.Keys) {
+        $dest = Join-Path $root $name
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+        [IO.File]::WriteAllBytes($dest, $payload[$name])
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash -ne $expectedHashes[$name]) { throw "Copy failed: $name" }
+    }
+    [IO.File]::WriteAllText("$root\owner.sid",$sid,[Text.Encoding]::ASCII)
+    & 'C:\Windows\System32\icacls.exe' $root /setowner '*S-1-5-32-544' /T
+    if ($LASTEXITCODE -ne 0) { throw 'Protected ownership failed.' }
+    New-Service -Name $service -DisplayName 'Smooth AirDrop Radio' -BinaryPathName '"C:\Program Files\SmoothAirDrop\airdrop-send.exe" radio-service' -StartupType Manual -Description 'On-demand Wi-Fi radio lease for Smooth AirDrop. Files are handled by the interactive user.' | Out-Null
+    & 'C:\Windows\System32\sc.exe' sdset $service $serviceAcl
+    if ($LASTEXITCODE -ne 0) { throw 'Service ACL failed.' }
+    [IO.File]::WriteAllText("$root\install.log",'OK')
+} catch {
+    [IO.File]::WriteAllText("$root\install.log",$_.Exception.Message)
+    throw
+}

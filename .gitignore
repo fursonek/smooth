@@ -1,3 +1,5 @@
 /target/
 *.pdb
 /out/
+/Install-SmoothAirDrop.ps1
+/extras/airdrop/target/

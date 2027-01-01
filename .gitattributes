@@ -1,2 +1,3 @@
 * text=auto eol=lf
 *.ico binary
+/extras/airdrop/crates/airdrop-proto/src/apple_root_ca.der binary

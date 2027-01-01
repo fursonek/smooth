@@ -326,6 +326,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
+        Island::AirDrop => crate::airdrop::t("隔空投送", "AirDrop"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
     }
@@ -1459,6 +1460,10 @@ mod tests {
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",
+            "airdrop.seeded",
+            "airdrop.last_peer",
+            "airdrop.receive_dir",
+            "airdrop.resident",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

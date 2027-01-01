@@ -4,6 +4,7 @@ use smooth_core::stash::is_picture;
 use smooth_platform::util::{hwnd, text as name_of};
 use smooth_platform::{apps, clipboard};
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -11,7 +12,7 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
-use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+use windows::Win32::System::SystemServices::{MK_SHIFT, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::*;
 
 /// What is being dragged, as far as it matters to us.
@@ -27,6 +28,12 @@ pub enum Load {
     Other,
 }
 
+impl Load {
+    pub fn shareable(self) -> bool {
+        matches!(self, Self::Files | Self::Programs | Self::Pictures)
+    }
+}
+
 /// Which sign stands before the words.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Does {
@@ -40,6 +47,12 @@ pub struct Hint {
     pub does: Does,
     pub text: String,
 }
+static SHIFT: AtomicBool = AtomicBool::new(false);
+/// Whether Windows OLE reported Shift held on the last drag/drop event.
+pub fn shift() -> bool {
+    SHIFT.load(Relaxed)
+}
+
 thread_local!(static HINT: RefCell<Option<Hint>> = const { RefCell::new(None) });
 /// Shown from the next step of the pointer on.
 pub fn hint(h: Option<Hint>) {
@@ -227,7 +240,8 @@ impl Target {
     }
 }
 impl IDropTarget_Impl for Target_Impl {
-    fn DragEnter(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+    fn DragEnter(&self, d: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+        SHIFT.store((keys.0 & MK_SHIFT.0) != 0, Relaxed);
         self.load.set(d.as_ref().map_or(Load::Other, load));
         self.data.replace(d.as_ref().cloned());
         self.said.take();
@@ -241,7 +255,8 @@ impl IDropTarget_Impl for Target_Impl {
         self.over(pt);
         Ok(())
     }
-    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+    fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+        SHIFT.store((keys.0 & MK_SHIFT.0) != 0, Relaxed);
         self.say(HINT.with_borrow(|h| h.clone()));
         unsafe {
             *out = self.effect();
@@ -264,10 +279,18 @@ impl IDropTarget_Impl for Target_Impl {
         push(Ev::Drag(self.win, self.load.get(), None));
         Ok(())
     }
-    fn Drop(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
-        unsafe { *out = self.effect() };
-        self.say(None);
-        self.data.take();
+    fn Drop(&self, d: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+        SHIFT.store((keys.0 & MK_SHIFT.0) != 0, Relaxed);
+        // Consume DragEnter before calling back into the source. A second
+        // Drop (or a Drop after DragLeave) cannot commit the same operation.
+        let Some(data) = self.data.take() else {
+            unsafe { *out = DROPEFFECT_NONE };
+            return Ok(());
+        };
+        let kind = self.load.get();
+        unsafe { *out = if d.as_ref().is_some() { self.effect() } else { DROPEFFECT_NONE } };
+        if self.said.take().is_some() { describe(&data, None); }
+        hint(None);
         if let Some(d) = d.as_ref() {
             if let Some(h) = &self.helper {
                 unsafe {
@@ -275,10 +298,12 @@ impl IDropTarget_Impl for Target_Impl {
                 }
             }
             let f = files(d);
-            let p = if self.load.get() == Load::Pictures { pictures(d) } else { vec![] };
+            let p = if kind == Load::Pictures { pictures(d) } else { vec![] };
             // The address of a picture is all there is if it cannot be read.
             let t = if f.is_empty() { text(d) } else { None };
-            push(Ev::Drop(self.win, self.load.get(), (pt.x, pt.y), f, p, t));
+            push(Ev::Drop(self.win, kind, (pt.x, pt.y), f, p, t));
+        } else {
+            push(Ev::Drag(self.win, kind, None));
         }
         Ok(())
     }
@@ -301,6 +326,52 @@ pub fn refuse(win: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airdrop_ole_cancel_and_duplicate_drop_only_commit_once() {
+        assert!(!Load::Text.shareable() && !Load::Other.shareable());
+        unsafe {
+            OleInitialize(None).unwrap();
+            let d: IDataObject = SHCreateDataObject(None, None, None).unwrap();
+            // DROPFILES followed by a double-nul-terminated UTF-16 file list.
+            let mut bytes = vec![0; 20];
+            bytes[..4].copy_from_slice(&20u32.to_le_bytes());
+            bytes[16..].copy_from_slice(&1u32.to_le_bytes());
+            bytes.extend("C:\\one.jpg\0D:\\two.txt\0\0".encode_utf16().flat_map(u16::to_le_bytes));
+            put(&d, format(CF_HDROP), &bytes);
+            let t: IDropTarget = Target {
+                win: 17, load: Cell::new(Load::Other), helper: None, data: Default::default(), said: Default::default(),
+            }.into();
+            let p = POINTL { x: -306, y: 57 };
+            let mut effect = DROPEFFECT_COPY;
+            let keys = MODIFIERKEYS_FLAGS(0);
+            t.DragEnter(&d, keys, p, &mut effect).unwrap();
+            t.DragOver(keys, p, &mut effect).unwrap();
+            t.DragLeave().unwrap();
+            t.Drop(&d, keys, p, &mut effect).unwrap();
+            assert_eq!(effect, DROPEFFECT_NONE);
+            let events: Vec<_> = std::iter::from_fn(crate::win::next).collect();
+            assert!(matches!(events.last(), Some(Ev::Drag(17, Load::Files, None))));
+            assert!(!events.iter().any(|e| matches!(e, Ev::Drop(..))));
+            effect = DROPEFFECT_COPY;
+            t.DragEnter(&d, keys, p, &mut effect).unwrap();
+            t.Drop(&d, keys, p, &mut effect).unwrap();
+            assert_eq!(effect, DROPEFFECT_COPY);
+            t.Drop(&d, keys, p, &mut effect).unwrap();
+            assert_eq!(effect, DROPEFFECT_NONE);
+            let mut count = 0;
+            while let Some(ev) = crate::win::next() {
+                if let Ev::Drop(17, Load::Files, (-306, 57), files, _, _) = ev {
+                    assert_eq!(files, [r"C:\one.jpg", r"D:\two.txt"]);
+                    count += 1;
+                }
+            }
+            assert_eq!(count, 1);
+            drop(t);
+            drop(d);
+            OleUninitialize();
+        }
+    }
 
     #[test]
     fn the_words_by_the_pointer_change_while_something_is_held() {

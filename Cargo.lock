@@ -177,6 +177,7 @@ dependencies = [
 name = "smooth-shell"
 version = "0.7.1"
 dependencies = [
+ "serde",
  "serde_json",
  "smooth-compose",
  "smooth-core",

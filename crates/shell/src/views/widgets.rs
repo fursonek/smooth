@@ -45,6 +45,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
+            Island::AirDrop => (420.0, airdrop_height(st).min(max)),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
@@ -161,6 +162,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
+        Island::AirDrop => airdrop_panel(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
             a.cut_top(4.0);
@@ -771,6 +773,9 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
     }
+    if *w == What::Widget(Island::AirDrop) {
+        return if st.airdrop.history_page { airdrop_history_list(ui, a) } else { airdrop_devices(ui, a) };
+    }
     if *w != What::Widget(Island::Wallpaper) {
         return;
     }
@@ -784,6 +789,258 @@ pub fn body(ui: &mut Ui, w: &What) {
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
         }
+    }
+}
+
+fn airdrop_height(st: &State) -> f32 {
+    let ad = &st.airdrop;
+    if ad.history_page {
+        return PAD * 2.0 + 40.0 + ad.history.items.len().clamp(2, 6) as f32 * 58.0;
+    }
+    let mut h = PAD * 2.0 + 40.0 + 42.0 + 32.0 + 24.0;
+    if ad.offer.is_some() { h += 100.0; }
+    if ad.incoming.is_some() { h += 86.0; }
+    if ad.active.is_some() {
+        h += 86.0;
+    } else if !ad.pending_files.is_empty() {
+        h += 46.0;
+    }
+    if ad.flash_done.is_some_and(|(ok, _, _)| !ok) { h += 40.0; }
+    h + ad.peers.len().clamp(2, 5) as f32 * 52.0
+}
+
+fn airdrop_panel(ui: &mut Ui, mut a: Rect) {
+    use crate::airdrop::{file_name, t, AirDropPhase};
+    let (st, c) = (ui.st, ui.c);
+    let ad = &st.airdrop;
+    let mut head = a.cut_top(30.0);
+    a.cut_top(10.0);
+    if ad.history_page {
+        ui.icon_button(head.cut_left(30.0), g::BACK, t("返回", "Back"), Act::AirDropHistory(false));
+        head.cut_left(6.0);
+        if !ad.history.items.is_empty() {
+            ui.icon_button(head.cut_right(30.0), g::DELETE, t("清空历史", "Clear history"), Act::AirDropClearHistory);
+            ui.out.body = Some((a, ad.history.items.len() as f32 * 58.0));
+        } else {
+            ui.center(t("暂无传输记录", "No transfers yet"), a, 13.0, 400, c.dim);
+        }
+        ui.text(t("传输记录", "Transfer history"), head, 15.0, 600, c.text);
+        return;
+    }
+    ui.button(head.cut_right(100.0), Some(g::CLOCK), t("记录", "History"), Kind::Normal, Act::AirDropHistory(true));
+    ui.text(t("隔空投送", "AirDrop"), head.cut_left(84.0), 15.0, 600, c.text);
+    if ad.receiving {
+        ui.text(t("可接收", "Ready"), head, 11.5, 500, c.good);
+    }
+
+    let mut folder = a.cut_bottom(30.0);
+    a.cut_bottom(2.0);
+    if ad.incoming.is_none() && ad.offer.is_none() {
+        ui.button(folder.cut_right(86.0), Some(g::EDIT), t("更改", "Change"), Kind::Normal, Act::AirDropFolder);
+    }
+    folder.cut_right(8.0);
+    ui.spot(folder, &ad.receive_dir, 9.0, Act::AirDropOpenFile(ad.receive_dir.clone()));
+    ui.p.icon(g::FOLDER, folder.cut_left(24.0), 14.0, c.dim);
+    folder.cut_left(5.0);
+    let name = file_name(&ad.receive_dir);
+    ui.text(&format!("{} · {name}", t("接收至", "Save to")), folder, 12.0, 400, c.dim);
+
+    let controls = a.cut_top(32.0).columns(2, 8.0);
+    a.cut_top(10.0);
+    if !ad.runtime_ready && ad.active.is_none() && ad.offer.is_none() && ad.incoming.is_none() && ad.peers.is_empty() {
+        ui.button(controls[0], None, t("安装说明", "Setup guide"), Kind::Primary,
+            Act::Url("https://github.com/SharkChili77/smooth/blob/v0.7.3/docs/airdrop.md".into()));
+        if !ad.pending_files.is_empty() {
+            ui.button(controls[1], Some(g::CLOSE), t("取消", "Cancel"), Kind::Normal, Act::AirDropClearPending);
+        }
+        ui.center(t("需要 x64 无线组件和受支持的网卡", "Requires the x64 add-on and a supported adapter"), a, 13.0, 400, c.dim);
+        return;
+    }
+    let restoring = ad.phase == AirDropPhase::HandingBack;
+    if let Some(tx) = &ad.active {
+        ui.button(controls[0], Some(g::CLOSE), t("取消发送", "Cancel send"), Kind::Normal, Act::AirDropCancel(tx.id.clone()));
+    } else if restoring {
+        ui.center(t("正在恢复 Wi-Fi…", "Restoring Wi-Fi…"), controls[0], 12.0, 400, c.dim);
+    } else {
+        ui.button(controls[0], Some(g::SEARCH), t("扫描设备", "Scan"), Kind::Primary, Act::AirDropScan);
+    }
+    if !restoring && ad.active.is_none() && ad.incoming.is_none() && ad.offer.is_none() {
+        if ad.card_taken || ad.resident || st.cfg.airdrop.resident {
+            let label = if ad.card_taken { t("恢复 Wi-Fi", "Restore Wi-Fi") } else { t("关闭常驻", "Disable resident") };
+            let action = if ad.resident || st.cfg.airdrop.resident { Act::AirDropResident(false) } else { Act::AirDropHandback };
+            ui.button(controls[1], Some(g::BOLT), label, Kind::Normal, action);
+        } else {
+            ui.button(controls[1], Some(g::BOLT), t("开启常驻", "Keep active"), Kind::Normal, Act::AirDropResident(true));
+        }
+    }
+
+    // Incoming AirDrop ask card
+    if let Some(offer) = &ad.offer {
+        let box_r = a.cut_top(90.0);
+        a.cut_top(10.0);
+        ui.card(box_r);
+        let mut bx = box_r.inset(12.0, 9.0);
+        let mut hdr = bx.cut_top(18.0);
+        let size_s = offer.total.map(bytes).unwrap_or_default();
+        if !size_s.is_empty() {
+            ui.right(&size_s, hdr.cut_right(70.0), 11.5, 500, c.accent);
+        }
+        let who = format!("{} · {}", offer.sender, t("请求投送", "AirDrop offer"));
+        ui.text(&who, hdr, 12.5, 600, c.text);
+        bx.cut_top(3.0);
+        ui.text(&offer.headline(), bx.cut_top(16.0), 11.5, 400, c.dim);
+        bx.cut_top(6.0);
+        let ans_cols = bx.columns(2, 8.0);
+        ui.button(ans_cols[0], Some(g::CLOSE), t("拒绝", "Decline"), Kind::Normal, Act::AirDropAnswer(offer.id.clone(), false));
+        ui.button(ans_cols[1], Some(g::CHECK), t("接收", "Accept"), Kind::Primary, Act::AirDropAnswer(offer.id.clone(), true));
+    }
+
+    // Active incoming receive progress
+    if let Some(rx) = &ad.incoming {
+        let box_r = a.cut_top(76.0);
+        a.cut_top(10.0);
+        ui.card(box_r);
+        let mut bx = box_r.inset(12.0, 10.0);
+        let mut hdr = bx.cut_top(18.0);
+        ui.icon_button(
+            rect(hdr.right() - 24.0, hdr.y - 3.0, 24.0, 24.0),
+            g::CLOSE,
+            t("取消接收", "Cancel receive"),
+            Act::AirDropCancelReceive(rx.id.clone()),
+        );
+        hdr.cut_right(26.0);
+        let pct = if rx.total.is_some() { percent(rx.ratio()) } else { bytes(rx.done) };
+        ui.right(&pct, hdr.cut_right(56.0), 12.0, 600, c.good);
+        ui.text(&format!("{} ← {}", t("正在接收", "Receiving"), rx.peer_name), hdr, 12.5, 600, c.text);
+        bx.cut_top(4.0);
+        let sub = match rx.total {
+            Some(tot) => format!("{} / {}", bytes(rx.done), bytes(tot)),
+            None => format!("{} {}", t("已接收", "Received"), bytes(rx.done)),
+        };
+        ui.text(&sub, bx.cut_top(16.0), 11.5, 400, c.dim);
+        bx.cut_top(7.0);
+        level(ui, rect(bx.x, bx.y, bx.w, 6.0), if rx.total.is_some() { rx.ratio() } else { 0.5 });
+    }
+
+    // Active send transfer card
+    if let Some(tx) = &ad.active {
+        let box_r = a.cut_top(76.0);
+        a.cut_top(10.0);
+        ui.card(box_r);
+        let mut bx = box_r.inset(12.0, 10.0);
+        let mut hdr = bx.cut_top(18.0);
+        let pct = percent(tx.ratio());
+        ui.right(&pct, hdr.cut_right(46.0), 12.5, 600, c.accent);
+        let title_str = match tx.files.as_slice() {
+            [one] => format!("{} → {}", file_name(one), tx.peer_name),
+            more => format!("{} {} → {}", more.len(), t("个文件", "files"), tx.peer_name),
+        };
+        ui.text(&title_str, hdr, 12.5, 600, c.text);
+        bx.cut_top(4.0);
+        let sub = bx.cut_top(16.0);
+        let phase_str = match tx.phase {
+            AirDropPhase::Asking => t("等待对方接受…", "Waiting for acceptance…").to_string(),
+            AirDropPhase::Finishing => t("正在完成…", "Finishing…").to_string(),
+            _ => format!("{} / {}", bytes(tx.done), bytes(tx.total)),
+        };
+        ui.text(&phase_str, sub, 11.5, 400, c.dim);
+        bx.cut_top(7.0);
+        level(ui, rect(bx.x, bx.y, bx.w, 6.0), tx.ratio());
+    } else if !ad.pending_files.is_empty() {
+        let mut row = a.cut_top(38.0);
+        a.cut_top(8.0);
+        ui.card(row);
+        row = row.inset(8.0, 4.0);
+        ui.icon_button(row.cut_right(30.0), g::CLOSE, t("清空待发", "Clear queued"), Act::AirDropClearPending);
+        let first = file_name(&ad.pending_files[0]);
+        let count = ad.pending_files.len();
+        let msg = if count > 1 { format!("{first} +{}", count - 1) } else { first };
+        ui.text(&msg, row, 12.5, 500, c.text);
+    }
+    if ad.flash_done.is_some_and(|(ok, _, _)| !ok) {
+        ui.para(&ad.status_text, a.cut_top(40.0), 11.5, c.bad);
+    }
+    let label = if ad.pending_files.is_empty() { t("附近设备", "Nearby devices") } else { t("选择设备发送", "Choose a recipient") };
+    ui.text(label, a.cut_top(24.0), 12.0, 600, c.dim);
+    if ad.peers.is_empty() {
+        let prompt = if !ad.runtime_ready {
+            t("无线组件不可用", "Radio unavailable")
+        } else if ad.phase == AirDropPhase::Scanning {
+            t("正在查找设备…", "Searching…")
+        } else {
+            t("暂无附近设备", "No devices nearby")
+        };
+        ui.center(prompt, a, 13.0, 400, c.dim);
+    } else {
+        ui.out.body = Some((a, ad.peers.len() as f32 * 52.0));
+    }
+}
+
+fn airdrop_devices(ui: &mut Ui, mut a: Rect) {
+    use crate::airdrop::t;
+    let (st, c) = (ui.st, ui.c);
+    let ad = &st.airdrop;
+    let selected = ad.active_peer(&st.cfg.airdrop.last_peer);
+    for p in &ad.peers {
+        let row = a.cut_top(52.0).inset(0.0, 3.0);
+        let chosen = selected.is_some_and(|q| q.id == p.id);
+        if chosen {
+            ui.plate(row, 12.0, c.accent.alpha(if c.dark { 0.18 } else { 0.10 }));
+        } else {
+            ui.card(row);
+        }
+        let mut inner = row.inset(10.0, 5.0);
+        ui.p.icon(g::PHONE, inner.cut_left(26.0), 16.0, c.accent);
+        inner.cut_left(6.0);
+        if !ad.pending_files.is_empty() && ad.active.is_none() {
+            ui.right(t("发送", "Send"), inner.cut_right(58.0), 12.0, 600, c.accent);
+        } else if chosen {
+            ui.p.icon(g::CHECK, inner.cut_right(24.0), 14.0, c.accent);
+        }
+        ui.text(&p.name, inner.cut_top(19.0), 13.0, 600, c.text);
+        ui.text(p.display_model(), inner, 11.0, 400, c.dim);
+        let key = if p.target_id.is_empty() { &p.id } else { &p.target_id };
+        ui.spot(row, &p.name, 12.0, Act::AirDropPickPeer(key.clone()));
+    }
+}
+
+fn airdrop_history_list(ui: &mut Ui, mut a: Rect) {
+    use crate::airdrop::{t, AirDropDir};
+    let (st, c) = (ui.st, ui.c);
+    for item in &st.airdrop.history.items {
+        let row = a.cut_top(58.0).inset(0.0, 3.0);
+        ui.card(row);
+        let mut bx = row.inset(10.0, 8.0);
+        let icon_r = bx.cut_left(24.0);
+        bx.cut_left(6.0);
+        let (glyph, status_col) = if !item.ok {
+            (g::CLOSE, c.bad)
+        } else if item.direction == AirDropDir::Receive {
+            (g::DOWN, c.good)
+        } else {
+            (g::CHECK, c.good)
+        };
+        ui.p.icon(glyph, icon_r, 14.0, status_col);
+
+        let right_btns = bx.cut_right(62.0);
+        bx.cut_right(6.0);
+        if let Some(first_file) = item.files.first() {
+            let folder_r = rect(right_btns.x, right_btns.y + 4.0, 28.0, 28.0);
+            let resend_r = rect(right_btns.x + 32.0, right_btns.y + 4.0, 28.0, 28.0);
+            ui.icon_button(folder_r, g::FOLDER, t("在文件夹中显示", "Show in folder"), Act::Reveal(first_file.clone()));
+            if st.airdrop.active.is_none() && st.airdrop.pending_files.is_empty() && item.files.iter().all(|p| std::path::Path::new(p).exists()) {
+                ui.icon_button(resend_r, g::AIRDROP, t("重新发送", "Send again"), Act::AirDropSend(item.files.clone()));
+            }
+            ui.spot(rect(row.x, row.y, right_btns.x - row.x - 4.0, row.h), &item.headline(), 12.0, Act::AirDropOpenFile(first_file.clone()));
+        }
+
+        let top_l = bx.cut_top(18.0);
+        ui.text(&item.headline(), top_l, 12.5, 600, c.text);
+        let d = Date::of(item.timestamp);
+        let sec = item.timestamp.rem_euclid(86_400);
+        let stamp = format!("{:02}-{:02} {:02}:{:02}", d.m, d.d, sec / 3600, (sec % 3600) / 60);
+        let meta = format!("{stamp} · {} · {} · {}", item.peer_name, bytes(item.total_bytes), item.detail);
+        ui.text(&meta, bx, 11.0, 400, c.dim);
     }
 }
 
@@ -978,5 +1235,79 @@ mod tests {
             source: None,
         });
         assert!(shown(&st).is_empty());
+    }
+
+    #[test]
+    fn airdrop_panel_exposes_scan_and_scrollable_history() {
+        use crate::airdrop::{AirDropDir, AirDropHistoryItem, AirDropOffer};
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let what = What::Widget(Island::AirDrop);
+
+        st.airdrop.runtime_ready = false;
+        let setup = easel.draw(&st, ctx, size(&st, ctx, &what), |ui| draw(ui, &what));
+        assert!(setup.spots.iter().any(|s| matches!(&s.act, Act::Url(url) if url.ends_with("/docs/airdrop.md"))));
+        st.airdrop.runtime_ready = true;
+        let empty_out = easel.draw(&st, ctx, size(&st, ctx, &what), |ui| draw(ui, &what));
+        assert!(empty_out.spots.iter().any(|s| matches!(s.act, Act::AirDropScan)));
+        assert!(empty_out.spots.iter().any(|s| matches!(s.act, Act::AirDropResident(_))));
+        assert!(empty_out.body.is_none());
+
+        st.airdrop.offer = Some(AirDropOffer {
+            id: "r1".into(),
+            sender: "My iPhone".into(),
+            model: "iPhone16,1".into(),
+            files: vec![("photo.jpg".into(), Some(2048))],
+            total: Some(2048),
+            links: 0,
+            urls: Vec::new(),
+            waits: true,
+            address: "fe80::1".into(),
+        });
+        let offer_out = easel.draw(&st, ctx, size(&st, ctx, &what), |ui| draw(ui, &what));
+        assert!(offer_out.spots.iter().any(|s| matches!(&s.act, Act::AirDropAnswer(id, true) if id == "r1")));
+        assert!(offer_out.spots.iter().any(|s| matches!(&s.act, Act::AirDropAnswer(id, false) if id == "r1")));
+        st.airdrop.offer = None;
+
+        for i in 0..8 {
+            st.airdrop.push_history(AirDropHistoryItem {
+                id: format!("tx-{i}"),
+                timestamp: 1_700_000_000 + i as i64 * 60,
+                direction: if i % 2 == 0 { AirDropDir::Send } else { AirDropDir::Receive },
+                peer_name: "My iPhone".into(),
+                peer_model: "iPhone".into(),
+                files: vec![format!(r"C:\tmp\img_{i}.png")],
+                total_bytes: 2048,
+                ok: true,
+                detail: "Sent".into(),
+            });
+        }
+        let home = easel.draw(&st, ctx, size(&st, ctx, &what), |ui| draw(ui, &what));
+        assert!(home.body.is_none());
+        assert!(home.spots.iter().any(|s| matches!(s.act, Act::AirDropHistory(true))));
+        assert!(home.spots.iter().any(|s| matches!(s.act, Act::AirDropFolder)));
+        for n in 0..9 {
+            st.airdrop.peers.push(crate::airdrop::AirDropPeer {
+                id: n.to_string(), target_id: format!("p{n}"), name: "iPhone".into(), model: "iPhone".into(),
+                address: String::new(), last_seen: 0,
+            });
+        }
+        assert!(st.airdrop.active_peer("p2").is_some());
+        st.airdrop.pending_files.push("example.txt".into());
+        assert!(st.airdrop.active_peer("p2").is_none());
+        let devices = easel.draw(&st, ctx, size(&st, ctx, &what), |ui| draw(ui, &what));
+        let (area, h) = devices.body.unwrap();
+        assert!(h > area.h);
+        let rows = easel.draw(&st, ctx, (area.w, h), |ui| body(ui, &what));
+        assert_eq!(rows.spots.iter().filter(|s| matches!(s.act, Act::AirDropPickPeer(_))).count(), 9);
+        st.airdrop.history_page = true;
+        let full_out = easel.draw(&st, ctx, size(&st, ctx, &what), |ui| draw(ui, &what));
+        assert!(full_out.spots.iter().any(|s| matches!(s.act, Act::AirDropHistory(false))));
+        let (body_r, total_h) = full_out.body.expect("history should scroll");
+        assert_eq!(total_h, 8.0 * 58.0);
+        let body_out = easel.draw(&st, ctx, (body_r.w, total_h), |ui| body(ui, &what));
+        assert!(body_out.spots.iter().any(|s| matches!(s.act, Act::AirDropOpenFile(_))));
+        assert!(body_out.spots.iter().any(|s| matches!(s.act, Act::Reveal(_))));
     }
 }

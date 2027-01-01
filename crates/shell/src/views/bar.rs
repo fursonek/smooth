@@ -157,7 +157,67 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
+    if i == Island::AirDrop && st.airdrop.drop_hover == Some(ctx.monitor) {
+        return drop_orb(ui);
+    }
     island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+}
+
+/// The glass itself springs into a pure crystal iOS liquid-glass sphere that
+/// absorbs dragged files cleanly without any opaque droplet graphic inside.
+fn drop_orb(ui: &Ui) {
+    let (p, c, ad) = (&ui.p, ui.c, &ui.st.airdrop);
+    let a = p.area();
+    let d = a.w.min(a.h);
+    let r = a.center(d, d);
+    let (cx, cy) = (r.cx(), r.cy());
+    let count = ad.pending_files.len();
+    let absorbing = ad.absorb_until.is_some();
+    let batching = count > 0 && (ad.shift_batch.is_some() || absorbing);
+
+    // Keep the lens center clear so live composition blur and refraction shine
+    // through like iOS Liquid Glass; reserve subtle tints for the dome edges.
+    let sheen_top = Color::WHITE.alpha(if c.dark { 0.14 } else { 0.34 });
+    let sheen_mid = Color::WHITE.alpha(if c.dark { 0.015 } else { 0.05 });
+    let edge_tint = c.accent.mix(Color::WHITE, if c.dark { 0.36 } else { 0.45 });
+    let bounce_bot = edge_tint.alpha(if absorbing { 0.24 } else if c.dark { 0.12 } else { 0.16 });
+    p.fill_gradient(
+        r,
+        d / 2.0,
+        &[(0.0, sheen_top), (0.36, sheen_mid), (0.76, sheen_mid), (1.0, bounce_bot)],
+        false,
+    );
+
+    // Fresnel glass perimeter + top-left specular meniscus + lower counter-glint.
+    let rim_col = Color::WHITE.mix(c.accent, if absorbing || batching { 0.45 } else { 0.18 });
+    p.stroke(r.inset(0.8, 0.8), d / 2.0 - 0.8, 1.15, rim_col.alpha(if c.dark { 0.42 } else { 0.78 }));
+    p.arc(cx, cy, d * 0.448, 1.7, 0.84, 1.04, Color::WHITE.alpha(if c.dark { 0.66 } else { 0.92 }));
+    p.arc(cx, cy, d * 0.432, 2.8, 0.88, 1.12, Color::WHITE.alpha(if c.dark { 0.12 } else { 0.24 }));
+    p.arc(cx, cy, d * 0.448, 1.25, 0.36, 0.54, edge_tint.alpha(if c.dark { 0.44 } else { 0.58 }));
+
+    // Concentric optical absorption field ring inside the glass sphere.
+    let inner_alpha = if absorbing || ad.shift_batch.is_some() { 0.56 } else if c.dark { 0.20 } else { 0.32 };
+    let inner_col = if absorbing || batching {
+        c.accent.mix(Color::WHITE, 0.38).alpha(inner_alpha)
+    } else {
+        Color::WHITE.alpha(inner_alpha)
+    };
+    p.arc(cx, cy, d * 0.325, if absorbing { 1.5 } else { 0.95 }, 0.0, 1.0, inner_col);
+
+    // Minimalist center icon; while Shift-batching or absorbing, float "+N" neatly inside the glass.
+    let glyph_col = if c.dark {
+        Color::WHITE.mix(c.accent, 0.24).alpha(0.95)
+    } else {
+        c.accent.mix(c.text, 0.24).alpha(0.94)
+    };
+    if batching {
+        p.icon(g::AIRDROP, r.center(d * 0.34, d * 0.34).offset(0.0, -d * 0.115), d * 0.22, glyph_col.alpha(0.92));
+        let badge = format!("+{count}");
+        let badge_col = if c.dark { Color::WHITE } else { c.accent.mix(c.text, 0.35) };
+        ui.center(&badge, rect(r.x + 8.0, cy + d * 0.02, d - 16.0, d * 0.26), d * 0.175, 700, badge_col);
+    } else {
+        p.icon(g::AIRDROP, r.center(d * 0.44, d * 0.44), d * 0.27, glyph_col);
+    }
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -225,6 +285,21 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::AirDrop => {
+            if let Some(offer) = &st.airdrop.offer {
+                format!("{} · {}", offer.sender, crate::airdrop::t("请求隔空投送", "AirDrop Request"))
+            } else if let Some(rx) = &st.airdrop.incoming {
+                format!("{} · {}", rx.peer_name, percent(rx.ratio()))
+            } else if let Some(tx) = &st.airdrop.active {
+                format!("{} · {}", tx.peer_name, percent(tx.ratio()))
+            } else if !st.airdrop.pending_files.is_empty() {
+                crate::airdrop::t("选择设备发送", "Waiting for device").into()
+            } else if st.airdrop.card_taken && st.airdrop.receiving {
+                crate::airdrop::t("可接收 · 拖入文件发送", "Ready · Drop files to send").into()
+            } else {
+                crate::airdrop::t("拖入文件，选择设备", "Drop files to choose a device").into()
+            }
+        }
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -258,6 +333,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::AirDrop => Some((crate::airdrop::t("隔空投送", "AirDrop").to_string(), Act::Toggle(What::Widget(i)))),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
@@ -938,6 +1014,90 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
+        Island::AirDrop => {
+            use crate::airdrop::{t, AirDropDir, AirDropPhase};
+            let ad = &st.airdrop;
+            if let Some(offer) = &ad.offer {
+                if f.down {
+                    f.add(24.0, |ui, r| ui.p.icon(g::DOWN, r, 14.5, c.accent));
+                } else {
+                    f.icon(g::DOWN, 14.0, c.accent);
+                    f.gap(6.0);
+                    f.text(&format!("{} · {}", ad_short(&offer.sender, 8), t("请求接收", "Incoming")), 12.5, 600, c.accent);
+                }
+            } else if let Some(rx) = &ad.incoming {
+                let ratio = rx.ratio();
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 8.5, 2.2, ratio, c.good, c.track);
+                    ui.p.icon(g::DOWN, r, 10.0, c.good);
+                });
+                if !f.down {
+                    f.gap(6.0);
+                    let label = if rx.total.is_some() {
+                        format!("{} · {}", t("接收", "RX"), percent(ratio))
+                    } else {
+                        t("接收中…", "Receiving…").to_string()
+                    };
+                    f.text(&label, 12.5, 600, c.text);
+                }
+            } else if let Some(tx) = &ad.active {
+                let ratio = tx.ratio();
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 8.5, 2.2, ratio, c.accent, c.track);
+                    ui.p.icon(g::AIRDROP, r, 10.0, c.accent);
+                });
+                if !f.down {
+                    f.gap(6.0);
+                    let label = match tx.phase {
+                        AirDropPhase::Asking => t("等待接受…", "Asking…").to_string(),
+                        AirDropPhase::Finishing => t("收尾中…", "Finishing…").to_string(),
+                        _ => format!("{} · {}", ad_short(&tx.peer_name, 10), percent(ratio)),
+                    };
+                    f.text(&label, 12.5, 600, c.text);
+                }
+            } else if matches!(ad.phase, AirDropPhase::Scanning | AirDropPhase::HandingBack) {
+                if f.down {
+                    f.add(24.0, |ui, r| ui.p.icon(g::AIRDROP, r, 14.5, c.accent));
+                } else {
+                    f.icon(g::AIRDROP, 14.0, c.accent);
+                    f.gap(6.0);
+                    let label = if ad.phase == AirDropPhase::HandingBack {
+                        t("恢复网卡…", "Restoring Wi-Fi…")
+                    } else if !ad.pending_files.is_empty() {
+                        if ad.peers.is_empty() { t("搜索设备…", "Finding device…") } else { t("选择设备", "Choose device") }
+                    } else {
+                        t("扫描中…", "Scanning…")
+                    };
+                    f.text(label, 12.5, 500, c.accent);
+                }
+            } else if let Some((ok, dir, _)) = ad.flash_done {
+                let col = if ok { c.good } else { c.bad };
+                let glyph = if ok { g::CHECK } else { g::CLOSE };
+                if f.down {
+                    f.add(24.0, |ui, r| ui.p.icon(glyph, r, 14.5, col));
+                } else {
+                    f.icon(glyph, 14.0, col);
+                    f.gap(5.0);
+                    let label = match (ok, dir) {
+                        (true, AirDropDir::Receive) => t("已接收", "Received"),
+                        (true, AirDropDir::Send) => t("已送达", "Sent"),
+                        (false, AirDropDir::Receive) => t("接收失败", "RX Failed"),
+                        (false, AirDropDir::Send) => t("未送达", "Failed"),
+                    };
+                    f.text(label, 12.5, 600, col);
+                }
+            } else if f.down {
+                f.add(24.0, |ui, r| ui.p.icon(g::AIRDROP, r, 14.5, c.accent));
+            } else {
+                f.icon(g::AIRDROP, 14.0, c.accent);
+                f.gap(6.0);
+                f.text(t("隔空投送", "AirDrop"), 12.5, 500, c.text);
+                if ad.card_taken && ad.receiving {
+                    f.gap(5.0);
+                    f.add(6.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 2.8, c.good));
+                }
+            }
+        }
         Island::Wallpaper => {
             f.x = 5.0;
             let down = f.down;
@@ -954,6 +1114,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         _ => {}
     }
     f.gap(after);
+}
+
+/// Short display label so long device names do not stretch the bottom bar.
+fn ad_short(s: &str, max_chars: usize) -> String {
+    let mut out: String = s.chars().take(max_chars).collect();
+    if s.chars().count() > max_chars {
+        out.push('…');
+    }
+    out
 }
 
 /// What was done on GitHub today, and how much on each of the last seven days.
@@ -1928,5 +2097,56 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn airdrop_capsule_fits_and_toggles_widget() {
+        use super::*;
+        use crate::airdrop::{AirDropPhase, AirDropTransfer};
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+
+        let idle_sz = size(&st, &sh, ctx, Island::AirDrop);
+        assert_eq!(idle_sz.1, H);
+        let easel = crate::ui::tests::Easel::new();
+        let idle_out = easel.draw(&st, ctx, idle_sz, |ui| draw(ui, Island::AirDrop));
+        assert!(idle_out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Widget(Island::AirDrop)))));
+
+        let capsule = What::Island(Island::AirDrop);
+        st.airdrop.drop_hover = Some(ctx.monitor);
+        let orb = crate::views::size(&st, &sh, ctx, &capsule);
+        assert_eq!(orb.0, orb.1);
+        assert!(orb.1 > idle_sz.1);
+        assert_eq!(size(&st, &sh, ctx, Island::AirDrop), idle_sz);
+        let other = Ctx { monitor: ctx.monitor + 1, ..ctx };
+        assert_eq!(crate::views::size(&st, &sh, other, &capsule), idle_sz);
+        let out = easel.draw(&st, ctx, orb, |ui| draw(ui, Island::AirDrop));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Widget(Island::AirDrop)))));
+        st.airdrop.shift_batch = Some(ctx.monitor);
+        st.airdrop.queue_drop(vec![r"C:\tmp\a.jpg".into(), r"C:\tmp\b.jpg".into()]);
+        st.airdrop.record_absorb(Some((960.0, 1030.0)), None);
+        let batch_out = easel.draw(&st, ctx, orb, |ui| draw(ui, Island::AirDrop));
+        assert!(batch_out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Widget(Island::AirDrop)))));
+        st.airdrop.shift_batch = None;
+        st.airdrop.pending_files.clear();
+        st.airdrop.drop_hover = None;
+        assert_eq!(crate::views::size(&st, &sh, ctx, &capsule), idle_sz);
+
+        st.airdrop.active = Some(AirDropTransfer {
+            id: "tx-1".into(),
+            peer_id: "p1".into(),
+            peer_name: "iPhone 16 Pro".into(),
+            peer_model: "iPhone17,1".into(),
+            files: vec![r"C:\tmp\photo.jpg".into()],
+            done: 50,
+            total: 100,
+            phase: AirDropPhase::Sending,
+            reason: String::new(),
+            started_at: 1000,
+        });
+        let send_sz = size(&st, &sh, ctx, Island::AirDrop);
+        assert!(send_sz.0 >= idle_sz.0);
+        let _ = easel.draw(&st, ctx, send_sz, |ui| draw(ui, Island::AirDrop));
     }
 }

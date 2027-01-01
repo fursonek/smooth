@@ -223,6 +223,8 @@ pub enum Island {
     Ai,
     Github,
     ScreenTime,
+    #[serde(rename = "airdrop")]
+    AirDrop,
     Wallpaper,
     Tray,
     Desktops,
@@ -242,6 +244,7 @@ impl Island {
         Island::Ai,
         Island::Github,
         Island::ScreenTime,
+        Island::AirDrop,
         Island::Wallpaper,
         Island::Tray,
         Island::Desktops,
@@ -332,7 +335,29 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub airdrop: AirDropCfg,
     pub tools: Tools,
+}
+
+/// Settings for the bottom AirDrop sender capsule.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AirDropCfg {
+    pub seeded: bool,
+    pub last_peer: String,
+    pub receive_dir: String,
+    pub resident: bool,
+}
+
+impl Default for AirDropCfg {
+    fn default() -> Self {
+        Self {
+            seeded: false,
+            last_peer: String::new(),
+            receive_dir: String::new(),
+            resident: true,
+        }
+    }
 }
 
 /// Something of Windows another program can stand in for.
@@ -1131,7 +1156,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, AirDrop, Ai],
             left: vec![],
             right: vec![],
             locked: false,
@@ -1382,6 +1407,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            airdrop: section(&t, "airdrop"),
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
@@ -1750,17 +1776,17 @@ mod tests {
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, AirDrop, Ai, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, AirDrop, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, AirDrop, Ai][..], &[][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {

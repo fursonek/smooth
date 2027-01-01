@@ -822,6 +822,8 @@ pub fn hide_bubble(h: isize) {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    /// Explorer has shown its drag image. OLE still decides the payload.
+    ExplorerDrag(isize),
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
     /// Another process took the foreground.
@@ -883,6 +885,10 @@ pub fn let_banner() -> bool {
     true
 }
 
+pub fn explorer_image(h: HWND) -> bool {
+    process_path(pid(h)).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case("explorer"))
+}
+
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
@@ -921,6 +927,7 @@ pub fn watch(post: Post<Change>) {
             }
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
+                    "SysDragImage" if explorer_image(h) => return tell(Change::ExplorerDrag(id(h))),
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,

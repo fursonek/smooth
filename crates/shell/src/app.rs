@@ -113,6 +113,9 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    AirDropDrag,
+    AirDropOrb,
+    AirDrop,
     /// Switch night light, once the clicks have stopped.
     Night,
     /// Read the batteries of the devices with a ring.
@@ -169,6 +172,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const AIRDROP: &str = "airdrop.json";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -191,6 +195,7 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub airdrop: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -238,6 +243,7 @@ pub struct Services {
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub airdrop: crate::airdrop::Client,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -449,6 +455,15 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        st.airdrop.history = store::load(&file(AIRDROP));
+        let mut seed_airdrop = false;
+        if !st.cfg.airdrop.seeded {
+            st.cfg.airdrop.seeded = true;
+            if st.cfg.bar.zone(Island::AirDrop).is_none() {
+                st.cfg.bar.put(Island::AirDrop, Some(smooth_core::config::Zone::Middle));
+            }
+            seed_airdrop = true;
+        }
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -468,6 +483,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            airdrop: crate::airdrop::start(link.clone()),
         };
         let writer = {
             let link = link.clone();
@@ -568,6 +584,15 @@ impl App {
             quit: false,
         };
         a.tidy();
+        if seed_airdrop {
+            a.unsaved.config = true;
+            a.after(Tick::Save, 1000);
+        }
+        if !a.st.cfg.airdrop.receive_dir.is_empty() {
+            a.st.airdrop.receive_dir = a.st.cfg.airdrop.receive_dir.clone();
+            a.to.airdrop.set_dest(a.st.airdrop.receive_dir.clone());
+        }
+        a.to.airdrop.probe();
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
@@ -920,6 +945,11 @@ impl App {
                 self.after(Tick::Clock, 1005 - into as u64);
             }
             Tick::Second => {
+                if !self.dropping && self.st.airdrop.drag_image.is_none() && !self.run.hands_off && !crate::take::OURS.load(Relaxed) {
+                    if let Some(h) = win::explorer_drag() {
+                        self.track_explorer_drag(h);
+                    }
+                }
                 if self.st.timer.as_ref().is_some_and(|t| t.over()) {
                     self.timer_done();
                 }
@@ -978,6 +1008,61 @@ impl App {
             Tick::Banner => {
                 if self.banner.missed() {
                     wins::let_banner();
+                }
+            }
+            Tick::AirDropDrag => {
+                // The shell image may vanish without ever crossing a Smooth window.
+                if self.st.airdrop.drag_image.is_some_and(win::drag_image_visible) {
+                    self.after(Tick::AirDropDrag, 32);
+                } else if self.st.airdrop.drag_image.take().is_some() {
+                    self.dirty |= topic::AIRDROP;
+                }
+            }
+            Tick::AirDropOrb => {
+                let mut dirty = false;
+                if self.st.airdrop.absorb_until.is_some_and(|t| Instant::now() >= t) {
+                    self.st.airdrop.absorb_until = None;
+                    dirty = true;
+                }
+                if let Some(monitor) = self.st.airdrop.shift_batch {
+                    let shift_down = win::shift_held() || (self.dropping && crate::drop::shift());
+                    if shift_down || self.dropping {
+                        self.after(Tick::AirDropOrb, 32);
+                    } else {
+                        self.st.airdrop.shift_batch = None;
+                        self.st.airdrop.absorb_until = None;
+                        self.st.airdrop.drop_hover = None;
+                        self.commit_airdrop_batch(monitor);
+                        dirty = true;
+                    }
+                } else if self.st.airdrop.absorb_until.is_some() {
+                    self.after(Tick::AirDropOrb, 32);
+                } else if !self.dropping && self.st.airdrop.drop_hover.is_some() {
+                    let m = self.st.airdrop.drop_hover.take().unwrap_or(self.st.monitor);
+                    self.commit_airdrop_batch(m);
+                    dirty = true;
+                }
+                if dirty {
+                    self.dirty |= topic::AIRDROP;
+                }
+            }
+            Tick::AirDrop => {
+                let mut dirty = self.st.airdrop.clear_expired_flash();
+                if self.st.airdrop.phase == crate::airdrop::AirDropPhase::Scanning
+                    && self.st.airdrop.active.is_none()
+                    && self.st.airdrop.incoming.is_none()
+                    && self.st.airdrop.offer.is_none()
+                    && self.st.airdrop.pending_files.is_empty()
+                    && !self.st.cfg.airdrop.resident
+                    && !self.st.airdrop.resident
+                    && !self.st.airdrop.receiving
+                    && self.panel() != Some(&What::Widget(Island::AirDrop))
+                {
+                    self.airdrop_handback();
+                    dirty = true;
+                }
+                if dirty {
+                    self.dirty |= topic::AIRDROP;
                 }
             }
             Tick::Level => self.level(),
@@ -1678,6 +1763,11 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
+            Msg::Windows(wins::Change::ExplorerDrag(h)) => {
+                if !self.run.hands_off && !crate::take::OURS.load(Relaxed) && win::drag_image_visible(h) {
+                    self.track_explorer_drag(h);
+                }
+            }
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -1951,6 +2041,7 @@ impl App {
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::AirDrop(m) => self.on_airdrop(m),
             Msg::Drives(d) => {
                 if self.st.drives != d {
                     self.st.drives = d;
@@ -2059,6 +2150,11 @@ impl App {
         c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
     }
     fn build(&mut self) -> Result<()> {
+        self.st.airdrop.drop_hover = None;
+        self.st.airdrop.shift_batch = None;
+        self.st.airdrop.absorb_until = None;
+        self.st.airdrop.drag_image = None;
+        self.dropping = false;
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
@@ -2671,6 +2767,9 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if what == What::Widget(Island::AirDrop) && self.panel() != Some(&what) {
+            self.st.airdrop.history_page = false;
+        }
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -3672,6 +3771,9 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.airdrop {
+            ok &= to.save(file(AIRDROP), &st.airdrop.history).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3688,6 +3790,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(AIRDROP) => u.airdrop = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);
@@ -3708,6 +3811,7 @@ impl App {
         win::destroy(self.host);
         self.screen_time();
         self.save_now();
+        self.to.airdrop.quit();
         audio::stop_listening();
         keys::stop();
         tray::stop();
@@ -3728,6 +3832,510 @@ impl App {
     /// Whose keyboard it was before a panel took it, or 0.
     pub fn before(&self) -> isize {
         self.before
+    }
+
+    fn track_explorer_drag(&mut self, h: isize) {
+        self.st.airdrop.drag_image = Some(h);
+        self.after(Tick::AirDropDrag, 32);
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn airdrop_orb_drop(&mut self, files: Vec<String>, monitor: isize, at: Option<(f32, f32)>, shift: bool) {
+        if files.is_empty() || !self.st.airdrop.queue_drop(files) {
+            return;
+        }
+        self.st.airdrop.history_page = false;
+        self.st.airdrop.flash_done = None;
+        self.st.airdrop.drop_hover = Some(monitor);
+        if self.st.airdrop.active.is_none() && self.st.airdrop.phase != crate::airdrop::AirDropPhase::Scanning {
+            self.airdrop_scan();
+        }
+        let was_batching = self.st.airdrop.shift_batch.is_some();
+        if shift {
+            self.st.airdrop.shift_batch = Some(monitor);
+            self.st.airdrop.record_absorb(at, Some(Instant::now() + Duration::from_millis(260)));
+            self.after(Tick::AirDropOrb, 32);
+        } else {
+            self.st.airdrop.shift_batch = None;
+            let hold = Duration::from_millis(if was_batching { 200 } else { 220 });
+            self.st.airdrop.record_absorb(at, Some(Instant::now() + hold));
+            self.after(Tick::AirDropOrb, hold.as_millis() as u64);
+        }
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn commit_airdrop_batch(&mut self, monitor: isize) {
+        if self.st.airdrop.pending_files.is_empty() {
+            self.dirty |= topic::AIRDROP;
+            return;
+        }
+        self.st.airdrop.history_page = false;
+        self.st.airdrop.flash_done = None;
+        if self.st.airdrop.active.is_none() && self.st.airdrop.phase != crate::airdrop::AirDropPhase::Scanning {
+            self.airdrop_scan();
+        }
+        let from = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::AirDrop));
+        self.open(What::Widget(Island::AirDrop), Some(monitor), from);
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn airdrop_drop(&mut self, files: Vec<String>, monitor: isize, from: Option<smooth_core::Rect>) {
+        if files.is_empty() || !self.st.airdrop.queue_drop(files) { return; }
+        self.st.airdrop.history_page = false;
+        self.st.airdrop.flash_done = None;
+        if self.st.airdrop.active.is_none() && self.st.airdrop.phase != crate::airdrop::AirDropPhase::Scanning {
+            self.airdrop_scan();
+        }
+        // A committed drop is a deliberate open. A hover preview would close
+        // on Unhover before the user could reach the first device.
+        self.open(What::Widget(Island::AirDrop), Some(monitor), from);
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn airdrop_set_resident(&mut self, on: bool) {
+        self.st.airdrop.flash_done = None;
+        self.st.airdrop.status_text.clear();
+        if !on {
+            self.st.airdrop.resident = false;
+            self.st.airdrop.phase = crate::airdrop::AirDropPhase::HandingBack;
+        }
+        self.to.airdrop.set_resident(on, false, on, !on);
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn airdrop_answer(&mut self, id: String, accept: bool) {
+        if accept {
+            if let Some(offer) = self.st.airdrop.offer.take().filter(|o| o.id == id) {
+                self.st.airdrop.incoming = Some(crate::airdrop::AirDropReceiveProgress {
+                    id: offer.id,
+                    peer_name: offer.sender,
+                    peer_model: offer.model,
+                    done: 0,
+                    total: offer.total,
+                    folder: self.st.airdrop.receive_dir.clone(),
+                    started_at: util::local_now(),
+                });
+                self.st.airdrop.status_text = crate::airdrop::t("已接受，正在接收文件…", "Accepted, receiving…").into();
+            }
+        } else if self.st.airdrop.offer.as_ref().is_some_and(|o| o.id == id) {
+            self.st.airdrop.offer = None;
+            self.st.airdrop.status_text = crate::airdrop::t("已拒绝本次隔空投送", "Declined AirDrop offer").into();
+        }
+        self.to.airdrop.answer(id, accept);
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn airdrop_scan(&mut self) {
+        self.st.airdrop.status_text.clear();
+        self.st.airdrop.flash_done = None;
+        self.st.airdrop.phase = crate::airdrop::AirDropPhase::Scanning;
+        self.to.airdrop.scan(self.st.cfg.airdrop.resident);
+        self.after(Tick::AirDrop, 90_000);
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn airdrop_send(&mut self, files: Vec<String>, peer: Option<String>) {
+        use crate::airdrop::{total_bytes, AirDropPhase, AirDropTransfer};
+        if files.is_empty() {
+            return;
+        }
+        let peer_ref = peer
+            .as_deref()
+            .and_then(|k| self.st.airdrop.peers.iter().find(|p| p.id == k || p.target_id == k));
+        let Some(target_peer) = peer_ref.cloned() else {
+            self.st.airdrop.pending_files = files;
+            self.airdrop_scan();
+            return;
+        };
+        let peer_key = if !target_peer.target_id.is_empty() {
+            target_peer.target_id.clone()
+        } else {
+            target_peer.id.clone()
+        };
+        let saved_peer = peer_key.clone();
+        self.set(|c| c.airdrop.last_peer = saved_peer);
+        self.st.airdrop.selected_peer = Some(peer_key.clone());
+        let id = self.st.airdrop.next_tx_id();
+        let total = total_bytes(&files);
+        self.st.airdrop.flash_done = None;
+        self.st.airdrop.status_text.clear();
+        self.st.airdrop.phase = AirDropPhase::Asking;
+        self.st.airdrop.active = Some(AirDropTransfer {
+            id: id.clone(),
+            peer_id: peer_key.clone(),
+            peer_name: target_peer.name.clone(),
+            peer_model: target_peer.display_model().to_string(),
+            files: files.clone(),
+            done: 0,
+            total,
+            phase: AirDropPhase::Asking,
+            reason: String::new(),
+            started_at: util::local_now(),
+        });
+        let resident = self.st.cfg.airdrop.resident;
+        self.to.airdrop.send(id, peer_key, files, !resident, resident);
+        self.dirty |= topic::AIRDROP;
+    }
+
+    pub fn airdrop_handback(&mut self) {
+        self.st.airdrop.resident = false;
+        self.st.airdrop.phase = crate::airdrop::AirDropPhase::HandingBack;
+        self.to.airdrop.handback();
+        self.dirty |= topic::AIRDROP;
+    }
+
+    fn on_airdrop(&mut self, msg: crate::airdrop::AirDropMsg) {
+        use crate::airdrop::{
+            total_bytes, AirDropDir, AirDropHistoryItem, AirDropMsg, AirDropPhase,
+            AirDropReceiveProgress,
+        };
+        match msg {
+            AirDropMsg::Hardware { card_name, wired_online, runtime_ready, elevated, apple_id_active } => {
+                self.st.airdrop.card_name = card_name;
+                self.st.airdrop.wired_online = wired_online;
+                self.st.airdrop.runtime_ready = runtime_ready;
+                self.st.airdrop.elevated = elevated;
+                self.st.airdrop.apple_id_active = apple_id_active;
+                if wired_online
+                    && crate::airdrop::installed()
+                    && runtime_ready
+                    && self.st.cfg.airdrop.resident
+                    && !self.st.airdrop.resident_attempted
+                    && !self.st.airdrop.daemon_connected
+                {
+                    self.st.airdrop.resident_attempted = true;
+                    self.airdrop_set_resident(true);
+                }
+            }
+            AirDropMsg::FolderChosen(dir) => {
+                self.set(|c| c.airdrop.receive_dir = dir.clone());
+                self.st.airdrop.receive_dir = dir.clone();
+                self.to.airdrop.set_dest(dir);
+                self.st.airdrop.status_text.clear();
+            }
+            AirDropMsg::FolderError => {
+                self.st.airdrop.status_text = crate::airdrop::t("接收文件夹不可用，请重新选择", "Choose a writable folder").into();
+                self.st.airdrop.flash_done = Some((false, AirDropDir::Receive, Instant::now() + Duration::from_secs(6)));
+                self.after(Tick::AirDrop, 6100);
+            }
+            AirDropMsg::ReceiveDir(dir) => {
+                if !dir.is_empty() && self.st.cfg.airdrop.receive_dir.is_empty() {
+                    self.st.airdrop.receive_dir = dir;
+                }
+            }
+            AirDropMsg::Resident { on, active, receive_dir, error } => {
+                self.st.airdrop.resident = on;
+                self.st.airdrop.card_taken = active;
+                if !receive_dir.is_empty() && self.st.cfg.airdrop.receive_dir.is_empty() {
+                    self.st.airdrop.receive_dir = receive_dir;
+                }
+                if !error.is_empty() {
+                    self.st.airdrop.status_text = error;
+                    self.st.airdrop.flash_done = Some((false, AirDropDir::Send, Instant::now() + Duration::from_secs(4)));
+                    self.after(Tick::AirDrop, 4100);
+                } else if on {
+                    self.st.airdrop.phase = AirDropPhase::Idle;
+                    self.st.airdrop.status_text = crate::airdrop::t(
+                        "常驻极速模式已就绪（拖拽秒传 + 随时接收 iPhone/iPad 文件）",
+                        "Resident mode ready (instant send + always-on receive)",
+                    )
+                    .into();
+                } else if !active {
+                    self.st.airdrop.phase = AirDropPhase::Idle;
+                    self.st.airdrop.receiving = false;
+                }
+            }
+            AirDropMsg::Receiving { on, reason } => {
+                self.st.airdrop.receiving = on;
+                if on {
+                    self.st.airdrop.card_taken = true;
+                    if self.st.airdrop.peers.is_empty()
+                        && self.st.airdrop.active.is_none()
+                        && self.st.airdrop.incoming.is_none()
+                        && self.st.airdrop.offer.is_none()
+                    {
+                        self.st.airdrop.status_text = crate::airdrop::t(
+                            "接收端已就绪：在 iPhone/iPad 点共享 → 隔空投送 即可发送到本机",
+                            "Receiver ready: share from iPhone/iPad via AirDrop",
+                        )
+                        .into();
+                    }
+                } else if !reason.is_empty() {
+                    self.st.airdrop.status_text = reason;
+                }
+            }
+            AirDropMsg::DaemonOnline(on) => {
+                self.st.airdrop.daemon_connected = on;
+                if on && self.st.airdrop.phase == AirDropPhase::Scanning && self.panel() != Some(&What::Widget(Island::AirDrop)) {
+                    if let Some((m, r)) = self.screens.iter().find_map(|s| s.island(Island::AirDrop).map(|r| (s.m.id, r))) {
+                        self.open_soft(What::Widget(Island::AirDrop), m, r);
+                    }
+                }
+                if !on {
+                    self.st.airdrop.card_taken = false;
+                    self.st.airdrop.resident = false;
+                    self.st.airdrop.receiving = false;
+                    self.st.airdrop.phase = AirDropPhase::Idle;
+                    self.st.airdrop.peers.clear();
+                    self.st.airdrop.offer = None;
+                    self.st.airdrop.incoming = None;
+                    if let Some(act) = self.st.airdrop.active.take() {
+                        self.st.airdrop.push_history(AirDropHistoryItem {
+                            id: act.id,
+                            timestamp: act.started_at,
+                            direction: AirDropDir::Send,
+                            peer_name: act.peer_name,
+                            peer_model: act.peer_model,
+                            files: act.files,
+                            total_bytes: act.total,
+                            ok: false,
+                            detail: crate::airdrop::t("后台服务已断开", "Daemon disconnected").into(),
+                        });
+                        self.unsaved.airdrop = true;
+                        self.after(Tick::Save, 500);
+                    }
+                }
+            }
+            AirDropMsg::PeerFound(peer) => {
+                self.st.airdrop.card_taken = true;
+                if let Some(existing) = self.st.airdrop.peers.iter_mut().find(|p| p.id == peer.id) {
+                    *existing = peer.clone();
+                } else {
+                    self.st.airdrop.peers.push(peer.clone());
+                }
+            }
+            AirDropMsg::PeerGone(id) => {
+                self.st.airdrop.peers.retain(|p| p.id != id);
+            }
+            AirDropMsg::SendProgress { id, state, done, total, reason, detail } => {
+                self.st.airdrop.card_taken = true;
+                let phase = match state.as_str() {
+                    "asking" => AirDropPhase::Asking,
+                    "sending" => AirDropPhase::Sending,
+                    "finishing" => AirDropPhase::Finishing,
+                    _ => AirDropPhase::Idle,
+                };
+                if matches!(state.as_str(), "asking" | "sending" | "finishing") {
+                    self.st.airdrop.phase = phase;
+                    if let Some(act) = self.st.airdrop.active.as_mut().filter(|a| a.id == id) {
+                        act.phase = phase;
+                        act.done = done;
+                        if total > 0 {
+                            act.total = total;
+                        }
+                        if !reason.is_empty() {
+                            act.reason = reason;
+                        }
+                    }
+                } else {
+                    let ok = state == "sent";
+                    let summary = if ok {
+                        crate::airdrop::t("已送达", "Sent").to_string()
+                    } else if state == "declined" {
+                        crate::airdrop::t("对方已拒绝", "Declined").to_string()
+                    } else if state == "cancelled" {
+                        crate::airdrop::t("已取消", "Cancelled").to_string()
+                    } else if !detail.is_empty() {
+                        detail
+                    } else if !reason.is_empty() {
+                        reason
+                    } else {
+                        state.clone()
+                    };
+                    self.st.airdrop.status_text = summary.clone();
+                    self.st.airdrop.phase = if self.st.airdrop.resident {
+                        AirDropPhase::Idle
+                    } else {
+                        AirDropPhase::HandingBack
+                    };
+                    self.st.airdrop.flash_done = Some((ok, AirDropDir::Send, Instant::now() + Duration::from_secs(4)));
+                    self.after(Tick::AirDrop, 4100);
+                    if let Some(act) = self.st.airdrop.active.take() {
+                        self.st.airdrop.push_history(AirDropHistoryItem {
+                            id: act.id,
+                            timestamp: act.started_at,
+                            direction: AirDropDir::Send,
+                            peer_name: act.peer_name,
+                            peer_model: act.peer_model,
+                            files: act.files,
+                            total_bytes: if total > 0 { total } else { act.total },
+                            ok,
+                            detail: summary,
+                        });
+                        self.unsaved.airdrop = true;
+                        self.after(Tick::Save, 500);
+                    }
+                }
+            }
+            AirDropMsg::Asked(offer) => {
+                self.st.airdrop.history_page = false;
+                self.st.airdrop.card_taken = true;
+                self.st.airdrop.flash_done = None;
+                self.st.airdrop.status_text = format!(
+                    "{} {}",
+                    offer.sender,
+                    crate::airdrop::t("想向你隔空投送文件", "wants to share via AirDrop")
+                );
+                self.st.airdrop.offer = Some(offer);
+                if self.panel() != Some(&What::Widget(Island::AirDrop)) {
+                    if let Some((m, r)) = self.screens.iter().find_map(|s| s.island(Island::AirDrop).map(|r| (s.m.id, r))) {
+                        self.open_soft(What::Widget(Island::AirDrop), m, r);
+                    }
+                }
+            }
+            AirDropMsg::Answered { id, how } => {
+                if how == "accepted" {
+                    if let Some(offer) = self.st.airdrop.offer.take().filter(|o| o.id == id) {
+                        self.st.airdrop.incoming = Some(AirDropReceiveProgress {
+                            id: offer.id,
+                            peer_name: offer.sender,
+                            peer_model: offer.model,
+                            done: 0,
+                            total: offer.total,
+                            folder: self.st.airdrop.receive_dir.clone(),
+                            started_at: util::local_now(),
+                        });
+                    }
+                } else if self.st.airdrop.offer.as_ref().is_some_and(|o| o.id == id) {
+                    self.st.airdrop.offer = None;
+                }
+            }
+            AirDropMsg::IncomingProgress { id, done, total } => {
+                self.st.airdrop.card_taken = true;
+                if let Some(rx) = self.st.airdrop.incoming.as_mut().filter(|r| r.id == id) {
+                    rx.done = done;
+                    if total.is_some() {
+                        rx.total = total;
+                    }
+                } else {
+                    let (peer_name, peer_model) = self
+                        .st
+                        .airdrop
+                        .offer
+                        .take()
+                        .filter(|o| o.id == id)
+                        .map(|o| (o.sender, o.model))
+                        .unwrap_or_else(|| ("Apple Device".into(), "Apple".into()));
+                    self.st.airdrop.incoming = Some(AirDropReceiveProgress {
+                        id,
+                        peer_name,
+                        peer_model,
+                        done,
+                        total,
+                        folder: self.st.airdrop.receive_dir.clone(),
+                        started_at: util::local_now(),
+                    });
+                }
+            }
+            AirDropMsg::Stored { id, folder, names } => {
+                let prev = self.st.airdrop.incoming.take().filter(|r| r.id == id);
+                if self.st.airdrop.offer.as_ref().is_some_and(|o| o.id == id) {
+                    self.st.airdrop.offer = None;
+                }
+                let out_folder = if !folder.is_empty() {
+                    folder.clone()
+                } else {
+                    self.st.airdrop.receive_dir.clone()
+                };
+                let paths: Vec<String> = names
+                    .iter()
+                    .map(|n| std::path::Path::new(&out_folder).join(n).to_string_lossy().into_owned())
+                    .collect();
+                let disk_bytes = total_bytes(&paths);
+                let bytes = if disk_bytes > 0 {
+                    disk_bytes
+                } else {
+                    prev.as_ref().and_then(|p| p.total).or(prev.as_ref().map(|p| p.done)).unwrap_or(0)
+                };
+                let (peer_name, peer_model, started_at) = prev
+                    .map(|p| (p.peer_name, p.peer_model, p.started_at))
+                    .unwrap_or_else(|| ("Apple Device".into(), "Apple".into(), util::local_now()));
+                let summary = crate::airdrop::t("已接收", "Received").to_string();
+                self.st.airdrop.status_text = format!("{summary} · {}", out_folder);
+                self.st.airdrop.flash_done = Some((true, AirDropDir::Receive, Instant::now() + Duration::from_secs(4)));
+                self.after(Tick::AirDrop, 4100);
+                if !paths.is_empty() {
+                    self.st.airdrop.push_history(AirDropHistoryItem {
+                        id: format!("rx-{started_at}-{id}"),
+                        timestamp: started_at,
+                        direction: AirDropDir::Receive,
+                        peer_name,
+                        peer_model,
+                        files: paths,
+                        total_bytes: bytes,
+                        ok: true,
+                        detail: summary,
+                    });
+                    self.unsaved.airdrop = true;
+                    self.after(Tick::Save, 500);
+                }
+            }
+            AirDropMsg::Lost { id, reason } => {
+                if self.st.airdrop.offer.as_ref().is_some_and(|o| o.id == id) {
+                    self.st.airdrop.offer = None;
+                }
+                if let Some(rx) = self.st.airdrop.incoming.take().filter(|r| r.id == id) {
+                    let detail = if reason.is_empty() {
+                        crate::airdrop::t("接收中断", "Receive failed").to_string()
+                    } else {
+                        reason.clone()
+                    };
+                    self.st.airdrop.status_text = detail.clone();
+                    self.st.airdrop.flash_done = Some((false, AirDropDir::Receive, Instant::now() + Duration::from_secs(4)));
+                    self.after(Tick::AirDrop, 4100);
+                    let _ = rx;
+                } else if !reason.is_empty() {
+                    self.st.airdrop.status_text = reason;
+                }
+            }
+            AirDropMsg::Handback => {
+                self.st.airdrop.card_taken = false;
+                self.st.airdrop.resident = false;
+                self.st.airdrop.receiving = false;
+                self.st.airdrop.phase = AirDropPhase::Idle;
+                self.st.airdrop.peers.clear();
+                self.st.airdrop.offer = None;
+                self.st.airdrop.incoming = None;
+            }
+            AirDropMsg::LinkUp(up) => {
+                self.st.airdrop.card_taken |= up;
+                if up && self.st.airdrop.peers.is_empty() && self.st.airdrop.active.is_none() && self.st.airdrop.incoming.is_none() {
+                    self.st.airdrop.status_text = crate::airdrop::t("awdl0 通道已建立，正在搜寻附近的 Apple 设备…", "awdl0 link up, browsing for Apple devices…").into();
+                }
+            }
+            AirDropMsg::Looking { on, beacon, why } => {
+                if on {
+                    self.st.airdrop.card_taken = true;
+                    if self.st.airdrop.peers.is_empty() && self.st.airdrop.active.is_none() && self.st.airdrop.incoming.is_none() {
+                        self.st.airdrop.status_text = if beacon {
+                            crate::airdrop::t("蓝牙唤醒信标已开启，请在手机保持「隔空投送：所有人」并亮屏", "BLE wake beacon on; keep AirDrop open on iPhone").into()
+                        } else if !why.is_empty() {
+                            format!("{} ({why})", crate::airdrop::t("蓝牙信标未开启，请确保手机亮屏并打开隔空投送界面", "BLE beacon unavailable; keep AirDrop sheet open on iPhone"))
+                        } else {
+                            crate::airdrop::t("正在搜索附近的 Apple 设备…", "Searching for nearby Apple devices…").into()
+                        };
+                    }
+                }
+            }
+            AirDropMsg::StatusNote(note) => {
+                self.st.airdrop.status_text = note;
+            }
+            AirDropMsg::Error(err) => {
+                if !self.st.airdrop.daemon_connected {
+                    if let Some(tx) = self.st.airdrop.active.take() {
+                        self.st.airdrop.queue_drop(tx.files);
+                    }
+                }
+                self.st.airdrop.status_text = err;
+                if self.st.airdrop.active.is_none() {
+                    self.st.airdrop.phase = AirDropPhase::Idle;
+                    self.st.airdrop.card_taken = false;
+                }
+                self.st.airdrop.flash_done = Some((false, AirDropDir::Send, Instant::now() + Duration::from_secs(4)));
+                self.after(Tick::AirDrop, 4100);
+            }
+        }
+        self.dirty |= topic::AIRDROP;
     }
 }
 

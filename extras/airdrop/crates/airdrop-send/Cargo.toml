@@ -1,0 +1,15 @@
+[package]
+name = "airdrop-send"
+description = "Bidirectional AirDrop CLI and JSON-lines capsule daemon for Smooth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+airdrop-proto = { path = "../airdrop-proto" }
+airdrop-radio = { path = "../airdrop-radio" }
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+windows-sys.workspace = true
