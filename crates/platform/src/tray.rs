@@ -205,13 +205,18 @@ const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
-/// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, alive: impl Fn(isize) -> bool, removed: impl FnOnce(Icon)) -> Option<bool> {
+/// Which icon a request is about. Not by its `pin_key`: that of a second one from the same program has a number behind it.
+fn about(list: &[Icon], r: &Request) -> Option<usize> {
     let guid = r.named();
     // A program may have an icon named by GUID and one by number, with the same number in both. Only when a change fits none
     // of them is it for the one whose GUID was left out this time.
     let same = |i: &Icon| guid == 0 && r.what != ADD && (i.hwnd, i.uid) == (r.hwnd, r.uid);
-    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same));
+    list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same))
+}
+
+/// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
+fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, alive: impl Fn(isize) -> bool, removed: impl FnOnce(Icon)) -> Option<bool> {
+    let (guid, at) = (r.named(), about(list, r));
     match r.what {
         DELETE => at.map(|i| {
             removed(list.remove(i));
@@ -766,14 +771,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         Some(mut changed) => {
                             ok = LRESULT(1);
                             if r.what <= MODIFY {
-                                let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
-                                let key = pin_key(&r, by_guid);
-                                if let Some(icon) = icons.iter_mut().find(|i| i.pin_key == key) {
+                                if let Some(icon) = about(icons, &r).map(|i| &mut icons[i]) {
                                     if reuse_icon(retired, icon) {
                                         changed = true;
                                     }
                                     if icon.image.is_none() && r.flags & NIF_ICON.0 != 0 && r.hicon == 0 {
-                                        fallback = Some((key, icon.hwnd));
+                                        fallback = Some((icon.pin_key.clone(), icon.hwnd));
                                     }
                                 }
                             }
@@ -1354,9 +1357,8 @@ mod tests {
             let Some(mut changed) = apply(l, r, image, |_| true, |i| remember_icon(retired, &i)) else {
                 return;
             };
-            let key = pin_key(r, r.flags & NIF_GUID.0 != 0 && r.guid != 0);
-            if let Some(icon) = l.iter_mut().find(|i| i.pin_key == key) {
-                if reuse_icon(retired, icon) {
+            if let Some(i) = about(l, r) {
+                if reuse_icon(retired, &mut l[i]) {
                     changed = true;
                 }
             }
@@ -1384,6 +1386,20 @@ mod tests {
         assert!(list[0].available());
         assert!(list[0].image.is_some());
         assert_eq!(list[0].tip, "WeCom");
+    }
+    #[test]
+    fn the_second_icon_of_an_app_gets_its_own_picture_back() {
+        // Such large numbers make the same key, so the second one has `#2` behind it.
+        let request = |what, uid, hicon| Request { hicon, ..parse(&wire(what, uid, NIF_ICON.0, "")).unwrap() };
+        let picture = |i: isize| (i != 0).then(|| Pixels { w: 1, h: 1, bgra: vec![i as u8; 4] });
+        let (mut list, mut retired) = (vec![], vec![]);
+        for r in [request(ADD, 0x10001, 1), request(ADD, 0x10002, 2), request(DELETE, 0x10002, 0), request(ADD, 0x10002, 0)] {
+            apply(&mut list, &r, picture, |_| true, |i| remember_icon(&mut retired, &i));
+            if let Some(i) = about(&list, &r) {
+                reuse_icon(&retired, &mut list[i]);
+            }
+        }
+        assert_eq!(list.iter().map(|i| i.image.as_ref().map(|p| p.bgra[0])).collect::<Vec<_>>(), [Some(1), Some(2)]);
     }
     #[test]
     fn a_blinking_icon_keeps_its_place() {
