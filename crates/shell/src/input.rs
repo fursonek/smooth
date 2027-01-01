@@ -1264,6 +1264,7 @@ impl App {
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
+            What::Switcher => Some(Field::Filter),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
             _ => None,
@@ -1524,6 +1525,7 @@ impl App {
                 return self.press_focus(false);
             }
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
+            _ if !menu && self.switcher_key(k, ctrl) => return,
             _ => {}
         }
         if let (Some(f), None) = (self.st.field, self.focus) {
@@ -1910,9 +1912,15 @@ impl App {
     }
     /// Gather the windows to choose from. `same`: only those of the app in front.
     fn begin_switch(&mut self, back: bool, same: bool) {
+        self.prepare_switch(self.here(), back, same, true);
+        // A quick press switches at once, without showing anything.
+        self.after(Tick::Switcher, 90);
+    }
+    /// Build the window list for the switcher on `monitor`.
+    pub fn prepare_switch(&mut self, monitor: isize, back: bool, same: bool, choose_other: bool) {
         use smooth_core::tasks::{begin, by_use, nearby};
         self.windows();
-        self.switch_on = self.here();
+        self.switch_on = monitor;
         let st = &mut self.st;
         let everywhere = wins::all_desktops().1;
         let stacked: Vec<isize> = st.wins.iter().map(|w| w.hwnd).filter(|h| everywhere || !wins::elsewhere(*h)).collect();
@@ -1924,12 +1932,10 @@ impl App {
             list = nearby(list, |h| st.wins.iter().any(|w| w.hwnd == h && w.monitor == self.switch_on));
         }
         let minimized = list.first().is_some_and(|h| wins::minimized(*h));
-        st.selected = begin(&list, &self.recent, minimized, back);
+        st.selected = if choose_other { begin(&list, &self.recent, minimized, back) } else { 0 };
         st.switch = list.clone();
         self.switch_all = list;
         st.drafts.remove(&Field::Filter);
-        // A quick press switches at once, without showing anything.
-        self.after(Tick::Switcher, 90);
     }
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
@@ -2044,6 +2050,34 @@ impl App {
             }
         }
         self.filter_switcher();
+    }
+    /// Navigation and window actions when the switcher is focused after opening from a click.
+    fn switcher_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
+        if self.panel() != Some(&What::Switcher) {
+            return false;
+        }
+        let filter = !self.st.draft(Field::Filter).is_empty();
+        match self.ahead(k) {
+            VK_LEFT => self.choose(-1),
+            VK_RIGHT => self.choose(1),
+            VK_UP | VK_DOWN => self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
+            VK_DELETE | VK_W if k == VK_DELETE || ctrl => {
+                if let Some(h) = self.st.switch.get(self.st.selected).copied() {
+                    self.close_window(h);
+                }
+            }
+            VK_RETURN if self.focus.is_none() => self.key(keys::Key::SwitchDone),
+            VIRTUAL_KEY(0x31..=0x39) if !filter && !ctrl && self.focus.is_none() => {
+                let i = (k.0 - VK_1.0) as usize;
+                if i < self.st.switch.len() {
+                    self.st.selected = i;
+                    self.key(keys::Key::SwitchDone);
+                }
+            }
+            _ => return false,
+        }
+        self.key_used = true;
+        true
     }
     /// One row up or down.
     fn go_switcher(&mut self, dy: f32) {

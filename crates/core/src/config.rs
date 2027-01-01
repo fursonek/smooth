@@ -226,6 +226,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     Desktops,
+    Switcher,
     ShowDesktop,
 }
 
@@ -245,6 +246,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::Desktops,
+        Island::Switcher,
         Island::ShowDesktop,
     ];
     /// Those that measure the computer.
@@ -1652,6 +1654,7 @@ mod tests {
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
+        c.bar.order.push(Island::Switcher);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.pins = Some(vec![]);
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");
