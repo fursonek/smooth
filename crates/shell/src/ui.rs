@@ -57,6 +57,7 @@ pub mod g {
     pub const CLOCK: char = '\u{E823}';
     pub const CPU: char = '\u{E950}';
     pub const MEMORY: char = '\u{EEA0}';
+    pub const PIE: char = '\u{EB05}';
     pub const DISK: char = '\u{EDA2}';
     pub const USB: char = '\u{E88E}';
     pub const NETWORK: char = '\u{E968}';
@@ -142,6 +143,13 @@ pub struct Spot {
     pub take: Option<u64>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
+    /// Only this slice of the circle in `r`, for the pointer. The keyboard and screen readers find the same in a list.
+    pub slice: Option<(f32, f32)>,
+}
+impl Spot {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        self.r.contains(x, y) && self.slice.is_none_or(|s| smooth_core::space::on_slice(self.r, s, x, y))
+    }
 }
 
 /// A picture that keeps its identity between redraws, so it can glide to its new place.
@@ -370,6 +378,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             drag: None,
             take: None,
             pic: None,
+            slice: None,
         });
         self.out.spots.last_mut().unwrap()
     }

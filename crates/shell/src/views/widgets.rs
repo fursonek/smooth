@@ -2,10 +2,12 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Count, Island, Showing, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, pair, plural, span, tr, weekday, weekday_short};
+use smooth_core::space::{Item, Look, MOST};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -41,6 +43,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Disk if st.space.is_some() => (360.0, (PAD * 2.0 + 40.0 + PIE + 14.0 + (MOST + 1) as f32 * SLICE).min(max)),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -140,6 +143,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
             }
         }
+        Island::Disk if st.space.is_some() => space(ui, a),
         Island::Disk => {
             meter_title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
@@ -151,9 +155,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let mut t = q.cut_top(20.0);
                 ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
                 ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+                let b = rect(q.x, q.bottom() - 10.0, q.w - 36.0, 7.0);
                 level(ui, b, 1.0 - part(d.free, d.total));
                 ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+                ui.icon_button(rect(r.right() - 38.0, b.cy() - 16.0, 28.0, 28.0), g::PIE, tr("What takes up space"), Act::Measure(d.letter)).detail = name;
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
@@ -174,6 +179,106 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
         }
         _ => {}
+    }
+}
+
+/// How large the pie is that shows what is on a disk, and how high each line of the list below it.
+const PIE: f32 = 176.0;
+const SLICE: f32 = 30.0;
+/// The colour of a slice, the largest first. In this order neighbours differ also for those who see fewer colours.
+fn slice_colour(c: &Palette, i: usize) -> Color {
+    const LIGHT: [u32; MOST] = [0x257de0, 0xf47230, 0x00b894, 0xf2a600, 0xee7fac, 0x008a17, 0x6a4ce2];
+    const DARK: [u32; MOST] = [0x338ced, 0xe76624, 0x00a888, 0xd28e05, 0xe24d8b, 0x0aac23, 0x9887ef];
+    match c.edge {
+        // A contrast theme has no such colours.
+        Some(_) => c.text.mix(c.solid, i as f32 * 0.1),
+        None => rgb(if c.dark { DARK } else { LIGHT }[i % MOST]),
+    }
+}
+fn rest_colour(c: &Palette) -> Color {
+    // There it must not look like the largest one, which is next to it.
+    c.edge.map_or(c.faint, |_| c.track)
+}
+/// What takes up the space of a disk, or of a folder on it.
+fn space(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(l) = &st.space else { return };
+    let disk = st.stats.disks.iter().find(|d| d.letter == l.letter);
+    let here = l.here();
+    let mut h = a.cut_top(30.0);
+    a.cut_top(10.0);
+    ui.icon_button(h.cut_left(30.0), g::BACK, tr("Back"), Act::Outside);
+    h.cut_left(6.0);
+    if here.is_some() {
+        ui.icon_button(h.cut_right(30.0), g::FOLDER, tr("Open folder"), Act::Url(l.place()));
+        ui.icon_button(h.cut_right(30.0), g::RESTART, tr("Refresh"), Act::Measure(l.letter));
+        h.cut_right(6.0);
+    }
+    let size = here.map_or(String::new(), |i| bytes(i.size));
+    ui.right(&size, h.cut_right(ui.p.measure(&size, 12.5, 400) + 4.0), 12.5, 400, c.dim);
+    let name = match here {
+        Some(i) if l.inside() => i.name.clone(),
+        _ => disk.map_or_else(|| format!("{}:", l.letter), |d| d.name()),
+    };
+    ui.text(&name, h, 15.0, 600, c.text);
+    let pie = a.cut_top(PIE).center(PIE, PIE);
+    a.cut_top(14.0);
+    let Some(here) = here else {
+        let done = disk.map_or(0.0, |d| part(l.seen, d.total.saturating_sub(d.free))).min(1.0);
+        ui.p.ring(pie.cx(), pie.cy(), PIE / 2.0 - 8.0, 8.0, done, c.accent, c.track);
+        ui.center(&percent(done), pie.center(PIE, 30.0), 22.0, 600, c.text);
+        ui.center(tr("Adding up the files…"), a.cut_top(20.0), 13.0, 600, c.dim);
+        ui.center(&bytes(l.seen), a.cut_top(20.0), 12.0, 400, c.faint);
+        return;
+    };
+    let (slices, rest) = here.slices();
+    ui.p.slice(pie.cx(), pie.cy(), PIE / 2.0, 2.0, rest, 1.0, rest_colour(&c));
+    for (n, (i, s)) in here.inside.iter().zip(slices).enumerate() {
+        ui.p.slice(pie.cx(), pie.cy(), PIE / 2.0, 2.0, s.0, s.1, slice_colour(&c, n));
+        let spot = ui.spot(pie, &i.name, 0.0, look_at(l, n, i));
+        (spot.slice, spot.glow) = (Some(s), None);
+        spot.tip = Some(format!("{} · {}", i.name, bytes(i.size)));
+    }
+    ui.out.body = Some((a, (here.inside.len() + (here.rest() > 0) as usize) as f32 * SLICE));
+}
+/// A folder opens in the panel, a file is shown where it is.
+fn look_at(l: &Look, n: usize, i: &Item) -> Act {
+    if i.folder {
+        Act::Inside(n)
+    } else {
+        Act::Reveal(l.place_of(&i.name))
+    }
+}
+/// The same as the pie in words.
+fn space_list(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let Some((l, here)) = st.space.as_ref().and_then(|l| Some((l, l.here()?))) else { return };
+    let mut a = ui.p.area();
+    let mut line = |ui: &Ui, name: &str, size: u64, glyph: Option<char>, col: Color| {
+        let r = a.cut_top(SLICE);
+        let mut q = r.inset(8.0, 0.0);
+        ui.p.fill(q.cut_left(10.0).center(10.0, 10.0), 3.0, col);
+        q.cut_left(10.0);
+        let sign = q.cut_right(20.0);
+        let sign = sign.center(12.0, sign.h);
+        if let Some(g) = glyph {
+            ui.p.icon(g, sign, 11.0, c.faint);
+        }
+        ui.right(&share(part(size, here.size)), q.cut_right(46.0), 12.0, 400, c.dim);
+        ui.right(&bytes(size), q.cut_right(66.0), 12.0, 600, c.text);
+        q.cut_right(8.0);
+        ui.text(name, q, 13.0, 400, if glyph.is_some() { c.text } else { c.dim });
+        r
+    };
+    for (n, i) in here.inside.iter().enumerate() {
+        let r = line(ui, &i.name, i.size, Some(if i.folder { g::RIGHT } else { g::FILE }), slice_colour(&c, n));
+        let s = ui.spot(r, &i.name, 10.0, look_at(l, n, i));
+        s.alt = Act::Reveal(l.place_of(&i.name));
+        s.detail = bytes(i.size);
+        s.tip = Some(i.name.clone());
+    }
+    if here.rest() > 0 {
+        line(ui, tr("Everything else"), here.rest(), None, rest_colour(&c));
     }
 }
 
@@ -771,6 +876,9 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
     }
+    if *w == What::Widget(Island::Disk) {
+        return space_list(ui);
+    }
     if *w != What::Widget(Island::Wallpaper) {
         return;
     }
@@ -884,6 +992,32 @@ mod tests {
         assert_eq!(preview_player(&st, "Work").unwrap().key, 2);
     }
 
+    #[test]
+    fn a_slice_and_its_line_lead_to_the_same_place() {
+        let easel = Easel::new();
+        let (mut st, ctx, panel) = (crate::ui::tests::state(), crate::ui::tests::screen(1080.0), What::Widget(Island::Disk));
+        let mut all = smooth_core::space::Tally::new("C:");
+        all.enter("Games".into());
+        all.file(3 << 30, || "level.pak".into());
+        all.leave();
+        all.file(1 << 30, || "page.sys".into());
+        let mut look = Look::new('C');
+        look.whole = Some(all.finish(0));
+        st.space = Some(look);
+        for rtl in [false, true] {
+            st.rtl = rtl;
+            let out = easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel));
+            let pie = out.spots.iter().find(|s| s.slice.is_some()).unwrap().r;
+            let at = |dx: f32, dy: f32| out.spots.iter().rfind(|s| s.contains(pie.cx() + dx, pie.cy() + dy)).map(|s| s.act.clone());
+            // Three quarters go clockwise from the top, in every language.
+            assert!(matches!(at(30.0, -30.0), Some(Act::Inside(0))) && matches!(at(0.0, 60.0), Some(Act::Inside(0))));
+            assert!(matches!(at(-30.0, -30.0), Some(Act::Reveal(p)) if p == r"C:\page.sys"));
+            assert!(at(86.0, 86.0).is_none(), "beside the pie");
+            let (area, total) = out.body.unwrap();
+            let rows = easel.draw(&st, ctx, (area.w, total), |ui| body(ui, &panel)).spots;
+            assert!(matches!(&rows[..], [Spot { act: Act::Inside(0), .. }, Spot { act: Act::Reveal(_), .. }]));
+        }
+    }
     #[test]
     fn whole_numbers_have_no_zero_behind_them() {
         assert_eq!([80 << 20, 900 << 20, 3 << 29, 16 << 30].map(bytes), ["80 MB", "900 MB", "1.5 GB", "16 GB"]);

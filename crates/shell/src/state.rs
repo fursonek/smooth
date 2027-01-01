@@ -331,6 +331,11 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Forecast(usize),
+    /// Find out what takes up the space of the disk with that letter.
+    Measure(char),
+    /// Look into that folder of it, or go back to the one around it.
+    Inside(usize),
+    Outside,
     Month,
     EventDelete(usize),
     Field(Field),
@@ -683,6 +688,8 @@ pub struct State {
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
+    /// The disk somebody wants to know more about.
+    pub space: Option<smooth_core::space::Look>,
     pub cpu: VecDeque<f32>,
     /// The load of the graphics card that is shown.
     pub gpu: smooth_core::gpu::Past,
@@ -899,6 +906,7 @@ impl State {
             keyboard: Default::default(),
             keyboard_until: None,
             stats: Default::default(),
+            space: None,
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),
