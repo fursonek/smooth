@@ -834,6 +834,10 @@ impl Bar {
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
+    /// What a slider says at `v`, from 0 to 1.
+    pub fn recent_at(v: f32) -> u8 {
+        (Self::RECENT_MAX as f32 * v).round() as u8
+    }
 
     /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
     /// are so high that hardly an island would keep its place.
