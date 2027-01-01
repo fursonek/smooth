@@ -68,8 +68,8 @@ pub enum Grab {
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
     Beside,
-    /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
-    Sheet((f32, f32), (f32, f32)),
+    /// The settings, taken where there is nothing to click: cursor offset from the window's centre.
+    Sheet((f32, f32)),
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -292,9 +292,27 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
-            Grab::Sheet(from, was) => {
-                let by = (was.0 + x - from.0, was.1 + y - from.1);
-                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
+            Grab::Sheet(grip) => {
+                let grip = *grip;
+                let (sx, sy) = self.last;
+                let target = self
+                    .screens
+                    .iter()
+                    .position(|s| (s.m.x..s.m.x + s.m.w).contains(&sx) && (s.m.y..s.m.y + s.m.h).contains(&sy))
+                    .or_else(|| self.shown.panel.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor)))
+                    .unwrap_or(n);
+                let (tx, ty) = self.screens[target].desktop_point(sx, sy);
+                let target_id = self.screens[target].m.id;
+                let what = self.shown.panel.as_ref().map(|p| p.what.clone()).unwrap_or(What::Settings(Page::General));
+                let size = crate::views::size(&self.st, &self.gfx.shared, self.screens[target].ctx, &what);
+                let by = crate::layout::drag_offset((tx, ty), grip, self.screens[target].ctx, size);
+                if let Some(p) = self.shown.panel.as_mut().filter(|p| p.monitor != target_id && matches!(p.what, What::Settings(_))) {
+                    p.monitor = target_id;
+                    self.st.settings_at = crate::layout::aside(self.screens[target].ctx, size, by).1;
+                    self.dirty |= topic::VIEW;
+                } else {
+                    self.st.settings_at = self.screens[target].move_settings(&self.st, self.motion, by);
+                }
             }
         }
     }
@@ -704,7 +722,8 @@ impl App {
                     self.keep_open(h);
                 }
                 win::capture(Some(h));
-                self.grab = Grab::Sheet((x, y), self.st.settings_at);
+                let grip = self.screens[n].surface(Slot::Sheet).map_or((0.0, 0.0), |s| (x - s.rect.cx(), y - s.rect.cy()));
+                self.grab = Grab::Sheet(grip);
                 return;
             }
             // On an empty part of the bar the right button still means the bar's menu.

@@ -261,6 +261,11 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
     let (x, y) = (within(m.x + by.0, ctx.w - m.w), within(m.y + by.1, ctx.h - m.h));
     (rect(x, y, m.w, m.h), (x - m.x, y - m.y))
 }
+/// Offset from `middle(ctx, size)` that keeps a dragged window under `cursor` at the same `grip` point.
+pub fn drag_offset(cursor: (f32, f32), grip: (f32, f32), ctx: Ctx, size: (f32, f32)) -> (f32, f32) {
+    let m = middle(ctx, size);
+    (cursor.0 - grip.0 - m.cx(), cursor.1 - grip.1 - m.cy())
+}
 
 #[cfg(test)]
 mod tests {
@@ -282,6 +287,21 @@ mod tests {
     }
     fn apart(a: Rect, b: Rect) -> bool {
         a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom()
+    }
+    #[test]
+    fn drag_offset_follows_cursor_across_monitors() {
+        let size = (960.0, 680.0);
+        let grip = (-120.0, -300.0);
+        let second = Ctx { apps: 0, monitor: 2, w: 1280.0, h: 720.0 };
+        let cursor = (500.0, 40.0);
+        let by = drag_offset(cursor, grip, second, size);
+        let (r, clamped) = aside(second, size, by);
+        assert_eq!((r.cx(), r.y), (cursor.0 - grip.0, MARGIN));
+        assert_eq!(aside(second, size, clamped).0, r);
+        let large = Ctx { apps: 0, monitor: 3, w: 2560.0, h: 1440.0 };
+        let cursor = (1400.0, 400.0);
+        let (r, _) = aside(large, size, drag_offset(cursor, grip, large, size));
+        assert_eq!((r.cx(), r.cy()), (cursor.0 - grip.0, cursor.1 - grip.1));
     }
     #[test]
     fn the_pill_can_rest_in_other_ways() {
