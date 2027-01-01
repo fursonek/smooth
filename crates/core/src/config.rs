@@ -148,6 +148,10 @@ choice!(
     Saving { Windows, Always, Never }
 );
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
+choice!(
+    /// How tall the home panel list may grow.
+    HomeHeight { Normal, Compact, Tall }
+);
 choice!(Clock { Auto, H24, H12 });
 choice!(
     /// The day a week begins with. `Auto`: the one Windows has for the region.
@@ -955,6 +959,7 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    pub height: HomeHeight,
     pub focus_minutes: i64,
     /// The break that starts by itself afterwards; 0 for none.
     pub break_minutes: i64,
@@ -1235,6 +1240,7 @@ impl Default for Home {
             todo: true,
             notifications: true,
             calendar: true,
+            height: HomeHeight::Normal,
             focus_minutes: 25,
             break_minutes: 0,
             timers: [5, 15],

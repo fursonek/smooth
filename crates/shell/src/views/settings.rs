@@ -441,6 +441,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.todo",
             "home.notifications",
             "home.calendar",
+            "home.height",
             "home.focus_minutes",
             "home.break_minutes",
             "home.timers",
@@ -1002,6 +1003,11 @@ fn home(l: &mut List) {
     l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+    l.pick(
+        tr("Panel height"),
+        tr("The list under the tabs"),
+        picks!(cfg.home.height, home.height; tr("Compact") => HomeHeight::Compact, tr("Normal") => HomeHeight::Normal, tr("Tall") => HomeHeight::Tall),
+    );
     l.section(tr("Timer and focus"));
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
     l.pick(tr("Quick timers"), tr("Minutes"), picks!(cfg.home.timers, home.timers; "3 · 10" => [3, 10], "5 · 15" => [5, 15], "10 · 30" => [10, 30], "20 · 60" => [20, 60]));

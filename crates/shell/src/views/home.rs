@@ -3,6 +3,7 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::config::HomeHeight;
 use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -90,8 +91,13 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
     let most = SHORT + room - p.height(st, weeks);
     // A longer list leaves the bar free, and a little air above the panel.
-    let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
-    p.list = p.list.map(|_| most.min(LIST).max(roomy).max(SHORT));
+    let (base, cap) = match h.height {
+        HomeHeight::Compact => (SHORT, SHORT),
+        HomeHeight::Normal => (LIST, LIST_MOST),
+        HomeHeight::Tall => (LIST_MOST, LIST_MOST),
+    };
+    let roomy = needs(st).min(cap).min(most - crate::layout::strip(st) - 16.0);
+    p.list = p.list.map(|_| most.min(base).max(roomy).max(SHORT).min(cap.max(SHORT)));
     p
 }
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
