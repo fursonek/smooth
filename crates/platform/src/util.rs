@@ -447,6 +447,10 @@ pub fn explorer() -> String {
     unsafe { GetSystemWindowsDirectoryW(Some(&mut b)) };
     format!("{}\\explorer.exe", text(&b))
 }
+/// Where Explorer opens, as chosen in Folder Options: 1 is This PC, 2 (or nothing said) is Home.
+pub fn explorer_launch_to() -> Option<u32> {
+    reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "LaunchTo")
+}
 /// What Win+E opens: Explorer, or the folder of the user where another program has put itself in charge of folders.
 pub fn files() -> String {
     let taken = |class: &str| reg_text(HKEY_CLASSES_ROOT, &format!(r"{class}\shell\open\command"), "").is_some_and(|c| !by_explorer(&c));

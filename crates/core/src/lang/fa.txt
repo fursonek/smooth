@@ -956,3 +956,5 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Shift-click opens a new window = کلیک با Shift پنجره جدیدی باز می‌کند
+Hold Shift while clicking a bar icon to launch another instance = هنگام کلیک روی نماد نوار، Shift را نگه دارید تا نمونه دیگری اجرا شود

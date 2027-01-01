@@ -952,3 +952,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Shift-click opens a new window = คลิกพร้อม Shift เปิดหน้าต่างใหม่
+Hold Shift while clicking a bar icon to launch another instance = กด Shift ค้างไว้ขณะคลิกไอคอนบนแถบเพื่อเปิดอินสแตนซ์อื่น

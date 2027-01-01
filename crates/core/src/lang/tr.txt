@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Shift-click opens a new window = Shift+tık yeni pencere açar
+Hold Shift while clicking a bar icon to launch another instance = Başka bir örnek başlatmak için çubuk simgesine tıklarken Shift'i basılı tutun

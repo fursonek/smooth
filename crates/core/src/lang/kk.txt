@@ -952,3 +952,5 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Shift-click opens a new window = Shift+шерту жаңа терезе ашады
+Hold Shift while clicking a bar icon to launch another instance = Басқа дананы іске қосу үшін баптағы белгішені шерту кезінде Shift пернесін басып тұрыңыз

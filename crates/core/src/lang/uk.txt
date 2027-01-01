@@ -952,3 +952,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Shift-click opens a new window = Клацання з Shift відкриває нове вікно
+Hold Shift while clicking a bar icon to launch another instance = Утримуйте Shift під час клацання значка на панелі, щоб запустити інший примірник

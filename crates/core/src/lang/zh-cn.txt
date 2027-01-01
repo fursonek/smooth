@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Shift-click opens a new window = 按住 Shift 单击打开新窗口
+Hold Shift while clicking a bar icon to launch another instance = 在单击栏图标时按住 Shift 可启动另一个实例

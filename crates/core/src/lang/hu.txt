@@ -948,3 +948,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Shift-click opens a new window = A Shift-kattintás új ablakot nyit meg
+Hold Shift while clicking a bar icon to launch another instance = Tartsa lenyomva a Shift billentyűt, miközben egy sávikonra kattint, új példány indításához

@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Shift-click opens a new window = Shift+clique abre uma nova janela
+Hold Shift while clicking a bar icon to launch another instance = Segure Shift ao clicar em um ícone da barra para iniciar outra instância

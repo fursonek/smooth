@@ -950,3 +950,5 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Shift-click opens a new window = Shift-ক্লিক নতুন উইন্ডো খোলে
+Hold Shift while clicking a bar icon to launch another instance = বার আইকনে ক্লিক করার সময় Shift ধরে রাখলে আরেকটি কপি চালু হবে

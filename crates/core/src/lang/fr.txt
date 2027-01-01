@@ -953,3 +953,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Shift-click opens a new window = Maj+clic ouvre une nouvelle fenêtre
+Hold Shift while clicking a bar icon to launch another instance = Maintenez Maj pendant que vous cliquez sur une icône de la barre pour lancer une autre instance

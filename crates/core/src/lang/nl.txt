@@ -952,3 +952,5 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Shift-click opens a new window = Shift-klik opent een nieuw venster
+Hold Shift while clicking a bar icon to launch another instance = Houd Shift ingedrukt terwijl u op een balkpictogram klikt om een andere instantie te starten

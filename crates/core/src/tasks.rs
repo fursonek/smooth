@@ -3,6 +3,25 @@
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
 
+/// Whether this id, or the program behind it, is Windows File Explorer, however it was pinned:
+/// by its app id, by its path, or by a shortcut that names it.
+pub fn is_explorer(id: &str, target: &str) -> bool {
+    fn file_name(s: &str) -> &str {
+        s.rsplit(['\\', '/']).next().unwrap_or(s)
+    }
+    id.eq_ignore_ascii_case(EXPLORER) || file_name(id).eq_ignore_ascii_case("explorer.exe") || file_name(target).eq_ignore_ascii_case("explorer.exe")
+}
+
+/// The argument that opens a new Explorer window where the user starts one, as Win+E does:
+/// `launch_to` is the Folder Options choice — 1 is This PC, 2 (or nothing said) is Home.
+/// A bare `/n` would land on Documents instead, which is neither.
+pub fn explorer_new_window_args(launch_to: Option<u32>) -> &'static str {
+    match launch_to {
+        Some(1) => "/n,::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+        _ => "/n,shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}",
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Task {
     pub id: String,
@@ -775,5 +794,24 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn explorer_by_its_id_its_path_or_what_it_starts() {
+        assert!(is_explorer(EXPLORER, ""));
+        assert!(is_explorer("microsoft.windows.EXPLORER", ""));
+        assert!(is_explorer(r"C:\Windows\explorer.exe", ""));
+        assert!(is_explorer("EXPLORER.EXE", ""));
+        assert!(is_explorer(r"C:\Users\me\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\File Explorer.lnk", r"C:\Windows\explorer.exe"));
+        assert!(is_explorer("Microsoft.Windows.Explorer_8wekyb3d8bbwe!App", r"C:\Windows\explorer.exe"));
+        assert!(!is_explorer("MSEdge", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"));
+        assert!(!is_explorer(r"C:\Apps\notexplorer.exe", ""));
+        assert!(!is_explorer("", ""));
+    }
+    #[test]
+    fn a_new_explorer_window_opens_where_the_user_starts() {
+        assert_eq!(explorer_new_window_args(Some(1)), "/n,::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "This PC");
+        for said in [None, Some(0), Some(2), Some(3), Some(u32::MAX)] {
+            assert_eq!(explorer_new_window_args(said), "/n,shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", "{said:?} is Home");
+        }
     }
 }

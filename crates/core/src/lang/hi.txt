@@ -947,3 +947,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Shift-click opens a new window = Shift-क्लिक नई विंडो खोलता है
+Hold Shift while clicking a bar icon to launch another instance = बार आइकन पर क्लिक करते समय Shift दबाए रखें ताकि दूसरी प्रति लॉन्च हो

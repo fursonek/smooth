@@ -948,3 +948,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Shift-click opens a new window = Щелчок с Shift открывает новое окно
+Hold Shift while clicking a bar icon to launch another instance = Удерживайте Shift при щелчке по значку на панели, чтобы запустить ещё один экземпляр

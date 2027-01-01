@@ -181,7 +181,7 @@ impl App {
                 });
             }
             Act::Document(id, file) => self.open_files(id, vec![file]),
-            Act::NewWindow(id) => self.launch(id, false),
+            Act::NewWindow(id) => self.new_window(id),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -887,6 +887,28 @@ impl App {
                 util::run(&program, &args, admin);
             } else {
                 apps::launch(&id, admin);
+            }
+        });
+    }
+    /// A new window of it. Explorer only ever focuses what it has unless it is told to open one,
+    /// and bare `/n` would land on Documents: the place is named, as Win+E names it.
+    fn new_window(&mut self, id: String) {
+        self.expect();
+        self.close(false);
+        self.starts(&id);
+        let explorer = smooth_core::tasks::is_explorer(&id, self.st.app(&id).map_or("", |a| &a.target));
+        let profile = self.st.profile(&id).cloned();
+        util::thread("launch", move || {
+            if explorer {
+                let args = smooth_core::tasks::explorer_new_window_args(util::explorer_launch_to());
+                if !util::run(&util::explorer(), args, false) {
+                    apps::launch(&id, false);
+                }
+            } else if let Some(p) = profile {
+                let (program, args) = p.start();
+                util::run(&program, &args, false);
+            } else {
+                apps::launch(&id, false);
             }
         });
     }

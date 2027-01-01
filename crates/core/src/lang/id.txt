@@ -950,3 +950,5 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Shift-click opens a new window = Klik Shift membuka jendela baru
+Hold Shift while clicking a bar icon to launch another instance = Tahan Shift saat mengeklik ikon bar untuk meluncurkan instans lain

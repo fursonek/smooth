@@ -508,6 +508,8 @@ pub struct Bar {
     /// Behind the apps.
     pub recycle_bin: bool,
     pub middle_click_closes: bool,
+    /// Shift and a click on a bar icon opens a new window instead of the app's own.
+    pub shift_click_new_window: bool,
     pub several: Several,
     pub wheel: Wheel,
     pub marks: Marks,
@@ -1153,6 +1155,7 @@ impl Default for Bar {
             round_icons: false,
             recycle_bin: false,
             middle_click_closes: false,
+            shift_click_new_window: true,
             several: Several::Next,
             wheel: Wheel::Nothing,
             marks: Marks::Dots,
@@ -1589,6 +1592,15 @@ mod tests {
         c.bar.middle_click_closes = true;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
+        assert!(!saved.bar.magnify);
+    }
+    #[test]
+    fn shift_click_starts_on_and_remembers_being_switched_off() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(c.bar.shift_click_new_window, "as it always behaved");
+        c.bar.shift_click_new_window = false;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(!saved.bar.shift_click_new_window);
         assert!(!saved.bar.magnify);
     }
 

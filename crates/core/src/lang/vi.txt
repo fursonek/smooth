@@ -952,3 +952,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Shift-click opens a new window = Nhấp+Shift mở cửa sổ mới
+Hold Shift while clicking a bar icon to launch another instance = Giữ phím Shift khi nhấp vào biểu tượng trên thanh để khởi chạy một phiên khác

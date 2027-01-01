@@ -419,6 +419,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.round_icons",
             "bar.recycle_bin",
             "bar.middle_click_closes",
+            "bar.shift_click_new_window",
             "bar.several",
             "bar.wheel",
             "bar.marks",
@@ -950,6 +951,7 @@ fn apps(l: &mut List) {
     }
     l.toggle(tr("Round off square icons"), "", cfg.bar.round_icons, |c| c.bar.round_icons ^= true);
     l.pick(tr("Marks under open apps"), "", picks!(cfg.bar.marks, bar.marks; tr("Dots") => Marks::Dots, tr("Lines") => Marks::Lines, tr("Off") => Marks::None));
+    l.toggle(tr("Shift-click opens a new window"), tr("Hold Shift while clicking a bar icon to launch another instance"), cfg.bar.shift_click_new_window, |c| c.bar.shift_click_new_window ^= true);
     switcher(l);
     // Those that were chosen stay in the list while they are closed, or they could not be switched off.
     let closed = cfg.bar.always_show.iter().filter(|id| !st.left_out.iter().any(|a| a.0 == **id)).map(|id| (id, None));
