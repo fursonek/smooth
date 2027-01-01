@@ -63,10 +63,25 @@ pub fn close_start() {
         let _ = unsafe { PostMessageW(Some(*b), WM_SYSCOMMAND, WPARAM(SC_TASKLIST as usize), LPARAM(0)) };
     }
 }
+/// The window in front, or the one it belongs to, sends keys to another computer.
+fn front_takes_start_keys() -> bool {
+    unsafe {
+        let front = GetForegroundWindow();
+        [front, GetAncestor(front, GA_ROOT)].into_iter().any(|h| {
+            if h.is_invalid() {
+                return false;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let exe = crate::util::process_path(pid).unwrap_or_default();
+            smooth_core::remote::takes_start_keys(&crate::wins::class(h), &exe)
+        })
+    }
+}
 /// Open the Start menu of Windows. A hidden taskbar may be deaf to the command, so the keys come first. Never both: the second
-/// would close it again.
+/// would close it again. A window of Remote Desktop would send the keys to the other computer, so then only the command.
 pub fn open_start() {
-    if !crate::keys::busy() && crate::keys::ctrl_esc() {
+    if !front_takes_start_keys() && !crate::keys::busy() && crate::keys::ctrl_esc() {
         return;
     }
     if let Some(b) = explorer_bars().first() {

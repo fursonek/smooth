@@ -157,7 +157,8 @@ command its button has, and ours opens (`shell/start.rs`). While theirs is open,
 ours was open already, the key was meant to close it, and it stays closed. Win+E and the like, and Alt+Tab, are left to Windows there.
 
 Who wants the Start menu of Windows can have it. Then the hook leaves Win alone and Ctrl+Esc to Windows, nothing is closed any more, and our button
-presses Ctrl+Esc: a hidden taskbar may not listen to its own command.
+presses Ctrl+Esc: a hidden taskbar may not listen to its own command. Not while a window of Remote Desktop is in front: those keys would open the
+Start menu of the other computer, so the command of the taskbar is used.
 
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
