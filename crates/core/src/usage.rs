@@ -112,6 +112,11 @@ impl Plan {
 
 /// Where each account is shown. Unless told otherwise, the first account of each of the first three
 /// services is on the bar.
+/// The accounts in the order that was chosen for them; ones not named keep their place behind them.
+pub fn ordered(cfg: &Ai, plans: &mut [Plan]) {
+    plans.sort_by_key(|p| cfg.order.iter().position(|id| id == &p.id).unwrap_or(usize::MAX));
+}
+
 pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Showing> {
     let mut makers: Vec<&str> = vec![];
     plans
@@ -703,6 +708,16 @@ mod tests {
         assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Panel, Showing::Bar, Showing::Bar, Showing::Panel]);
         cfg.accounts = [("a".to_string(), Showing::Hidden), ("a2".to_string(), Showing::Bar)].into();
         assert_eq!(seats(&cfg, &all)[..2], [Showing::Hidden, Showing::Bar]);
+    }
+    #[test]
+    fn accounts_stand_in_the_chosen_order() {
+        let p = |id: &str| Plan { id: id.into(), ..Default::default() };
+        let mut all = vec![p("a"), p("b"), p("c"), p("d")];
+        let cfg = Ai { order: vec!["c".into(), "a".into()], ..Default::default() };
+        ordered(&cfg, &mut all);
+        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "a", "b", "d"]);
+        ordered(&Ai::default(), &mut all);
+        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "a", "b", "d"]);
     }
     #[test]
     fn predicts() {

@@ -2063,7 +2063,8 @@ impl App {
                     self.dirty |= topic::GITHUB;
                 }
             }
-            Msg::Limits(accounts, found) => {
+            Msg::Limits(mut accounts, found) => {
+                usage::ordered(&st.cfg.ai, &mut accounts);
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
@@ -3784,6 +3785,10 @@ impl App {
         }
         if was.pill != now.pill {
             self.lyrics();
+        }
+        if was.ai.order != now.ai.order {
+            usage::ordered(&now.ai, &mut self.st.accounts);
+            self.dirty |= topic::LIMITS;
         }
         self.st.stash.most = Some(now.feeds.remember);
         if was.weather.town != now.weather.town {

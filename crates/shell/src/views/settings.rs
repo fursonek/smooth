@@ -254,6 +254,17 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    /// A row with the two buttons that move it among its kind.
+    fn step(&mut self, title: &str, before: bool, after: bool, up: Change, down: Change) {
+        let Some(q) = self.row(title, "", 76.0) else { return };
+        let mut a = rect(q.right() - ROW_PAD - 72.0, q.cy() - 16.0, 72.0, 32.0);
+        for (there, glyph, label, act) in [(before, g::UP, tr("Move up"), up), (after, g::DOWN, tr("Move down"), down)] {
+            let b = a.cut_left(36.0).center(32.0, 32.0);
+            if there {
+                self.ui.icon_button(b, glyph, label, Act::Set(act)).detail = title.into();
+            }
+        }
+    }
     fn note(&mut self, s: &str) {
         if self.find.is_some() {
             return;
@@ -1273,7 +1284,8 @@ fn ai(l: &mut List) {
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
-        for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
+        let ids: Vec<String> = st.accounts.iter().map(|p| p.id.clone()).collect();
+        for (i, (p, seat)) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)).enumerate() {
             let left = match &p.shown(&cfg.ai, utc(st))[..] {
                 [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
                 [w] => limit(&cfg.ai, w.used),
@@ -1287,6 +1299,14 @@ fn ai(l: &mut List) {
                 })
             };
             l.pick(&p.name, &sub, &[(tr("On the bar"), Showing::Bar), (tr("In the panel"), Showing::Panel), (tr("Hidden"), Showing::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
+            let moved = |to: usize| {
+                let ids = ids.clone();
+                Rc::new(move |c: &mut Config| {
+                    c.ai.order = ids.clone();
+                    c.ai.order.swap(i, to);
+                }) as Change
+            };
+            l.step(&p.name, i > 0, i + 1 < ids.len(), moved(i.saturating_sub(1)), moved((i + 1).min(ids.len() - 1)));
         }
     }
     l.section(tr("On the bar"));
