@@ -840,6 +840,7 @@ A ring for each account = Әр аккаунтқа бір сақина
 Numbers = Сандар
 Symbols too = Таңбалар да
 Names too = Атаулар да
+Names and symbols = Names and symbols
 Show this island = Осы аралшықты көрсету
 Tell me about my limits = Лимиттер туралы хабарлау
 When one is nearly used up, and when it is back = Лимит таусылуға жақындағанда және қалпына келгенде

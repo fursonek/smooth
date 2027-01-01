@@ -837,6 +837,7 @@ A ring for each account = Minden fióknak egy gyűrű
 Numbers = Számok
 Symbols too = Jelekkel is
 Names too = Nevek is
+Names and symbols = Names and symbols
 Show this island = Ennek a szigetnek a megjelenítése
 Tell me about my limits = Szólj a korlátaimról
 When one is nearly used up, and when it is back = Amikor az egyik majdnem elfogy, és amikor visszatér

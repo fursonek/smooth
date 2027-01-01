@@ -839,6 +839,7 @@ A ring for each account = Ένας δακτύλιος για κάθε λογαρ
 Numbers = Αριθμοί
 Symbols too = Και σύμβολα
 Names too = Και ονόματα
+Names and symbols = Names and symbols
 Show this island = Εμφάνιση αυτού του νησιού
 Tell me about my limits = Ενημέρωση για τα όριά μου
 When one is nearly used up, and when it is back = Όταν κάποιο σχεδόν εξαντλείται και όταν επανέρχεται

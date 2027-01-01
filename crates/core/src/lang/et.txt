@@ -839,6 +839,7 @@ A ring for each account = Rõngas igale kontole
 Numbers = Numbrid
 Symbols too = Ka sümbolid
 Names too = Ka nimed
+Names and symbols = Names and symbols
 Show this island = Kuva see saar
 Tell me about my limits = Teata mulle limiitidest
 When one is nearly used up, and when it is back = Kui mõni on peaaegu täis ja kui see taastub

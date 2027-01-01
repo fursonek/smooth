@@ -840,6 +840,7 @@ A ring for each account = Un anello per account
 Numbers = Numeri
 Symbols too = Anche i simboli
 Names too = Anche i nomi
+Names and symbols = Names and symbols
 Show this island = Mostra questa isola
 Tell me about my limits = Avvisami sui limiti
 When one is nearly used up, and when it is back = Quando un limite è quasi esaurito o ripristinato

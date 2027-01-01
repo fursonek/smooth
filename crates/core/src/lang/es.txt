@@ -843,6 +843,7 @@ A ring for each account = Un anillo por cuenta
 Numbers = Números
 Symbols too = También símbolos
 Names too = También nombres
+Names and symbols = Names and symbols
 Show this island = Mostrar esta isla
 Tell me about my limits = Avisarme de mis límites
 When one is nearly used up, and when it is back = Cuando queda poco y cuando se restablece

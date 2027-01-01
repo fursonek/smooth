@@ -840,6 +840,7 @@ A ring for each account = En ring for hver konto
 Numbers = Tall
 Symbols too = Også symboler
 Names too = Også navn
+Names and symbols = Names and symbols
 Show this island = Vis denne øya
 Tell me about my limits = Si fra om grensene mine
 When one is nearly used up, and when it is back = Når en nesten er brukt opp, og når den er tilbake

@@ -308,8 +308,15 @@ pub fn at_rest() -> [(AtRest, &'static str); 6] {
 }
 
 /// How much of the limits the bar can show.
-pub fn details() -> [(Detail, &'static str); 5] {
-    [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
+pub fn details() -> [(Detail, &'static str); 6] {
+    [
+        (Detail::Rings, tr("Only rings")),
+        (Detail::Apart, tr("A ring for each account")),
+        (Detail::Numbers, tr("Numbers")),
+        (Detail::Marks, tr("Symbols too")),
+        (Detail::Names, tr("Names too")),
+        (Detail::Both, tr("Names and symbols")),
+    ]
 }
 
 pub fn island_name(i: Island) -> &'static str {

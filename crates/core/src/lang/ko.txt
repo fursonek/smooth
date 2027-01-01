@@ -838,6 +838,7 @@ A ring for each account = 계정마다 링 하나
 Numbers = 숫자 표시
 Symbols too = 기호도
 Names too = 이름도 표시
+Names and symbols = Names and symbols
 Show this island = 이 섬 표시
 Tell me about my limits = 한도 알림 받기
 When one is nearly used up, and when it is back = 한도에 거의 도달하거나 한도가 초기화될 때 알립니다

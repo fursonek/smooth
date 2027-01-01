@@ -842,6 +842,7 @@ A ring for each account = Prsten za svaki nalog
 Numbers = Brojke
 Symbols too = I simboli
 Names too = I imena
+Names and symbols = Names and symbols
 Show this island = Prikaži ovo ostrvo
 Tell me about my limits = Javi mi o ograničenjima
 When one is nearly used up, and when it is back = Kad je neko skoro potrošeno i kad je obnovljeno

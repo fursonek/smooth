@@ -838,6 +838,7 @@ A ring for each account = Satu lingkaran untuk setiap akun
 Numbers = Angka
 Symbols too = Juga simbol
 Names too = Juga nama
+Names and symbols = Names and symbols
 Show this island = Tampilkan pulau ini
 Tell me about my limits = Beri tahu saya tentang batas saya
 When one is nearly used up, and when it is back = Saat hampir habis, dan saat tersedia lagi

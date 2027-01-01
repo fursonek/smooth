@@ -841,6 +841,7 @@ A ring for each account = Obroč za vsak račun
 Numbers = Številke
 Symbols too = Tudi simboli
 Names too = Tudi imena
+Names and symbols = Names and symbols
 Show this island = Pokaži ta otok
 Tell me about my limits = Obveščaj me o omejitvah
 When one is nearly used up, and when it is back = Ko je katera skoraj porabljena in ko je spet na voljo

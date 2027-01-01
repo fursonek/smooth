@@ -837,6 +837,7 @@ A ring for each account = Câte un inel pentru fiecare cont
 Numbers = Cifre
 Symbols too = Și simboluri
 Names too = Și nume
+Names and symbols = Names and symbols
 Show this island = Afișează această insulă
 Tell me about my limits = Anunță-mă despre limite
 When one is nearly used up, and when it is back = Când una e aproape epuizată și când revine

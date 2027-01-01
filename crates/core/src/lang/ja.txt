@@ -839,6 +839,7 @@ A ring for each account = アカウントごとにリング
 Numbers = 数字
 Symbols too = 記号も
 Names too = 名前も
+Names and symbols = Names and symbols
 Show this island = このアイランドを表示
 Tell me about my limits = 利用枠を知らせる
 When one is nearly used up, and when it is back = 残りわずかになったときと、リセットされたときに知らせます

@@ -837,7 +837,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             // Small things, quiet until a limit is nearly used up. The rest is a click away.
             let quiet = matches!(cfg.detail, Detail::Rings | Detail::Apart);
-            let marks = matches!(cfg.detail, Detail::Apart | Detail::Marks);
+            let marks = matches!(cfg.detail, Detail::Apart | Detail::Marks | Detail::Both);
             // The rings, their lines, and the mark in them.
             let (size, width, mark) = match (marks, cfg.both) {
                 (true, true) => (29.0, 2.2, 11.0),
@@ -881,7 +881,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 let Some(p) = p.filter(|_| !(quiet && ringed)) else { continue };
                 f.step(if ringed || marks { 7.0 } else { 0.0 });
-                if cfg.detail == Detail::Names && !f.down {
+                if matches!(cfg.detail, Detail::Names | Detail::Both) && !f.down {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }

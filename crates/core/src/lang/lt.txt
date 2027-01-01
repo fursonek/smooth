@@ -841,6 +841,7 @@ A ring for each account = Žiedas kiekvienai paskyrai
 Numbers = Skaičiai
 Symbols too = Ir simboliai
 Names too = Ir pavadinimai
+Names and symbols = Names and symbols
 Show this island = Rodyti šią salą
 Tell me about my limits = Pranešti apie mano limitus
 When one is nearly used up, and when it is back = Kai kuris beveik išnaudotas ir kai jis vėl atkurtas

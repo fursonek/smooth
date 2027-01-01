@@ -840,6 +840,7 @@ A ring for each account = วงแหวนหนึ่งวงต่อบั
 Numbers = ตัวเลข
 Symbols too = สัญลักษณ์ด้วย
 Names too = ชื่อด้วย
+Names and symbols = Names and symbols
 Show this island = แสดง Island นี้
 Tell me about my limits = แจ้งเตือนเกี่ยวกับโควตาของฉัน
 When one is nearly used up, and when it is back = เมื่อโควตาใกล้หมด และเมื่อเริ่มนับใหม่

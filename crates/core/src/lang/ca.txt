@@ -843,6 +843,7 @@ A ring for each account = Un anell per a cada compte
 Numbers = Nombres
 Symbols too = També els símbols
 Names too = També els noms
+Names and symbols = Names and symbols
 Show this island = Mostra aquesta illa
 Tell me about my limits = Avisa'm dels meus límits
 When one is nearly used up, and when it is back = Quan un límit és a punt d'esgotar-se i quan es restableix

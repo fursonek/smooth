@@ -841,6 +841,7 @@ A ring for each account = Krúžok pre každý účet
 Numbers = Čísla
 Symbols too = Aj symboly
 Names too = Aj názvy
+Names and symbols = Names and symbols
 Show this island = Zobrazovať tento ostrovček
 Tell me about my limits = Upozorňovať na limity
 When one is nearly used up, and when it is back = Keď je niektorý takmer vyčerpaný a keď sa obnoví

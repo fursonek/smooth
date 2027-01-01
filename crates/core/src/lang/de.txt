@@ -840,6 +840,7 @@ A ring for each account = Ein Ring je Konto
 Numbers = Zahlen
 Symbols too = Auch Symbole
 Names too = Auch Namen
+Names and symbols = Namen und Symbole
 Show this island = Diese Insel anzeigen
 Tell me about my limits = Bei Limits benachrichtigen
 When one is nearly used up, and when it is back = Wenn ein Limit fast leer ist oder sich erneuert

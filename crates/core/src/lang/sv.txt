@@ -839,6 +839,7 @@ A ring for each account = En ring för varje konto
 Numbers = Siffror
 Symbols too = Även symboler
 Names too = Även namn
+Names and symbols = Names and symbols
 Show this island = Visa den här ön
 Tell me about my limits = Säg till om mina gränser
 When one is nearly used up, and when it is back = När en nästan är slut och när den är tillbaka

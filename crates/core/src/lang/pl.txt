@@ -839,6 +839,7 @@ A ring for each account = Kółko dla każdego konta
 Numbers = Liczby
 Symbols too = Także symbole
 Names too = Też nazwy
+Names and symbols = Names and symbols
 Show this island = Pokazuj tę wyspę
 Tell me about my limits = Powiadamiaj o limitach
 When one is nearly used up, and when it is back = Gdy któryś się kończy i gdy się odnowi

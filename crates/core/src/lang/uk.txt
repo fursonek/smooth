@@ -840,6 +840,7 @@ A ring for each account = Кільце для кожного обліковог�
 Numbers = Числа
 Symbols too = З символами
 Names too = З назвами
+Names and symbols = Names and symbols
 Show this island = Показувати цей острівець
 Tell me about my limits = Сповіщати про ліміти
 When one is nearly used up, and when it is back = Коли ліміт майже вичерпано або відновлено

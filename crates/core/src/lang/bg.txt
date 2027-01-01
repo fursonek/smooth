@@ -842,6 +842,7 @@ A ring for each account = Пръстен за всеки акаунт
 Numbers = Числа
 Symbols too = И символи
 Names too = И имена
+Names and symbols = Names and symbols
 Show this island = Показване на този остров
 Tell me about my limits = Известяване за лимитите ми
 When one is nearly used up, and when it is back = Когато някой е почти изчерпан и когато се възстанови

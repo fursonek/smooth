@@ -845,6 +845,7 @@ A ring for each account = Um anel por conta
 Numbers = Números
 Symbols too = Também símbolos
 Names too = Nomes também
+Names and symbols = Names and symbols
 Show this island = Mostrar esta ilha
 Tell me about my limits = Avisar sobre meus limites
 When one is nearly used up, and when it is back = Quando um está quase no fim e quando se renova

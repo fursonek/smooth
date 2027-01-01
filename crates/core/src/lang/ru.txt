@@ -841,6 +841,7 @@ A ring for each account = Кольцо для каждого аккаунта
 Numbers = Числа
 Symbols too = С символами
 Names too = С названиями
+Names and symbols = Names and symbols
 Show this island = Показывать этот островок
 Tell me about my limits = Уведомлять о лимитах
 When one is nearly used up, and when it is back = Когда лимит почти исчерпан или восстановлен

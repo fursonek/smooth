@@ -840,6 +840,7 @@ A ring for each account = Een ring voor elk account
 Numbers = Cijfers
 Symbols too = Ook symbolen
 Names too = Ook namen
+Names and symbols = Names and symbols
 Show this island = Dit eiland tonen
 Tell me about my limits = Mij over mijn limieten inlichten
 When one is nearly used up, and when it is back = Als er een bijna op is, en als hij terug is

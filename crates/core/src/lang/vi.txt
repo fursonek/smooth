@@ -843,6 +843,7 @@ A ring for each account = Mỗi tài khoản một vòng
 Numbers = Số
 Symbols too = Cả biểu tượng
 Names too = Kèm tên
+Names and symbols = Names and symbols
 Show this island = Hiển thị tiện ích này
 Tell me about my limits = Báo cho tôi về giới hạn
 When one is nearly used up, and when it is back = Khi sắp hết và khi được đặt lại

@@ -80,8 +80,8 @@ choice!(
     Count { Left, Used }
 );
 choice!(
-    /// How much of the AI limits the bar shows: only rings, one inside the other or side by side, or also numbers, with symbols or names.
-    Detail { Rings, Apart, Numbers, Marks, Names }
+    /// How much of the AI limits the bar shows: only rings, one inside the other or side by side, or also numbers, with symbols, names, or both.
+    Detail { Rings, Apart, Numbers, Marks, Names, Both }
 );
 choice!(
     /// Which news of the agents in a program the pill tells: none, only when one cannot go on alone, or also when one is done.

@@ -845,6 +845,7 @@ A ring for each account = حلقة لكل حساب
 Numbers = أرقام
 Symbols too = مع الرموز
 Names too = مع الأسماء
+Names and symbols = Names and symbols
 Show this island = عرض هذه الجزيرة
 Tell me about my limits = إشعاري بحالة الرصيد
 When one is nearly used up, and when it is back = عند اقتراب النفاد وعند التجديد

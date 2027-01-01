@@ -840,6 +840,7 @@ A ring for each account = Her hesaba bir halka
 Numbers = Sayılar
 Symbols too = Simgeler de
 Names too = Adlar da
+Names and symbols = Names and symbols
 Show this island = Bu adayı göster
 Tell me about my limits = Limitlerimi bildir
 When one is nearly used up, and when it is back = Limit dolmak üzereyken ve yenilendiğinde haber verir

@@ -845,6 +845,7 @@ A ring for each account = یک حلقه برای هر حساب
 Numbers = اعداد
 Symbols too = همراه با نمادها
 Names too = همراه با نام
+Names and symbols = Names and symbols
 Show this island = نمایش این جزیره
 Tell me about my limits = اطلاع‌رسانی سهمیه‌ها
 When one is nearly used up, and when it is back = هنگام رو به اتمام بودن یا بازنشانی سهمیه

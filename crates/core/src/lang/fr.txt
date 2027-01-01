@@ -842,6 +842,7 @@ A ring for each account = Un anneau par compte
 Numbers = Chiffres
 Symbols too = Avec les symboles
 Names too = Avec les noms
+Names and symbols = Names and symbols
 Show this island = Afficher cet îlot
 Tell me about my limits = M'alerter sur mes limites
 When one is nearly used up, and when it is back = Quand une limite est presque atteinte ou se réinitialise

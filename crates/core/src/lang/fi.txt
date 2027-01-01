@@ -840,6 +840,7 @@ A ring for each account = Rengas jokaiselle tilille
 Numbers = Luvut
 Symbols too = Myös symbolit
 Names too = Myös nimet
+Names and symbols = Names and symbols
 Show this island = Näytä tämä saareke
 Tell me about my limits = Kerro minulle rajoistani
 When one is nearly used up, and when it is back = Kun raja on melkein täynnä ja kun se palautuu
