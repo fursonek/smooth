@@ -3524,7 +3524,7 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
-        } else if was.pill.changes != now.pill.changes {
+        } else if other_keys(&was, &now) {
             self.take_keys();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
@@ -3739,6 +3739,11 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
+/// Whether a change is about keys that are taken, and nothing else `take_over` sees to.
+fn other_keys(was: &Config, now: &Config) -> bool {
+    (was.pill.changes, was.switcher.same_app) != (now.pill.changes, now.switcher.same_app)
+}
+
 /// Does a game have this screen? One that is not seen on any may have them all.
 fn taken(covered: &[isize], screen: isize) -> bool {
     covered.is_empty() || covered.contains(&screen)
@@ -3822,6 +3827,15 @@ mod tests {
         // Disabling the setting exits game mode immediately even while native Start is open.
         assert!(!step_aside_game(false, true, true, true, false));
         assert!(!step_aside_game(false, true, true, false, true));
+    }
+    #[test]
+    fn a_switch_for_a_key_counts_at_once() {
+        let was = Config::default();
+        for change in ["pill.changes=true", "switcher.same_app=true"] {
+            let now = was.with(change).unwrap();
+            assert!(other_keys(&was, &now) && other_keys(&now, &was), "{change}");
+        }
+        assert!(!other_keys(&was, &was.with("switcher.by_click=true").unwrap()), "no key has to do with it");
     }
     #[test]
     fn a_game_has_only_the_screens_it_covers() {
