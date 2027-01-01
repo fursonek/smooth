@@ -1,6 +1,6 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
 use crate::image::{self, Pixels};
-use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
+use crate::util::{ancestry, file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
 use smooth_core::config::Profile;
 use smooth_core::layout::{follow_room, land, Sides};
@@ -246,10 +246,15 @@ pub fn monitor_of(h: isize) -> isize {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// Does `other` belong to the program `owner`? Some programs show their tray menu from a helper
+/// process, as Steam does, so a child of the owner counts as the same program.
+pub fn same_app(owner: u32, other: u32) -> bool {
+    owner != 0 && (other == owner || ancestry(other).contains(&owner))
+}
 /// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
 pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
     let h = foreground();
-    if process == 0 || pid(hwnd(h)) != process {
+    if !same_app(process, pid(hwnd(h))) {
         return false;
     }
     unsafe {
@@ -1033,6 +1038,21 @@ pub fn says(exe: &str, what: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_helper_process_counts_as_the_same_app() {
+        let me = std::process::id();
+        assert!(same_app(me, me));
+        assert!(!same_app(0, me), "an icon without an owner has no app");
+        assert!(!same_app(me, 0));
+        // A child of the owner belongs to it, as steamwebhelper.exe does for the Steam tray menu.
+        let mut child = std::process::Command::new("cmd").args(["/C", "pause"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().expect("start a child");
+        let child_pid = child.id();
+        let (helper, reverse) = (same_app(me, child_pid), same_app(child_pid, me));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(helper, "child {child_pid} should belong to {me}");
+        assert!(!reverse, "the parent does not belong to the child");
+    }
     #[test]
     fn a_banner_is_wider_than_the_notification_centre() {
         // As measured at 175 %.

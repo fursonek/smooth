@@ -3180,11 +3180,13 @@ impl App {
     }
 
     fn tray_foreground(&mut self, settled: bool) {
-        let Some(menu) = &mut self.tray_menu else { return };
         let front = wins::foreground();
+        let front_pid = wins::pid(util::hwnd(front));
+        let known = |h| self.st.wins.iter().any(|w| w.hwnd == h);
+        let Some(menu) = &mut self.tray_menu else { return };
         let foreground = if front == menu.input {
             Foreground::Panel
-        } else if wins::pid(util::hwnd(front)) == menu.pid {
+        } else if front_pid == menu.pid || (wins::same_app(menu.pid, front_pid) && wins::menu_of(menu.pid, known)) {
             Foreground::Owner
         } else {
             Foreground::Elsewhere
