@@ -14,4 +14,8 @@ fn main() {
         // The program works without it, for those who build without the resource compiler.
         println!("cargo:warning=no icon: {e}");
     }
+    // Windows looks for most libraries next to the program first, and a download folder may hold anything. Ours are all its own.
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
 }
