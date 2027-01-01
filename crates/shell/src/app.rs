@@ -180,6 +180,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// The hidden-tray arc fades in or out.
+    TrayArc,
     /// The Start menu of Windows is there although the key is ours.
     Start,
     /// Has a program done something about the click on its message?
@@ -416,6 +418,8 @@ pub struct App {
     told: Option<String>,
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: tray::Hover,
+    /// When the tray arc animation last advanced.
+    tray_arc_at: Option<Instant>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -611,6 +615,7 @@ impl App {
             told: None,
             tray_click: None,
             tray_hover: Default::default(),
+            tray_arc_at: None,
             starting: vec![],
             switch_all: vec![],
             activation: None,
@@ -1272,6 +1277,7 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::TrayArc => self.tray_arc_tick(),
             Tick::Start => self.replace_start(),
             Tick::Answer => {
                 if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
@@ -2307,6 +2313,8 @@ impl App {
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
+        self.st.tray_near = None;
+        self.st.tray_arc = 0.0;
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
@@ -3371,6 +3379,29 @@ impl App {
         self.st.told_on = self.teller();
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
+    }
+    /// Ease the hidden-tray arc towards shown or hidden, a frame at a time.
+    fn tray_arc_tick(&mut self) {
+        let target = if self.st.tray_near.is_some() { 1.0 } else { 0.0 };
+        if !self.st.moves() {
+            self.st.tray_arc = target;
+            self.tray_arc_at = None;
+            self.dirty |= topic::TRAY;
+            return;
+        }
+        let now = Instant::now();
+        let dt = self.tray_arc_at.replace(now).map_or(0.016, |t| now.saturating_duration_since(t).as_secs_f32().min(0.05));
+        let speed = if target > self.st.tray_arc { 1.0 / 0.44 } else { 1.0 / 0.30 };
+        let delta = target - self.st.tray_arc;
+        let step = dt * speed;
+        if delta.abs() <= step {
+            self.st.tray_arc = target;
+            self.tray_arc_at = None;
+        } else {
+            self.st.tray_arc += step * delta.signum();
+            self.after(Tick::TrayArc, 16);
+        }
+        self.dirty |= topic::TRAY;
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {

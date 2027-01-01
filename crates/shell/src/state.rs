@@ -718,6 +718,10 @@ pub struct State {
     pub light: Option<(f32, Instant)>,
     pub hint: Option<Hint>,
     pub keys: Option<Keys>,
+    /// The screen whose tray island the pointer is near, so the hidden-tray arc can show.
+    pub tray_near: Option<isize>,
+    /// How much of the tray arc shows, from 0 to 1.
+    pub tray_arc: f32,
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
@@ -922,6 +926,8 @@ impl State {
             light: None,
             hint: None,
             keys: None,
+            tray_near: None,
+            tray_arc: 0.0,
             bright: None,
             tray: vec![],
             tray_drag: None,

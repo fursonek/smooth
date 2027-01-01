@@ -397,6 +397,17 @@ impl App {
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
+        let near = at.and_then(|(x, y)| {
+            self.screens[n].island(Island::Tray).filter(|r| r.inset(-48.0, -48.0).contains(x, y)).map(|_| self.screens[n].m.id)
+        });
+        if std::mem::replace(&mut self.st.tray_near, near) != near {
+            if self.st.moves() {
+                self.later(Tick::TrayArc, 0);
+            } else {
+                self.st.tray_arc = near.is_some() as u8 as f32;
+                self.dirty |= topic::TRAY;
+            }
+        }
         self.pointer = at.map(|(x, y)| (win, x, y));
         let edge = hit.zip(at).filter(|((_, s, _), (x, y))| self.screens[n].edge(*s, *x, *y).is_some()).map(|(h, _)| (h.0, h.1));
         if edge != self.edge {
