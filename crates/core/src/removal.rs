@@ -49,7 +49,7 @@ fn shared(folder: &str) -> bool {
     v.len() < 2 || v.len() == 3 && v[1] == "users" || all.contains(v.last().unwrap()) || v[1] == "windows"
 }
 /// "Version" in our languages, without accents and in small letters.
-const VERSION: [&str; 30] = [
+const VERSION: [&str; 31] = [
     "version",
     "versione",
     "versao",
@@ -78,6 +78,7 @@ const VERSION: [&str; 30] = [
     "اصدار",
     "نسخه",
     "संस्करण",
+    "आवृत्ती",
     "ভার্সন",
     "เวอร์ชัน",
 ];
