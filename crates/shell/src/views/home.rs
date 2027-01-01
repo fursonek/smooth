@@ -3,6 +3,7 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::config::Calendar;
 use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -607,12 +608,22 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
 
     let (from, len) = st.month_of(st.day);
     let first = if whole { from } else { st.day }.week_start(st.first_day());
-    let names = a.cut_top(22.0).columns(7, 4.0);
+    // The weeks of other calendars have no numbers of their own.
+    let side = if st.cfg.general.week_numbers && st.cfg.general.calendar == Calendar::Gregorian { 24.0 } else { 0.0 };
+    let mut names = a.cut_top(22.0);
+    names.cut_left(side);
+    let names = names.columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
     for week in 0..weeks {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+        let mut row = a.cut_top(40.0).inset(0.0, 1.0);
+        let number = row.cut_left(side);
+        if side > 0.0 {
+            let n = first.add(week as i64 * 7).week_number(st.first_day());
+            ui.center(&n.to_string(), rect(number.x - 4.0, number.y, number.w, number.h - 4.0), 10.5, 400, c.faint);
+        }
+        for (i, r) in row.columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
@@ -806,6 +817,22 @@ mod tests {
             assert_eq!(out.spots.iter().filter(|s| matches!(s.role, Role::Radio(_))).count(), 42);
             assert!(out.spots.iter().any(|s| matches!(s.act, Act::Field(Field::Agenda)) && s.r.bottom() <= tall[0]));
         }
+    }
+    #[test]
+    fn week_numbers_leave_every_day_its_place() {
+        let easel = Easel::new();
+        let (mut st, ctx) = (state(), screen(1080.0));
+        let mut days = |on, of| {
+            (st.cfg.general.week_numbers, st.cfg.general.calendar) = (on, of);
+            let (w, h) = month_size(&st, ctx);
+            let all: Vec<_> = easel.draw(&st, ctx, (w, h), month).spots.into_iter().filter(|s| matches!(s.role, Role::Radio(_))).map(|s| s.r).collect();
+            assert!(all.windows(2).all(|r| r[0].y != r[1].y || r[0].right() < r[1].x) && all.iter().all(|r| r.right() <= w - PAD));
+            (all.len(), all[0].x)
+        };
+        let (n, x) = days(false, Calendar::Gregorian);
+        let with = days(true, Calendar::Gregorian);
+        assert!(with.0 == n && with.1 > x + 20.0, "{x} {with:?}");
+        assert_eq!(days(true, Calendar::Persian), (n, x), "they belong to the Gregorian year");
     }
     #[test]
     fn a_new_event_can_be_typed_on_a_low_screen() {
