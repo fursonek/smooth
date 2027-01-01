@@ -92,6 +92,12 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     layout::islands(st, sh, ctx, grown)
 }
 
+/// How loud or bright it has just become, in a bubble beside the panel that is in the place of the pill.
+fn level(st: &State, monitor: isize, grown: Island, places: &[(Island, Rect)]) -> Option<Panel> {
+    let from = places.iter().find(|p| p.0 == Island::Pill && grown == Island::Pill)?.1;
+    Some(Panel { what: What::Tip(views::bar::level_words(st, monitor)?), monitor, from })
+}
+
 /// Where something goes that is open. `apps`: their island, if its icons get larger under the pointer.
 pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>) -> Rect {
     let s = views::size(st, sh, ctx, &p.what);
@@ -620,6 +626,7 @@ impl Overlay {
                 p.1 = edge.slide(p.1, (at - len / 2.0).clamp(0.0, (all - len).max(0.0)));
             }
         }
+        let tip = grown.and_then(|(i, _)| level(st, self.m.id, i, &places)).filter(|_| shown.picker.is_none()).or(tip);
         self.depth = layout::strip(st);
         if self.whole(st) {
             let (x, y) = edge.inward(-layout::sink(st));
@@ -1691,6 +1698,32 @@ mod tests {
             }
             // It says everything again when that is closed.
             assert_eq!(arrange(&st, &sh, &mut ctx, None, None), free);
+        }
+    }
+    #[test]
+    fn the_level_has_a_place_while_a_panel_is_in_that_of_the_pill() {
+        let sh = Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        for edge in [Edge::Bottom, Edge::Top] {
+            let mut st = State::new(Default::default(), look);
+            let mut ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+            st.cfg.bar.edge = edge;
+            st.sound.volume = 0.45;
+            let places = arrange(&st, &sh, &mut ctx, None, Some((Island::Pill, (560.0, 640.0))));
+            let words = |st: &State, grown: Island| level(st, 0, grown, &places).map(|p| p.what);
+            assert_eq!(words(&st, Island::Pill), None, "nothing has changed");
+            let soon = Instant::now() + Duration::from_secs(60);
+            st.light = Some((0.7, soon));
+            assert_eq!(words(&st, Island::Pill), Some(What::Tip("Brightness 70%".into())));
+            st.volume_until = Some(soon);
+            assert_eq!(words(&st, Island::Pill), Some(What::Tip("Volume 45%".into())));
+            assert_eq!(words(&st, Island::Status), None, "the pill is there and shows it");
+            let (panel, bubble) = (places.iter().find(|p| p.0 == Island::Pill).unwrap().1, place_of(&st, &sh, ctx, &level(&st, 0, Island::Pill, &places).unwrap(), None));
+            assert!(bubble.bottom() <= panel.y || bubble.y >= panel.bottom(), "{edge:?}: {bubble:?} on {panel:?}");
+            st.sound.muted = true;
+            assert_eq!(words(&st, Island::Pill), Some(What::Tip("Muted".into())));
+            st.louder = Some(("player".into(), 0.2));
+            assert_eq!(words(&st, Island::Pill), Some(What::Tip("player · 20%".into())));
         }
     }
     #[test]

@@ -483,12 +483,28 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
         Symbol::Network if st.net.name.is_empty() => Some(tr("Not connected").to_string()),
         Symbol::Network => Some(st.net.name.clone()),
-        Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
-        Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
+        Symbol::Sound => Some(volume_words(st)),
         Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
     };
     symbols(st).iter().filter_map(words).collect()
+}
+
+fn volume_words(st: &State) -> String {
+    if st.sound.muted {
+        tr("Muted").into()
+    } else {
+        format!("{} {}", tr("Volume"), percent(st.sound.volume))
+    }
+}
+/// What the pill shows as a level for a moment, in words.
+pub fn level_words(st: &State, monitor: isize) -> Option<String> {
+    Some(match (st.pill(monitor), &st.louder, st.light) {
+        (Pill::Volume, Some((id, v)), _) => format!("{} · {}", st.app_name(id), percent(*v)),
+        (Pill::Volume, None, _) => volume_words(st),
+        (Pill::Light, _, Some((v, _))) => format!("{} {}", tr("Brightness"), percent(v)),
+        _ => return None,
+    })
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
