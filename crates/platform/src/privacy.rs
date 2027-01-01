@@ -127,6 +127,21 @@ impl Drop for Eyes {
     }
 }
 
+/// Sleep indefinitely while no microphone is reported in use; re-check periodically otherwise
+/// in case Windows drops the final session-end event.
+fn mic_wait(in_use: bool) -> u32 {
+    if in_use {
+        2000
+    } else {
+        INFINITE
+    }
+}
+
+/// Which sources to refresh after `WaitForMultipleObjects` returns: `(camera, microphone)`.
+fn wake_sources(woke: WAIT_EVENT) -> (bool, bool) {
+    (woke == WAIT_OBJECT_0, woke != WAIT_OBJECT_0)
+}
+
 /// Reports now and on every change - sleeps in between.
 pub fn watch(post: Post<InUse>) {
     crate::util::thread("privacy", move || unsafe {
@@ -163,12 +178,11 @@ pub fn watch(post: Post<InUse>) {
                 last = now.clone();
                 post(now.clone());
             }
-            let woke = WaitForMultipleObjects(&[cam, mic], false, INFINITE);
+            let woke = WaitForMultipleObjects(&[cam, mic], false, mic_wait(!now.microphone.is_empty()));
             if woke == WAIT_FAILED {
                 break;
             }
-            seen = woke == WAIT_OBJECT_0;
-            heard = !seen;
+            (seen, heard) = wake_sources(woke);
         }
         drop(ears);
         drop(eyes);
@@ -190,5 +204,14 @@ mod tests {
         assert!(!open(Some(200), Some(300), 100));
         assert!(!open(Some(50), Some(0), 100));
         assert!(!open(None, Some(0), 100));
+    }
+
+    #[test]
+    fn only_polls_while_a_microphone_is_reported_in_use() {
+        assert_eq!(mic_wait(false), INFINITE);
+        assert_eq!(mic_wait(true), 2000);
+        assert_eq!(wake_sources(WAIT_OBJECT_0), (true, false));
+        assert_eq!(wake_sources(WAIT_EVENT(WAIT_OBJECT_0.0 + 1)), (false, true));
+        assert_eq!(wake_sources(WAIT_TIMEOUT), (false, true));
     }
 }

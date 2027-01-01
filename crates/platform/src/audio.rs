@@ -96,6 +96,7 @@ impl IMMNotificationClient_Impl for Listener_Impl {
         Ok(())
     }
     fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> {
+        self.0();
         Ok(())
     }
     fn OnDefaultDeviceChanged(&self, _: EDataFlow, _: ERole, _: &PCWSTR) -> Result<()> {
@@ -313,7 +314,7 @@ impl Ears {
                 let list = controls_of(&m).unwrap_or_default();
                 for (c, _, exe) in &list {
                     let _ = c.RegisterAudioSessionNotification(&on_state);
-                    if !exe.is_empty() && c.GetState().is_ok_and(|s| s == AudioSessionStateActive) {
+                    if !exe.is_empty() && c.GetState().is_ok_and(|s| s == AudioSessionStateActive) && c.GetProcessId().is_ok_and(|p| crate::util::started(p).is_some()) {
                         out.push(exe.clone());
                     }
                 }
