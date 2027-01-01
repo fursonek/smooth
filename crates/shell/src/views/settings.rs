@@ -332,6 +332,11 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+pub fn prayer_methods() -> [(PrayerMethod, &'static str); 7] {
+    [PrayerMethod::MuslimWorldLeague, PrayerMethod::Karachi, PrayerMethod::Isna, PrayerMethod::Egyptian, PrayerMethod::UmmAlQura, PrayerMethod::Singapore, PrayerMethod::Turkey]
+        .map(|method| (method, tr(method.label())))
+}
+
 /// The keys whose settings are on a page.
 fn keys_of(p: Page) -> &'static [&'static str] {
     match p {
@@ -402,6 +407,10 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.devices",
             "status.keyboard",
             "status.keyboard_pill",
+            "prayer.method",
+            "prayer.window",
+            "prayer.notifications",
+            "prayer.countdown",
             "pill.at_rest",
             "pill.brightness",
             "pill.changes",
@@ -844,6 +853,20 @@ fn islands(l: &mut List) {
     if cfg.weather.town.is_some() {
         symbol(l, tr("Weather"), Symbol::Weather);
     }
+    symbol(l, tr("Prayer times"), Symbol::Prayer);
+    if cfg.weather.town.is_none() {
+        l.button(tr("Location"), tr("Uses Windows location unless you choose a Weather town"), tr("Choose"), Act::Open(What::Settings(Page::Feeds)));
+    }
+    let widest = prayer_methods().iter().map(|(_, name)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Calculation method"), "", cfg.prayer.method.label(), widest, Menu::PrayerMethod);
+    l.pick(
+        tr("Show the next prayer"),
+        "",
+        picks!(cfg.prayer.window, prayer.window; tr("Always") => PrayerWindow::Always, tr("30 minutes before") => PrayerWindow::HalfHour, tr("1 hour before") => PrayerWindow::Hour),
+    );
+    l.toggle(tr("Notify at prayer time"), "", cfg.prayer.notifications, |c| c.prayer.notifications ^= true);
+    l.button(tr("Prayer schedule"), "", tr("Open"), Act::Toggle(What::Prayer));
+    l.note(tr("AlAdhan calculates times from your Weather town or Windows location."));
     symbol(l, tr("Network"), Symbol::Network);
     symbol(l, tr("Sound"), Symbol::Sound);
     if st.battery.is_some() {

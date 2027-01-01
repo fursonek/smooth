@@ -4,7 +4,7 @@ use smooth_core::agents::{Agent, Maker};
 use smooth_core::color::Color;
 use smooth_core::config::{Ai, Config, Tool};
 use smooth_core::date::{self, Date};
-use smooth_core::feeds::{self, Town, Weather};
+use smooth_core::feeds::{self, PrayerDay, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
@@ -36,6 +36,7 @@ impl Turn {
     }
 }
 pub static WEATHER: Turn = Turn(AtomicU64::new(0));
+pub static PRAYERS: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
@@ -105,6 +106,7 @@ pub enum Msg {
     Documents(u64, Vec<String>),
     Files(String, Vec<os::files::Hit>),
     Weather(u64, Option<Weather>),
+    Prayers(u64, Option<Vec<PrayerDay>>),
     Towns(u64, Vec<Town>),
     /// Latitude and longitude of this computer, if Windows tells.
     Here(u64, Option<(f64, f64)>),
@@ -471,6 +473,32 @@ pub fn weather(link: &Link, t: &Town, air: bool) {
             w.air = os::web::get(&air).ok().and_then(|j| feeds::air(&j));
         }
         link.send(Msg::Weather(turn, w))
+    });
+}
+
+pub fn prayers(link: &Link, town: Option<Town>, method: u8) {
+    let (link, turn) = (link.clone(), PRAYERS.next());
+    thread("prayers", move || {
+        let place = town.map(|t| (t.lat, t.lon)).or_else(|| os::place::here().ok());
+        let Some((lat, lon)) = place else {
+            link.send(Msg::Prayers(turn, None));
+            return;
+        };
+        let today = Date::of(os::util::local_now());
+        let mut days = Vec::with_capacity(2);
+        for date in [today, today.add(1)] {
+            let day = format!("{:02}-{:02}-{}", date.d, date.m, date.y);
+            let url = format!("https://api.aladhan.com/v1/timings/{day}?latitude={lat:.2}&longitude={lon:.2}&method={method}");
+            match os::web::get(&url).ok().and_then(|j| feeds::prayer_day(&j, date)) {
+                Some(prayers) => days.push(prayers),
+                None if days.is_empty() => {
+                    link.send(Msg::Prayers(turn, None));
+                    return;
+                }
+                None => break,
+            }
+        }
+        link.send(Msg::Prayers(turn, Some(days)));
     });
 }
 pub fn songs(link: &Link, key: String, url: String) {

@@ -265,6 +265,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             };
             DateShows::ALL.iter().map(|d| line(*d)).collect()
         }
+        Menu::PrayerMethod => super::settings::prayer_methods()
+            .into_iter()
+            .map(|(method, label)| i(if st.cfg.prayer.method == method { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.prayer.method = method))))
+            .collect(),
         Menu::Keyboard => {
             let now = &st.keyboard;
             let mut v: Vec<_> = now.layouts.iter().map(|l| i(if l.id == now.id { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.id))).collect();

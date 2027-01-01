@@ -31,6 +31,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
+        What::Prayer => (340.0, (PAD * 2.0 + 30.0 + 6.0 + 34.0 + 6.0 + 5.0 * 42.0).min(max)),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let most = abreast(st, ctx);
@@ -78,6 +79,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Prayer => return prayer_times(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
@@ -174,6 +176,34 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
         }
         _ => {}
+    }
+}
+
+fn prayer_times(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    let today = Date::of(st.now);
+    let Some(day) = st.prayers.iter().find(|day| day.date == today) else {
+        return ui.empty(a, g::INFO, tr("Prayer times unavailable"), tr("Check location and internet access"));
+    };
+    title(ui, &mut a, tr("Prayer times"), &day.date.key());
+    a.cut_top(4.0);
+    let next = smooth_core::feeds::next_prayer(&st.prayers, st.now);
+    let control = a.cut_top(34.0);
+    ui.text(tr("Show next as"), rect(control.x, control.y, 102.0, control.h), 12.0, 500, ui.c.dim);
+    let choices = [
+        (tr("Time").to_string(), !st.cfg.prayer.countdown, Act::Set(std::rc::Rc::new(|c| c.prayer.countdown = false))),
+        (tr("Countdown").to_string(), st.cfg.prayer.countdown, Act::Set(std::rc::Rc::new(|c| c.prayer.countdown = true))),
+    ];
+    ui.segments(rect(control.x + 104.0, control.y, control.w - 104.0, control.h), &choices);
+    a.cut_top(6.0);
+    for (prayer, minute) in day.times {
+        let at = day.date.at(minute as i64);
+        let r = a.cut_top(42.0).inset(0.0, 3.0);
+        ui.card(r);
+        let color = if next == Some((prayer, at)) { ui.c.accent } else { ui.c.text };
+        ui.text(tr(prayer.name()), rect(r.x + 14.0, r.y, r.w - 100.0, r.h), 13.5, 500, color);
+        let shown = if next == Some((prayer, at)) && st.cfg.prayer.countdown { smooth_core::date::countdown(at - st.now) } else { st.bar_clock(at) };
+        ui.right(&shown, rect(r.right() - 92.0, r.y, 78.0, r.h), 13.5, 600, color);
     }
 }
 
