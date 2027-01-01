@@ -645,6 +645,8 @@ fn dial(st: &State) -> Act {
     let all = &st.net.vpns;
     match (all.iter().find(|v| v.connected), all.as_slice()) {
         _ if st.net.dialing.is_some() => Act::Open(What::Quick(Quick::Vpn)),
+        // Another one beside it would be a surprise.
+        (Some(v), _) if v.app => Act::Open(What::Quick(Quick::Vpn)),
         (Some(v), _) => Act::Vpn(v.name.clone(), false),
         (_, [v]) => Act::Vpn(v.name.clone(), true),
         (_, []) => page(Tile::Vpn),
@@ -812,7 +814,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let (sub, act) = match &st.net.dialing {
                     Some((name, connect)) if *name == v.name => (under_way(*connect), None),
-                    _ => (if v.connected { tr("Connected") } else { tr("Not connected") }, Some(Act::Vpn(v.name.clone(), !v.connected))),
+                    _ => (if v.connected { tr("Connected") } else { tr("Not connected") }, (!v.app).then(|| Act::Vpn(v.name.clone(), !v.connected))),
                 };
                 line(ui, r, (Tile::Vpn, g::VPN), &v.name, (sub, c.dim), v.connected, None, act);
             }
@@ -941,6 +943,20 @@ mod tests {
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);
         assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
+    }
+    #[test]
+    fn the_vpn_of_an_app_is_only_shown() {
+        use crate::ui::tests::{screen, state, Easel};
+        let vpn = |name: &str, connected, app| vpn::Vpn { name: name.into(), connected, app };
+        let (easel, ctx, mut st) = (Easel::new(), screen(1080.0), state());
+        assert!(matches!(dial(&st), Act::Url(_)), "nothing there");
+        st.net.vpns = vec![vpn("Office", false, false), vpn("Tailscale", true, true)];
+        assert!(matches!(dial(&st), Act::Open(What::Quick(Quick::Vpn))), "neither ends it nor connects the other");
+        let out = easel.draw(&st, ctx, (W - PAD * 2.0, 96.0), |ui| body(ui, Quick::Vpn));
+        let acts: Vec<_> = out.spots.iter().filter_map(|s| if let Act::Vpn(n, on) = &s.act { Some((n.as_str(), *on)) } else { None }).collect();
+        assert_eq!(acts, [("Office", true)]);
+        st.net.vpns[0].connected = true;
+        assert!(matches!(dial(&st), Act::Vpn(n, false) if n == "Office"));
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
