@@ -383,9 +383,13 @@ impl App {
             }
             Act::Tab(t) => {
                 self.set_field(None);
-                self.st.tab = t;
-                if self.screen(at.monitor).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
-                    self.st.month = false;
+                if self.panel() == Some(&What::Calendar) {
+                    self.st.clock_tab = t;
+                } else {
+                    self.st.tab = t;
+                    if self.screen(at.monitor).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
+                        self.st.month = false;
+                    }
                 }
                 self.dirty |= topic::VIEW;
             }

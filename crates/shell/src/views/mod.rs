@@ -109,9 +109,9 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
-        What::Player => MEDIA | SOUND | ICONS | VIEW,
+        What::Player => MEDIA | SOUND | TIMER | WEATHER | SCREEN | NOTES | LISTS | APPS | ICONS | CLOCK | EDIT | VIEW | UPDATE,
         What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
-        What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
+        What::Calendar => AGENDA | CLOCK | LISTS | NOTES | ICONS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -187,6 +187,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
+        What::Calendar => ("calendar".into(), String::new()),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).trim().is_empty()), String::new()),
@@ -282,6 +283,7 @@ pub use home::{crowded_out, day, day_row};
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home | What::Player => home::body(ui),
+        What::Calendar => home::month_body(ui),
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),
@@ -291,6 +293,12 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Menu(m) => menu::body(ui, m),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
+    }
+}
+/// Secondary side-by-side scrolled list, if `draw` declared `out.side`.
+pub fn side(ui: &mut Ui, w: &What) {
+    if *w == What::Calendar {
+        home::month_side(ui);
     }
 }
 
