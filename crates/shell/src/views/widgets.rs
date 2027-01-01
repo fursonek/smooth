@@ -476,7 +476,9 @@ fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
     }
     if let Some(g) = w.gone(utc(ui.st)) {
         let x = bar.x + bar.w * ai.shown(g);
-        ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, bar.h + 4.0), 1.0, c.text.alpha(0.55));
+        // The marker says how the pace is: green while more of the limit than of the time is
+        // left, red once it is the other way round, yellow in between.
+        ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, bar.h + 4.0), 1.0, c.pace(g - v).alpha(0.9));
     }
 }
 fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {

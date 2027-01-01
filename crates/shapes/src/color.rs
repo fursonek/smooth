@@ -229,6 +229,19 @@ impl Palette {
             }
         }
     }
+    /// The colour of a pace: how far what is left of a limit is ahead of what is left of its
+    /// time. A quarter ahead is fully good, even is a warning yellow, a quarter behind is bad,
+    /// and everything between blends smoothly.
+    pub fn pace(&self, pace: f32) -> Color {
+        let t = (pace / 0.25).clamp(-1.0, 1.0);
+        match t {
+            1.0 => self.good,
+            -1.0 => self.bad,
+            0.0 => self.warn,
+            t if t > 0.0 => self.warn.mix(self.good, t),
+            t => self.warn.mix(self.bad, -t),
+        }
+    }
     /// Only the colours of the theme, and nothing that lets the desktop shine through.
     pub fn contrast(c: Contrast) -> Self {
         // People can put together themes of their own, also ones where the highlight is lost on the background.
@@ -261,6 +274,19 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_pace_colour_blends_from_bad_over_warn_to_good() {
+        for dark in [true, false] {
+            let p = Palette::new(dark, rgb(0x2f7cf6), 0.7);
+            assert_eq!(p.pace(-0.25), p.bad);
+            assert_eq!(p.pace(-1.0), p.bad, "further behind stays bad");
+            assert_eq!(p.pace(0.0), p.warn);
+            assert_eq!(p.pace(0.25), p.good);
+            assert_eq!(p.pace(1.0), p.good, "further ahead stays good");
+            assert_eq!(p.pace(-0.125), p.warn.mix(p.bad, 0.5));
+            assert_eq!(p.pace(0.125), p.warn.mix(p.good, 0.5));
+        }
+    }
     #[test]
     fn written_for_style_sheets() {
         for (c, in_rgb, in_hsl) in [(0x2f7cf6, "rgb(47, 124, 246)", "hsl(217, 92%, 57%)"), (0xffffff, "rgb(255, 255, 255)", "hsl(0, 0%, 100%)"), (0xff0001, "rgb(255, 0, 1)", "hsl(0, 100%, 50%)")] {
