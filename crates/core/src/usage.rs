@@ -603,6 +603,24 @@ mod tests {
         assert_eq!((&p[0].windows[..], &p[1].windows[..]), (&[win(25.0, 0, 18000), win(75.0, DAY, 7 * DAY)][..], &[win(0.0, 0, 7 * DAY)][..]));
     }
     #[test]
+    fn reads_what_opencode_go_prints() {
+        let p = own(
+            r#"{"data":{"workspace":{"id":"org_1","name":"Personal"},"go":{
+            "rolling":{"percent":1,"limited":false,"resetsAt":1000000000000},
+            "weekly":{"percent":6,"limited":false,"resetsAt":1000086400000},
+            "monthly":{"percent":3,"limited":false,"resetsAt":1000172800000}},"budgets":[]}}"#,
+            "f",
+            12,
+        );
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].id.as_str(), p[0].name.as_str(), p[0].maker.as_str(), p[0].seen), ("f#opencode-go:org_1", "Personal", "OpenCode", 12));
+        assert_eq!(p[0].windows, [win(1.0, 1_000_000_000, 5 * 3600), win(6.0, 1_000_086_400, 7 * DAY), win(3.0, 1_000_172_800, 30 * DAY)]);
+        let p = own(r#"{"data":{"go":{"rolling":{"limited":true},"weekly":{"percent":140},"monthly":{"percent":"NaN"}}}}"#, "f", 3);
+        assert_eq!((p[0].id.as_str(), p[0].name.as_str(), &p[0].windows[..]), ("f#opencode-go:OpenCode Go", "OpenCode Go", &[win(100.0, 0, 5 * 3600), win(100.0, 0, 7 * DAY)][..]));
+        assert!(own(r#"{"data":{"go":{}}}"#, "f", 0).is_empty());
+        assert_eq!(own(r#"{"data":{"total_credits":10,"total_usage":4}}"#, "f", 5)[0].maker, "OpenRouter");
+    }
+    #[test]
     fn knows_moments() {
         let m = |s: &str| moment(&Value::String(s.into()));
         assert_eq!(m("1970-01-01T02:00:00+02:00"), Some(0));

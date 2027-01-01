@@ -119,6 +119,7 @@ fn plan_limits() {
             r#"[{"name":"Budget","windows":[{"label":"Tokens","used":40,"of":200,"resets_at":"2027-02-01T00:00:00+02:00","minutes":43200,"currency":"USD"}],"balance":12.5,"currency":"EUR"}]"#,
             r#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"#,
             r#"{"data":{"total_credits":100.5,"total_usage":25.75}}"#,
+            r#"{"data":{"workspace":{"id":"org_1","name":"Personal"},"go":{"rolling":{"percent":1,"limited":false,"resetsAt":1798726926000},"weekly":{"percent":6,"resetsAt":1799020800000},"monthly":{"percent":3,"resetsAt":1801288512000}}}}"#,
             r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.76,"reset_time":"2026-12-26T17:53:51Z"}]}]}}}"#,
         ],
         |t| usage::own(t, "file", 0).into_iter().for_each(look),
