@@ -1,10 +1,10 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Act, Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui, BELL};
 use crate::views;
 use smooth_compose::glass::{fade, go, put, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
+use smooth_compose::parts::{glide, push, soft_edges, Bell, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -470,6 +470,7 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
+    bell: Option<Bell>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -506,6 +507,7 @@ impl Page {
             wave: None,
             marquee: None,
             verse: None,
+            bell: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -674,6 +676,16 @@ impl Page {
                     self.part_out(cx, w.2.visual.cast()?, soft)?;
                 }
             }
+        }
+        if let Some((r, off, col)) = self.out.bell {
+            if self.bell.is_none() {
+                let b = Bell::new(cx.gfx)?;
+                kids.InsertAtTop(&b.visual)?;
+                self.bell = Some(b);
+            }
+            self.bell.as_mut().unwrap().show(px(r, k), k, BELL, off, col, cx.motion.bounce(), cx.motion.bloom())?;
+        } else if let Some(b) = self.bell.take() {
+            kids.Remove(&b.visual)?;
         }
         match self.out.marquee.clone() {
             Some((r, t, s)) => {
@@ -1412,6 +1424,35 @@ mod tests {
         assert_eq!(middle(picture()), (12.0, 24.0));
         assert_eq!(middle(Drawn::Mark), (12.0, 12.0));
         assert_eq!(middle(picture()), (12.0, 24.0));
+    }
+    #[test]
+    fn the_line_through_the_bell_ends_where_it_should() {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let easel = crate::ui::tests::Easel::new();
+        let (mut bell, pal, m) = (Bell::new(&easel.gfx).unwrap(), crate::ui::tests::state().pal, Motion::default());
+        // How much is cut off the plain one on the left and off the other on the right. It only comes back while messages are
+        // handled.
+        let cut = |bell: &Bell| -> [f32; 2] {
+            let all: Vec<InsetClip> = bell.visual.Children().unwrap().into_iter().map(|v| v.Clip().unwrap().cast().unwrap()).collect();
+            let of = |f: fn(&InsetClip) -> Result<f32>| all.iter().map(|c| f(c).unwrap()).fold(0.0, f32::max);
+            [of(InsetClip::LeftInset), of(InsetClip::RightInset)]
+        };
+        let wait = |bell: &Bell, until: &dyn Fn([f32; 2]) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !until(cut(bell)) && Instant::now() < end {
+                let mut m = MSG::default();
+                while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe { DispatchMessageW(&m) };
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(until(cut(bell)), "{:?}", cut(bell));
+        };
+        // At once the first time and without animations, else in its time.
+        for (off, time) in [(false, m.bloom()), (true, m.bloom()), (false, Duration::ZERO), (true, m.bloom())] {
+            bell.show(rect(5.0, 5.0, 36.0, 36.0), 1.5, BELL, off, pal.text, m.bounce(), time).unwrap();
+            wait(&bell, &|c| c == if off { [36.0, 0.0] } else { [0.0, 36.0] });
+        }
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

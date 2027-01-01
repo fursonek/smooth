@@ -1,9 +1,9 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, single, span, ui_color};
+use crate::glass::{fade, go, go_at, put, single, span, ui_color};
 use crate::painter::TextStyle;
-use crate::springs::swing;
+use crate::springs::{run, swing};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
@@ -300,6 +300,63 @@ impl Verse {
         self.line = Some(new);
         Ok(())
     }
+}
+
+/// A bell that is struck when it changes: it swings, and the line through it is drawn from one corner to the other, or taken
+/// back the same way.
+pub struct Bell {
+    pub visual: ContainerVisual,
+    /// Without the line and with it. Each shows its part of the one place, and the border between them moves.
+    signs: [(Layer, InsetClip); 2],
+    now: Option<(bool, Color)>,
+}
+impl Bell {
+    pub fn new(gfx: &Rc<Gfx>) -> Result<Bell> {
+        let visual = gfx.compositor.CreateContainerVisual()?;
+        let sign = || -> Result<_> {
+            let (l, clip) = (gfx.layer()?, gfx.compositor.CreateInsetClip()?);
+            l.visual.SetClip(&clip)?;
+            visual.Children()?.InsertAtTop(&l.visual)?;
+            Ok((l, clip))
+        };
+        let signs = [sign()?, sign()?];
+        Ok(Bell { visual, signs, now: None })
+    }
+    /// `r` in physical pixels, `size` in units of the interface. `on` and `time` are the way it swings and how long the line
+    /// takes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(&mut self, r: Rect, scale: f32, (glyphs, size): ([char; 2], f32), off: bool, col: Color, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.visual.SetOffset(v3(r.x, r.y))?;
+        if self.now == Some((off, col)) && !self.signs.iter().any(|s| s.0.stale()) {
+            return Ok(());
+        }
+        for ((l, _), glyph) in self.signs.iter().zip(glyphs) {
+            l.paint(r.w / scale, r.h / scale, scale, |p| p.icon(glyph, p.area(), size, col))?;
+        }
+        let was = self.now.replace((off, col));
+        if was.is_some_and(|w| w.0 == off) {
+            return Ok(());
+        }
+        let time = if was.is_some() { time } else { Duration::ZERO };
+        let line = if off { r.w } else { 0.0 };
+        inset(&self.signs[0].1, h!("LeftInset"), line, time)?;
+        inset(&self.signs[1].1, h!("RightInset"), r.w - line, time)?;
+        // It hangs from its upper end.
+        self.visual.SetCenterPoint(v3(r.w / 2.0, r.h * 0.15))?;
+        let on = on.filter(|_| was.is_some());
+        go_at(&self.visual, h!("RotationAngleInDegrees"), None, 0.0, on, Duration::ZERO, on.map(|s| s.omega * 32.0))
+    }
+}
+/// Cut so much off one side, starting from what is cut off there by now.
+fn inset(clip: &InsetClip, side: &HSTRING, to: f32, time: Duration) -> Result<()> {
+    if time.is_zero() {
+        return put(clip, side, to);
+    }
+    let c = clip.Compositor()?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &c.CreateCubicBezierEasingFunction(v2(0.4, 0.0), v2(0.3, 1.0))?)?;
+    a.SetDuration(span(time))?;
+    run(&clip.cast()?, side, &a)
 }
 
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.

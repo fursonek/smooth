@@ -326,7 +326,12 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
     } else {
         ui.plate(r, 15.0, c.card);
     }
-    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
+    let (sign, ink) = (rect(r.x, r.y + 9.0, r.w, 24.0), if lit { c.on_accent } else { c.text });
+    if t == Tile::Quiet {
+        ui.out.bell = Some((sign.center(24.0, 24.0), lit, ink));
+    } else {
+        ui.p.icon(glyph, sign, 17.0, ink);
+    }
     let name = rect(r.x + 2.0, r.bottom() - 25.0, r.w - 4.0, 16.0);
     // The same name as in the settings, or a shorter one where a language has no room for it.
     let short = if label == tr("Do not disturb") && ui.p.measure(label, 10.8, 400) > name.w { tr("Quiet") } else { label };
@@ -835,7 +840,13 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Main if st.mixer => sessions(ui, a),
-        Quick::Main => small_tiles(ui, a),
+        Quick::Main => {
+            small_tiles(ui, a);
+            // In a list it has to fade at the edges with everything else, so it does not move there.
+            if let Some(b) = ui.out.bell.take() {
+                paint_bell(ui.p, b);
+            }
+        }
     }
 }
 
@@ -986,6 +997,11 @@ mod tests {
             let wide = Tile::ALL[..n].iter().filter(|t| t.wide()).count();
             assert_eq!((above, below), (wide, n - wide));
         }
+        for off in [false, true] {
+            st.cfg.alerts.do_not_disturb = off;
+            let out = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+            assert_eq!(out.bell.unwrap().1, off);
+        }
         // On a low screen they are in a list, and the row below stays in reach.
         let ctx = screen(420.0);
         let (w, h) = size(&st, ctx, Quick::Main);
@@ -994,5 +1010,6 @@ mod tests {
         let (area, whole) = out.body.unwrap();
         let list = easel.draw(&st, ctx, (area.w, whole), |ui| body(ui, Quick::Main));
         assert!(area.h < whole && list.spots.last().unwrap().r.bottom() == whole);
+        assert!(list.bell.is_none());
     }
 }

@@ -29,6 +29,7 @@ pub mod g {
     pub const NEXT: char = '\u{F8AD}';
     pub const PREV: char = '\u{F8AC}';
     pub const BELL: char = '\u{EA8F}';
+    pub const BELL_OFF: char = '\u{E7ED}';
     pub const CALENDAR: char = '\u{E787}';
     pub const ADD: char = '\u{E710}';
     pub const DOWNLOAD: char = '\u{E896}';
@@ -251,6 +252,8 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// A line that changes now and then, as the words of a song do: each gives way to the next.
     pub verse: Option<(Rect, String, TextStyle)>,
+    /// The bell of a button, whether it is crossed out, and its colour.
+    pub bell: Option<(Rect, bool, Color)>,
     /// What belongs in the middle of the scrolled part.
     pub centre: Option<Rect>,
     /// Text fields: where the text starts, how wide it is, its size.
@@ -267,6 +270,7 @@ impl Out {
         self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
+        self.bell.iter_mut().for_each(|b| flip(&mut b.0));
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
     }
 }
@@ -633,6 +637,12 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             }
         }
     }
+}
+
+/// The bell of a button as it is and crossed out, and how large it is.
+pub const BELL: ([char; 2], f32) = ([g::BELL, g::BELL_OFF], 17.0);
+pub fn paint_bell(p: &Painter, (r, off, col): (Rect, bool, Color)) {
+    p.icon(BELL.0[off as usize], r, BELL.1, col);
 }
 
 /// `1,5 GB` style, short.

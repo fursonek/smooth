@@ -718,6 +718,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         let mut ui = Ui::new(p, &st, ctx);
                         views::draw(&mut ui, &what);
                         out = ui.done();
+                        out.bell.into_iter().for_each(|b| paint_bell(p, b));
                     });
                     if let Some((a, h)) = out.body {
                         p.clip(a);
@@ -797,6 +798,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
         out = ui.done();
+        out.bell.into_iter().for_each(|b| paint_bell(p, b));
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
