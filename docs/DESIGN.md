@@ -502,7 +502,8 @@ for editors, `codex app-server`. Claude Code is asked `/usage`, which it answers
 answer ever says that it cost something, it is not asked again until Smooth starts anew. Both only while somebody can see the numbers: at most every ten minutes while the panel is open, every
 thirty while they are only on the bar, and not when a file has newer ones. `platform/ask.rs` starts them without a window and gives them thirty seconds. They
 live in a job that ends them with everything they started. Neither the keys they sign in with nor the addresses they call are any business of Smooth: a service that has no such
-command, or whose terms do not allow another program to start it, is left out.
+command, or whose terms do not allow another program to start it, is left out. Where Windows has no Claude Code, or one with nothing to
+tell, the one in the usual distribution of WSL is asked in the same way (`platform/wsl.rs`), and only while that runs, too.
 
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
 database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for

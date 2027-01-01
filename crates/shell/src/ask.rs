@@ -2,7 +2,7 @@
 //! terminal. They sign in by themselves; Smooth sees percentages and times.
 use smooth_core::usage::{self, Plan, Report};
 use smooth_platform::ask::{talk, Next};
-use smooth_platform::util;
+use smooth_platform::{util, wsl};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -102,7 +102,7 @@ pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
         m.at = Some(now);
     }
     let answer = match who {
-        Who::Claude => find_claude().and_then(|exe| claude(&exe, &util::data_dir(), PATIENCE)),
+        Who::Claude => or_there(find_claude().and_then(|exe| claude(&exe, &[], &util::data_dir(), PATIENCE)), claude_in_wsl),
         Who::Codex => find_codex().ok_or(Outcome::Missing).and_then(|exe| codex(&exe, &util::data_dir(), PATIENCE)),
     };
     MEMORY[who as usize].lock().unwrap().heard(answer);
@@ -117,9 +117,10 @@ const QUESTION: [&str; 9] = ["-p", "/usage", "--output-format", "stream-json", "
 const OLDEST: Version = [2, 1, 169];
 type Version = [u32; 3];
 
-fn claude(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
+/// `before`: what `exe` has to be told first, if it is not Claude Code itself.
+fn claude(exe: &Path, before: &[&str], dir: &Path, time: Duration) -> Result<Report, Outcome> {
     let mut all = String::new();
-    let done = talk(exe, &QUESTION, dir, time, None, |line| {
+    let done = talk(exe, &[before, &QUESTION].concat(), dir, time, None, |line| {
         all += line;
         all.push('\n');
         Next::Listen
@@ -128,6 +129,35 @@ fn claude(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
         (Report::Nothing, Err(_) | Ok(false)) => Err(Outcome::Silent),
         (r, _) => Ok(r),
     }
+}
+/// The Claude Code on Windows goes first. One that has nothing to tell may only be a leftover, or not signed in, as the one inside the Claude app
+/// often is, while the one in use is in WSL.
+fn or_there(here: Result<Report, Outcome>, there: impl FnOnce() -> Result<Report, Outcome>) -> Result<Report, Outcome> {
+    match here {
+        Err(Outcome::Missing | Outcome::Old) | Ok(Report::Nothing) => match there() {
+            Err(Outcome::Missing) => here,
+            answer => answer,
+        },
+        _ => here,
+    }
+}
+/// Every Claude Code in there, its version in front. Without a log-in shell the usual places are not on the path. What Windows has on its own is,
+/// so the path is not searched. One of npm needs the `node` that lies next to it.
+const PLACES: &str = r#"for p in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" "$HOME/.npm-global/bin/claude" "$HOME"/.nvm/versions/node/*/bin/claude \
+  /usr/local/bin/claude /usr/bin/claude /home/linuxbrew/.linuxbrew/bin/claude "$HOME"/.*/extensions/anthropic.claude-code-*/resources/native-binary/claude; do
+  if [ -x "$p" ]; then printf '%s\t%s\n' "$(PATH="${p%/*}:$PATH" "$p" --version </dev/null 2>/dev/null)" "$p"; fi
+done"#;
+const START: &str = r#"PATH="${0%/*}:$PATH"; exec "$0" "$@""#;
+
+fn claude_in_wsl() -> Result<Report, Outcome> {
+    let distro = wsl::usual().ok_or(Outcome::Missing)?;
+    let said = wsl::sh(&distro, PLACES).ok_or(Outcome::Missing)?;
+    let path = newest_in_wsl(&String::from_utf8_lossy(&said))?;
+    claude(Path::new(&util::system("wsl.exe")), &["-d", &distro, "--exec", "sh", "-c", START, &path], &util::data_dir(), PATIENCE)
+}
+fn newest_in_wsl(said: &str) -> Result<String, Outcome> {
+    let all = said.lines().filter_map(|l| l.split_once(" (Claude Code)\t")).collect();
+    newest(all, |(v, _)| version(v)).map(|(_, path)| path.into())
 }
 /// Codex brings a server for programs like editors, which talks through its input and output, one JSON object per line.
 fn codex(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
@@ -156,7 +186,7 @@ fn find_claude() -> Result<PathBuf, Outcome> {
         says("ProductName").filter(|n| n == "Claude Code").and_then(|_| version(&says("ProductVersion")?))
     })
 }
-fn newest(all: Vec<PathBuf>, about: impl Fn(&Path) -> Option<Version>) -> Result<PathBuf, Outcome> {
+fn newest<T>(all: Vec<T>, about: impl Fn(&T) -> Option<Version>) -> Result<T, Outcome> {
     let (v, p) = all.into_iter().filter_map(|p| Some((about(&p)?, p))).max_by_key(|x| x.0).ok_or(Outcome::Missing)?;
     if v >= OLDEST {
         Ok(p)
@@ -250,10 +280,39 @@ mod tests {
     }
     #[test]
     fn takes_the_newest_program_that_knows_the_question() {
-        let of = |all: &[&str]| newest(all.iter().map(PathBuf::from).collect(), |p| version(p.to_str()?));
+        let of = |all: &[&str]| newest(all.iter().map(PathBuf::from).collect(), |p: &PathBuf| version(p.to_str()?));
         assert_eq!(of(&["2.1.99", "2.1.358.0", "2.1.217"]), Ok("2.1.358.0".into()));
         assert_eq!((of(&["2.1.168", "1.9.999"]), of(&["2.1.169"])), (Err(Outcome::Old), Ok("2.1.169".into())));
         assert_eq!((of(&[]), of(&["", "2.1", "2.x.400"])), (Err(Outcome::Missing), Err(Outcome::Missing)));
+    }
+    #[test]
+    fn takes_the_newest_one_inside_wsl() {
+        let of = |said: &str| newest_in_wsl(said);
+        let two = "2.1.300 (Claude Code)\t/usr/bin/claude\n2.1.358 (Claude Code)\t/home/a b/.local/bin/claude\n";
+        assert_eq!(of(two), Ok("/home/a b/.local/bin/claude".into()));
+        assert_eq!(of("2.1.168 (Claude Code)\t/usr/bin/claude\n"), Err(Outcome::Old));
+        // One that does not start says nothing in front of its path, and something else can have the same name.
+        for none in ["", "\t/usr/bin/claude\n", "9.0.0\t/usr/bin/claude\n", "9.0.0 (Claude Code)"] {
+            assert_eq!(of(none), Err(Outcome::Missing), "{none}");
+        }
+    }
+    #[test]
+    fn looks_into_wsl_only_if_windows_has_nothing_to_tell() {
+        let limits = || Ok(Report::Limits(Plan::default()));
+        for here in [Err(Outcome::Missing), Err(Outcome::Old), Ok(Report::Nothing)] {
+            assert_eq!(or_there(here.clone(), limits), limits(), "{here:?}");
+            assert_eq!(or_there(here.clone(), || Err(Outcome::Missing)), here, "what is known of Windows says more");
+        }
+        assert_eq!(or_there(Err(Outcome::Missing), || Err(Outcome::Silent)), Err(Outcome::Silent));
+        for here in [limits(), Ok(Report::Spent), Err(Outcome::Silent)] {
+            assert_eq!(or_there(here.clone(), || panic!("nobody has to ask there")), here);
+        }
+    }
+    #[test]
+    #[ignore = "needs Claude Code in WSL, signed in with a plan, and that it runs"]
+    fn limits_come_out_of_wsl() {
+        let answer = claude_in_wsl();
+        assert!(matches!(&answer, Ok(Report::Limits(p)) if !p.windows.is_empty()), "{answer:?}");
     }
     /// A program that does this, in a folder of its own.
     fn fake(name: &str, script: &str) -> (PathBuf, PathBuf) {
@@ -275,7 +334,7 @@ mod tests {
             for now in [10_000, 20_000, 30_000] {
                 if m.due(now, None, Audience::Panel) {
                     m.at = Some(now);
-                    m.heard(claude(&exe, &dir, LONG));
+                    m.heard(claude(&exe, &[], &dir, LONG));
                 }
             }
             let asked = std::fs::read_to_string(dir.join("asked.txt")).unwrap();
