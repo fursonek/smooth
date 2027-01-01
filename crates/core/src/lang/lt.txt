@@ -486,6 +486,7 @@ Floating panels = Plaukiojantys skydeliai
 Open panels without moving the icons on the bar = Atidaryti skydelius nejudinant juostos piktogramų
 Mouse wheel over the bar = Pelės ratukas virš juostos
 Switch desktops = Perjungia darbalaukius
+Delay before hiding = Delsa prieš paslepiant
 Hide by itself = Slėpti automatiškai
 Thin line while hidden = Plona linija, kol paslėpta
 Shows where the bar comes out, and turns amber when a program wants you = Rodo, kur pasirodys juosta, ir pagelsta, kai tavęs reikia programai

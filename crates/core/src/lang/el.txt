@@ -484,6 +484,7 @@ Floating panels = Αιωρούμενοι πίνακες
 Open panels without moving the icons on the bar = Άνοιγμα πινάκων χωρίς μετακίνηση των εικονιδίων
 Mouse wheel over the bar = Ροδέλα ποντικιού πάνω από τη γραμμή
 Switch desktops = Αλλαγή επιφάνειας εργασίας
+Delay before hiding = Καθυστέρηση πριν την απόκρυψη
 Hide by itself = Αυτόματη απόκρυψη
 Thin line while hidden = Λεπτή γραμμή όταν είναι κρυφή
 Shows where the bar comes out, and turns amber when a program wants you = Δείχνει από πού βγαίνει η γραμμή και γίνεται κίτρινη όταν σε θέλει ένα πρόγραμμα

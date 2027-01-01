@@ -372,6 +372,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.floating_panels",
             "bar.hide",
             "bar.edge_glow",
+            "bar.hide_delay_seconds",
             "bar.line",
             "bar.on_alert",
             "bar.reserve_space",
@@ -688,6 +689,9 @@ fn bar(l: &mut List) {
     }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+        let delay = cfg.bar.hide_delay_seconds;
+        let label = if delay == 0 { tr("Off").into() } else { smooth_core::i18n::exact(delay as i64) };
+        l.amount(tr("Delay before hiding"), &label, delay as f32 / Bar::HIDE_DELAY_MAX as f32, Slide::HideDelay);
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);

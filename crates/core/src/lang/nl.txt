@@ -485,6 +485,7 @@ Floating panels = Zwevende panelen
 Open panels without moving the icons on the bar = Panelen openen zonder de pictogrammen op de balk te verschuiven
 Mouse wheel over the bar = Muiswiel boven de balk
 Switch desktops = Van bureaublad wisselen
+Delay before hiding = Wachttijd vóór verbergen
 Hide by itself = Automatisch verbergen
 Thin line while hidden = Dunne lijn als hij verborgen is
 Shows where the bar comes out, and turns amber when a program wants you = Laat zien waar de balk verschijnt en kleurt oranje als een programma je nodig heeft

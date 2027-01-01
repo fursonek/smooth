@@ -485,6 +485,7 @@ Floating panels = Плавучі панелі
 Open panels without moving the icons on the bar = Відкривати панелі без зсуву піктограм
 Mouse wheel over the bar = Коліщатко миші над панеллю
 Switch desktops = Робочі столи
+Delay before hiding = Затримка перед приховуванням
 Hide by itself = Ховати автоматично
 Thin line while hidden = Тонка лінія, поки панель схована
 Shows where the bar comes out, and turns amber when a program wants you = Показує, де зʼявиться панель, і жовтіє, коли програма кличе вас

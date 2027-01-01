@@ -484,6 +484,7 @@ Floating panels = 浮動面板
 Open panels without moving the icons on the bar = 開啟面板時不移動工具列上的圖示
 Mouse wheel over the bar = 在工具列上滾動滑鼠滾輪
 Switch desktops = 切換桌面
+Delay before hiding = 隱藏前的延遲
 Hide by itself = 自動隱藏
 Thin line while hidden = 隱藏時顯示細線
 Shows where the bar comes out, and turns amber when a program wants you = 指出工具列會從哪裡出現，有程式需要你時變為琥珀色

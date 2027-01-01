@@ -488,6 +488,7 @@ Floating panels = Taulers flotants
 Open panels without moving the icons on the bar = Obre els taulers sense moure les icones de la barra
 Mouse wheel over the bar = Roda del ratolí sobre la barra
 Switch desktops = Canvia d'escriptori
+Delay before hiding = Retard abans d’amagar
 Hide by itself = Amaga automàticament
 Thin line while hidden = Línia fina quan és amagada
 Shows where the bar comes out, and turns amber when a program wants you = Mostra per on surt la barra i es torna ambre quan un programa et reclama

@@ -488,6 +488,7 @@ Floating panels = Bảng nổi
 Open panels without moving the icons on the bar = Mở bảng mà không di chuyển các biểu tượng trên thanh
 Mouse wheel over the bar = Con lăn chuột trên thanh
 Switch desktops = Chuyển màn hình nền
+Delay before hiding = Thời gian chờ trước khi ẩn
 Hide by itself = Tự động ẩn
 Thin line while hidden = Đường mảnh khi đang ẩn
 Shows where the bar comes out, and turns amber when a program wants you = Cho biết thanh sẽ hiện ra ở đâu và chuyển màu hổ phách khi có chương trình cần bạn

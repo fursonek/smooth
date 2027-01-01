@@ -490,6 +490,7 @@ Floating panels = لوحات عائمة
 Open panels without moving the icons on the bar = فتح اللوحات دون تحريك أيقونات الشريط
 Mouse wheel over the bar = عجلة الماوس فوق الشريط
 Switch desktops = تبديل أسطح المكتب
+Delay before hiding = التأخير قبل الإخفاء
 Hide by itself = إخفاء تلقائي
 Thin line while hidden = خط رفيع عند الإخفاء
 Shows where the bar comes out, and turns amber when a program wants you = يحدد موضع الشريط ويصبح كهرمانيًا عند طلب انتباهك

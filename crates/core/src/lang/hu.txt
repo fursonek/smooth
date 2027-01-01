@@ -482,6 +482,7 @@ Floating panels = Lebegő panelek
 Open panels without moving the icons on the bar = Panelek megnyitása a sáv ikonjainak elmozdítása nélkül
 Mouse wheel over the bar = Egérgörgő a sáv felett
 Switch desktops = Asztalok váltása
+Delay before hiding = Elrejtés késleltetése
 Hide by itself = Automatikus elrejtés
 Thin line while hidden = Vékony vonal, amíg rejtve van
 Shows where the bar comes out, and turns amber when a program wants you = Megmutatja, hol jön elő a sáv, és borostyánsárga lesz, ha egy program hívja

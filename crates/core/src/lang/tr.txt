@@ -485,6 +485,7 @@ Floating panels = Yüzen paneller
 Open panels without moving the icons on the bar = Panelleri çubuktaki simgeleri kaydırmadan aç
 Mouse wheel over the bar = Çubuk üzerinde fare tekerleği
 Switch desktops = Masaüstü değiştir
+Delay before hiding = Gizlemeden önce bekleme
 Hide by itself = Otomatik gizle
 Thin line while hidden = Gizliyken ince çizgi
 Shows where the bar comes out, and turns amber when a program wants you = Çubuğun nereden çıkacağını gösterir ve bir program sizi çağırınca kehribar rengine döner

@@ -485,6 +485,7 @@ Floating panels = Pannelli fluttuanti
 Open panels without moving the icons on the bar = Apri i pannelli senza spostare le icone sulla barra
 Mouse wheel over the bar = Rotellina del mouse sulla barra
 Switch desktops = Cambia desktop
+Delay before hiding = Attesa prima di nascondere
 Hide by itself = Nascondi automaticamente
 Thin line while hidden = Linea sottile mentre è nascosta
 Shows where the bar comes out, and turns amber when a program wants you = Mostra dove esce la barra e diventa ambra quando un programma ti cerca

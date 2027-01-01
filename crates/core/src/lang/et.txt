@@ -484,6 +484,7 @@ Floating panels = Hõljuvad paneelid
 Open panels without moving the icons on the bar = Ava paneelid riba ikoone nihutamata
 Mouse wheel over the bar = Hiireratas riba kohal
 Switch desktops = Vahetab töölaudu
+Delay before hiding = Viivitus enne peitmist
 Hide by itself = Peida automaatselt
 Thin line while hidden = Peenike joon, kui see on peidus
 Shows where the bar comes out, and turns amber when a program wants you = Näitab, kust riba ilmub, ja muutub kollaseks, kui mõni rakendus sind vajab

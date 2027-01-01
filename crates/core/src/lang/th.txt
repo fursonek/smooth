@@ -485,6 +485,7 @@ Floating panels = แผงลอย
 Open panels without moving the icons on the bar = เปิดแผงโดยไม่ขยับไอคอนบนแถบ
 Mouse wheel over the bar = ล้อเมาส์เหนือแถบ
 Switch desktops = สลับเดสก์ท็อป
+Delay before hiding = เวลารอก่อนซ่อน
 Hide by itself = ซ่อนอัตโนมัติ
 Thin line while hidden = เส้นบางขณะซ่อนแถบ
 Shows where the bar comes out, and turns amber when a program wants you = บอกตำแหน่งที่แถบจะออกมา และเปลี่ยนเป็นสีเหลืองอำพันเมื่อมีโปรแกรมเรียก

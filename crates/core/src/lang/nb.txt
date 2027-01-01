@@ -485,6 +485,7 @@ Floating panels = Svevende paneler
 Open panels without moving the icons on the bar = Åpne paneler uten å flytte ikonene på linjen
 Mouse wheel over the bar = Musehjulet over linjen
 Switch desktops = Bytt skrivebord
+Delay before hiding = Ventetid før skjuling
 Hide by itself = Skjul automatisk
 Thin line while hidden = Tynn strek når den er skjult
 Shows where the bar comes out, and turns amber when a program wants you = Viser hvor linjen kommer fram, og blir gul når et program vil deg noe

@@ -484,6 +484,7 @@ Floating panels = 浮动面板
 Open panels without moving the icons on the bar = 打开面板时保持任务栏上图标的位置
 Mouse wheel over the bar = 在任务栏上滚动鼠标滚轮
 Switch desktops = 切换桌面
+Delay before hiding = 隐藏前的延迟
 Hide by itself = 自动隐藏
 Thin line while hidden = 隐藏时显示细线
 Shows where the bar comes out, and turns amber when a program wants you = 指示任务栏会从哪里出现，有程序需要你时变为琥珀色

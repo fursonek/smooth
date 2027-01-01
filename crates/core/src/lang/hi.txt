@@ -480,6 +480,7 @@ Floating panels = तैरते पैनल
 Open panels without moving the icons on the bar = बार के आइकन खिसकाए बिना पैनल खोलें
 Mouse wheel over the bar = बार के ऊपर माउस व्हील
 Switch desktops = डेस्कटॉप बदलता है
+Delay before hiding = छिपाने से पहले का इंतज़ार
 Hide by itself = अपने आप छिपे
 Thin line while hidden = छिपे रहने पर पतली रेखा
 Shows where the bar comes out, and turns amber when a program wants you = दिखाती है कि बार कहाँ से आता है; किसी ऐप को आपकी ज़रूरत हो तो पीली होती है

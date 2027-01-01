@@ -486,6 +486,7 @@ Floating panels = Peldoši paneļi
 Open panels without moving the icons on the bar = Atvērt paneļus, nepārvietojot ikonas joslā
 Mouse wheel over the bar = Peles ritenītis virs joslas
 Switch desktops = Pārslēdz darbvirsmas
+Delay before hiding = Aizkave pirms paslēpšanas
 Hide by itself = Paslēpt automātiski
 Thin line while hidden = Tieva līnija, kamēr paslēpta
 Shows where the bar comes out, and turns amber when a program wants you = Rāda, kur josla parādās, un kļūst dzeltena, kad lietotnei tevi vajag

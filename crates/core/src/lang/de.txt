@@ -485,6 +485,7 @@ Floating panels = Schwebende Bereiche
 Open panels without moving the icons on the bar = Bereiche öffnen, ohne die Symbole in der Leiste zu verschieben
 Mouse wheel over the bar = Mausrad über der Leiste
 Switch desktops = Desktops wechseln
+Delay before hiding = Verzögerung vor dem Ausblenden
 Hide by itself = Automatisch ausblenden
 Thin line while hidden = Dünne Linie, solange sie ausgeblendet ist
 Shows where the bar comes out, and turns amber when a program wants you = Zeigt, wo die Leiste herauskommt, und wird gelb, wenn ein Programm etwas von dir will

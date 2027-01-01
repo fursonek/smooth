@@ -485,6 +485,7 @@ Floating panels = Kelluvat paneelit
 Open panels without moving the icons on the bar = Avaa paneelit siirtämättä palkin kuvakkeita
 Mouse wheel over the bar = Hiiren rulla palkin päällä
 Switch desktops = Vaihda työpöytää
+Delay before hiding = Viive ennen piilottamista
 Hide by itself = Piilota automaattisesti
 Thin line while hidden = Ohut viiva, kun palkki on piilossa
 Shows where the bar comes out, and turns amber when a program wants you = Näyttää, mistä palkki tulee esiin, ja muuttuu keltaiseksi, kun ohjelma kaipaa sinua

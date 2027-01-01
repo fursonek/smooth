@@ -482,6 +482,7 @@ Floating panels = Panouri flotante
 Open panels without moving the icons on the bar = Deschide panourile fără a muta pictogramele de pe bară
 Mouse wheel over the bar = Rotița mouse-ului deasupra barei
 Switch desktops = Schimbă desktopul
+Delay before hiding = Întârziere înainte de ascundere
 Hide by itself = Ascundere automată
 Thin line while hidden = Linie subțire cât e ascunsă
 Shows where the bar comes out, and turns amber when a program wants you = Arată de unde iese bara și devine galbenă când un program are nevoie de tine

@@ -483,6 +483,7 @@ Floating panels = Panel melayang
 Open panels without moving the icons on the bar = Buka panel tanpa memindahkan ikon di bilah
 Mouse wheel over the bar = Roda mouse di atas bilah
 Switch desktops = Ganti desktop
+Delay before hiding = Jeda sebelum disembunyikan
 Hide by itself = Sembunyikan otomatis
 Thin line while hidden = Garis tipis saat tersembunyi
 Shows where the bar comes out, and turns amber when a program wants you = Menunjukkan tempat bilah muncul, dan menjadi kuning saat sebuah program memanggil Anda

@@ -485,6 +485,7 @@ Floating panels = Қалқымалы панельдер
 Open panels without moving the icons on the bar = Панель ашылғанда белгішелер жылжымайды
 Mouse wheel over the bar = Тақта үстіндегі тінтуір дөңгелегі
 Switch desktops = Үстелдерді ауыстыру
+Delay before hiding = Жасыру алдындағы кідіріс
 Hide by itself = Автоматты жасыру
 Thin line while hidden = Жасырылғанда жіңішке сызық
 Shows where the bar comes out, and turns amber when a program wants you = Тақтаның қай жерден шығатынын көрсетеді, бағдарлама сізді шақырса, сарғаяды

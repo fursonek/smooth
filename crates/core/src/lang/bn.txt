@@ -483,6 +483,7 @@ Floating panels = ভাসমান প্যানেল
 Open panels without moving the icons on the bar = বারের আইকন না সরিয়ে প্যানেল খোলো
 Mouse wheel over the bar = বারের উপর মাউসের চাকা
 Switch desktops = ডেস্কটপ বদলাও
+Delay before hiding = লুকানোর আগে বিলম্ব
 Hide by itself = নিজে থেকে লুকাও
 Thin line while hidden = লুকানো থাকলে সরু রেখা
 Shows where the bar comes out, and turns amber when a program wants you = বার কোথা থেকে বের হবে তা দেখায়, আর কোনো প্রোগ্রাম তোমাকে ডাকলে হলুদ হয়ে যায়

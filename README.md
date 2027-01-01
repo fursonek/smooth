@@ -193,6 +193,9 @@ From 0.6.0 on, each release also carries a proof that GitHub built it from this 
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
+
+If the bar hides by itself, use **Settings → Bar → Delay before hiding** to keep it visible for a while after you move away.
+You can also set `hide_delay_seconds` in the `[bar]` section of `config.toml`. The default, `0`, keeps the usual behavior.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
 Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.

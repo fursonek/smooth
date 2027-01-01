@@ -484,6 +484,7 @@ Floating panels = Pływające panele
 Open panels without moving the icons on the bar = Otwieraj panele bez przesuwania ikon na pasku
 Mouse wheel over the bar = Kółko myszy na pasku
 Switch desktops = Przełączanie pulpitów
+Delay before hiding = Opóźnienie przed ukryciem
 Hide by itself = Chowaj automatycznie
 Thin line while hidden = Cienka linia, gdy jest schowany
 Shows where the bar comes out, and turns amber when a program wants you = Pokazuje, gdzie wysunie się pasek, i żółknie, gdy jakiś program czegoś chce

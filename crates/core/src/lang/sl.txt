@@ -486,6 +486,7 @@ Floating panels = Lebdeče plošče
 Open panels without moving the icons on the bar = Odpri plošče brez premikanja ikon v vrstici
 Mouse wheel over the bar = Kolesce miške nad vrstico
 Switch desktops = Preklopi namizje
+Delay before hiding = Zakasnitev pred skrivanjem
 Hide by itself = Samodejno skrij
 Thin line while hidden = Tanka črta, ko je skrita
 Shows where the bar comes out, and turns amber when a program wants you = Kaže, kje se vrstica prikaže, in porumeni, ko te potrebuje aplikacija

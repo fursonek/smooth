@@ -490,6 +490,7 @@ Floating panels = Painéis flutuantes
 Open panels without moving the icons on the bar = Abre os painéis sem mover os ícones da barra
 Mouse wheel over the bar = Roda do mouse sobre a barra
 Switch desktops = Alternar áreas de trabalho
+Delay before hiding = Atraso antes de ocultar
 Hide by itself = Ocultar sozinha
 Thin line while hidden = Linha fina enquanto está oculta
 Shows where the bar comes out, and turns amber when a program wants you = Mostra por onde a barra sai e fica âmbar quando um programa chama você

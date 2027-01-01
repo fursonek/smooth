@@ -486,6 +486,7 @@ Floating panels = Плавающие панели
 Open panels without moving the icons on the bar = Открывать панели без сдвига значков
 Mouse wheel over the bar = Колесо мыши над панелью
 Switch desktops = Рабочие столы
+Delay before hiding = Задержка перед скрытием
 Hide by itself = Скрывать автоматически
 Thin line while hidden = Тонкая линия, пока панель скрыта
 Shows where the bar comes out, and turns amber when a program wants you = Показывает, где появится панель, и желтеет, когда программа зовёт вас

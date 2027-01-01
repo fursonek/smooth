@@ -183,6 +183,9 @@ impl App {
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
+        if self.revealed == Some(self.screens[n].m.id) {
+            self.hide_idle.reset();
+        }
         let pos = (sx, sy);
         self.last = pos;
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
@@ -951,6 +954,7 @@ impl App {
                 }
             }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
+            Slide::HideDelay => self.set(|c| c.bar.hide_delay_seconds = (Bar::HIDE_DELAY_MAX as f32 * v).round() as u64),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {
                 self.st.size = Some(General::size_at(v));

@@ -484,6 +484,7 @@ Floating panels = フローティングパネル
 Open panels without moving the icons on the bar = バーのアイコンを動かさずにパネルを開く
 Mouse wheel over the bar = バーの上でのマウスホイール
 Switch desktops = デスクトップ切り替え
+Delay before hiding = 隠れるまでの待ち時間
 Hide by itself = 自動的に隠す
 Thin line while hidden = 隠れている間は細い線を表示
 Shows where the bar comes out, and turns amber when a program wants you = バーが出てくる場所を示し、プログラムに呼ばれると琥珀色になります

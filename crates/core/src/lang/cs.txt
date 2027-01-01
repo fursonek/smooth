@@ -485,6 +485,7 @@ Floating panels = Plovoucí panely
 Open panels without moving the icons on the bar = Otevírat panely bez posouvání ikon na liště
 Mouse wheel over the bar = Kolečko myši nad lištou
 Switch desktops = Přepínat plochy
+Delay before hiding = Prodleva před skrytím
 Hide by itself = Skrývat automaticky
 Thin line while hidden = Tenká čára, když je skrytá
 Shows where the bar comes out, and turns amber when a program wants you = Ukazuje, kde se lišta objeví, a zežloutne, když vás chce některý program

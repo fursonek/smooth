@@ -484,6 +484,7 @@ Floating panels = Svävande paneler
 Open panels without moving the icons on the bar = Öppna paneler utan att flytta ikonerna på fältet
 Mouse wheel over the bar = Mushjulet över fältet
 Switch desktops = Byt skrivbord
+Delay before hiding = Fördröjning före döljning
 Hide by itself = Dölj automatiskt
 Thin line while hidden = Tunn linje när det är dolt
 Shows where the bar comes out, and turns amber when a program wants you = Visar var fältet kommer fram och blir gul när ett program vill dig något

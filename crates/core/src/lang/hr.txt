@@ -487,6 +487,7 @@ Floating panels = Plutajuće ploče
 Open panels without moving the icons on the bar = Otvori ploče bez pomicanja ikona na traci
 Mouse wheel over the bar = Kotačić miša iznad trake
 Switch desktops = Mijenja radnu površinu
+Delay before hiding = Odgoda prije skrivanja
 Hide by itself = Automatski sakrij
 Thin line while hidden = Tanka crta dok je skrivena
 Shows where the bar comes out, and turns amber when a program wants you = Pokazuje gdje traka izlazi i požuti kad te neka aplikacija treba

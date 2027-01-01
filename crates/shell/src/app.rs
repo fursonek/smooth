@@ -386,6 +386,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    pub hide_idle: smooth_core::autohide::Idle,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -593,6 +594,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            hide_idle: smooth_core::autohide::Idle::default(),
             game: false,
             xbox: false,
             explorer: taskbar::main_bar(),
@@ -1146,6 +1148,7 @@ impl App {
                 self.look_around();
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
+                    self.hide_idle.reset();
                     self.look_around();
                 }
             }
@@ -2735,10 +2738,23 @@ impl App {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
-            if !near && !busy {
-                self.revealed = None;
-            } else {
+            if near || busy {
+                self.hide_idle.reset();
                 self.after(Tick::Look, 400);
+            } else if covered.contains(&m) || !self.screens.iter().any(|s| s.m.id == m) || self.st.hide_on(m) == Hide::Never {
+                self.revealed = None;
+                self.hide_idle.reset();
+            } else {
+                let delay = Duration::from_secs(self.st.cfg.bar.hide_delay_seconds);
+                let now = Instant::now();
+                let left = self.hide_idle.remaining(now, delay);
+                if left.is_zero() {
+                    self.revealed = None;
+                    self.hide_idle.reset();
+                } else {
+                    // Keep the existing pointer check, and wake exactly at the deadline if it comes first.
+                    self.at(Tick::Look, now + left.min(Duration::from_millis(400)));
+                }
             }
         }
         let moved = std::mem::replace(&mut self.covered, covered) != self.covered;
@@ -2764,6 +2780,7 @@ impl App {
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
+                self.hide_idle.reset();
                 self.after(Tick::Look, 400);
             }
             // As the taskbar of Windows does, until somebody has looked.
