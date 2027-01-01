@@ -651,6 +651,8 @@ pub struct State {
     /// It runs without a window, but with an icon in the notification area.
     pub in_tray: bool,
     pub order: Vec<String>,
+    /// The app on the pointer, while it is being moved to another place.
+    pub dragged: Option<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
@@ -876,6 +878,7 @@ impl State {
             jumps: vec![],
             in_tray: false,
             order: vec![],
+            dragged: None,
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),

@@ -172,6 +172,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
             ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
+            // The one on the pointer is above the list, which may scroll.
+            let tasks = st.tasks_on(ui.ctx.monitor);
+            if let Some((i, t)) = tasks.iter().skip(ui.ctx.apps).enumerate().find(|(_, t)| st.dragged.as_ref() == Some(&button(st, t).key)) {
+                let AppButton { name, key, .. } = button(st, t);
+                let draw = st.app_icon(&t.id).map_or(Drawn::Letter(name), |b| Drawn::Icon(b, 1.0));
+                let r = rect(36.0 + (i % 5) as f32 * 84.0, 26.0 + (i / 5) as f32 * 86.0, 36.0, 36.0);
+                ui.out.sprites.push(Sprite { key, r, draw, badge: st.badge(t), magnify: false });
+            }
         }
         _ => {}
     }
@@ -186,12 +194,17 @@ fn more_apps(ui: &mut Ui) {
         let mut line = a.cut_top(86.0);
         for t in row {
             let r = line.cut_left(84.0).inset(2.0, 2.0);
-            let AppButton { name, act, menu, .. } = button(st, t);
-            ui.spot(r, &name, 14.0, act).alt = menu;
+            let AppButton { name, act, menu, key } = button(st, t);
+            let held = st.dragged.as_ref() == Some(&key);
+            let s = ui.spot(r, &name, 14.0, act);
+            s.alt = menu;
+            s.drag = Some(key);
             let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
-            ui.picture(&IconRef::App(t.id.clone()), icon);
-            if let Some(b) = st.badge(t) {
-                b.draw(ui.p, b.place(icon));
+            if !held {
+                ui.picture(&IconRef::App(t.id.clone()), icon);
+                if let Some(b) = st.badge(t) {
+                    b.draw(ui.p, b.place(icon));
+                }
             }
             ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
             if !t.windows.is_empty() {

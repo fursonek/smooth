@@ -805,7 +805,7 @@ impl Page {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
                     }
-                    if self.held.as_deref() != Some(&s.key) {
+                    if fresh || self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
                     if fresh && !first {
@@ -848,14 +848,15 @@ impl Page {
         }
         Ok(())
     }
-    /// Hold a sprite under the pointer, in front of the others. `at`: where along the bar its middle is.
-    pub fn carry(&mut self, edge: Edge, key: &str, at: f32, k: f32) -> Result<()> {
+    /// Hold a sprite under the pointer, in front of the others. `at`: its middle; with an edge it only moves along that.
+    pub fn carry(&mut self, edge: Option<Edge>, key: &str, at: (f32, f32), k: f32) -> Result<()> {
         if self.held.as_deref() != Some(key) {
             self.held = Some(key.into());
             self.raise_held()?;
         }
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
-            let r = edge.slide(s.r, at - edge.turn((s.r.w, s.r.h)).0 / 2.0);
+            let free = s.r.offset(at.0 - s.r.cx(), at.1 - s.r.cy());
+            let r = edge.map_or(free, |e| e.slide(s.r, e.turn((free.x, free.y)).0));
             glide(&l.0, (r.x * k).round(), (r.y * k).round(), None)?;
         }
         Ok(())
