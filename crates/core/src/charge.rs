@@ -1,5 +1,6 @@
 //! what batteries and the chargers at USB-C ports say about themselves
 use crate::date::Date;
+use std::time::{Duration, Instant};
 
 /// a battery as its driver describes it (None: it does not say)
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -183,6 +184,51 @@ impl Charge {
     pub fn wait(&self) -> Option<u32> {
         self.cells.iter().filter_map(|c| c.wait()).max().map(|m| m.next_multiple_of(5)).filter(|m| *m < 24 * 60)
     }
+    /// mW that go into all batteries together, or out of them when negative
+    pub fn flow(&self) -> Option<i32> {
+        self.cells.iter().filter_map(|c| c.flow).reduce(i32::saturating_add)
+    }
+}
+
+/// a charger that brings less than this is slow, in mW, and one that brings the other is not any more
+const SLOW: (i32, i32) = (3000, 4000);
+/// how long that has to last, and how old the last look may be to count
+const LASTS: Duration = Duration::from_secs(115);
+const GAP: Duration = Duration::from_secs(200);
+/// from here on a battery takes less and less by itself
+const NEARLY_FULL: u8 = 95;
+
+/// whether hardly anything reaches the battery, and has not for a while
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Drip {
+    /// first and last look at which it was like that
+    seen: Option<(Instant, Instant)>,
+    pub slow: bool,
+    /// it has been told about this charger
+    told: bool,
+}
+impl Drip {
+    /// whether it is worth a look
+    pub fn matters(plugged: bool, percent: u8) -> bool {
+        plugged && percent < NEARLY_FULL
+    }
+    /// one more look (`flow`: see `Charge::flow`); returns whether there is something to tell
+    pub fn look(&mut self, plugged: bool, charging: bool, percent: u8, flow: Option<i32>, now: Instant) -> bool {
+        if !plugged {
+            *self = Drip::default();
+            return false;
+        }
+        // A battery that is not to be charged any further gets nothing, and loses nothing either
+        let short = flow.filter(|f| Drip::matters(plugged, percent) && (charging || *f < 0)).is_some_and(|f| f < if self.slow { SLOW.1 } else { SLOW.0 });
+        if !short {
+            (self.seen, self.slow) = (None, false);
+            return false;
+        }
+        let since = self.seen.filter(|s| now.duration_since(s.1) < GAP).map_or(now, |s| s.0);
+        self.seen = Some((since, now));
+        self.slow |= now.duration_since(since) >= LASTS;
+        self.slow && !std::mem::replace(&mut self.told, self.slow)
+    }
 }
 
 #[cfg(test)]
@@ -261,6 +307,52 @@ mod tests {
         assert_eq!(of(&Cell { left: Some(46000), ..c.clone() }), None);
         assert_eq!(of(&Cell { flow: Some(300), ..c.clone() }), None, "nobody waits for days");
         assert_eq!(of(&Cell { relative: true, ..c }), None, "the units do not match");
+    }
+    /// what comes of looks at a battery at 40 %, each with its second and what flows then
+    fn drip(looks: &[(u64, i32)]) -> Vec<(bool, bool)> {
+        let (from, mut d) = (Instant::now(), Drip::default());
+        let mut look = |(s, flow): &(u64, i32)| (d.look(true, *flow >= 0, 40, Some(*flow), from + Duration::from_secs(*s)), d.slow);
+        looks.iter().map(&mut look).collect()
+    }
+    const NO: (bool, bool) = (false, false);
+    const STILL: (bool, bool) = (false, true);
+    const NEWS: (bool, bool) = (true, true);
+    #[test]
+    fn a_slow_charger_is_told_about_once() {
+        assert_eq!(drip(&[(0, 2400), (60, 2900), (120, 2400), (180, 2400)]), [NO, NO, NEWS, STILL]);
+        assert_eq!(drip(&[(0, 2400), (60, 9000), (120, 2400), (180, 2400), (240, 2400)]), [NO, NO, NO, NO, NEWS], "it has to last");
+        // Around the limit it stays what it is, and comes back without another word
+        assert_eq!(drip(&[(0, 0), (120, 0), (180, 3500), (240, 4100), (300, 3500), (360, 2000), (480, 2000)]), [NO, NEWS, STILL, NO, NO, NO, STILL]);
+        assert_eq!(drip(&[(0, -5000), (120, -200)]), [NO, NEWS], "it does not even hold");
+    }
+    #[test]
+    fn a_sleep_is_not_a_while() {
+        assert_eq!(drip(&[(0, 1000), (3600, 1000), (3660, 1000), (3720, 1000)]), [NO, NO, NO, NEWS]);
+    }
+    #[test]
+    fn a_battery_may_have_enough() {
+        let (from, later) = (Instant::now(), Instant::now() + Duration::from_secs(120));
+        let slow = |plugged, charging, percent, flow| {
+            let mut d = Drip::default();
+            d.look(plugged, charging, percent, flow, from);
+            d.look(plugged, charging, percent, flow, later)
+        };
+        assert!(slow(true, true, 80, Some(2000)));
+        assert!(!slow(true, false, 80, Some(0)), "it keeps to a limit");
+        assert!(!slow(true, true, 97, Some(2000)), "nearly full");
+        assert!(!slow(true, true, 80, None), "nobody knows");
+        assert!(!slow(false, false, 80, Some(-9000)));
+    }
+    #[test]
+    fn another_charger_is_news_again() {
+        let (from, mut d) = (Instant::now(), Drip::default());
+        let mut look = |s, plugged| d.look(plugged, plugged, 40, Some(1000), from + Duration::from_secs(s));
+        assert_eq!([(0, true), (120, true), (130, false), (140, true), (260, true)].map(|(s, on)| look(s, on)), [false, true, false, false, true]);
+    }
+    #[test]
+    fn all_batteries_count_together() {
+        let of = |v: &[Option<i32>]| Charge { cells: v.iter().map(|f| Cell { flow: *f, ..Default::default() }).collect(), ports: vec![] }.flow();
+        assert_eq!((of(&[Some(9000), Some(0)]), of(&[Some(9000), Some(-2000), None]), of(&[None]), of(&[])), (Some(9000), Some(7000), None, None));
     }
     #[test]
     fn chemistry_has_a_name() {
