@@ -36,7 +36,8 @@ const NAMES: [&str; 14] =
 pub fn looks_secret(text: &str) -> bool {
     let head = text.char_indices().nth(20_000).map_or(text, |(i, _)| &text[..i]).trim();
     // An address may have something of the kind in it, and is still an address, unless it lets in whoever has it.
-    let (addresses, words): (Vec<&str>, Vec<&str>) = head.split_whitespace().partition(|w| w.contains("://"));
+    // It ends at a quote: in JSON without spaces the key comes right behind it.
+    let (addresses, words): (Vec<&str>, Vec<&str>) = head.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').partition(|w| w.contains("://"));
     private_key(head)
         || addresses.into_iter().any(lets_in)
         || words.into_iter().flat_map(|w| w.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)))).any(key)
@@ -44,11 +45,14 @@ pub fn looks_secret(text: &str) -> bool {
         || given(head)
 }
 
-/// An address with a password in front of its server: `postgres://name:password@server/…`.
+/// An address with a password in front of its server, `postgres://name:password@server/…`, or with a token instead of the name.
 fn lets_in(address: &str) -> bool {
     let Some((_, rest)) = address.split_once("://") else { return false };
     let server = rest.split(['/', '?', '#']).next().unwrap_or("");
-    server.rsplit_once('@').and_then(|(who, _)| who.split_once(':')).is_some_and(|(_, password)| chosen(password))
+    server.rsplit_once('@').is_some_and(|(who, _)| {
+        let (name, password) = who.split_once(':').unwrap_or((who, ""));
+        key(name) || chosen(password)
+    })
 }
 /// Whether this can be a password, and not only where one goes: `<yours>`, `${NAME}` and `read(name)`.
 fn chosen(value: &str) -> bool {
@@ -139,6 +143,12 @@ mod tests {
             "DATABASE_URL=\"mongodb+srv://app:7hQ2xLm9%40z@db.example/shop?w=1\"\nPORT=80".into(),
             "git clone https://deploy:7hQ2xLm9Tz@git.example/team/site.git".into(),
             "redis://:7hQ2xLm9Tz@cache.example:6379".into(),
+            // All in one line, without a space between the address and the key.
+            format!("{{\"url\":\"https://api.example/v1\",\"auth\":\"{}\"}}", made("ghp_", 40)),
+            format!("curl -H 'X-Auth:{}' 'https://api.example/v1'", made("glpat-", 26)),
+            // `git` takes a token in the place of the name.
+            format!("https://{}@git.example/team/site.git", made("ghp_", 40)),
+            format!("https://{}:x-oauth-basic@git.example/team/site.git", made("ghp_", 40)),
             format!("-----BEGIN OPENSSH {} KEY-----\n{}\n", "PRIVATE", made("b3Bl", 100)),
             // Behind something that may be seen: its parameters, or the certificate.
             format!("-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n-----END EC PARAMETERS-----\n-----BEGIN EC {} KEY-----\n{}\n", "PRIVATE", made("MHcC", 100)),
