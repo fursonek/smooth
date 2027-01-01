@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod ask;
 mod clips;
+mod cli;
 mod drop;
 mod guard;
 mod icons;
@@ -29,7 +30,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
-const HELP: &str = "smooth [option]
+const HELP: &str = "smooth [--data-dir folder] [option]
+  --data-dir    use another data folder for this invocation (before the option)
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
@@ -43,6 +45,15 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let (folder, args) = cli::data_dir(&args).unwrap_or_else(|e| command_error(e));
+    if let Some(folder) = folder {
+        // Use the same absolute path in the guard and during an update, even if their working directory changes.
+        let path = std::path::absolute(folder).unwrap_or_else(|e| command_error(&e.to_string()));
+        if path.exists() && !path.is_dir() {
+            command_error("--data-dir must name a directory");
+        }
+        std::env::set_var("SMOOTH_HOME", path);
+    }
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
@@ -85,6 +96,12 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+fn command_error(message: &str) -> ! {
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    eprintln!("{message}\n{HELP}");
+    std::process::exit(2)
 }
 
 fn run(trial: bool) {
