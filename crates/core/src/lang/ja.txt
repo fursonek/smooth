@@ -950,3 +950,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Volume wheel area = 音量スクロール範囲
+Pill & status = ピルとステータス
+All islands = すべてのアイランド
+Whole bar = バー全体

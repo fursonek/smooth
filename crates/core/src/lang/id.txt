@@ -950,3 +950,7 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Volume wheel area = Volume wheel area
+Pill & status = Pill & status
+All islands = All islands
+Whole bar = Whole bar

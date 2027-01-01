@@ -954,3 +954,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Automático
+Volume wheel area = Área de volumen con rueda
+Pill & status = Píldora y estado
+All islands = Todas las islas
+Whole bar = Toda la barra

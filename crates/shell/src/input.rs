@@ -12,7 +12,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
 use smooth_compose::reading::starts_rtl;
-use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, VolumeWheel, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
@@ -1107,7 +1107,21 @@ impl App {
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else {
+            if self.screens[n].on_band(&self.st, x, y) && self.shown.menu.is_none() {
+                match self.st.cfg.bar.scrolling {
+                    Scrolling::Volume if self.st.cfg.bar.volume_wheel != VolumeWheel::PillAndStatus => {
+                        self.edge_wheel(turn.delta);
+                    }
+                    Scrolling::Desktops => {
+                        let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
+                        self.next_desk(-steps as isize);
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        };
         if !self.modal_allows(slot) {
             return;
         }
@@ -1135,23 +1149,18 @@ impl App {
             _ => {}
         }
         let island = self.screens[n].surface(slot).and_then(|s| if let What::Island(i) = s.what { Some(i) } else { None });
-        let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard))));
-        if island == Some(Island::Desktops) || island.is_some() && !keyboard && self.st.cfg.bar.scrolling == Scrolling::Desktops {
+        if island == Some(Island::Desktops) || island.is_some() && self.st.cfg.bar.scrolling == Scrolling::Desktops {
             // Down is on to the next one, as in a list.
             let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
             return self.next_desk(-steps as isize);
         }
-        if matches!(island, Some(Island::Pill | Island::Status)) {
+        let volume_here = match self.st.cfg.bar.volume_wheel {
+            VolumeWheel::PillAndStatus => matches!(island, Some(Island::Pill | Island::Status)),
+            VolumeWheel::AllIslands | VolumeWheel::WholeEdge => island.is_some(),
+        };
+        if self.st.cfg.bar.scrolling == Scrolling::Volume && volume_here {
             // Fine wheels send many small steps.
             self.turned += turn.delta;
-            if keyboard {
-                let steps = self.turned / 120;
-                if steps != 0 {
-                    self.turned -= steps * 120;
-                    self.next_layout(-steps);
-                }
-                return;
-            }
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
@@ -1233,6 +1242,15 @@ impl App {
         let first = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.jump(cx, &What::Start, y));
         if let (Some(Ok(Some(p))), true) = (first, keys) {
             self.focus_on(n, slot, p);
+        }
+    }
+    /// Handle a wheel turn captured along the full bar edge (gaps between floating islands).
+    pub fn edge_wheel(&mut self, delta: i32) {
+        self.turned += delta;
+        let steps = self.turned / 60;
+        if steps != 0 {
+            self.turned -= steps * 60;
+            self.volume(steps);
         }
     }
     /// Louder or quieter, and show how much.

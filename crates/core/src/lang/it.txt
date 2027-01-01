@@ -946,3 +946,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Volume wheel area = Volume wheel area
+Pill & status = Pill & status
+All islands = All islands
+Whole bar = Whole bar

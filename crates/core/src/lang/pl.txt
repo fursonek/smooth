@@ -946,3 +946,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Volume wheel area = Obszar regulacji głośności
+Pill & status = Pigułka i status
+All islands = Wszystkie wyspy
+Whole bar = Cały pasek

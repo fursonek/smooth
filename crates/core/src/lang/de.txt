@@ -947,3 +947,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Volume wheel area = Lautstärke-Scrollbereich
+Pill & status = Pille & Status
+All islands = Alle Inseln
+Whole bar = Ganze Leiste

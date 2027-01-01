@@ -501,6 +501,14 @@ impl Overlay {
     pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
         self.whole(st) && self.band_place(st, 0.0).contains(x * self.scale, y * self.scale)
     }
+    /// Desktop pixel bounds of the bar edge band while the bar is visible here.
+    pub fn edge_band_px(&self, st: &State) -> Option<(i32, i32, i32, i32)> {
+        if self.side != Side::Here || self.kept_off {
+            return None;
+        }
+        let r = self.band_place(st, 0.0);
+        Some((self.m.x + r.x.round() as i32, self.m.y + r.y.round() as i32, self.m.x + r.right().round() as i32, self.m.y + r.bottom().round() as i32))
+    }
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
     fn feel(&self, st: &State) -> Result<()> {

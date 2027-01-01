@@ -953,3 +953,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Volume wheel area = Zone de volume à la molette
+Pill & status = Pilule et état
+All islands = Tous les îlots
+Whole bar = Toute la barre

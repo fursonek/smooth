@@ -948,3 +948,7 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Volume wheel area = Область громкости колёсиком
+Pill & status = Капсула и статус
+All islands = Все островки
+Whole bar = Вся панель

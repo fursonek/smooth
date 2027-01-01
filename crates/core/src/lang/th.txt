@@ -952,3 +952,7 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Volume wheel area = Volume wheel area
+Pill & status = Pill & status
+All islands = All islands
+Whole bar = Whole bar

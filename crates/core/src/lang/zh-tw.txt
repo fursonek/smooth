@@ -950,3 +950,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Volume wheel area = 滾輪調音量區域
+Pill & status = 膠囊與狀態列
+All islands = 所有島嶼
+Whole bar = 整個底欄區域

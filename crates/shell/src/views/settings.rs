@@ -378,6 +378,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.backing",
             "bar.locked",
             "bar.scrolling",
+            "bar.volume_wheel",
         ],
         Page::Islands => &[
             "bar.order",
@@ -706,6 +707,19 @@ fn bar(l: &mut List) {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
     }
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
+    if cfg.bar.scrolling == Scrolling::Volume {
+        l.pick(
+            tr("Volume wheel area"),
+            "",
+            picks!(
+                cfg.bar.volume_wheel,
+                bar.volume_wheel;
+                tr("Pill & status") => VolumeWheel::PillAndStatus,
+                tr("All islands") => VolumeWheel::AllIslands,
+                tr("Whole bar") => VolumeWheel::WholeEdge
+            ),
+        );
+    }
 }
 
 fn islands(l: &mut List) {

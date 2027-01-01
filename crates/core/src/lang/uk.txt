@@ -952,3 +952,7 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Volume wheel area = Volume wheel area
+Pill & status = Pill & status
+All islands = All islands
+Whole bar = Whole bar

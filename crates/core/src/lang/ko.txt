@@ -949,3 +949,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Volume wheel area = 볼륨 스크롤 영역
+Pill & status = 캡슐 및 상태
+All islands = 모든 아일랜드
+Whole bar = 전체 표시줄

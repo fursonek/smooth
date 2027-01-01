@@ -113,8 +113,12 @@ choice!(
     Desks { Dots, Numbers }
 );
 choice!(
-    /// What the wheel does over the bar: change the volume, over the pill and the status, or go to another virtual desktop.
+    /// What the wheel does over the bar: change the volume, or go to another virtual desktop.
     Scrolling { Volume, Desktops }
+);
+choice!(
+    /// Where the wheel changes volume on the bar: only over the pill and status, over all islands, or across the whole bar edge including gaps.
+    VolumeWheel { PillAndStatus, AllIslands, WholeEdge }
 );
 choice!(
     /// When the status island names the language of the keyboard. `Auto`: when there is something to choose from.
@@ -533,6 +537,7 @@ pub struct Bar {
     pub bits: bool,
     pub desktops: Desks,
     pub scrolling: Scrolling,
+    pub volume_wheel: VolumeWheel,
     pub gpu: GpuShows,
     /// The name of the graphics card to measure. Empty is the busiest one.
     pub card: String,
@@ -1170,6 +1175,7 @@ impl Default for Bar {
             bits: false,
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
+            volume_wheel: VolumeWheel::PillAndStatus,
             gpu: GpuShows::Load,
             card: String::new(),
             pins: None,

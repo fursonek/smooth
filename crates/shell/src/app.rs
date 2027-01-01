@@ -233,6 +233,7 @@ pub struct Services {
     pub badges: Option<Sender<notify::Cmd>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
     pub desks: Option<os::desks::Watch>,
+    pub edge_wheel: Option<os::wheel::Watch>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<Option<stats::Ask>>,
@@ -463,6 +464,7 @@ impl App {
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
             keyboard: None,
             desks: None,
+            edge_wheel: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
@@ -830,6 +832,16 @@ impl App {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
+        }
+        let whole_edge = !self.run.hands_off && self.st.cfg.bar.scrolling == Scrolling::Volume && self.st.cfg.bar.volume_wheel == smooth_core::config::VolumeWheel::WholeEdge;
+        if !whole_edge {
+            self.to.edge_wheel = None;
+        } else {
+            if self.to.edge_wheel.is_none() {
+                self.to.edge_wheel = os::wheel::watch(self.link.post(Msg::EdgeWheel));
+            }
+            let zones = if self.shown.menu.is_some() || self.shown.panel.is_some() { Vec::new() } else { self.screens.iter().filter_map(|s| s.edge_band_px(&self.st)).collect() };
+            os::wheel::set_zones(zones);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let card = self.music_card();
@@ -1429,6 +1441,7 @@ impl App {
         self.ask_keyboard(keyboard::Ask::Choose(window, id));
     }
     /// The next one for the window in front, or the one before.
+    #[allow(dead_code)]
     pub fn next_layout(&mut self, by: i32) {
         self.ask_keyboard(keyboard::Ask::Next(wins::foreground(), by));
     }
@@ -1566,6 +1579,7 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::EdgeWheel(delta) => self.edge_wheel(delta),
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;

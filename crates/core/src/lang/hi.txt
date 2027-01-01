@@ -947,3 +947,7 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Volume wheel area = Volume wheel area
+Pill & status = Pill & status
+All islands = All islands
+Whole bar = Whole bar
