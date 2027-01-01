@@ -8,6 +8,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
+use smooth_core::charge::{Cell, Contract, Offer, Pace, Partner, Port};
 use smooth_core::color::{rgb, Color, Contrast};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
@@ -443,6 +444,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "power" => What::Quick(Quick::Power),
+        "battery" | "battery-adapter" => {
+            if let Some(b) = &mut st.battery {
+                (b.charging, b.plugged, b.minutes) = (true, true, None);
+            }
+            if name == "battery-adapter" {
+                st.charge.ports.clear();
+            }
+            What::Quick(Quick::Battery)
+        }
+        "battery-used" => {
+            st.charge.cells[0].flow = Some(-6400);
+            st.charge.ports[0] = Default::default();
+            What::Quick(Quick::Battery)
+        }
         "weather" | "weather-day" => {
             st.forecast = if name == "weather" { 0 } else { 2 };
             What::Weather
@@ -1095,6 +1110,25 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    // A charger with 65 W, and one that also lets the computer choose the voltage
+    let offers: Vec<_> = [0x0801_912C, 0x0002_D12C, 0x0003_C12C, 0x0004_B12C, 0x0006_4145, 0xC1A4_213C].map(Offer::read).into();
+    st.charge.ports = vec![
+        Port { partner: Partner::Host, takes: true, host: Some(false), plain: 0, contract: Contract::read(0x5305_1545, &offers), offers, pace: Some(Pace::Normal) },
+        Port { partner: Partner::Device, host: Some(true), plain: 3000, ..Default::default() },
+    ];
+    st.charge.cells = vec![Cell {
+        maker: "Acme".into(),
+        model: "BT-53".into(),
+        kind: "Li-ion".into(),
+        designed: Some(53000),
+        full: Some(49800),
+        left: Some(38800),
+        cycles: Some(212),
+        millivolts: Some(12420),
+        flow: Some(31500),
+        temperature: Some(31.0),
+        ..Default::default()
+    }];
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.displays = [(1, "DELL U2723QE"), (2, "LG ULTRAGEAR (1)"), (3, "LG ULTRAGEAR (2)")].map(|(monitor, name)| Display { monitor, key: name.into(), name: name.into() }).to_vec();
     st.bars = vec![1, 2, 3];

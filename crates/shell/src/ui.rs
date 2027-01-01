@@ -117,6 +117,7 @@ pub enum Role {
     /// Work that goes on by itself.
     Progress,
     Field,
+    Text,
 }
 
 #[derive(Clone)]
@@ -376,6 +377,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         });
         self.out.spots.last_mut().unwrap()
     }
+    /// something to read: it does nothing, but screen readers find it, and the keyboard scrolls the page with it
+    pub fn reading(&mut self, r: Rect, label: &str) {
+        let s = self.spot(r, label, 0.0, Act::None);
+        (s.role, s.glow) = (Role::Text, None);
+    }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
         let s = self.spot(r, label, r.h / 2.0, act);
@@ -633,6 +639,15 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             }
         }
     }
+}
+/// a number given in thousandths, with so many digits after the point at most: `2.08`, `3`
+pub fn thousandth(n: u32, digits: i32) -> String {
+    let k = 10f64.powi(digits);
+    smooth_core::calc::show((n as f64 / 1000.0 * k).round() / k, smooth_core::i18n::decimal_comma())
+}
+/// the same with its unit
+pub fn amount(n: u32, digits: i32, unit: &'static str) -> String {
+    format!("{} {}", thousandth(n, digits), smooth_core::i18n::tr(unit))
 }
 
 /// `1,5 GB` style, short.
