@@ -218,11 +218,17 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh),
-        What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Tip(t) => {
+            let wide = t.lines().map(|l| sh.measure(l, 12.5, 400, None).0).fold(0.0, f32::max);
+            (wide.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0 + t.lines().count().saturating_sub(1) as f32 * LINE)
+        }
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
 }
+
+/// Between the lines of a tip.
+const LINE: f32 = 18.0;
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
@@ -269,7 +275,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
-            ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+            if !t.contains('\n') {
+                return ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text);
+            }
+            let mut a = a.inset(11.0, 6.0);
+            for l in t.lines() {
+                ui.text(l, a.cut_top(LINE), 12.5, 400, ui.c.text);
+            }
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),

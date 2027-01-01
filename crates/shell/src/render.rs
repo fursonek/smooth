@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [contrast] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [contrast] [12h] [many] [clocks] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
 /// be open beside the whole bar, or what its pill tells.
 pub fn run(args: &[String]) -> Result<()> {
@@ -54,6 +54,9 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if has("many") {
             many(&mut st);
+        }
+        if has("clocks") {
+            clocks(&mut st);
         }
         for change in args.iter().filter_map(|a| a.strip_prefix("set=")) {
             match st.cfg.with(change) {
@@ -481,6 +484,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-date" => What::Menu(Menu::Date),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),
+        "menu-zones" => What::Menu(Menu::Zones),
+        "tip-clock" => What::Tip(std::iter::once(st.long_date(st.today())).chain(st.other_clocks()).collect::<Vec<_>>().join("\n")),
         "menu-adapter" => What::Menu(Menu::Adapter),
         "menu-card" => What::Menu(Menu::Card),
         "menu-bin" => What::Menu(Menu::RecycleBin),
@@ -937,6 +942,22 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
     })?;
     Ok((pw, ph, px))
+}
+
+/// Three clocks for other time zones, and those to choose from.
+fn clocks(st: &mut State) {
+    use os::zones::{places, Clock, Zone};
+    let all = [
+        ("Pacific Standard Time", "(UTC-08:00) Pacific Time (US & Canada)", -9 * 3600),
+        ("Eastern Standard Time", "(UTC-05:00) Eastern Time (US & Canada)", -6 * 3600),
+        ("India Standard Time", "(UTC+05:30) Chennai, Kolkata, Mumbai, New Delhi", 7 * 1800),
+        ("Tokyo Standard Time", "(UTC+09:00) Osaka, Sapporo, Tokyo", 7 * 3600),
+        ("AUS Eastern Standard Time", "(UTC+10:00) Canberra, Melbourne, Sydney", 8 * 3600),
+    ];
+    st.zones = all.map(|(id, name, _)| Zone { id: id.into(), name: name.into() }).into();
+    let shown = [&all[1], &all[2], &all[4]];
+    st.cfg.status.zones = shown.map(|z| z.0.into()).into();
+    st.clocks = shown.map(|z| Clock { id: z.0.into(), name: places(z.1).into(), ahead: z.2 }).into();
 }
 
 /// A made-up day, so that every view has something to show.

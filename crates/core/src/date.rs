@@ -119,6 +119,15 @@ fn time(minutes: i64, h24: bool, seconds: String) -> String {
     }
 }
 
+/// How far another clock is ahead: `+5:30`, `−7:00`. Nothing for one that shows the same.
+pub fn ahead(secs: i64) -> String {
+    let m = secs.abs() / 60;
+    match m {
+        0 => String::new(),
+        _ => format!("{}{}:{:02}", if secs < 0 { '−' } else { '+' }, m / 60, m % 60),
+    }
+}
+
 /// `1:05`, `1:02:03`.
 pub fn countdown(secs: i64) -> String {
     let s = secs.max(0);
@@ -164,6 +173,10 @@ pub fn exact(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn how_far_other_clocks_are_ahead() {
+        assert_eq!([0, 19_800, -25_200, -1800].map(ahead), ["", "+5:30", "−7:00", "−0:30"]);
+    }
     #[test]
     fn a_reminder_comes_once_and_not_too_late() {
         let (start, ten) = (36_000, 600);

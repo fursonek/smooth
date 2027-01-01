@@ -225,6 +225,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let others = st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| line(f, f));
             [line("", tr("Like Windows"))].into_iter().chain(used).chain([None]).chain(others).collect()
         }
+        Menu::Zones => {
+            let line = |z: &smooth_platform::zones::Zone| {
+                let id = z.id.clone();
+                i(NONE, &z.name, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.status.zones.push(id.clone()))))
+            };
+            st.zones.iter().filter(|z| !st.cfg.status.zones.contains(&z.id)).map(line).collect()
+        }
         Menu::Engine => {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| i(if now == e { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e)));
@@ -396,7 +403,7 @@ fn letters(ui: &mut Ui) {
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
 fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+    matches!(m, Menu::Fonts | Menu::Zones)
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {
@@ -434,7 +441,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         _ => sh.measure(&i.label, 13.0, 400, None).0,
     });
     let cols = columns(m);
-    let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
+    let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_) | Menu::Zones) { 400.0 } else { 320.0 });
     let first = &v[..v.len().div_ceil(cols)];
     let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(first, row_height(ctx, first)) };
     ((w.ceil() + 54.0) * cols as f32 + 14.0, h + 14.0)
@@ -492,6 +499,14 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_zones_without_a_clock_are_offered() {
+        let mut st = crate::ui::tests::state();
+        st.zones = ["A", "B", "C"].map(|z| smooth_platform::zones::Zone { id: z.into(), name: z.to_lowercase() }).into();
+        st.cfg.status.zones = vec!["B".into(), "Gone".into()];
+        let list: Vec<_> = items(&st, crate::ui::tests::screen(1080.0), &Menu::Zones).into_iter().flatten().map(|i| i.label).collect();
+        assert_eq!(list, ["a", "c"]);
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

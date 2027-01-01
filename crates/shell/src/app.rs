@@ -899,6 +899,7 @@ impl App {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
                 let was_day = was.div_euclid(86_400);
                 self.remind(was);
+                self.look_elsewhere();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
@@ -2953,6 +2954,7 @@ impl App {
         match what {
             What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
+            What::Menu(Menu::Zones) => self.st.zones = os::zones::all(),
             _ => {}
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
@@ -3574,6 +3576,9 @@ impl App {
             self.to.badges = now.bar.badges.then(|| badges::start(self.link.post(Msg::Numbers)));
             self.st.numbers.clear();
         }
+        if was.status.zones != now.status.zones {
+            self.look_elsewhere();
+        }
         if was.status.keyboard != now.status.keyboard {
             self.look_at_keyboard();
         }
@@ -3618,6 +3623,11 @@ impl App {
             self.wallpaper();
         }
         self.dirty = topic::ALL;
+    }
+
+    /// How late it is in the other time zones. Summer time begins and ends there on days of their own.
+    fn look_elsewhere(&mut self) {
+        self.st.clocks = os::zones::clocks(&self.st.cfg.status.zones, util::now());
     }
 
     fn watch_sources(&mut self) {

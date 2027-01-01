@@ -80,7 +80,8 @@ While a USB stick, a card or an external disk is plugged in, it has a line there
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
 goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
-you do not need can be hidden, all under *Settings → Islands*.
+you do not need can be hidden, all under *Settings → Islands*. *Clocks for other time zones* there stand in the
+home panel, above the calendar, and in what the clock says when you point at it.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
