@@ -295,12 +295,13 @@ pub fn date_name(st: &State, d: DateShows) -> String {
 }
 
 /// The ways of the pill to rest, with their names.
-pub fn at_rest() -> [(AtRest, &'static str); 6] {
+pub fn at_rest() -> [(AtRest, &'static str); 7] {
     [
         (AtRest::Greeting, tr("Greeting")),
         (AtRest::Date, tr("Date")),
         (AtRest::Weather, tr("Weather")),
         (AtRest::Words, tr("Your own words")),
+        (AtRest::Day, tr("Days until a date")),
         (AtRest::Dot, tr("Only a dot")),
         (AtRest::Nothing, tr("Nothing")),
     ]
@@ -885,6 +886,11 @@ fn pill(l: &mut List) {
     l.select(tr("The pill at rest"), about, label, widest, Menu::AtRest);
     match cfg.pill.at_rest {
         AtRest::Words => l.field(tr("Your own words"), tr("Without any, it greets you"), Field::Words, &super::bar::greeting(st)),
+        AtRest::Day => {
+            let set = cfg.pill.days_left(st.today()).and_then(|_| smooth_core::date::Date::parse(&cfg.pill.day));
+            let about = set.map_or(tr("Its name and the date").into(), |d| format!("{} {}", st.long_date(d), d.y));
+            l.field(tr("The day"), &about, Field::Day, &format!("{} {}", tr("Holiday"), st.today().add(30).key()));
+        }
         AtRest::Weather if cfg.weather.town.is_none() => l.button(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), tr("Choose"), Act::Open(What::Settings(Page::Feeds))),
         _ => {}
     }
@@ -1449,6 +1455,8 @@ mod tests {
             "bar.by_tray",
             "bar.tray_hidden",
             "pill.words",
+            "pill.day",
+            "pill.day_name",
             "pill.quiet",
             "search.own",
             "search.hidden",

@@ -285,6 +285,11 @@ mod tests {
         assert!(width(&st) < greeting);
         st.cfg.pill.words = "word ".repeat(200);
         assert!(width(&st) < 400.0);
+        // The number of days has to be seen, however long the name is, and once they are over it greets.
+        (st.cfg.pill.at_rest, st.cfg.pill.day_name, st.cfg.pill.day) = (AtRest::Day, "Sea".into(), st.today().add(12).key());
+        assert!(width(&st) < greeting);
+        st.cfg.pill.day = st.today().add(-1).key();
+        assert_eq!(width(&st), greeting);
         // Until there is a forecast, the date.
         st.cfg.pill.at_rest = AtRest::Date;
         let date = width(&st);
