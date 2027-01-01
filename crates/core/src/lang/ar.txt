@@ -932,6 +932,7 @@ Ctrl+V puts it where you want it = اضغط Ctrl+V للصق في المكان ا
 What you copied = ما نسخته
 What you copied, with pictures and a search = ما نسخته مع الصور والبحث
 Opens this search. Switched off, that of Windows = يفتح هذا البحث، وعند تعطيله يفتح بحث Windows
+Hides the bar or shows it = يخفي الشريط أو يظهره
 What you copy is not remembered = لا يُحفظ ما تنسخه
 You decide that in the settings, under Privacy = يمكنك تغيير ذلك من قسم الخصوصية في الإعدادات
 Needs “Remember what I copy”, under Privacy = يتطلب «تذكّر ما أنسخه» في قسم الخصوصية

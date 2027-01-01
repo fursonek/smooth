@@ -925,6 +925,7 @@ Ctrl+V puts it where you want it = Ctrl+V একে তোমার চাওয
 What you copied = তুমি যা কপি করেছ
 What you copied, with pictures and a search = কপি করা জিনিস, ছবি আর সার্চসহ
 Opens this search. Switched off, that of Windows = এই সার্চ খোলে। বন্ধ থাকলে Windows-এরটা
+Hides the bar or shows it = বার লুকায় বা দেখায়
 What you copy is not remembered = কপি করা জিনিস মনে রাখা হয় না
 You decide that in the settings, under Privacy = সেটিংসের প্রাইভেসিতে তুমিই ঠিক করো
 Needs “Remember what I copy”, under Privacy = প্রাইভেসিতে “আমি যা কপি করি তা মনে রাখো” দরকার

@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = Ctrl+V setter det inn der du vil ha det
 What you copied = Det du har kopiert
 What you copied, with pictures and a search = Det du har kopiert, med bilder og søk
 Opens this search. Switched off, that of Windows = Åpner dette søket. Slått av åpnes det i Windows
+Hides the bar or shows it = Skjuler eller viser linjen
 What you copy is not remembered = Det du kopierer, huskes ikke
 You decide that in the settings, under Privacy = Det bestemmer du i innstillingene under Personvern
 Needs “Remember what I copy”, under Privacy = Krever «Husk det jeg kopierer» under Personvern

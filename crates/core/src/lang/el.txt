@@ -926,6 +926,7 @@ Ctrl+V puts it where you want it = Το Ctrl+V το βάζει όπου θέλε
 What you copied = Ό,τι αντέγραψες
 What you copied, with pictures and a search = Ό,τι αντέγραψες, με εικόνες και αναζήτηση
 Opens this search. Switched off, that of Windows = Ανοίγει αυτή την αναζήτηση. Αν είναι ανενεργό, εκείνη των Windows
+Hides the bar or shows it = Κρύβει ή εμφανίζει τη γραμμή
 What you copy is not remembered = Ό,τι αντιγράφεις δεν αποθηκεύεται
 You decide that in the settings, under Privacy = Το αποφασίζεις στις ρυθμίσεις, στο Απόρρητο
 Needs “Remember what I copy”, under Privacy = Απαιτεί «Να θυμάται ό,τι αντιγράφω», στο Απόρρητο

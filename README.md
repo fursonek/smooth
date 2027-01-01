@@ -21,7 +21,7 @@ ends, or put them all on one strip of glass from side to side. Icons grow under 
 that can be dragged to where the window should go, a program that wants you turns amber. It appears on every screen, at
 the bottom, at the top or upright at one of the sides. It can hide by itself, always or only while a window reaches it:
 touch the edge of the screen and it comes out from under the pointer, spreading to both sides. If you like, it also comes out
-when a program wants you.
+when a program wants you, and <kbd>Win</kbd>+<kbd>T</kbd> puts it away and brings it back (*Settings → Shortcuts*).
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
@@ -245,8 +245,8 @@ A program in the place of the taskbar sees more than most. None of this leaves y
 
 - **Keys.** To answer <kbd>Win</kbd>, <kbd>Alt</kbd>+<kbd>Tab</kbd>, <kbd>Win</kbd>+<kbd>V</kbd> and the volume keys before Windows does, every key passes through
   [a hook](crates/platform/src/keys.rs), which some virus scanners warn about. It knows which keys are down, picks out its shortcuts and lets the rest through;
-  only while the window switcher is open it takes what you type there. It is gone once the Windows key, Alt+Tab, the volume keys, Win+V and *Small changes*
-  are switched off. The colour picker has one of its own while you choose.
+  only while the window switcher is open it takes what you type there. It is gone once the Windows key, Alt+Tab, the volume keys, Win+V, Win+T and
+  *Small changes* are switched off. The colour picker has one of its own while you choose.
 - **Sound.** While the wave of the music is on the screen, Smooth measures what the speakers play. Nothing is kept but the height of five bars. It never
   records a microphone or a camera, and only asks Windows which programs do.
 - **Screen.** Windows draws the previews of windows itself, without giving Smooth the pictures. Only the colour picker looks at the screen, at the one point

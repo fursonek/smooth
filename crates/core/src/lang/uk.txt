@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = Натисніть Ctrl+V у потрібно
 What you copied = Скопійоване
 What you copied, with pictures and a search = Журнал буфера обміну із зображеннями та пошуком
 Opens this search. Switched off, that of Windows = Відкриває цей пошук. Якщо вимкнено — пошук Windows
+Hides the bar or shows it = Ховає або показує панель
 What you copy is not remembered = Журнал буфера обміну вимкнено
 You decide that in the settings, under Privacy = Увімкніть його в налаштуваннях конфіденційності
 Needs “Remember what I copy”, under Privacy = Увімкніть «Зберігати скопійоване» в розділі «Конфіденційність»

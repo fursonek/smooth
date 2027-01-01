@@ -386,6 +386,10 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// The screens where Win+T made something else of the bar than the settings do: out, or away.
+    put: Vec<(isize, bool)>,
+    /// How long a bar stays that Win+T has brought out for a moment.
+    put_until: Instant,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -593,6 +597,8 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            put: vec![],
+            put_until: Instant::now(),
             game: false,
             xbox: false,
             explorer: taskbar::main_bar(),
@@ -1145,7 +1151,11 @@ impl App {
                 // A window may have come into the corner by now.
                 self.look_around();
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                    let id = s.m.id;
+                    self.revealed = Some(id);
+                    if fetched(&mut self.put, id) {
+                        self.reserve();
+                    }
                     self.look_around();
                 }
             }
@@ -2308,6 +2318,8 @@ impl App {
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
+        // The screens it was about may be gone.
+        self.put.clear();
         self.st.pin_drag = None;
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
@@ -2449,10 +2461,11 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
+        keys::BAR.store(on && g.bar_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || g.bar_key || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2484,11 +2497,13 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        let corner = matches!(c.bar.edge, Edge::Top | Edge::Right);
+        let follow = |m: isize| follows(self.st.hide_on(m), corner, self.wish(m));
+        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
-            s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+            let away = self.put.contains(&(s.m.id, false));
+            s.reserve(&self.st, on && !away && self.st.hide_on(s.m.id) == Hide::Never);
         }
     }
 
@@ -2726,8 +2741,11 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
-        for s in &mut self.screens {
-            let there = matches!(s.edge, Edge::Top | Edge::Right) && self.st.hide_on(s.m.id) != Hide::Never;
+        let over = self.forget_wishes();
+        for n in 0..self.screens.len() {
+            let there = self.leaves(self.screens[n].m.id);
+            let s = &mut self.screens[n];
+            let there = there && matches!(s.edge, Edge::Top | Edge::Right);
             let on = there && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
@@ -2749,25 +2767,101 @@ impl App {
         if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
-        self.aside();
+        // What was only out for a moment does leave from under the pointer: it may be near without being on the bar.
+        self.put_aside(!over);
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        self.put_aside(true);
+    }
+    /// May the bar of this screen be away?
+    fn leaves(&self, id: isize) -> bool {
+        self.wish(id).map_or_else(|| self.st.hide_on(id) != Hide::Never, |out| !out)
+    }
+    /// Whether something that is full screen has this screen to itself.
+    fn full(&self, id: isize) -> bool {
+        if self.game {
+            taken(&self.covered, id)
+        } else {
+            self.covered.contains(&id)
+        }
+    }
+    /// Would the bar be away by the settings alone?
+    fn hides(&self, id: isize) -> bool {
+        self.st.hide_on(id) == Hide::Always || self.reached.contains(&id)
+    }
+    /// Does a program want somebody, and may the bar come out for that?
+    fn called(&self, id: isize) -> bool {
+        self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet()
+    }
+    fn wish(&self, id: isize) -> Option<bool> {
+        self.put.iter().find(|p| p.0 == id).map(|p| p.1)
+    }
+    /// Give the bar back to the settings where Win+T has had its way for long enough. Returns whether its moment is over.
+    fn forget_wishes(&mut self) -> bool {
+        if self.put.is_empty() {
+            return false;
+        }
+        // Only on the bar itself: next to it is the title of a window.
+        let used = matches!(self.hover, Some((_, Slot::Bar(_), _)))
+            || self.finger_on_bar()
+            || self.shown.menu.is_some()
+            || self.panel().is_some_and(|p| !in_the_middle(p))
+            || !matches!(self.grab, crate::input::Grab::None)
+            || self.in_tray_menu();
+        let now = Instant::now();
+        if used {
+            self.put_until = self.put_until.max(now + LEFT);
+        }
+        let left = self.put_until.saturating_duration_since(now);
+        let mut put = std::mem::take(&mut self.put);
+        let before = put.len();
+        put.retain(|&(id, out)| lasts(out, self.hides(id), self.called(id), left.is_zero()));
+        let over = left.is_zero() && put.len() != before;
+        let glance = put.iter().any(|p| p.1);
+        self.put = put;
+        if glance {
+            self.after(Tick::Look, left.as_millis() as u64 + 20);
+        }
+        over
+    }
+    /// Win+T: put the bar away on all screens, or bring it back.
+    pub fn flip_bar(&mut self) {
+        let free: Vec<&Overlay> = self.screens.iter().filter(|s| !self.full(s.m.id)).collect();
+        // The bar somebody is looking at decides: with one screen covered and the other not, only one of them is out.
+        let here = self.here();
+        let Some(out) = free.iter().find(|s| s.m.id == here).or(free.first()).map(|s| s.side == Side::Here) else { return };
+        let put = free.iter().filter_map(|s| Some((s.m.id, put(out, !self.hides(s.m.id) || self.called(s.m.id))?))).collect();
+        (self.put, self.put_until) = (put, Instant::now() + GLANCE);
+        if out {
+            self.revealed = None;
+            // What is open at the bar would keep it.
+            if self.shown.menu.is_some() || self.panel().is_some_and(|p| !in_the_middle(p)) {
+                self.close(!self.soft);
+            }
+        }
+        // Somebody who presses this means it, even with the pointer on the bar.
+        self.put_aside(false);
+        self.reserve();
+        self.look_around();
+    }
+    /// `stay`: the bar does not leave from under the pointer.
+    fn put_aside(&mut self, stay: bool) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
+            let full = self.full(id);
             if self.screens[n].keep_off(&self.st, full) {
                 self.dirty |= topic::CLOCK;
             }
             let s = &self.screens[n];
-            let away = full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id);
+            let away = full || self.wish(id).map_or_else(|| self.hides(id), |out| !out);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if stay && self.wish(id) != Some(false) && away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
             // As the taskbar of Windows does, until somebody has looked.
-            let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
+            let called = away && !full && self.wish(id).is_none() && self.called(id);
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
@@ -3756,10 +3850,12 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
+            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.bar_key);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
+            // Whoever changes when it hides wants to see that.
+            self.put.clear();
             self.take_over();
             self.look_around();
         } else if other_keys(&was, &now) {
@@ -4003,6 +4099,36 @@ fn other_keys(was: &Config, now: &Config) -> bool {
     (was.pill.changes, was.switcher.same_app) != (now.pill.changes, now.switcher.same_app)
 }
 
+/// Does a screen have to know where the window in front goes? Also while Win+T has the bar out for a moment: nobody asks again
+/// when that is over.
+fn follows(hide: Hide, corner: bool, wish: Option<bool>) -> bool {
+    hide == Hide::Covered || corner && (hide == Hide::Always || wish == Some(false))
+}
+/// What Win+T asks for. If the settings alone do that anyway, they have the bar back.
+fn put(out: bool, by_settings: bool) -> Option<bool> {
+    (out == by_settings).then_some(!out)
+}
+/// Somebody went to the edge of this screen for the bar. If Win+T had put it away, that is over, on all screens: from here on
+/// the settings decide, so one that never hides stays.
+fn fetched(put: &mut Vec<(isize, bool)>, id: isize) -> bool {
+    let away = put.contains(&(id, false));
+    if away {
+        put.clear();
+    }
+    away
+}
+/// How long a bar stays that is only out for a moment: if nobody goes to it, and after somebody did.
+const GLANCE: Duration = Duration::from_secs(3);
+const LEFT: Duration = Duration::from_millis(800);
+/// Does it still hold? Not once the settings come to the same by themselves. A bar that hides by itself does so again when it
+/// has been `seen`.
+fn lasts(out: bool, hides: bool, called: bool, seen: bool) -> bool {
+    if out {
+        hides && !seen
+    } else {
+        !hides || called
+    }
+}
 /// Does a game have this screen? One that is not seen on any may have them all.
 fn taken(covered: &[isize], screen: isize) -> bool {
     covered.is_empty() || covered.contains(&screen)
@@ -4155,6 +4281,47 @@ fn flash_action(flashing: isize, flashing_root: isize, active: isize, front: isi
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn win_t_puts_the_bar_away_and_back() {
+        // A bar that never hides: away, and back to what is set.
+        assert_eq!((put(true, true), put(false, true)), (Some(false), None));
+        // One that always hides: out to stay, and back to what is set.
+        assert_eq!((put(false, false), put(true, false)), (Some(true), None));
+    }
+    #[test]
+    fn a_moment_of_win_t_does_not_lose_the_window_in_front() {
+        for wish in [None, Some(true), Some(false)] {
+            assert!(follows(Hide::Covered, false, wish) && follows(Hide::Covered, true, wish));
+            // Only at the top or the right it has to leave a window its buttons.
+            assert!(follows(Hide::Always, true, wish) && !follows(Hide::Always, false, wish));
+        }
+        // One that never hides is only away when it was put away.
+        assert!(follows(Hide::Never, true, Some(false)) && !follows(Hide::Never, true, None));
+        assert!(!follows(Hide::Never, false, Some(false)));
+    }
+    #[test]
+    fn a_bar_fetched_from_the_edge_is_back_for_good() {
+        let mut put = vec![(1, false), (2, false)];
+        assert!(!fetched(&mut put, 3) && put.len() == 2);
+        assert!(fetched(&mut put, 2) && put.is_empty());
+        // One that Win+T has brought out was not away.
+        let mut put = vec![(1, true)];
+        assert!(!fetched(&mut put, 1) && put.len() == 1);
+    }
+    #[test]
+    fn after_win_t_the_bar_still_hides_by_itself() {
+        // Brought out: for a moment, or until the window is gone that was in the way.
+        assert!(lasts(true, true, false, false));
+        assert!(!lasts(true, true, false, true));
+        assert!(!lasts(true, false, false, false));
+        // Put away: until there is a window it would hide from anyway. One that never hides stays away until it is wanted.
+        for seen in [false, true] {
+            assert!(lasts(false, false, false, seen));
+            assert!(!lasts(false, true, false, seen));
+            // Not while a program wants somebody, which would bring it straight back.
+            assert!(lasts(false, true, true, seen));
+        }
+    }
 
     /// As Counter-Strike 2 does in exclusive full screen, with the window of Steam behind it.
     #[test]

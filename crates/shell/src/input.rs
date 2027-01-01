@@ -1826,6 +1826,7 @@ impl App {
             }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Bar => self.flip_bar(),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
@@ -2203,6 +2204,18 @@ impl App {
             self.let_go();
             self.gone(win);
         }
+    }
+    /// Whether a finger is on the bar, or was a moment ago. Unlike the pointer it leaves no hover there.
+    pub fn finger_on_bar(&self) -> bool {
+        let bar = |on| matches!(on, Some((Slot::Bar(_), _)));
+        if let Some(f) = &self.finger {
+            return bar(f.on);
+        }
+        let Some((at, _)) = self.touched.filter(|t| t.1.elapsed() < RESTS) else { return false };
+        self.screens.iter().filter(|s| util::monitor_at(at.0, at.1) == s.m.id).any(|s| {
+            let (x, y) = s.desktop_point(at.0, at.1);
+            bar(s.hit(&self.st, x, y))
+        })
     }
     /// What is under the finger gives way at once, before it is known what the finger wants.
     fn finger_feels(&mut self, at: Option<(f32, f32)>) {

@@ -932,6 +932,7 @@ Ctrl+V puts it where you want it = Ctrl+V آن را در محل دلخواه ق�
 What you copied = آنچه کپی کرده‌اید
 What you copied, with pictures and a search = آنچه کپی کرده‌اید، همراه با تصاویر و جستجو
 Opens this search. Switched off, that of Windows = این جستجو را باز می‌کند. اگر خاموش باشد، جستجوی ویندوز باز می‌شود
+Hides the bar or shows it = نوار را پنهان یا نمایان می‌کند
 What you copy is not remembered = کپی‌های شما به خاطر سپرده نمی‌شوند
 You decide that in the settings, under Privacy = می‌توانید آن را در تنظیمات، بخش حریم خصوصی، تغییر دهید
 Needs “Remember what I copy”, under Privacy = به «به خاطر سپردن کپی‌ها» در بخش حریم خصوصی نیاز دارد

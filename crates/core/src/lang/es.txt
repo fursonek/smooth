@@ -930,6 +930,7 @@ Ctrl+V puts it where you want it = Ctrl+V lo pega donde quieras
 What you copied = Lo que copiaste
 What you copied, with pictures and a search = Lo copiado, con imágenes y búsqueda
 Opens this search. Switched off, that of Windows = Abre esta búsqueda. Si se desactiva, la de Windows
+Hides the bar or shows it = Oculta o muestra la barra
 What you copy is not remembered = No se guarda lo que copias
 You decide that in the settings, under Privacy = Se activa en Configuración, en Privacidad
 Needs “Remember what I copy”, under Privacy = Requiere «Recordar lo que copio», en Privacidad

@@ -925,6 +925,7 @@ Ctrl+V puts it where you want it = Ctrl+V menaruhnya di tempat yang Anda inginka
 What you copied = Yang Anda salin
 What you copied, with pictures and a search = Yang Anda salin, dengan gambar dan pencarian
 Opens this search. Switched off, that of Windows = Membuka pencarian ini. Jika dinonaktifkan, pencarian Windows
+Hides the bar or shows it = Menyembunyikan atau menampilkan bilah
 What you copy is not remembered = Yang Anda salin tidak diingat
 You decide that in the settings, under Privacy = Anda menentukannya di pengaturan, di bagian Privasi
 Needs “Remember what I copy”, under Privacy = Memerlukan “Ingat yang saya salin”, di bagian Privasi

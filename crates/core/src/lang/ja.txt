@@ -926,6 +926,7 @@ Ctrl+V puts it where you want it = Ctrl+V で好きな場所に貼り付けら�
 What you copied = コピーしたもの
 What you copied, with pictures and a search = コピーしたもの。画像表示と検索に対応
 Opens this search. Switched off, that of Windows = この検索を開きます。オフにすると Windows の検索を開きます
+Hides the bar or shows it = バーを隠す、または表示する
 What you copy is not remembered = コピーしたものは記録されません
 You decide that in the settings, under Privacy = 設定の「プライバシー」で変更できます
 Needs “Remember what I copy”, under Privacy = 「プライバシー」の「コピーしたものを覚えておく」が必要です

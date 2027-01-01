@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = Керек жерде Ctrl+V басыңыз
 What you copied = Көшірілгендер
 What you copied, with pictures and a search = Көшірілгендер тарихы: суреттер мен іздеу
 Opens this search. Switched off, that of Windows = Осы іздеуді ашады. Өшірулі болса, Windows іздеуін
+Hides the bar or shows it = Тақтаны жасырады немесе көрсетеді
 What you copy is not remembered = Көшіргеніңіз сақталмайды
 You decide that in the settings, under Privacy = Мұны параметрлердегі «Құпиялылық» бөлімінде таңдайсыз
 Needs “Remember what I copy”, under Privacy = «Құпиялылық» бөліміндегі «Көшіргенімді сақтау» керек

@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = กด Ctrl+V เพื่อวางใน�
 What you copied = รายการที่คัดลอก
 What you copied, with pictures and a search = รายการที่คัดลอก พร้อมรูปภาพและช่องค้นหา
 Opens this search. Switched off, that of Windows = เปิดการค้นหานี้ ถ้าปิดจะเปิดของ Windows
+Hides the bar or shows it = ซ่อนหรือแสดงแถบ
 What you copy is not remembered = ไม่จดจำรายการที่คุณคัดลอก
 You decide that in the settings, under Privacy = ตั้งค่านี้ได้ในหัวข้อความเป็นส่วนตัว
 Needs “Remember what I copy”, under Privacy = ต้องเปิด “จดจำสิ่งที่ฉันคัดลอก” ในหัวข้อความเป็นส่วนตัว

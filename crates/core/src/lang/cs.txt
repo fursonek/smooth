@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = Ctrl+V to vloží, kam potřebujete
 What you copied = Co jste zkopírovali
 What you copied, with pictures and a search = Zkopírované položky, s obrázky a vyhledáváním
 Opens this search. Switched off, that of Windows = Otevírá toto hledání. Po vypnutí to z Windows
+Hides the bar or shows it = Skryje nebo zobrazí lištu
 What you copy is not remembered = Kopírované položky se nezapamatovávají
 You decide that in the settings, under Privacy = Zapnete to v nastavení v sekci Soukromí
 Needs “Remember what I copy”, under Privacy = Vyžaduje „Pamatovat si, co kopíruji“ v sekci Soukromí

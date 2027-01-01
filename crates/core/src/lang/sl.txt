@@ -928,6 +928,7 @@ Ctrl+V puts it where you want it = Ctrl+V jo prilepi, kamor želiš
 What you copied = Kopirana vsebina
 What you copied, with pictures and a search = Kopirana vsebina s slikami in iskanjem
 Opens this search. Switched off, that of Windows = Odpre to iskanje. Izklopljeno: iskanje Windows
+Hides the bar or shows it = Skrije ali prikaže vrstico
 What you copy is not remembered = Kopirana vsebina se ne shranjuje
 You decide that in the settings, under Privacy = To določiš v nastavitvah pod Zasebnost
 Needs “Remember what I copy”, under Privacy = Potrebuje »Zapomni si, kar kopiram« pod Zasebnost

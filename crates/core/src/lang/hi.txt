@@ -922,6 +922,7 @@ Ctrl+V puts it where you want it = Ctrl+V इसे वहाँ रखता �
 What you copied = आपका कॉपी किया हुआ
 What you copied, with pictures and a search = आपका कॉपी किया हुआ, चित्रों और खोज के साथ
 Opens this search. Switched off, that of Windows = इससे यह खोज खुलती है। बंद होने पर Windows की खोज
+Hides the bar or shows it = बार को छिपाता या दिखाता है
 What you copy is not remembered = आपका कॉपी किया याद नहीं रखा जाता
 You decide that in the settings, under Privacy = इसे आप सेटिंग में, गोपनीयता के अंतर्गत तय करते हैं
 Needs “Remember what I copy”, under Privacy = गोपनीयता में “मेरा कॉपी किया याद रखें” ज़रूरी है

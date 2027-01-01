@@ -928,6 +928,7 @@ Ctrl+V puts it where you want it = Ctrl+V įdeda jį ten, kur nori
 What you copied = Ką nukopijavai
 What you copied, with pictures and a search = Ką nukopijavai, su paveikslėliais ir ieška
 Opens this search. Switched off, that of Windows = Atidaro šią iešką. Išjungus – „Windows“ iešką
+Hides the bar or shows it = Paslepia arba parodo juostą
 What you copy is not remembered = Tai, ką kopijuoji, neįsimenama
 You decide that in the settings, under Privacy = Tai nustatysi nustatymuose, skiltyje „Privatumas“
 Needs “Remember what I copy”, under Privacy = Reikia „Prisiminti, ką kopijuoju“ skiltyje „Privatumas“

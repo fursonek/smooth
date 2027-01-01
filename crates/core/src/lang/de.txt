@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = Strg+V fügt es dort ein, wo du möchtest
 What you copied = Zwischenablage-Verlauf
 What you copied, with pictures and a search = Kopierte Inhalte mit Bildern und Suche
 Opens this search. Switched off, that of Windows = Öffnet diese Suche. Ausgeschaltet die von Windows
+Hides the bar or shows it = Blendet die Leiste aus oder ein
 What you copy is not remembered = Kopiertes wird nicht gespeichert
 You decide that in the settings, under Privacy = Änderbar unter Einstellungen → Datenschutz
 Needs “Remember what I copy”, under Privacy = Benötigt „Kopiertes merken“ unter Datenschutz

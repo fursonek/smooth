@@ -926,6 +926,7 @@ Ctrl+V puts it where you want it = 按 Ctrl+V 粘贴到目标位置
 What you copied = 剪贴板历史记录
 What you copied, with pictures and a search = 查看和搜索复制过的内容，包括图片
 Opens this search. Switched off, that of Windows = 打开这里的搜索。关闭后打开 Windows 的搜索
+Hides the bar or shows it = 隐藏或显示任务栏
 What you copy is not remembered = 剪贴板历史记录已关闭
 You decide that in the settings, under Privacy = 可在“设置”中的“隐私”页面开启
 Needs “Remember what I copy”, under Privacy = 请在“隐私”中开启“记住我复制的内容”

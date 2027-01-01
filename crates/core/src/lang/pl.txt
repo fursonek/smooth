@@ -926,6 +926,7 @@ Ctrl+V puts it where you want it = Ctrl+V wklei to, gdzie chcesz
 What you copied = To, co skopiowano
 What you copied, with pictures and a search = Skopiowane rzeczy, z obrazami i wyszukiwaniem
 Opens this search. Switched off, that of Windows = Otwiera to wyszukiwanie. Po wyłączeniu to z Windows
+Hides the bar or shows it = Chowa lub pokazuje pasek
 What you copy is not remembered = Skopiowane rzeczy nie są zapamiętywane
 You decide that in the settings, under Privacy = Włączysz to w ustawieniach, w Prywatności
 Needs “Remember what I copy”, under Privacy = Wymaga „Zapamiętuj, co kopiuję” w Prywatności

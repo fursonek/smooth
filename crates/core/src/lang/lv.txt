@@ -928,6 +928,7 @@ Ctrl+V puts it where you want it = Ctrl+V ievieto to, kur vēlies
 What you copied = Ko nokopēji
 What you copied, with pictures and a search = Nokopētais ar attēliem un meklēšanu
 Opens this search. Switched off, that of Windows = Atver šo meklēšanu. Izslēgta: Windows meklēšana
+Hides the bar or shows it = Paslēpj vai parāda joslu
 What you copy is not remembered = Nokopētais netiek atcerēts
 You decide that in the settings, under Privacy = To vari izvēlēties iestatījumos, sadaļā Konfidencialitāte
 Needs “Remember what I copy”, under Privacy = Vajag “Atcerēties, ko kopēju” sadaļā Konfidencialitāte

@@ -926,6 +926,7 @@ Ctrl+V puts it where you want it = 按 Ctrl+V 即可貼到需要的地方
 What you copied = 複製過的內容
 What you copied, with pictures and a search = 查看複製過的內容，包含圖片與搜尋功能
 Opens this search. Switched off, that of Windows = 開啟這裡的搜尋。關閉後開啟 Windows 的搜尋
+Hides the bar or shows it = 隱藏或顯示工具列
 What you copy is not remembered = 目前不會記住你複製的內容
 You decide that in the settings, under Privacy = 你可以在設定的「隱私權」中開啟
 Needs “Remember what I copy”, under Privacy = 需要開啟「隱私權」中的「記住我複製的內容」

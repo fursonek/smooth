@@ -929,6 +929,7 @@ Ctrl+V puts it where you want it = Ctrl+V le colle où vous voulez
 What you copied = Historique du presse-papiers
 What you copied, with pictures and a search = Historique du presse-papiers avec images et recherche
 Opens this search. Switched off, that of Windows = Ouvre cette recherche. Désactivé, celle de Windows
+Hides the bar or shows it = Masque ou affiche la barre
 What you copy is not remembered = L'historique du presse-papiers est désactivé
 You decide that in the settings, under Privacy = Activez-le dans Paramètres → Confidentialité
 Needs “Remember what I copy”, under Privacy = Requiert « Mémoriser ce que je copie » dans Confidentialité

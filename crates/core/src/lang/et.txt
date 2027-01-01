@@ -926,6 +926,7 @@ Ctrl+V puts it where you want it = Ctrl+V paneb selle sinna, kuhu soovid
 What you copied = Mida kopeerisid
 What you copied, with pictures and a search = Kopeeritu koos piltide ja otsinguga
 Opens this search. Switched off, that of Windows = Avab selle otsingu. Väljas: Windowsi otsing
+Hides the bar or shows it = Peidab riba või toob selle välja
 What you copy is not remembered = Kopeeritut ei jäeta meelde
 You decide that in the settings, under Privacy = Seda otsustad sätetes jaotises Privaatsus
 Needs “Remember what I copy”, under Privacy = Vajab sätet „Jäta meelde, mida kopeerin“ jaotises Privaatsus

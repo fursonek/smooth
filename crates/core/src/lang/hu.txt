@@ -924,6 +924,7 @@ Ctrl+V puts it where you want it = A Ctrl+V oda teszi, ahová szeretnéd
 What you copied = Amit másoltál
 What you copied, with pictures and a search = Amit másoltál, képekkel és kereséssel
 Opens this search. Switched off, that of Windows = Ezt a keresőt nyitja meg. Kikapcsolva a Windowsét
+Hides the bar or shows it = Elrejti vagy megjeleníti a sávot
 What you copy is not remembered = Amit másolsz, arra nem emlékszik
 You decide that in the settings, under Privacy = Ezt a beállításokban döntöd el, az Adatvédelem alatt
 Needs “Remember what I copy”, under Privacy = Szükséges hozzá az „Emlékezzen arra, amit másolok” az Adatvédelem alatt

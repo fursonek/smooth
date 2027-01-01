@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = Ctrl+V ile istediğiniz yere yapıştırın
 What you copied = Kopyaladıklarınız
 What you copied, with pictures and a search = Kopyaladıklarınız, resimler ve arama
 Opens this search. Switched off, that of Windows = Bu aramayı açar. Kapalıyken Windows aramasını
+Hides the bar or shows it = Çubuğu gizler veya gösterir
 What you copy is not remembered = Kopyaladıklarınız saklanmıyor
 You decide that in the settings, under Privacy = Ayarlardaki Gizlilik bölümünden açabilirsiniz
 Needs “Remember what I copy”, under Privacy = Gizlilik bölümünde “Kopyaladıklarımı hatırla” açık olmalı

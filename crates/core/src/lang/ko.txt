@@ -925,6 +925,7 @@ Ctrl+V puts it where you want it = Ctrl+V로 원하는 곳에 붙여넣으세요
 What you copied = 복사한 내용
 What you copied, with pictures and a search = 이미지를 포함한 복사 내역을 검색할 수 있습니다
 Opens this search. Switched off, that of Windows = 이 검색을 엽니다. 끄면 Windows 검색을 엽니다
+Hides the bar or shows it = 바를 숨기거나 표시합니다
 What you copy is not remembered = 복사한 내용을 저장하지 않습니다
 You decide that in the settings, under Privacy = 설정의 개인 정보에서 선택할 수 있습니다
 Needs “Remember what I copy”, under Privacy = 개인 정보에서 ‘복사한 항목 기억’를 켜야 합니다

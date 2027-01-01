@@ -929,6 +929,7 @@ Ctrl+V puts it where you want it = Ctrl+V го поставя, където ис
 What you copied = Копираното
 What you copied, with pictures and a search = Копираното, с картини и търсене
 Opens this search. Switched off, that of Windows = Отваря това търсене. Изключено – търсенето на Windows
+Hides the bar or shows it = Скрива или показва лентата
 What you copy is not remembered = Копираното не се запомня
 You decide that in the settings, under Privacy = Решаваш това в настройките, в „Поверителност“
 Needs “Remember what I copy”, under Privacy = Изисква „Запомняне на копираното“ в „Поверителност“

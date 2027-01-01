@@ -24,6 +24,8 @@ pub enum Key {
     Search,
     /// Win+V: what was copied.
     Clips,
+    /// Win+T: put the bar away, or bring it back.
+    Bar,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -56,6 +58,7 @@ pub static SAME_APP: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
+pub static BAR: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
@@ -155,6 +158,7 @@ struct On {
     volume: bool,
     clips: bool,
     search: bool,
+    bar: bool,
     notes: bool,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
@@ -375,6 +379,7 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
+                    0x54 if on.bar && !self.shift => Some(Key::Bar),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
@@ -550,6 +555,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     search: SEARCH.load(Relaxed),
+                    bar: BAR.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
@@ -679,8 +685,21 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        bar: true,
+        notes: true,
+        switching: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -845,6 +864,22 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()), "Win+S is that of Windows");
         let v = run(&mut Machine::default(), &On { notes: false, ..ALL }, &[(LWIN, true), (0x4E, true), (0x4E, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_t_is_for_the_bar_if_wanted() {
+        let press = [(LWIN, true), (VK_T.0, true), (VK_T.0, true), (VK_T.0, false), (LWIN, false)];
+        // With and without the Windows key itself. Holding it does not make the bar come and go.
+        for on in [ALL, On { win: false, ..ALL }] {
+            let v = run(&mut Machine::default(), &on, &press);
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Bar) });
+            assert!(v[2].swallow && v[3].swallow && v[2..].iter().all(|v| v.key.is_none()));
+        }
+        assert!(run(&mut Machine::default(), &On { bar: false, ..ALL }, &press)[1..4].iter().all(|v| *v == Verdict::default()));
+        // Others have Win+Shift+T and Win+Ctrl+T.
+        for with in [VK_LSHIFT.0, VK_LCONTROL.0] {
+            let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (with, true), (VK_T.0, true)]);
+            assert_eq!(v[2], Verdict::default());
+        }
     }
     #[test]
     fn what_was_copied() {

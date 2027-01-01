@@ -927,6 +927,7 @@ Ctrl+V puts it where you want it = Ctrl+V liittää sen haluamaasi paikkaan
 What you copied = Mitä kopioit
 What you copied, with pictures and a search = Kopioimasi asiat kuvineen ja hakuineen
 Opens this search. Switched off, that of Windows = Avaa tämän haun. Kun tämä on pois päältä, Windowsin haun
+Hides the bar or shows it = Piilottaa palkin tai näyttää sen
 What you copy is not remembered = Kopioimaasi ei muisteta
 You decide that in the settings, under Privacy = Päätät siitä asetuksissa kohdassa Tietosuoja
 Needs “Remember what I copy”, under Privacy = Vaatii asetuksen ”Muista kopioimani” kohdassa Tietosuoja

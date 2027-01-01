@@ -924,6 +924,7 @@ Ctrl+V puts it where you want it = Ctrl+V îl pune unde vrei
 What you copied = Ce ai copiat
 What you copied, with pictures and a search = Ce ai copiat, cu imagini și căutare
 Opens this search. Switched off, that of Windows = Deschide această căutare. Dezactivat, pe cea din Windows
+Hides the bar or shows it = Ascunde sau afișează bara
 What you copy is not remembered = Ce copiezi nu este ținut minte
 You decide that in the settings, under Privacy = Decizi asta în setări, la Confidențialitate
 Needs “Remember what I copy”, under Privacy = Necesită „Ține minte ce copiez”, la Confidențialitate

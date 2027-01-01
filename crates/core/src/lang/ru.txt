@@ -928,6 +928,7 @@ Ctrl+V puts it where you want it = Нажмите Ctrl+V в нужном мес�
 What you copied = Скопированное
 What you copied, with pictures and a search = История буфера обмена с изображениями и поиском
 Opens this search. Switched off, that of Windows = Открывает этот поиск. Если выключено, поиск Windows
+Hides the bar or shows it = Скрывает или показывает панель
 What you copy is not remembered = История буфера обмена отключена
 You decide that in the settings, under Privacy = Включите её в настройках конфиденциальности
 Needs “Remember what I copy”, under Privacy = Включите «Сохранять скопированное» в разделе «Конфиденциальность»
