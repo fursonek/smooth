@@ -510,6 +510,7 @@ pub fn body(ui: &mut Ui) {
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
                 s.role = Role::Toggle(t.done);
+                s.tip = Some(t.text.clone());
                 r.cut_left(8.0);
                 let b = r.cut_left(20.0).center(18.0, 18.0);
                 if t.done {
@@ -722,6 +723,17 @@ mod tests {
         (1..=n)
             .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
             .collect()
+    }
+
+    #[test]
+    fn a_long_to_do_shows_its_whole_text_when_pointed_at() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.tab = Tab::Todo;
+        let text = "Send the signed contract and the updated invoice to the customer before Friday";
+        st.todos.push(smooth_core::store::Todo { text: text.into(), done: false, day: st.day });
+        let row = easel.draw(&st, screen(1080.0), (420.0, 400.0), body).spots.into_iter().find(|s| matches!(s.act, Act::TodoDone(0))).unwrap();
+        assert_eq!(row.tip.as_deref(), Some(text));
     }
 
     #[test]

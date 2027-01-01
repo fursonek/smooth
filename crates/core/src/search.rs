@@ -256,6 +256,20 @@ pub fn as_url(q: &str) -> Option<String> {
             return (!host.is_empty() && !host.starts_with(':')).then(|| q.to_string());
         }
     }
+    let authority = q.split(['/', '?', '#']).next()?;
+    // Bracketed IPv6 addresses contain colons of their own, so the port follows the closing bracket.
+    if let Some(inside) = authority.strip_prefix('[') {
+        let (addr, after) = inside.split_once(']')?;
+        let ip: std::net::Ipv6Addr = addr.parse().ok()?;
+        if let Some(port) = after.strip_prefix(':') {
+            port.parse::<u16>().ok()?;
+        } else if !after.is_empty() {
+            return None;
+        }
+        let first = ip.segments()[0];
+        let near = ip.is_loopback() || (first & 0xffc0) == 0xfe80 || (first & 0xfe00) == 0xfc00 || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback() || v4.is_private() || v4.is_link_local());
+        return Some(format!("{}://{q}", if near { "http" } else { "https" }));
+    }
     let host = q.split(['/', '?', '#']).next()?;
     let (host, port) = host.split_once(':').unwrap_or((host, "443"));
     port.parse::<u16>().ok()?;
@@ -411,6 +425,15 @@ mod tests {
         }
         assert_eq!(as_url("1.1.1.1").as_deref(), Some("https://1.1.1.1"));
         for q in ["1.2.3", "300.1.1.1", "192.168.1.1:x", "localhost.txt"] {
+            assert_eq!(as_url(q), None, "{q}");
+        }
+        for q in ["[::1]", "[::1]:3000/app", "[fd00::1]", "[fe80::1]:8080", "[::ffff:192.168.1.1]"] {
+            assert_eq!(as_url(q), Some(format!("http://{q}")), "{q}");
+        }
+        for q in ["[2606:4700:4700::1111]", "[2606:4700:4700::1111]:8443/x"] {
+            assert_eq!(as_url(q), Some(format!("https://{q}")), "{q}");
+        }
+        for q in ["[::1", "[::1]:", "[::1]:99999", "[::1]abc", "[gg::1]", "[::1]:x"] {
             assert_eq!(as_url(q), None, "{q}");
         }
         assert_eq!(as_url("hello world.com"), None);
