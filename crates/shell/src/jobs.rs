@@ -103,6 +103,8 @@ pub enum Msg {
     Recent(Vec<(String, String)>),
     /// The last files of the app whose menu was opened.
     Documents(u64, Vec<String>),
+    /// The phone Phone Link is linked to, read for the Start panel.
+    Phone(os::phone::Phone),
     Files(String, Vec<os::files::Hit>),
     Weather(u64, Option<Weather>),
     Towns(u64, Vec<Town>),
@@ -423,6 +425,12 @@ pub fn forget_recent(link: &Link, path: String) {
         os::apps::forget_recent(&path);
         link.send(Msg::Recent(os::apps::recent(6)))
     });
+}
+/// Read Phone Link's companion card away from the interface. Only asked for
+/// when Start opens, so nothing runs while the panel is away.
+pub fn phone(link: &Link) {
+    let link = link.clone();
+    thread("phone", move || link.send(Msg::Phone(os::phone::read())));
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

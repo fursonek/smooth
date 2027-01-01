@@ -999,6 +999,8 @@ pub struct SearchCfg {
     pub folders: bool,
     /// App ids that are not among them; the search still finds those.
     pub hidden: Vec<String>,
+    /// The Phone Link companion beside Start, while a phone is connected.
+    pub phone_link: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1265,6 +1267,7 @@ impl Default for SearchCfg {
             apps_as: AppsAs::Grid,
             folders: false,
             hidden: vec![],
+            phone_link: true,
         }
     }
 }

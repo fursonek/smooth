@@ -2015,6 +2015,10 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
+            Msg::Phone(phone) => {
+                st.phone = PhoneState::from_phone(phone);
+                self.dirty |= topic::VIEW;
+            }
             Msg::Files(q, v) => {
                 if st.query(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
@@ -3008,6 +3012,9 @@ impl App {
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
+                }
+                if self.st.cfg.search.phone_link {
+                    jobs::phone(&self.link);
                 }
             }
             What::Clips => self.open_clips(),
