@@ -15,6 +15,7 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
+use smooth_core::rewrite::Rewrite;
 use smooth_core::secrets::looks_secret;
 use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
 use smooth_platform::image::Pixels;
@@ -352,6 +353,14 @@ impl App {
         self.keep(k.clone());
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
+    }
+    /// The other version becomes the newest thing on the list, and is pasted from there.
+    pub fn paste_rewritten(&mut self, id: u64, how: Rewrite) {
+        let Some(t) = self.st.stash.get(id).and_then(|i| i.rewritten(how)) else { return };
+        self.keep(StashKind::Text(t));
+        if let Some(new) = self.st.stash.items.first().map(|i| i.id) {
+            self.paste(new);
+        }
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.

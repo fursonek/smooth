@@ -1,6 +1,7 @@
 //! What was copied, newest first: texts, files, pictures, codes from messages.
 use crate::color::Color;
-use crate::i18n::tr;
+use crate::i18n::{language_code, tr};
+use crate::rewrite::Rewrite;
 use crate::search::plain;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::HashSet;
@@ -98,6 +99,11 @@ impl StashItem {
         let StashKind::Text(t) = &self.kind else { return None };
         let t = t.trim();
         (t.len() == 7 && t.starts_with('#')).then(|| Color::parse(t)).flatten()
+    }
+    /// Another version of it, if it is a text and that one differs.
+    pub fn rewritten(&self, how: Rewrite) -> Option<String> {
+        let StashKind::Text(t) = &self.kind else { return None };
+        how.of(t, language_code() == "tr").filter(|_| self.color().is_none())
     }
     /// The beginning of a text in one line.
     pub fn line(&self) -> String {
