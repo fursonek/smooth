@@ -1553,8 +1553,7 @@ impl App {
                 s.land(Island::Pill, self.motion);
             }
         }
-        st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
-        st.track = t;
+        st.hear(t);
         self.dirty |= topic::MEDIA;
         self.lyrics();
         if self.st.track.is_none() && self.panel() == Some(&What::Player) {
