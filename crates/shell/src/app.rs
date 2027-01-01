@@ -263,6 +263,8 @@ struct Devices {
     fresh: bool,
     /// When to read them again.
     next: Instant,
+    /// Those whose low battery has been named already, so that they are told about once.
+    told: HashSet<String>,
 }
 
 pub struct Services {
@@ -630,7 +632,7 @@ impl App {
             apps_at: None,
             apps_again: vec![],
             config_at,
-            devices: Devices { watched: false, fresh: false, next: Instant::now() },
+            devices: Devices { watched: false, fresh: false, next: Instant::now(), told: HashSet::new() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             reminded_at: start_now,
@@ -1804,8 +1806,13 @@ impl App {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
+                    // A battery that has just run low is named once, until it has been charged again.
+                    let low = if st.cfg.status.devices { smooth_core::bluetooth::low(&n.devices, &mut self.devices.told) } else { vec![] };
                     st.net = n;
                     self.dirty |= topic::NET;
+                    for (name, percent) in low {
+                        self.say(tr("Battery"), &format!("{name} · {}", smooth_core::i18n::percent(percent)));
+                    }
                 }
             }
             Msg::Screens(v) => {

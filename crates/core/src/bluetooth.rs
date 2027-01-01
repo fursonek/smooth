@@ -1,5 +1,8 @@
 //! Bluetooth devices: what each one is, and which of the batteries Windows knows belongs to it.
 
+use crate::config::Status;
+use std::collections::HashSet;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeviceKind {
     #[default]
@@ -150,6 +153,33 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
     all
 }
 
+/// Which devices have just run low, and have not been told about yet. `told` is kept between reads: one that stays low
+/// is named once, and again only after it was charged, or is paired anew.
+pub fn low(devices: &[Bluetooth], told: &mut HashSet<String>) -> Vec<(String, u8)> {
+    let key = |d: &Bluetooth| if d.container == 0 { d.name.clone() } else { format!("{:x}", d.container) };
+    let mut now = vec![];
+    for d in devices {
+        let k = key(d);
+        match d.connected.then_some(d.battery).flatten() {
+            Some(v) if v <= Status::LOW => {
+                if told.insert(k) {
+                    now.push((d.name.clone(), v));
+                }
+            }
+            // Charged again. A little above the line, so that a battery that reads one thing and then another is not
+            // named twice.
+            Some(v) if v > Status::LOW + 5 => {
+                told.remove(&k);
+            }
+            _ => {}
+        }
+    }
+    // One that is no longer paired starts anew, should it ever come back.
+    let paired: HashSet<String> = devices.iter().map(key).collect();
+    told.retain(|k| paired.contains(k));
+    now
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +272,29 @@ mod tests {
         let d = |name: &str, connected, battery| Bluetooth { name: name.into(), connected, battery, ..Default::default() };
         let all = [d("a", true, Some(90)), d("b", true, Some(12)), d("c", true, None), d("d", true, Some(100)), d("e", true, Some(50)), d("f", false, Some(1))];
         assert_eq!(rings(&all).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
+    }
+    #[test]
+    fn a_low_battery_is_named_once_until_it_is_charged() {
+        let d = |connected, battery| Bluetooth { name: "Buds".into(), container: 7, connected, battery, ..Default::default() };
+        let mut told = HashSet::new();
+        let mut all = [d(true, Some(19))];
+        assert_eq!(low(&all, &mut told), [("Buds".into(), 19)], "it has run low");
+        assert!(low(&all, &mut told).is_empty(), "and that is enough");
+        all[0].battery = Some(15);
+        assert!(low(&all, &mut told).is_empty(), "lower still, and no second word");
+        all[0].connected = false;
+        assert!(low(&all, &mut told).is_empty(), "away, it is not told about");
+        all[0].connected = true;
+        assert!(low(&all, &mut told).is_empty(), "and back, it is not told about again");
+        all[0].battery = Some(22);
+        assert!(low(&all, &mut told).is_empty(), "a little above the line is not charged");
+        all[0].battery = Some(40);
+        let _ = low(&all, &mut told);
+        all[0].battery = Some(20);
+        assert_eq!(low(&all, &mut told), [("Buds".into(), 20)], "charged, and low again");
+        let none: [Bluetooth; 0] = [];
+        let _ = low(&none, &mut told);
+        all[0].battery = Some(10);
+        assert_eq!(low(&all, &mut told), [("Buds".into(), 10)], "paired again, it starts anew");
     }
 }
