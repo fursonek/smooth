@@ -6,7 +6,7 @@ use smooth_core::color::Color;
 use smooth_core::Rect;
 
 /// Words in the name of a service, and its outlines: `x y x y;x y`.
-const MARKS: [(&str, &str); 9] = [
+const MARKS: [(&str, &str); 10] = [
     (
         "claude|anthropic",
         "47 160 94 133 95 131 94 130 11 126 5 125 0 118 1 114 5 111 95 118 96 116 93 114 44 81 24 67 20 62 18 52 25 45 36 46 93 89 94 88 94 87 79 60 58 25 55 11 63 1 67 0 77 1 81 5 \
@@ -70,6 +70,10 @@ const MARKS: [(&str, &str); 9] = [
         "168 18 168 38 149 37 135 38 120 41 112 44 97 50 89 55 54 79 38 88 18 96 0 99 0 141 19 145 36 152 53 161 79 180 95 190 103 193 119 199 126 200 141 202 166 202 166 222 239 \
          180 166 138 166 160 149 160 134 159 124 157 115 152 67 120 111 91 126 83 135 81 145 80 168 80 168 102 240 60",
     ),
+    (
+        "muse|meta",
+        "69 40 50 44 34 55 20 71 10 91 4 109 1 125 0 154 6 177 11 185 18 192 30 198 48 200 60 197 70 191 87 172 95 158 97 157 120 115 155 173 167 187 176 194 188 199 203 200 219 195 229 186 236 173 240 154 240 134 238 117 235 104 226 80 218 67 207 55 201 50 185 42 174 40 163 41 151 46 141 53 123 74 104 53 95 47 83 42;171 61 176 61 186 65 198 76 206 90 212 106 217 134 217 154 212 168 209 171 202 174 196 174 189 171 181 163 135 90 149 71 160 63;69 66 79 68 88 73 98 83 108 97 64 163 58 169 51 173 41 174 36 172 31 167 26 153 26 134 30 112 45 80 54 71 62 67",
+    ),
 ];
 
 pub fn known(maker: &str) -> Option<&'static str> {
@@ -107,7 +111,7 @@ mod tests {
     }
     #[test]
     fn services_are_known_by_their_names() {
-        assert!(["Claude", "OpenAI API", "GitHub Copilot", "Mistral Vibe", "DeepSeek"].iter().all(|m| known(m).is_some()));
+        assert!(["Claude", "OpenAI API", "GitHub Copilot", "Mistral Vibe", "DeepSeek", "Muse"].iter().all(|m| known(m).is_some()));
         assert!(known("Budget").is_none() && known("").is_none());
     }
 }
