@@ -376,7 +376,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
                 r.link = meeting(&place).map(str::to_string).or(r.link.take());
                 r.place = place.chars().take(PLACE).collect();
             }
-            "DESCRIPTION" | "URL" | "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" => r.link = r.link.take().or_else(|| meeting(&unescape(val)).map(str::to_string)),
+            "DESCRIPTION" | "URL" | "CONFERENCE" | "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" => r.link = r.link.take().or_else(|| meeting(&unescape(val)).map(str::to_string)),
             "DTSTART" => r.start = read(params, val),
             "DTEND" => r.end = read(params, val).map(|(t, _, zone)| (t, zone)),
             "DURATION" => {
@@ -653,6 +653,8 @@ mod tests {
         let of = |line: &str| events(&format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261224T100000\n{line}\nEND:VEVENT"), day, day.add(1), &|u| u)[0].link.clone();
         assert_eq!(of("DESCRIPTION:Hi\\n\\nhttps://teams.microsoft.com/l/1\\nBye").as_deref(), Some("https://teams.microsoft.com/l/1"));
         assert_eq!(of("LOCATION:https://meet.jit.si/a").as_deref(), Some("https://meet.jit.si/a"));
+        assert_eq!(of("CONFERENCE;VALUE=URI;FEATURE=VIDEO:https://meet.google.com/abc-defg-hij").as_deref(), Some("https://meet.google.com/abc-defg-hij"));
+        assert_eq!(of("CONFERENCE;VALUE=URI:https://example.com/room"), None);
         assert_eq!(of("LOCATION:Room 2"), None);
     }
     #[test]
