@@ -460,6 +460,8 @@ talking to Explorer until it is started again. How far a program is with somethi
 The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
 changes there the same way.
 
+Only the switch of Smooth decides whether they are shown (`bar.badges`), not the one for the taskbar of Windows.
+
 ## Search
 
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters
