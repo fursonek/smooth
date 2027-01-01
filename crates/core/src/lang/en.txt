@@ -27,3 +27,5 @@
 @add_plain = at, @
 @add_midday = noon
 @add_tonight = tonight
+Ask Muse Code for its limits = Ask Muse Code for its limits
+Muse Code was not found on this computer = Muse Code was not found on this computer

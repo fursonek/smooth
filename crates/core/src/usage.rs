@@ -9,7 +9,7 @@ mod asked;
 mod money;
 mod orca;
 mod saved;
-pub use asked::{claude_report, codex_report, Report};
+pub use asked::{claude_report, codex_report, muse_report, Report};
 pub use money::Money;
 pub use orca::orca;
 

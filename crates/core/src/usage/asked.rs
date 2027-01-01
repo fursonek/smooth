@@ -94,6 +94,28 @@ pub fn codex_report(answer: &Value, seen: i64) -> Report {
     report("codex", "Codex", windows.into_iter().flatten().collect(), seen)
 }
 
+/// The answer of Muse Code to `muse usage --json`. It signs in by itself and runs no model turn.
+pub fn muse_report(json: &str, seen: i64) -> Report {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return Report::Nothing };
+    let Some(a) = v.get("allowance").filter(|a| a.is_object()) else { return Report::Nothing };
+    let window = |k: &str, usual: i64| {
+        let w = a.get(k)?;
+        Some(Window {
+            used: percentage(w, &["usedPercent"])?.clamp(0.0, 100.0),
+            resets_at: num(w, &["resetsAtMs"]).map_or(0, |ms| secs(ms / 1000.0)),
+            length: num(w, &["windowDurationMins"]).filter(|m| *m > 0.0).map_or(usual, |m| length(Some(m))),
+            ..Default::default()
+        })
+    };
+    let windows: Vec<_> = [window("window", 5 * 3600), window("weekly", 7 * DAY)].into_iter().flatten().collect();
+    if windows.is_empty() {
+        return Report::Nothing;
+    }
+    // When it read the numbers itself, unless that is in the future.
+    let seen = num(a, &["asOfMs"]).map_or(seen, |ms| seen.min(secs(ms / 1000.0)));
+    Report::Limits(Plan { id: "muse".into(), name: "Muse Code".into(), maker: "Muse".into(), windows, seen, ..Default::default() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::merge;
@@ -175,5 +197,17 @@ mod tests {
         assert_eq!(of(r#"{"unit":"usd","used":"12.50","limit":"unlimited","remainingPercent":100}"#), Report::Nothing);
         let Report::Limits(p) = of(r#"{"used":"1","limit":"0"}"#) else { panic!() };
         assert_eq!(p.windows[0].used, 100.0, "none at all is none left");
+    }
+
+    #[test]
+    fn reads_what_muse_code_answers() {
+        let told =
+            r#"{"schemaVersion":1,"allowance":{"tier":"Muse Code Power Usage","window":{"usedPercent":12,"resetsAtMs":700000},"weekly":{"usedPercent":3.5,"resetsAtMs":900000000},"asOfMs":600000}}"#;
+        let Report::Limits(p) = muse_report(told, 900) else { panic!() };
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("muse", "Muse Code", "Muse", 600));
+        assert_eq!(p.windows, [win(12.0, 700, 5 * 3600), win(3.5, 900000, 7 * DAY)]);
+        for none in ["", "error", r#"{"allowance":null}"#, r#"{"allowance":{"window":null,"weekly":null}}"#] {
+            assert_eq!(muse_report(none, 0), Report::Nothing, "{none}");
+        }
     }
 }

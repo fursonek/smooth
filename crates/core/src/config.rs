@@ -1064,9 +1064,12 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Read what Muse Code tells when asked.
+    pub muse: bool,
     /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
     pub ask_claude: bool,
     pub ask_codex: bool,
+    pub ask_muse: bool,
     /// Read what Orca writes down.
     pub orca: bool,
     /// Files and https addresses with numbers of one's own.
@@ -1320,8 +1323,10 @@ impl Default for Ai {
             t3: true,
             claude: true,
             codex: true,
+            muse: true,
             ask_claude: false,
             ask_codex: false,
+            ask_muse: false,
             orca: false,
             sources: vec![],
             number: Number::Fullest,

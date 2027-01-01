@@ -953,3 +953,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Ask Muse Code for its limits = Ask Muse Code for its limits
+Muse Code was not found on this computer = Muse Code was not found on this computer

@@ -948,3 +948,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Ask Muse Code for its limits = Ask Muse Code for its limits
+Muse Code was not found on this computer = Muse Code was not found on this computer

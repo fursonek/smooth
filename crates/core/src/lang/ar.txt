@@ -957,3 +957,5 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Ask Muse Code for its limits = Ask Muse Code for its limits
+Muse Code was not found on this computer = Muse Code was not found on this computer
