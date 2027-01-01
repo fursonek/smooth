@@ -277,6 +277,7 @@ pub struct Services {
     pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
+    pub thunderbolt: Sender<()>,
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -528,6 +529,7 @@ impl App {
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
+            thunderbolt: os::thunderbolt::start(link.post(Msg::Thunderbolt)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -1175,6 +1177,10 @@ impl App {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
                     Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
+                    Some(What::Quick(Quick::Thunderbolt)) => {
+                        let _ = self.to.thunderbolt.send(());
+                        return self.after(Tick::Rescan, 2000);
+                    }
                     _ => return,
                 };
                 let _ = self.to.net.send(cmd);
@@ -1371,6 +1377,11 @@ impl App {
                 }
             }
             Ev::Plugged => self.after(Tick::Drives, 500),
+            Ev::Devices => {
+                if matches!(self.panel(), Some(What::Quick(_))) {
+                    let _ = self.to.thunderbolt.send(());
+                }
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -1818,6 +1829,12 @@ impl App {
                 if (st.mode, &st.plans) != (mode, &plans) {
                     (st.mode, st.plans) = (mode, plans);
                     self.dirty |= topic::POWER;
+                }
+            }
+            Msg::Thunderbolt(t) => {
+                if st.thunderbolt != t {
+                    st.thunderbolt = t;
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::InUse(v) => {
@@ -2270,9 +2287,10 @@ impl App {
             self.cancel(Tick::Icons);
         }
         self.restyle();
-        // Both take a while to answer, and the panel that shows them should open complete.
+        // They take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
         let _ = self.to.power.send(power::Pick::Refresh);
+        let _ = self.to.thunderbolt.send(());
         Ok(())
     }
     /// Screens came, went or changed size.
@@ -3023,7 +3041,9 @@ impl App {
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
+                let _ = self.to.thunderbolt.send(());
                 match q {
+                    Quick::Thunderbolt => self.after(Tick::Rescan, 2000),
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);

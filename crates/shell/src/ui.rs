@@ -117,6 +117,7 @@ pub enum Role {
     /// Work that goes on by itself.
     Progress,
     Field,
+    Text,
 }
 
 #[derive(Clone)]
@@ -382,6 +383,11 @@ impl<'a, 'p> Ui<'a, 'p> {
         // Without words on it, it says them when pointed at.
         s.tip = Some(label.into());
         s
+    }
+    /// something to read: it does nothing, but screen readers find it, and the keyboard scrolls the page with it
+    pub fn reading(&mut self, r: Rect, label: &str) {
+        let s = self.spot(r, label, 0.0, Act::None);
+        (s.role, s.glow) = (Role::Text, None);
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
         let (bg, fg) = match kind {

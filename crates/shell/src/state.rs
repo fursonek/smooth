@@ -70,6 +70,7 @@ pub enum Quick {
     Vpn,
     Sound,
     Power,
+    Thunderbolt,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -667,6 +668,7 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    pub thunderbolt: smooth_core::thunderbolt::Thunderbolt,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub can_hibernate: bool,
@@ -889,6 +891,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            thunderbolt: Default::default(),
             saver: 0,
             can_hibernate: false,
             screens: vec![],
