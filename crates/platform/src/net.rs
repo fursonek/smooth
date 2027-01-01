@@ -29,6 +29,14 @@ pub struct Wifi {
     /// What Windows calls it; not always the name of the network.
     pub profile: String,
 }
+/// One Wi-Fi adapter reported by the Windows WLAN API.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Adapter {
+    pub id: u128,
+    pub name: String,
+    pub radio_on: bool,
+    pub connected: bool,
+}
 /// What a Bluetooth device was asked to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Asked {
@@ -58,6 +66,10 @@ pub struct Net {
     pub vpns: Vec<Vpn>,
     /// The one that is being connected, or let go.
     pub dialing: Option<(String, bool)>,
+    /// All Wi-Fi adapters on this computer, in Windows order.
+    pub adapters: Vec<Adapter>,
+    /// Currently selected Wi-Fi adapter GUID (`u128`), when at least one exists.
+    pub adapter: Option<u128>,
     pub networks: Vec<Wifi>,
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
@@ -148,6 +160,8 @@ pub enum Cmd {
     /// Look around for Wi-Fi networks.
     Scan,
     Scanned(Instant),
+    /// Switch the active Wi-Fi adapter used for scanning, connecting, and power control.
+    SelectAdapter(u128),
     /// List paired Bluetooth devices.
     Devices,
     /// Say when one of them connects or leaves.
@@ -221,35 +235,67 @@ struct Entry {
     auth: DOT11_AUTH_ALGORITHM,
     cipher: DOT11_CIPHER_ALGORITHM,
 }
+fn query_radio_state(handle: HANDLE, iface: &GUID) -> Option<(bool, u32)> {
+    unsafe {
+        let (mut size, mut data) = (0u32, std::ptr::null_mut());
+        if WlanQueryInterface(handle, iface, wlan_intf_opcode_radio_state, None, &mut size, &mut data, None) != 0 || data.is_null() {
+            return None;
+        }
+        let state = &*(data as *const WLAN_RADIO_STATE);
+        let count = (state.dwNumberOfPhys as usize).min(state.PhyRadioState.len());
+        let on = state.PhyRadioState[..count].iter().any(|p| p.dot11SoftwareRadioState == dot11_radio_state_on && p.dot11HardwareRadioState == dot11_radio_state_on);
+        let phys = state.dwNumberOfPhys.max(1);
+        WlanFreeMemory(data);
+        Some((on, phys))
+    }
+}
 struct Wlan {
     handle: HANDLE,
     interface: GUID,
+    adapters: Vec<Adapter>,
 }
 impl Wlan {
-    fn open() -> Option<Wlan> {
+    fn open(preferred: Option<u128>) -> Option<Wlan> {
         unsafe {
             let (mut v, mut h) = (0, HANDLE::default());
             if WlanOpenHandle(2, None, &mut v, &mut h) != 0 {
                 return None;
             }
             let mut l = std::ptr::null_mut();
-            let mut w = Wlan { handle: h, interface: GUID::zeroed() };
+            let mut w = Wlan { handle: h, interface: GUID::zeroed(), adapters: vec![] };
             if WlanEnumInterfaces(h, None, &mut l) != 0 || l.is_null() {
                 return None;
             }
             let ifaces = std::slice::from_raw_parts((*l).InterfaceInfo.as_ptr(), (*l).dwNumberOfItems as usize);
-            let picked = ifaces
-                .iter()
-                .find(|i| i.isState == wlan_interface_state_connected)
-                .or_else(|| ifaces.iter().find(|i| i.isState != wlan_interface_state_not_ready))
-                .or_else(|| ifaces.first())
-                .map(|i| i.InterfaceGuid);
+            let mut choices = Vec::with_capacity(ifaces.len());
+            let mut adapters = Vec::with_capacity(ifaces.len());
+            for (idx, i) in ifaces.iter().enumerate() {
+                let id = i.InterfaceGuid.to_u128();
+                let connected = i.isState == wlan_interface_state_connected;
+                let ready = i.isState != wlan_interface_state_not_ready;
+                let radio_on = query_radio_state(h, &i.InterfaceGuid).map_or(ready, |(on, _)| on);
+                let desc = crate::util::text(&i.strInterfaceDescription);
+                let name = if desc.trim().is_empty() { format!("Wi-Fi {}", idx + 1) } else { desc.trim().to_string() };
+                choices.push(smooth_core::net::AdapterChoice { id, connected, radio_on, ready });
+                adapters.push(Adapter { id, name, radio_on, connected });
+            }
             WlanFreeMemory(l as _);
-            picked.map(|interface| {
-                w.interface = interface;
-                w
-            })
+            let picked = smooth_core::net::pick_adapter(&choices, preferred)?;
+            w.interface = GUID::from_u128(picked);
+            w.adapters = adapters;
+            Some(w)
         }
+    }
+    fn set_radio(&self, on: bool) -> bool {
+        let phys = query_radio_state(self.handle, &self.interface).map_or(1, |(_, n)| n).min(64);
+        let state = if on { dot11_radio_state_on } else { dot11_radio_state_off };
+        let mut ok = false;
+        for phy in 0..phys {
+            let req = WLAN_PHY_RADIO_STATE { dwPhyIndex: phy, dot11SoftwareRadioState: state, dot11HardwareRadioState: dot11_radio_state_unknown };
+            let r = unsafe { WlanSetInterface(self.handle, &self.interface, wlan_intf_opcode_radio_state, size_of::<WLAN_PHY_RADIO_STATE>() as u32, &req as *const _ as _, None) };
+            ok |= r == 0;
+        }
+        ok
     }
     fn entries(&self) -> std::result::Result<Vec<Entry>, u32> {
         unsafe {
@@ -551,6 +597,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut pending: Option<Scan> = None;
         let mut last = None;
         let mut attempts = Attempts::default();
+        let mut selected: Option<u128> = None;
         let mut cmd = Cmd::Refresh;
         loop {
             let mut scan = matches!(cmd, Cmd::Scan);
@@ -563,7 +610,30 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         done.wlan.read(&mut net, &mut seen);
                     }
                 }
-                Cmd::WifiPower(on) => power(on, |r| is(r, RadioKind::WiFi)),
+                Cmd::SelectAdapter(id) => {
+                    selected = Some(id);
+                    net.adapter = Some(id);
+                    seen = Seen::default();
+                    net.networks.clear();
+                    net.joining = None;
+                    net.failed = None;
+                    net.blocked = false;
+                    pending = None;
+                    attempts = Attempts::default();
+                    scan = true;
+                }
+                Cmd::WifiPower(on) => {
+                    let toggled = Wlan::open(selected).is_some_and(|w| w.set_radio(on));
+                    if !toggled {
+                        power(on, |r| is(r, RadioKind::WiFi));
+                    }
+                    if !on {
+                        seen = Seen::default();
+                        net.networks.clear();
+                        net.joining = None;
+                        pending = None;
+                    }
+                }
                 Cmd::BluetoothPower(on) => {
                     power(on, |r| is(r, RadioKind::Bluetooth));
                     net.asked.clear();
@@ -627,7 +697,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 Cmd::Connect(ssid, pw) => {
                     net.join(&ssid);
                     let n = attempts.begin(&ssid);
-                    match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref(), &seen)) {
+                    match Wlan::open(selected).and_then(|w| w.connect(&ssid, pw.as_deref(), &seen)) {
                         Some(forget_on_fail) => later(&own, 1500, Cmd::Check(ssid, 10, forget_on_fail, n)),
                         None => net.joined(&ssid, false),
                     }
@@ -636,7 +706,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 // Joining it once more has a password and looks of its own.
                 Cmd::Check(ssid, _, _, n) if attempts.repeated(&ssid, n) => {}
                 Cmd::Check(ssid, left, forget_on_fail, n) => {
-                    if let Some(w) = Wlan::open() {
+                    if let Some(w) = Wlan::open(selected) {
                         let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
                         if !on && left > 0 {
                             later(&own, 1500, Cmd::Check(ssid, left - 1, forget_on_fail, n));
@@ -654,13 +724,13 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Disconnect => {
-                    if let Some(w) = Wlan::open() {
+                    if let Some(w) = Wlan::open(selected) {
                         unsafe { WlanDisconnect(w.handle, &w.interface, None) };
                     }
                     later(&own, 1000, Cmd::Scan);
                 }
                 Cmd::Forget(ssid) => {
-                    if let Some(w) = Wlan::open() {
+                    if let Some(w) = Wlan::open(selected) {
                         let list = w.list().unwrap_or_default();
                         if let Some(n) = list.iter().find(|n| n.ssid == ssid && n.known) {
                             if w.forget(&n.profile) {
@@ -680,7 +750,21 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             status(&mut net);
             let all = radios();
             let on = |k| all.iter().find(|r| is(r, k)).map(sends);
-            (net.wifi, net.bluetooth, net.airplane) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth), out(&resting(&all)));
+            (net.bluetooth, net.airplane) = (on(RadioKind::Bluetooth), out(&resting(&all)));
+            let wlan = Wlan::open(selected);
+            if let Some(w) = &wlan {
+                let id = w.interface.to_u128();
+                net.adapters.clone_from(&w.adapters);
+                net.adapter = Some(id);
+                if selected.is_some_and(|s| !w.adapters.iter().any(|a| a.id == s)) {
+                    selected = Some(id);
+                }
+                net.wifi = w.adapters.iter().find(|a| a.id == id).map(|a| a.radio_on);
+            } else {
+                net.adapters.clear();
+                net.adapter = None;
+                net.wifi = on(RadioKind::WiFi);
+            }
             net.flight = flight && net.airplane == Some(true) || crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1);
             if watch.hotspot {
                 net.hotspot = hotspot::get();
@@ -690,8 +774,10 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             }
             if net.wifi != Some(true) {
                 pending = None;
+                net.networks.clear();
+                net.joining = None;
             } else if scan && pending.is_none() {
-                if let Some(w) = Wlan::open() {
+                if let Some(w) = wlan {
                     w.read(&mut net, &mut seen);
                     if !net.blocked {
                         pending = Scan::start(w, own.clone());

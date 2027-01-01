@@ -397,6 +397,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
+        "wifi-adapters" => {
+            st.net.adapters = vec![
+                os::net::Adapter { id: 1, name: "Intel(R) Wi-Fi 6E AX211".into(), radio_on: true, connected: true },
+                os::net::Adapter { id: 2, name: "USB Wi-Fi Adapter AC600".into(), radio_on: false, connected: false },
+            ];
+            st.net.adapter = Some(1);
+            What::Quick(Quick::Wifi)
+        }
         "wifi-password" => {
             st.drafts.insert(Field::WifiPassword, TextBox::new("correct horse battery"));
             (st.field, st.wifi_show) = (Some(Field::WifiPassword), true);
@@ -482,6 +490,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),
         "menu-adapter" => What::Menu(Menu::Adapter),
+        "menu-wifi-adapter" => {
+            st.net.adapters = vec![
+                os::net::Adapter { id: 1, name: "Intel(R) Wi-Fi 6E AX211".into(), radio_on: true, connected: true },
+                os::net::Adapter { id: 2, name: "USB Wi-Fi Adapter AC600".into(), radio_on: false, connected: false },
+            ];
+            st.net.adapter = Some(1);
+            What::Menu(Menu::WifiAdapter)
+        }
         "menu-card" => What::Menu(Menu::Card),
         "menu-bin" => What::Menu(Menu::RecycleBin),
         "menu-rest" => What::Menu(Menu::AtRest),

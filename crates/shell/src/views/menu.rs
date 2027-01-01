@@ -301,6 +301,16 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             };
             std::iter::once(line("", tr("Automatic"))).chain(st.adapters.iter().map(|a| line(&a.id, &a.name))).collect()
         }
+        Menu::WifiAdapter => st
+            .net
+            .adapters
+            .iter()
+            .map(|a| {
+                let label = if a.radio_on { a.name.clone() } else { format!("{} ({})", a.name, tr("Off")) };
+                let active = st.net.adapter == Some(a.id);
+                i(if active { g::CHECK } else { NONE }, &label, Act::WifiAdapter(a.id))
+            })
+            .collect(),
         Menu::Card => {
             let now = &st.cfg.bar.card;
             let line = |to: &str, label: &str| {

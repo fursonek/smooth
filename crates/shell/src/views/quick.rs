@@ -229,7 +229,14 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
         }
-        Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Wifi => {
+            if st.net.adapters.len() > 1 {
+                484.0
+            } else {
+                440.0
+            }
+        }
+        Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -574,9 +581,25 @@ pub fn battery(b: &smooth_platform::power::Battery) -> String {
 }
 
 fn wifi(ui: &mut Ui, mut a: Rect) {
-    let st = ui.st;
+    let (st, c) = (ui.st, ui.c);
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
+    if st.net.adapters.len() > 1 {
+        let cur = st.net.adapter.and_then(|id| st.net.adapters.iter().find(|x| x.id == id)).or_else(|| st.net.adapters.first());
+        if let Some(cur) = cur {
+            let row = a.cut_top(36.0);
+            a.cut_top(8.0);
+            ui.plate(row, 12.0, c.card);
+            let mut inner = row.inset(12.0, 0.0);
+            ui.p.icon(if cur.radio_on { g::WIFI[4] } else { g::WIFI[0] }, inner.cut_left(18.0), 14.0, if cur.radio_on { c.accent } else { c.dim });
+            inner.cut_left(8.0);
+            ui.p.icon(g::DOWN, inner.cut_right(16.0), 10.0, c.dim);
+            inner.cut_right(6.0);
+            ui.text(&cur.name, inner, 12.5, 500, c.text);
+            let s = ui.spot(row, &cur.name, 12.0, Act::Open(What::Menu(Menu::WifiAdapter)));
+            s.tip = Some(cur.name.clone());
+        }
+    }
     let mut foot = a.cut_bottom(36.0);
     if on {
         let refresh = foot.cut_left(132.0);
@@ -954,6 +977,27 @@ mod tests {
         assert!(matches!(spot.role, Role::Button));
         assert!(matches!(&spot.act, Act::Url(path) if path == &smooth_platform::util::system("DisplaySwitch.exe")));
         assert!(matches!(&spot.alt, Act::Url(url) if url == "ms-settings:display"));
+    }
+    #[test]
+    fn wifi_adapter_selector_appears_only_with_multiple_adapters() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_platform::net::Adapter;
+        let easel = Easel::new();
+        let mut st = state();
+        let ctx = screen(1080.0);
+        assert_eq!(size(&st, ctx, Quick::Wifi).1, 440.0);
+        st.net.adapters.push(Adapter { id: 1, name: "Built-in Wi-Fi".into(), radio_on: true, connected: true });
+        st.net.adapter = Some(1);
+        assert_eq!(size(&st, ctx, Quick::Wifi).1, 440.0);
+        let single = easel.draw(&st, ctx, size(&st, ctx, Quick::Wifi), |ui| draw(ui, Quick::Wifi));
+        assert!(!single.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::WifiAdapter)))));
+        st.net.adapters.push(Adapter { id: 2, name: "USB Wi-Fi".into(), radio_on: false, connected: false });
+        assert_eq!(size(&st, ctx, Quick::Wifi).1, 484.0);
+        let out = easel.draw(&st, ctx, size(&st, ctx, Quick::Wifi), |ui| draw(ui, Quick::Wifi));
+        assert!(out.spots.iter().any(|s| s.label == "Built-in Wi-Fi" && matches!(s.act, Act::Open(What::Menu(Menu::WifiAdapter)))));
+        let menu_out = easel.draw(&st, ctx, (320.0, 120.0), |ui| crate::views::menu::draw(ui, &Menu::WifiAdapter));
+        assert!(menu_out.spots.iter().any(|s| s.label == "Built-in Wi-Fi" && matches!(s.act, Act::WifiAdapter(1))));
+        assert!(menu_out.spots.iter().any(|s| s.label.contains("USB Wi-Fi") && s.label.contains(tr("Off")) && matches!(s.act, Act::WifiAdapter(2))));
     }
     #[test]
     fn every_tile_that_was_chosen_is_there_and_answers() {
