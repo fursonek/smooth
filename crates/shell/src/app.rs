@@ -3527,6 +3527,10 @@ impl App {
         } else if was.pill.changes != now.pill.changes {
             self.take_keys();
         }
+        if other_room(&was, &now) {
+            // A slider changes it many times in a row.
+            self.later(Tick::Settled, 300);
+        }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
@@ -3739,6 +3743,11 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
+/// Whether the bar needs more or less room now, apart from what `take_over` and `start_over` see to.
+fn other_room(was: &Config, now: &Config) -> bool {
+    was.bar.distance != now.bar.distance
+}
+
 /// Does a game have this screen? One that is not seen on any may have them all.
 fn taken(covered: &[isize], screen: isize) -> bool {
     covered.is_empty() || covered.contains(&screen)
@@ -3822,6 +3831,14 @@ mod tests {
         // Disabling the setting exits game mode immediately even while native Start is open.
         assert!(!step_aside_game(false, true, true, true, false));
         assert!(!step_aside_game(false, true, true, false, true));
+    }
+    #[test]
+    fn windows_get_their_room_back_when_the_distance_is_reset() {
+        let mut was = Config::default();
+        was.bar.distance = 24.0;
+        let now = was.reset(&["bar.distance"]);
+        assert!(other_room(&was, &now) && other_room(&now, &was));
+        assert!(!other_room(&was, &was.with("bar.magnify=false").unwrap()));
     }
     #[test]
     fn a_game_has_only_the_screens_it_covers() {
