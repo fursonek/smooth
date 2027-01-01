@@ -150,6 +150,7 @@ End = پایان
 Focus: alerts are quiet = تمرکز: اعلان‌ها بی‌صدا هستند
 Set a timer = تنظیم تایمر
 Stopwatch = کرنومتر
+Until {} = تا {}
 Timer: 1h 30… = تایمر: 1 س 30 د…
 Delete = حذف
 Clear everything = پاک کردن همه

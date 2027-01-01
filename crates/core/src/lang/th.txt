@@ -146,6 +146,7 @@ End = สิ้นสุด
 Focus: alerts are quiet = โหมดโฟกัส: ปิดเสียงการแจ้งเตือน
 Set a timer = ตั้งตัวจับเวลา
 Stopwatch = นาฬิกาจับเวลา
+Until {} = ถึง {}
 Timer: 1h 30… = จับเวลา: 1 ชม. 30…
 Delete = ลบ
 Clear everything = ล้างทั้งหมด

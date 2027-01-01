@@ -998,6 +998,9 @@ impl App {
                 self.look_at_keyboard();
                 self.screen_time();
                 self.expire_clips();
+                if self.st.cfg.alerts.quiet_ends().is_some_and(|t| t <= self.st.now) {
+                    self.set(|c| c.alerts.switch_quiet());
+                }
                 let into = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
                 self.after(Tick::Minute, ms_until_next_minute(self.st.now, into));
             }

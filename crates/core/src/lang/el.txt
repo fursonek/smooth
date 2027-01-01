@@ -145,6 +145,7 @@ End = Διακοπή
 Focus: alerts are quiet = Εστίαση: οι ειδοποιήσεις είναι σιωπηλές
 Set a timer = Ρύθμιση χρονοδιακόπτη
 Stopwatch = Χρονόμετρο
+Until {} = Έως {}
 Timer: 1h 30… = Χρόνος: 1ώ 30…
 Delete = Διαγραφή
 Clear everything = Εκκαθάριση όλων

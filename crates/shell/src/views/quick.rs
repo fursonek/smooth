@@ -162,7 +162,7 @@ pub fn tile(t: Tile) -> (char, &'static str) {
     }
 }
 /// Where a right click leads: to the page Windows has for it, or else to the list of tiles.
-fn page(t: Tile) -> Act {
+pub fn page(t: Tile) -> Act {
     let page = match t {
         Tile::Network => "ms-settings:network",
         Tile::Bluetooth => DEVICES,
@@ -414,7 +414,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let (st, dark) = (ui.st, ui.c.dark);
     let (mut glyph, mut name) = tile(t);
     let (on, act) = match t {
-        Tile::Quiet => (Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
+        Tile::Quiet => (Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.switch_quiet()))),
         Tile::Focus => {
             let on = st.timer.as_ref().is_some_and(|t| t.focus);
             (Some(on), if on { Act::TimerStop } else { Act::Focus })
@@ -441,7 +441,11 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Accessibility => (None, page(t)),
         _ => return,
     };
-    small(ui, r, t, glyph, name, on, act);
+    let ends = st.cfg.alerts.quiet_ends().filter(|_| t == Tile::Quiet).map(|end| st.until(end));
+    small(ui, r, t, glyph, ends.as_deref().unwrap_or(name), on, act);
+    if let Some(s) = ui.out.spots.last_mut().filter(|_| t == Tile::Quiet) {
+        (s.label, s.detail, s.alt) = (name.into(), ends.unwrap_or_default(), Act::Open(What::Menu(Menu::Quiet)));
+    }
 }
 
 fn small_tiles(ui: &mut Ui, mut a: Rect) {

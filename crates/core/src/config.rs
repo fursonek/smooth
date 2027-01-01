@@ -1005,6 +1005,8 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
+    /// When that ends by itself, in seconds of local time. 0: when somebody turns it off.
+    pub quiet_until: i64,
     /// Quiet while others can see the screen.
     pub quiet_shared: bool,
     /// New ones show by themselves.
@@ -1033,6 +1035,29 @@ pub struct Alerts {
     pub muted: Vec<String>,
     /// Apps whose flashing means nothing. Their notifications still count.
     pub no_flash: Vec<String>,
+}
+impl Alerts {
+    /// Turn “do not disturb” on until somebody turns it off, or off.
+    pub fn switch_quiet(&mut self) {
+        (self.do_not_disturb, self.quiet_until) = (!self.do_not_disturb, 0);
+    }
+    pub fn quiet_for_now(&mut self, until: i64) {
+        (self.do_not_disturb, self.quiet_until) = (true, until);
+    }
+    /// When it ends, if it does so by itself.
+    pub fn quiet_ends(&self) -> Option<i64> {
+        Some(self.quiet_until).filter(|t| self.do_not_disturb && *t > 0)
+    }
+    /// The ends to choose from, the next one first: in one hour, in three, and at eight in the morning.
+    pub fn quiet_ends_at(now: i64) -> Vec<i64> {
+        const DAY: i64 = 86_400;
+        let minute = now - now.rem_euclid(60);
+        let morning = now - now.rem_euclid(DAY) + 8 * 3600;
+        let mut all = vec![minute + 3600, minute + 3 * 3600, if morning > now { morning } else { morning + DAY }];
+        all.sort();
+        all.dedup();
+        all
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1284,6 +1309,7 @@ impl Default for Alerts {
     fn default() -> Self {
         Self {
             do_not_disturb: false,
+            quiet_until: 0,
             quiet_shared: true,
             in_pill: true,
             card: Corner::Off,
@@ -1858,6 +1884,25 @@ mod tests {
         b.all_screens = false;
         assert_eq!(b.bars(&all), [0]);
         assert!(b.bars(&[]).is_empty());
+    }
+    #[test]
+    fn do_not_disturb_can_end_by_itself() {
+        let day = crate::date::Date::new(2026, 5, 14);
+        let ends = |now| Alerts::quiet_ends_at(now).iter().map(|t| (t - day.at(0)) / 60).collect::<Vec<_>>();
+        assert_eq!(ends(day.at(16 * 60 + 29) + 40), [17 * 60 + 29, 19 * 60 + 29, 32 * 60], "the next morning");
+        assert_eq!(ends(day.at(60)), [2 * 60, 4 * 60, 8 * 60], "this morning");
+        assert_eq!(ends(day.at(7 * 60)), [8 * 60, 10 * 60], "none of them twice");
+        assert_eq!(ends(day.at(8 * 60)), [9 * 60, 11 * 60, 32 * 60]);
+        let mut c = Config::default();
+        assert_eq!(c.alerts.quiet_ends(), None);
+        c.alerts.quiet_for_now(day.at(60));
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c.alerts.quiet_ends(), Some(day.at(60)), "also after a restart");
+        // Whoever turns it off and on again by hand no longer wants that end.
+        c.alerts.switch_quiet();
+        assert!(!c.alerts.do_not_disturb);
+        c.alerts.switch_quiet();
+        assert!(c.alerts.do_not_disturb && c.alerts.quiet_ends().is_none());
     }
     #[test]
     fn a_screen_differs_only_where_it_was_told_to() {

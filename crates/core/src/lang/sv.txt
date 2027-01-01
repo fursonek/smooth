@@ -145,6 +145,7 @@ End = Avsluta
 Focus: alerts are quiet = Fokus: aviseringar är tysta
 Set a timer = Ställ en timer
 Stopwatch = Stoppur
+Until {} = Till {}
 Timer: 1h 30… = Timer: 1h 30…
 Delete = Ta bort
 Clear everything = Rensa allt

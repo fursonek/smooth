@@ -145,6 +145,7 @@ End = Beenden
 Focus: alerts are quiet = Fokus: Benachrichtigungen stummgeschaltet
 Set a timer = Timer stellen
 Stopwatch = Stoppuhr
+Until {} = Bis {}
 Timer: 1h 30… = Timer: 1h 30…
 Delete = Löschen
 Clear everything = Alles leeren

@@ -101,6 +101,8 @@ pub enum Menu {
     Date,
     /// The layouts of the keyboard to choose from.
     Keyboard,
+    /// How long not to disturb.
+    Quiet,
     /// What the pill can show at rest.
     AtRest,
     /// What the web is searched with.
@@ -1032,6 +1034,9 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    pub fn until(&self, time: i64) -> String {
+        tr("Until {}").replace("{}", &self.clock(time.rem_euclid(86_400) / 60))
     }
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {

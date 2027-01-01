@@ -145,6 +145,7 @@ End = Bitir
 Focus: alerts are quiet = Odaklan: bildirimler sessiz
 Set a timer = Zamanlayıcı kur
 Stopwatch = Kronometre
+Until {} = Bitiş {}
 Timer: 1h 30… = Süre: 1 sa 30…
 Delete = Sil
 Clear everything = Tümünü temizle
