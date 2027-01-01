@@ -323,6 +323,10 @@ pub struct App {
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    /// The menu that the open submenu came out of, and goes back to.
+    pub menu_back: Option<Panel>,
+    /// The line of the menu that gets the focus once it is painted.
+    pub focus_menu: Option<usize>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -517,6 +521,8 @@ impl App {
             flipped: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            menu_back: None,
+            focus_menu: None,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -2918,7 +2924,9 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
-        if self.shown.menu.take().is_some() {
+        (self.menu_back, self.focus_menu) = (None, None);
+        if let Some(menu) = self.shown.menu.take() {
+            self.menu_input_method(&menu, true);
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -2933,6 +2941,12 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        // Whoever opens a submenu says afterwards where it came from.
+        (self.menu_back, self.focus_menu) = (None, None);
+        // One menu may take the place of another without that having been closed.
+        if let Some(old) = self.shown.menu.clone() {
+            self.menu_input_method(&old, true);
+        }
         // What was asked for another menu does not belong into this one.
         jobs::DOCUMENTS.next();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
@@ -2951,11 +2965,13 @@ impl App {
         self.cancel(Tick::Tip);
         self.show_focus(None);
         match what {
-            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
+            What::Menu(Menu::Power | Menu::SystemPower) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }
-        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        let menu = Panel { what, monitor, from: rect(x, y, 0.0, 0.0) };
+        self.menu_input_method(&menu, false);
+        self.shown.menu = Some(menu);
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {

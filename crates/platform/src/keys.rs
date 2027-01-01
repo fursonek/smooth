@@ -781,6 +781,14 @@ mod tests {
         assert_eq!(run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (VK_X.0, true)])[1], Verdict::default());
     }
     #[test]
+    fn the_letters_of_the_win_x_menu_reach_its_window() {
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(LWIN, true), (VK_X.0, true), (VK_X.0, false), (LWIN, false)]);
+        // U, U, then R, T, E and the keys that move in the menu: all of them go on to the window in front, which is ours.
+        let typed: Vec<_> = [0x55, 0x55, 0x52, 0x54, 0x45, VK_UP.0, VK_DOWN.0, VK_LEFT.0, VK_RIGHT.0, 0x0D, 0x1B].into_iter().flat_map(|k| [(k, true), (k, false)]).collect();
+        assert!(run(&mut m, &ALL, &typed).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
     fn win_n_opens_notifications() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x4E, true), (0x4E, false), (LWIN, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Notifications) });

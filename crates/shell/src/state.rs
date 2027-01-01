@@ -88,6 +88,8 @@ pub enum Menu {
     /// The tools of Windows, as under Win+X.
     System,
     Power,
+    /// Shutting down as a submenu of `System`: the same lines, with letters that choose them.
+    SystemPower,
     /// The languages to choose from.
     Language,
     /// The calendars to choose from, for the months and as the second one.

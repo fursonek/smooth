@@ -17,6 +17,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::i18n::{plural, tr};
 use smooth_core::layout::{drop_at, drop_index, move_item, Item, Seat};
+use smooth_core::menukeys::{self, Press};
 use smooth_core::start::{Drag, Target, Tile};
 use smooth_core::{rect, Rect};
 use smooth_platform::{apps, audio, clipboard, keys, util, wins};
@@ -154,7 +155,7 @@ impl App {
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
             // Somebody else may use it as well.
             Ev::Keyboard(h, at) if self.keyboard == Some(h) => self.make_room(h, at),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, held) => self.key_down(k, held),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -1283,6 +1284,20 @@ impl App {
             win::cancel_ime(self.screens[n].input);
         }
     }
+    /// A menu with letters takes keys as they are, so no input method hears them while it is open. Other menus leave it
+    /// alone.
+    pub fn menu_input_method(&mut self, menu: &Panel, on: bool) {
+        if !matches!(&menu.what, What::Menu(m) if crate::views::menu::lettered(m)) {
+            return;
+        }
+        if !on {
+            // A word half composed under the menu would keep every key from it.
+            self.cancel_ime();
+        }
+        if let Some(s) = self.screen(menu.monitor) {
+            win::input_method(s.input, on);
+        }
+    }
     pub fn set_field(&mut self, f: Option<Field>) {
         if self.st.field == f {
             return;
@@ -1388,6 +1403,10 @@ impl App {
             return;
         }
         if let Some(m) = &self.shown.menu {
+            if matches!(&m.what, What::Menu(m) if crate::views::menu::lettered(m)) {
+                // Its letters are answered when the key goes down, and no other character does anything here.
+                return;
+            }
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
             let l = c.to_uppercase().next().unwrap_or(c);
             if letters && crate::views::start::letters(&self.st).iter().any(|x| x.0 == l) {
@@ -1424,7 +1443,7 @@ impl App {
 
     // The keyboard.
 
-    fn key_down(&mut self, k: u16) {
+    fn key_down(&mut self, k: u16, held: bool) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if matches!(self.grab, Grab::Start { .. }) {
@@ -1440,6 +1459,11 @@ impl App {
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
+            return;
+        }
+        if self.menu_key(self.ahead(k), held, ctrl || win::held(VK_MENU)) {
+            // The character that the key makes is not for a field either, even one that this has just opened.
+            self.key_used = true;
             return;
         }
         let menu = self.shown.menu.is_some();
@@ -1649,6 +1673,66 @@ impl App {
             self.focus_on(n, Slot::Menu, p);
         }
     }
+    /// A key in the Win+X menu or its submenu. `false`: it is handled like a key anywhere else.
+    fn menu_key(&mut self, k: VIRTUAL_KEY, held: bool, chord: bool) -> bool {
+        use crate::views::menu::{choices, leads_down, lettered};
+        let Some(menu) = self.shown.menu.clone() else { return false };
+        let What::Menu(m) = &menu.what else { return false };
+        if !lettered(m) {
+            return false;
+        }
+        let press = match k {
+            // A to Z. On a Latin keyboard these codes follow the letters printed on the keys, on others they stand where
+            // the US letters are.
+            VIRTUAL_KEY(code @ 0x41..=0x5A) => Press::Letter(char::from(code as u8)),
+            VK_RETURN | VK_SPACE => Press::Enter,
+            VK_LEFT => Press::Left,
+            VK_RIGHT => Press::Right,
+            VK_ESCAPE => Press::Escape,
+            _ => return false,
+        };
+        let Some(ctx) = self.screen(menu.monitor).map(|s| s.ctx) else { return false };
+        let all = choices(&self.st, ctx, m);
+        let lines: Vec<_> = all.iter().map(|c| menukeys::Line { letter: c.key, leads_down: leads_down(&c.act) }).collect();
+        // Only a line that is painted as part of this menu can have the focus. The paint may still be of the one before.
+        let painted = self.painted(&menu);
+        let focus = match self.focus {
+            Some((w, Slot::Menu, Place::Chrome(line))) if painted.is_some() && self.index(w) == painted => Some(line),
+            _ => None,
+        };
+        let Some(outcome) = menukeys::decide(&lines, focus, self.menu_back.is_some(), menukeys::Stroke { press, held, chord }) else { return false };
+        match outcome {
+            menukeys::Outcome::Choose(line) => self.menu_choose(&menu, line, all[line].act.clone()),
+            menukeys::Outcome::Back => self.menu_up(),
+            menukeys::Outcome::Nothing => {}
+        }
+        true
+    }
+    /// The screen on which this menu has been painted.
+    fn painted(&self, menu: &Panel) -> Option<usize> {
+        let n = self.screens.iter().position(|s| s.m.id == menu.monitor)?;
+        (self.screens[n].surface(Slot::Menu)?.what == menu.what).then_some(n)
+    }
+    /// Do what a line says. It need not be painted: the next key may come before the paint does.
+    fn menu_choose(&mut self, menu: &Panel, line: usize, act: Act) {
+        let place = self.painted(menu).and_then(|n| self.screens[n].spot(Slot::Menu, Place::Chrome(line)).map(|(_, r)| r));
+        let r = place.unwrap_or(menu.from);
+        let (x, y) = self.below(Slot::Menu, r);
+        let down = crate::views::menu::leads_down(&act);
+        self.act(act, At { monitor: menu.monitor, slot: Slot::Menu, from: r, x, y });
+        if down {
+            // From the keyboard, so its first line has the focus.
+            self.focus_menu = Some(0);
+        }
+    }
+    /// From a submenu back to the menu it came out of, on the line that leads down again.
+    fn menu_up(&mut self) {
+        let Some(up) = self.menu_back.take() else { return };
+        self.open_menu(up.what.clone(), up.monitor, up.from.x, up.from.y);
+        let What::Menu(m) = &up.what else { return };
+        let Some(ctx) = self.screen(up.monitor).map(|s| s.ctx) else { return };
+        self.focus_menu = crate::views::menu::choices(&self.st, ctx, m).iter().position(|l| crate::views::menu::leads_down(&l.act));
+    }
     fn focus_on(&mut self, n: usize, slot: Slot, p: Place) {
         let act = self.screens[n].spot(slot, p).map(|s| s.0.act.clone());
         if let Some(Act::Field(f)) = act {
@@ -1731,6 +1815,11 @@ impl App {
                 self.hover = None;
             }
         }
+        // A menu that keys have opened gets its focus once it has been painted.
+        if let Some((line, n)) = self.focus_menu.zip(self.shown.menu.as_ref().and_then(|m| self.painted(m))) {
+            self.focus_menu = None;
+            self.focus_on(n, Slot::Menu, Place::Chrome(line));
+        }
         if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
@@ -1790,7 +1879,7 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::System => {
                 let here = self.here();
-                if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System) && m.monitor == here) {
+                if self.shown.menu.as_ref().is_some_and(|m| matches!(m.what, What::Menu(Menu::System | Menu::SystemPower)) && m.monitor == here) {
                     return self.leave_menu();
                 }
                 // The keyboard goes back to the same window as before.

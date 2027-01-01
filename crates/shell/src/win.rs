@@ -60,7 +60,8 @@ pub enum Ev {
     Touch(isize, Touch, i32, i32),
     /// The keyboard on the screen came up over this part of the desktop (`left, top, right, bottom`), or went away.
     Keyboard(isize, Option<(i32, i32, i32, i32)>),
-    Key(u16),
+    /// A key went down; `true`: it has been down for a while and repeats.
+    Key(u16, bool),
     Char(char),
     Ime(Ime),
     Active(isize, bool),
@@ -284,7 +285,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
-                    push(Ev::Key(w.0 as u16));
+                    // Bit 30: the key was down before.
+                    push(Ev::Key(w.0 as u16, l.0 & (1 << 30) != 0));
                 }
                 // Alt+F4 must reach nobody, F10 must not open a menu.
                 if m == WM_KEYDOWN {
@@ -627,6 +629,16 @@ pub fn release_cursor() {
         let _ = ClipCursor(None);
         if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
             SetCursor(Some(arrow));
+        }
+    }
+}
+/// A menu that answers to letters has no use for an input method, which would take them for the start of a word.
+pub fn input_method(h: isize, on: bool) {
+    unsafe {
+        if on {
+            let _ = ImmAssociateContextEx(hwnd(h), Default::default(), IACE_DEFAULT);
+        } else {
+            let _ = ImmAssociateContext(hwnd(h), Default::default());
         }
     }
 }

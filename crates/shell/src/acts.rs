@@ -102,7 +102,10 @@ impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
+        // The menu that a submenu is about to come out of.
+        let mut from_menu = None;
         if chosen {
+            from_menu = self.shown.menu.clone();
             self.close_menu();
         }
         let done = chosen && brings_nothing(&a);
@@ -123,7 +126,9 @@ impl App {
                         }
                     }
                 }
-                self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
+                let up = crate::views::menu::above(&m).map(What::Menu);
+                self.open_menu(What::Menu(m), at.monitor, point.0, point.1);
+                self.menu_back = from_menu.filter(|p| Some(&p.what) == up.as_ref());
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
