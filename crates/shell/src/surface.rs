@@ -798,9 +798,11 @@ impl Page {
                         let angle = if s.draw.turns() && self.turned { 90.0 } else { 0.0 };
                         put(&l.visual, h!("RotationAngleInDegrees"), angle)?;
                     }
-                    if fresh && s.magnify {
-                        let ground = edge.anchor();
-                        holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
+                    if (fresh || changed) && s.magnify {
+                        // Pictures stand on the edge. The mark takes its highlight along, and rises no further than that has room.
+                        let (up, half) = (edge.inward(1.0), edge.turn((r.w, r.h)).1 / 2.0);
+                        let foot = if s.draw.turns() { half.min(views::bar::START_ROOM * k / (cx.st.cfg.bar.grows() - 1.0)) } else { half };
+                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0 - up.0 * foot, Y: r.h / 2.0 - up.1 * foot, Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
@@ -939,6 +941,7 @@ impl Page {
             _ => (self.root.clone(), self.chrome.visual.cast()?, x, y),
         };
         let v = play::bloom(cx.gfx, px(r, k), q * k, (x * k, y * k), light, time)?;
+        self.go_along(p, &v.cast()?, v.Offset()?)?;
         host.Children()?.InsertAbove(&v, &above)?;
         self.gone.push((host, v.cast()?, Instant::now() + time));
         Ok(())
@@ -1023,6 +1026,19 @@ impl Page {
         })
     }
 
+    /// The mark of Start is smaller than its highlight. What lights up there moves with it as it grows, so it stays in the middle.
+    fn go_along(&self, p: Place, v: &Visual, at: Vector3) -> Result<()> {
+        let mark = self.spot(p).and_then(|s| self.sprites.get(s.pic.as_ref()?)).filter(|l| l.sprite.draw.turns());
+        let Some((mark, _)) = mark.and_then(|l| l.pic.as_ref()) else {
+            v.StopAnimation(h!("Offset"))?;
+            return v.SetOffset(at);
+        };
+        let e = v.Compositor()?.CreateExpressionAnimationWithExpression(h!("at + (Vector3(m.Size.X / 2, m.Size.Y / 2, 0) - m.CenterPoint) * (m.Scale.X - 1)"))?;
+        e.SetReferenceParameter(h!("m"), mark)?;
+        e.SetVector3Parameter(h!("at"), at)?;
+        v.StartAnimation(h!("Offset"), &e)
+    }
+
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
@@ -1030,7 +1046,7 @@ impl Page {
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
         match glow {
-            Some((Place::Chrome(_), r, q)) => {
+            Some((p @ Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
                     let f = hover(cx, (self.size.w, self.size.h))?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
@@ -1039,6 +1055,7 @@ impl Page {
                 let f = self.hover.as_ref().unwrap();
                 let r = px(r, k);
                 f.go(r, q * k, near(f, r), time)?;
+                self.go_along(p, &f.visual.cast()?, Vector3::default())?;
             }
             Some((p, r, q)) => {
                 if let Some(b) = self.part(p) {
@@ -1392,6 +1409,31 @@ mod tests {
         assert!(!hover_neighbors(a, c));
         assert!(!hover_neighbors(a, b.offset(0.0, 2.0)));
         assert!(!hover_neighbors(a, rect(b.x, b.y, a.w + 2.0, b.h)));
+    }
+    #[test]
+    fn the_highlight_of_start_goes_with_its_mark() {
+        use smooth_core::config::{Bar, Island};
+        let easel = crate::ui::tests::Easel::new();
+        let (mut st, lens) = (crate::ui::tests::state(), Lens::new(&easel.gfx).unwrap());
+        let motion = Motion { style: Default::default(), speed: Default::default(), reduced: false };
+        for edge in Edge::ALL.iter().copied() {
+            for (size, growth) in [(26.0, 1.4), (26.0, Bar::GROWTH_MIN), (26.0, Bar::GROWTH_MAX), (Bar::ICON_SIZE_MIN, Bar::GROWTH_MAX), (Bar::ICON_SIZE_MAX, Bar::GROWTH_MAX)] {
+                (st.cfg.bar.edge, st.cfg.bar.icon_size, st.cfg.bar.growth) = (edge, size, growth);
+                let cx = Cx { gfx: &easel.gfx, st: &st, motion, ctx: crate::ui::tests::screen(1080.0), scale: 1.0, lens: &lens };
+                let glass = Glass::new(&easel.gfx, (1920.0, 1080.0)).unwrap();
+                let mut page = Page::new(&cx, &glass).unwrap();
+                let (w, h) = views::bar::size(&st, &easel.gfx.shared, cx.ctx, Island::Apps);
+                page.paint(&cx, &glass, &What::Island(Island::Apps), rect(0.0, 0.0, w, h), false).unwrap();
+                let light = page.spot(Place::Chrome(0)).unwrap().r;
+                page.hover(&cx, Some(Place::Chrome(0))).unwrap();
+                page.press(&cx, Place::Chrome(0), Some(light.center_point())).unwrap();
+                let (more, mark) = (st.cfg.bar.grows() - 1.0, &page.sprites[views::bar::START]);
+                let (r, c) = (mark.sprite.r, mark.pic.as_ref().unwrap().0.CenterPoint().unwrap());
+                let light = light.offset((r.w / 2.0 - c.X) * more, (r.h / 2.0 - c.Y) * more);
+                assert!((r.h * 0.285 + 1.0) * (1.0 + more) < light.w.min(light.h) / 2.0, "{edge:?} {size} {growth}: the mark stays inside");
+                assert!(light.x >= 1.0 && light.y >= 1.0 && light.right() <= w - 1.0 && light.bottom() <= h - 1.0, "{edge:?} {size} {growth}: nothing is cut off");
+            }
+        }
     }
     #[test]
     fn the_mark_of_start_turns_around_its_middle_after_a_picture_too() {
