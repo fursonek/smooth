@@ -299,6 +299,8 @@ pub enum Act {
     TimerPause,
     TimerStop,
     Stopwatch,
+    SystemTab(u8),
+    FreeSpace,
     /// Go on for five more minutes with what is over.
     Snooze,
     /// Go to a video call.
@@ -747,6 +749,7 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub system_tab: u8,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -944,6 +947,7 @@ impl State {
             recent: vec![],
             timer: None,
             tab: Tab::Stash,
+            system_tab: 0,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),

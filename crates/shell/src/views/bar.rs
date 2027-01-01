@@ -168,24 +168,35 @@ pub fn draw(ui: &mut Ui, i: Island) {
 }
 
 /// The meters, which need no new picture while what they say stays the same.
-pub fn meters(st: &State) -> [(u32, String); 5] {
+pub fn meters(st: &State) -> [(u32, String); 6] {
     use super::topic::*;
-    [(MEMORY, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
+    [
+        (MEMORY, Island::Memory),
+        (CPU, Island::Cpu),
+        (GPU, Island::Gpu),
+        (DISKS, Island::Disk),
+        (TRAFFIC, Island::Network),
+        (CPU | MEMORY | DISKS, Island::System),
+    ]
+    .map(|(t, i)| (t, detail(st, i, 0)))
 }
 /// Those with a curve. It moves on even then.
 pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
         _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
-        Meters::Full => CPU,
+        Meters::Full => {
+            let gpu_curve = if gpu(st).1 == GpuShows::Load { GPU } else { 0 };
+            let sys_curve = if st.cfg.bar.system_curve { CPU } else { 0 };
+            CPU | gpu_curve | sys_curve
+        }
         _ => 0,
     }
 }
 /// The letter of all drives together.
 const ALL: char = '*';
 /// What the disk island is about. Several drives are as busy as the busiest.
-fn disk(st: &State) -> Option<Disk> {
+pub fn disk(st: &State) -> Option<Disk> {
     let mut all = st.cfg.bar.drives(&st.stats.disks, |d| d.letter).iter().cloned();
     let one = all.next()?;
     Some(all.fold(one, |a, d| Disk { letter: ALL, free: a.free + d.free, total: a.total + d.total, busy: a.busy.max(d.busy), ..a }))
@@ -205,6 +216,11 @@ pub fn offered(st: &State) -> Option<u64> {
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
+        Island::System => {
+            let mem = if s.mem_total > 0 { percent(part(s.mem_used, s.mem_total)) } else { String::new() };
+            let disk_s = disk(st).map(|d| bytes(d.free)).unwrap_or_default();
+            [percent(s.cpu), mem, disk_s].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+        }
         Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
         Island::Cpu => percent(s.cpu),
         Island::Gpu => match gpu(st) {
@@ -267,7 +283,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
+        Island::Status | Island::System | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -626,6 +642,143 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
 }
 
+fn system_seg<'a, 'p>(
+    f: &mut Flow<'_, 'a, 'p>,
+    tab: u8,
+    label: &str,
+    det: String,
+    form: Meters,
+    draw: impl FnOnce(&mut Flow<'_, 'a, 'p>),
+) {
+    let from = f.x;
+    let pad = if f.down { 5.0 } else if form == Meters::Number { 6.0 } else { 7.0 };
+    f.gap(pad);
+    draw(f);
+    f.gap(pad);
+    let r = f.since(from, if f.down { 3.5 } else { 3.0 });
+    if let Some(ui) = &mut f.ui {
+        let sp = ui.spot(r, label, 15.0, Act::SystemTab(tab));
+        sp.alt = Act::Open(What::Menu(Menu::Bar));
+        sp.tip = Some(if det.is_empty() { label.into() } else { format!("{label} · {det}") });
+        sp.detail = det;
+    }
+}
+
+fn system_capsule(f: &mut Flow, st: &State, form: Meters) {
+    let c = f.c;
+    let s = &st.stats;
+    let cpu_v = s.cpu.clamp(0.0, 1.0);
+    let mem_v = part(s.mem_used, s.mem_total);
+    let d = disk(st).unwrap_or_default();
+    let disk_used = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
+    let (disk_v, disk_top, disk_sub) = match st.cfg.bar.disk {
+        DiskShows::Activity => (d.busy, percent(d.busy), tr("Disk")),
+        DiskShows::Free => (disk_used, bytes(d.free), tr("free")),
+    };
+    let cpu_text = percent(cpu_v);
+    let mem_text = percent(mem_v);
+    const GB: u64 = 1 << 30;
+    let mem_used_text = bytes(s.mem_used);
+    let mem_like = bytes(s.mem_total / GB * GB + GB * 4 / 5);
+
+    let cpu_detail = percent(cpu_v);
+    let mem_detail = detail(st, Island::Memory, 0);
+    let disk_detail = detail(st, Island::Disk, 0);
+
+    if f.down {
+        let ring_row = |f: &mut Flow, v: f32, glyph: char, text: &str| {
+            f.add(22.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 10.0, 2.2, v, load_color(&c, v), c.track);
+                sign(ui, glyph, r, 9.5, c.dim);
+            });
+            f.step(2.0);
+            f.text(text, 10.5, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        };
+        system_seg(f, 0, tr("Processor"), cpu_detail, form, |f| ring_row(f, cpu_v, g::CPU, &cpu_text));
+        f.add(1.0, |ui, r| ui.p.fill(rect(r.x + 10.0, r.y, r.w - 20.0, 1.0), 0.5, c.line));
+        system_seg(f, 1, tr("Memory"), mem_detail, form, |f| ring_row(f, mem_v, g::MEMORY, &mem_text));
+        f.add(1.0, |ui, r| ui.p.fill(rect(r.x + 10.0, r.y, r.w - 20.0, 1.0), 0.5, c.line));
+        system_seg(f, 2, tr("Disks"), disk_detail, form, |f| ring_row(f, disk_v, g::DISK, &disk_top));
+        return;
+    }
+
+    let hairline = |f: &mut Flow| {
+        f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 8.0, 1.0, 16.0), 0.5, c.line));
+    };
+
+    if form == Meters::Number {
+        let val = |f: &mut Flow, v: f32, text: &str, like: &str| {
+            let w = f.wide(text, 12.5, 650).max(f.wide(like, 12.5, 650)).ceil() + 1.0;
+            f.add(w, |ui, r| ui.center(text, r, 12.5, 650, if v > 0.8 { load_color(&c, v) } else { c.text }));
+        };
+        system_seg(f, 0, tr("Processor"), cpu_detail, form, |f| val(f, cpu_v, &cpu_text, &percent(1.0)));
+        f.add(4.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 1.5, c.faint));
+        system_seg(f, 1, tr("Memory"), mem_detail, form, |f| val(f, mem_v, &mem_text, &percent(1.0)));
+        f.add(4.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 1.5, c.faint));
+        system_seg(f, 2, tr("Disks"), disk_detail, form, |f| val(f, disk_v, &disk_top, &disk_top));
+        return;
+    }
+
+    let mini_ring = |f: &mut Flow, v: f32, glyph: char| {
+        f.add(22.0, |ui, r| {
+            let col = load_color(&c, v);
+            ui.p.ring(r.cx(), r.cy(), 10.0, 2.2, v, col, load_track(&c, v));
+            sign(ui, glyph, r, 9.5, if v > 0.8 { col } else { c.dim });
+        });
+    };
+
+    if form == Meters::Compact {
+        let compact_seg = |f: &mut Flow, v: f32, glyph: char, text: &str, like: &str| {
+            mini_ring(f, v, glyph);
+            f.step(4.5);
+            f.sized(text, like, 12.5, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        };
+        system_seg(f, 0, tr("Processor"), cpu_detail, form, |f| compact_seg(f, cpu_v, g::CPU, &cpu_text, &percent(1.0)));
+        hairline(f);
+        system_seg(f, 1, tr("Memory"), mem_detail, form, |f| compact_seg(f, mem_v, g::MEMORY, &mem_text, &percent(1.0)));
+        hairline(f);
+        system_seg(f, 2, tr("Disks"), disk_detail, form, |f| compact_seg(f, disk_v, g::DISK, &disk_top, &disk_top));
+        return;
+    }
+
+    system_seg(f, 0, tr("Processor"), cpu_detail, form, |f| {
+        mini_ring(f, cpu_v, g::CPU);
+        f.step(5.0);
+        let w = f.wide(tr("CPU"), 9.5, 550).max(f.wide(&percent(1.0), 12.5, 650)).ceil() + 1.0;
+        let col = if cpu_v > 0.8 { load_color(&c, cpu_v) } else { c.text };
+        f.add(w, |ui, r| {
+            ui.text(tr("CPU"), rect(r.x, r.cy() - 12.5, r.w, 11.0), 9.5, 550, c.dim);
+            ui.text(&cpu_text, rect(r.x, r.cy() - 1.5, r.w, 15.0), 12.5, 650, col);
+        });
+        if st.cfg.bar.system_curve {
+            f.step(5.0);
+            f.add(26.0, |ui, r| curve(ui, rect(r.x, r.cy() - 7.5, r.w, 15.0), &st.cpu, 24, 1.45));
+        }
+    });
+    hairline(f);
+    system_seg(f, 1, tr("Memory"), mem_detail, form, |f| {
+        mini_ring(f, mem_v, g::MEMORY);
+        f.step(5.0);
+        let w = f.wide(&percent(1.0), 12.5, 650).max(f.wide(&mem_used_text, 10.0, 500)).max(f.wide(&mem_like, 10.0, 500)).ceil() + 1.0;
+        let col = if mem_v > 0.8 { load_color(&c, mem_v) } else { c.text };
+        f.add(w, |ui, r| {
+            ui.text(&mem_text, rect(r.x, r.cy() - 12.5, r.w, 15.0), 12.5, 650, col);
+            ui.text(&mem_used_text, rect(r.x, r.cy() + 1.5, r.w, 11.5), 10.0, 500, c.dim);
+        });
+    });
+    hairline(f);
+    system_seg(f, 2, tr("Disks"), disk_detail, form, |f| {
+        mini_ring(f, disk_v, g::DISK);
+        f.step(5.0);
+        let w = f.wide(&disk_top, 12.5, 650).max(f.wide(disk_sub, 10.0, 500)).ceil() + 1.0;
+        let col = if disk_v > 0.88 { load_color(&c, disk_v) } else { c.text };
+        f.add(w, |ui, r| {
+            ui.text(&disk_top, rect(r.x, r.cy() - 12.5, r.w, 15.0), 12.5, 650, col);
+            ui.text(disk_sub, rect(r.x, r.cy() + 1.5, r.w, 11.5), 10.0, 500, c.dim);
+        });
+    });
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -764,6 +917,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     };
     f.gap(before);
     match i {
+        Island::System => system_capsule(f, st, form),
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
         Island::Gpu => match gpu(st) {
@@ -1872,7 +2026,20 @@ mod tests {
         st.stats.mem_used += 1 << 30;
         let now = meters(&st);
         assert_ne!(now[0], was[0]);
-        assert_eq!(now[1..], was[1..]);
+        assert_ne!(now[5], was[5]);
+        assert_eq!(now[1..5], was[1..5]);
+    }
+
+    #[test]
+    fn merging_system_capsule_replaces_separate_meters_in_place() {
+        use smooth_core::config::{Bar, Island};
+        let mut bar = Bar::default();
+        bar.order = vec![Island::Pill, Island::Memory, Island::Disk, Island::Cpu, Island::Apps];
+        bar.merge_system();
+        assert_eq!(bar.order, vec![Island::Pill, Island::System, Island::Apps]);
+        bar.order = vec![Island::Pill, Island::Memory, Island::System, Island::Cpu, Island::Apps];
+        bar.merge_system();
+        assert_eq!(bar.order, vec![Island::Pill, Island::System, Island::Apps]);
     }
 
     #[test]
