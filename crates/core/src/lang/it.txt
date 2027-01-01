@@ -214,6 +214,7 @@ Screenshot = Screenshot
 Colour picker = Contagocce
 Night light = Luce notturna
 Battery saver = Basso consumo
+Keep awake = Resta attivo
 Hotspot = Hotspot
 Mute microphones = Disattiva i microfoni
 Microphone = Microfono

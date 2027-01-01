@@ -218,6 +218,7 @@ Screenshot = スクリーンショット
 Colour picker = カラーピッカー
 Night light = 夜間モード
 Battery saver = バッテリー節約
+Keep awake = スリープしない
 Hotspot = ホットスポット
 Mute microphones = マイクをミュート
 Microphone = マイク

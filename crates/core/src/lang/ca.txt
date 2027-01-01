@@ -223,6 +223,7 @@ Screenshot = Captura
 Colour picker = Comptagotes
 Night light = Llum nocturna
 Battery saver = Estalvi de bateria
+Keep awake = Mantén actiu
 Hotspot = Zona Wi-Fi
 Mute microphones = Silencia els micròfons
 Microphone = Micròfon

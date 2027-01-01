@@ -215,6 +215,7 @@ Screenshot = स्क्रीनशॉट
 Colour picker = रंग चुनें
 Night light = नाइट लाइट
 Battery saver = बैटरी सेवर
+Keep awake = जगाए रखें
 Hotspot = हॉटस्पॉट
 Mute microphones = माइक्रोफ़ोन म्यूट करें
 Microphone = माइक्रोफ़ोन

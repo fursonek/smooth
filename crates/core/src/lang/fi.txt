@@ -220,6 +220,7 @@ Screenshot = Näyttökuva
 Colour picker = Värinpoiminta
 Night light = Yövalo
 Battery saver = Virransäästö
+Keep awake = Pidä hereillä
 Hotspot = Hotspot
 Mute microphones = Mykistä mikrofonit
 Microphone = Mikrofoni

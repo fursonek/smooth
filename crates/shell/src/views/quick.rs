@@ -155,6 +155,7 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::Airplane => (g::AIRPLANE, tr("Airplane mode")),
         Tile::Hotspot => (g::HOTSPOT, tr("Hotspot")),
         Tile::BatterySaver => (g::LEAF, tr("Battery saver")),
+        Tile::Awake => (g::CUP, tr("Keep awake")),
         Tile::Microphones => (g::MIC_OFF, tr("Mute microphones")),
         Tile::Cast => (g::CAST, tr("Cast")),
         Tile::Project => (g::SCREEN, tr("Project")),
@@ -167,7 +168,7 @@ fn page(t: Tile) -> Act {
         Tile::Network => "ms-settings:network",
         Tile::Bluetooth => DEVICES,
         Tile::Sound | Tile::Microphones => "ms-settings:sound",
-        Tile::Power => "ms-settings:powersleep",
+        Tile::Power | Tile::Awake => "ms-settings:powersleep",
         Tile::Vpn => vpn::PAGE,
         Tile::NightLight => "ms-settings:nightlight",
         Tile::DarkMode => "ms-settings:personalization-colors",
@@ -419,6 +420,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::DarkMode => (Some(st.all_dark), Act::AllDark(!st.all_dark)),
         Tile::Airplane => (st.net.airplane, st.net.airplane.map_or(page(t), |on| Act::Airplane(!on))),
         Tile::Hotspot => (st.net.hotspot, st.net.hotspot.map_or(page(t), |on| Act::Hotspot(!on))),
+        Tile::Awake => (Some(st.awake), Act::Awake(!st.awake)),
         // Windows lets nobody else switch it.
         Tile::BatterySaver => (st.battery.map(|b| b.saver), page(t)),
         Tile::Microphones => {
@@ -954,6 +956,21 @@ mod tests {
         assert!(matches!(spot.role, Role::Button));
         assert!(matches!(&spot.act, Act::Url(path) if path == &smooth_platform::util::system("DisplaySwitch.exe")));
         assert!(matches!(&spot.alt, Act::Url(url) if url == "ms-settings:display"));
+    }
+    #[test]
+    fn the_tile_that_keeps_the_computer_awake_says_whether_it_does() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        assert!(!st.cfg.quick.tiles.contains(&Tile::Awake), "only for those who want it");
+        st.cfg.quick.tiles = vec![Tile::Awake];
+        let ctx = screen(1080.0);
+        for on in [false, true] {
+            st.awake = on;
+            let out = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+            let spot = out.spots.iter().find(|s| s.label == tr("Keep awake")).unwrap();
+            assert!(spot.role == Role::Toggle(on) && matches!(spot.act, Act::Awake(next) if next != on));
+        }
     }
     #[test]
     fn every_tile_that_was_chosen_is_there_and_answers() {

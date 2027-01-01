@@ -218,6 +218,7 @@ Screenshot = 螢幕截圖
 Colour picker = 色彩選擇器
 Night light = 夜間光線
 Battery saver = 省電模式
+Keep awake = 保持喚醒
 Hotspot = 熱點
 Mute microphones = 將麥克風靜音
 Microphone = 麥克風

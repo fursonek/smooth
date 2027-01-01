@@ -220,6 +220,7 @@ Screenshot = Skjermbilde
 Colour picker = Fargevelger
 Night light = Nattlys
 Battery saver = Batterisparing
+Keep awake = Hold våken
 Hotspot = Hotspot
 Mute microphones = Demp mikrofoner
 Microphone = Mikrofon

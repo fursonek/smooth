@@ -544,6 +544,15 @@ impl App {
                 self.later(Tick::Night, 150);
                 self.dirty |= topic::POWER;
             }
+            Act::Awake(on) => {
+                // Always from this thread: Windows keeps it for each.
+                if power::keep_awake(on) {
+                    self.st.awake = on;
+                    self.dirty |= topic::POWER;
+                } else {
+                    self.say(tr("Keep awake"), tr("That did not work"));
+                }
+            }
             Act::AllDark(on) => {
                 self.st.all_dark = on;
                 util::thread("dark mode", move || util::set_all_dark(on));

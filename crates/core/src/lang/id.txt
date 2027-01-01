@@ -218,6 +218,7 @@ Screenshot = Cuplikan layar
 Colour picker = Pemilih warna
 Night light = Cahaya malam
 Battery saver = Hemat baterai
+Keep awake = Tetap aktif
 Hotspot = Hotspot
 Mute microphones = Bisukan mikrofon
 Microphone = Mikrofon

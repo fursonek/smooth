@@ -218,6 +218,7 @@ Screenshot = স্ক্রিনশট
 Colour picker = কালার পিকার
 Night light = নাইট লাইট
 Battery saver = ব্যাটারি সেভার
+Keep awake = জাগিয়ে রাখুন
 Hotspot = হটস্পট
 Mute microphones = মাইক্রোফোন মিউট করো
 Microphone = মাইক্রোফোন

@@ -217,6 +217,7 @@ Screenshot = Captură
 Colour picker = Pipetă
 Night light = Lumină nocturnă
 Battery saver = Economie baterie
+Keep awake = Ține treaz
 Hotspot = Hotspot
 Mute microphones = Oprește microfoanele
 Microphone = Microfon

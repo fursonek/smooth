@@ -216,6 +216,7 @@ Screenshot = Снимок экрана
 Colour picker = Пипетка
 Night light = Ночной свет
 Battery saver = Экорежим
+Keep awake = Не засыпать
 Hotspot = Хот-спот
 Mute microphones = Отключить микрофоны
 Microphone = Микрофон

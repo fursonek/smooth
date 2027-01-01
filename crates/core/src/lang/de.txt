@@ -215,6 +215,7 @@ Screenshot = Screenshot
 Colour picker = Farbpipette
 Night light = Nachtmodus
 Battery saver = Stromsparmodus
+Keep awake = Wach halten
 Hotspot = Hotspot
 Mute microphones = Mikrofone stummschalten
 Microphone = Mikrofon

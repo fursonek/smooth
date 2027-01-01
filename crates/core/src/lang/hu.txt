@@ -216,6 +216,7 @@ Screenshot = Képernyőkép
 Colour picker = Színpipetta
 Night light = Éjszakai fény
 Battery saver = Akkukímélő
+Keep awake = Ébren tartás
 Hotspot = Hotspot
 Mute microphones = Mikrofonok némítása
 Microphone = Mikrofon

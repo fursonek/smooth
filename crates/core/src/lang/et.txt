@@ -219,6 +219,7 @@ Screenshot = Kuvatõmmis
 Colour picker = Värvivalija
 Night light = Öövalgus
 Battery saver = Säästmine
+Keep awake = Hoia ärkvel
 Hotspot = Pääsupunkt
 Mute microphones = Vaigista mikrofonid
 Microphone = Mikrofon

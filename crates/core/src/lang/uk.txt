@@ -220,6 +220,7 @@ Screenshot = Знімок екрана
 Colour picker = Піпетка
 Night light = Нічне світло
 Battery saver = Економія заряду
+Keep awake = Не засинати
 Hotspot = Хот-спот
 Mute microphones = Вимкнути мікрофони
 Microphone = Мікрофон

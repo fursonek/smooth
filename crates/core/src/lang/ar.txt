@@ -224,6 +224,7 @@ Screenshot = لقطة شاشة
 Colour picker = منتقي الألوان
 Night light = الإضاءة الليلية
 Battery saver = توفير البطارية
+Keep awake = منع السكون
 Hotspot = نقطة اتصال
 Mute microphones = كتم الميكروفونات
 Microphone = الميكروفون

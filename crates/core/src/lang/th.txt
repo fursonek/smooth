@@ -220,6 +220,7 @@ Screenshot = ภาพหน้าจอ
 Colour picker = ตัวเลือกสี
 Night light = ไฟกลางคืน
 Battery saver = ประหยัดแบตเตอรี่
+Keep awake = ไม่ให้สลีป
 Hotspot = ฮอตสปอต
 Mute microphones = ปิดเสียงไมโครโฟน
 Microphone = ไมโครโฟน
