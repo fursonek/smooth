@@ -1159,7 +1159,7 @@ impl Default for Bar {
             round_icons: false,
             recycle_bin: false,
             middle_click_closes: false,
-            several: Several::Next,
+            several: Several::Show,
             wheel: Wheel::Nothing,
             marks: Marks::Dots,
             recent: 0,
