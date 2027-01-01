@@ -68,6 +68,20 @@ pub fn floats(st: &State, w: &What) -> bool {
     panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
 }
 
+/// Where a floating panel folds back to. Start uses its button, never the whole Apps island.
+fn fold_owner(st: &State, w: &What, edge: Edge, side: Side) -> Option<Island> {
+    let island = match w {
+        What::Start => (st.cfg.search.start_at == StartAt::Button).then_some(Island::Apps)?,
+        _ => panel_owner(w).filter(|_| edge.upright())?,
+    };
+    side.shows(island).then_some(island)
+}
+
+fn start_shape(spots: &[Spot], apps: Rect, scale: f32) -> Option<Shape> {
+    let button = spots.iter().find(|b| matches!(b.act, Act::Toggle(What::Start)))?;
+    Some(Shape { rect: px(button.r.offset(apps.x, apps.y), scale), radius: button.glow.unwrap_or_default() * scale })
+}
+
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
@@ -630,11 +644,15 @@ impl Overlay {
         // The point of a place that is closest to the edge.
         let grow = edge.anchor();
         let foot = |r: Rect| (r.x + r.w * grow.0, r.y + r.h * grow.1);
-        // Beside an upright bar a panel comes out of its island and goes back into it.
+        // Look up the current button on both open and close: pinning can move it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
-            let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
+            let i = fold_owner(st, w, edge, side)?;
+            let (_, surface) = bar.iter().find(|b| b.0 == i)?;
+            let r = surface.rect;
+            if *w == What::Start {
+                return start_shape(&surface.page.out.spots, r, scale);
+            }
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
         let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar));
@@ -780,9 +798,17 @@ impl Overlay {
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
-                    if matches!(p.what, What::StartFolder(_)) {
+                    // Reopening Start or a folder mid-close reverses the same spring.
+                    let icon = match p.what {
+                        What::Start => source_was,
+                        What::StartFolder(_) => folder_icon,
+                        _ => None,
+                    };
+                    if icon.is_some() || matches!(p.what, What::StartFolder(_)) {
                         let mut make = || -> Result<Surface> {
-                            let s = match self.leaving.iter().position(|(s, _)| s.what == p.what) {
+                            // A Start panel that faded out in place has no fold to reverse.
+                            let returning = self.leaving.iter().position(|(s, carrier)| s.what == p.what && carrier.is_none() && (p.what != What::Start || Some(s.glass.target()) == icon));
+                            let s = match returning {
                                 Some(i) => {
                                     let mut s = self.leaving.remove(i).0;
                                     self.panels.Children()?.Remove(&s.glass.root)?;
@@ -792,7 +818,7 @@ impl Overlay {
                                 None => Surface::new(&cx, &self.style, size, &p.what, r, anchor)?,
                             };
                             self.panels.Children()?.InsertAtTop(&s.glass.root)?;
-                            s.unfold(&cx, folder_icon)?;
+                            s.unfold(&cx, icon)?;
                             Ok(s)
                         };
                         match make() {
@@ -1694,6 +1720,24 @@ mod tests {
         }
     }
     #[test]
+    fn start_folds_to_its_button_in_screen_pixels() {
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = crate::ui::tests::state();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let sh = Gfx::fonts().unwrap();
+        for edge in [Edge::Bottom, Edge::Right] {
+            st.cfg.bar.edge = edge;
+            let size = views::bar::size(&st, &sh, ctx, Island::Apps);
+            let out = easel.draw(&st, ctx, size, |ui| views::draw(ui, &What::Island(Island::Apps)));
+            let apps = rect(1500.0, 820.0, size.0, size.1);
+            let button = out.spots.iter().find(|b| matches!(b.act, Act::Toggle(What::Start))).unwrap();
+            let shape = start_shape(&out.spots, apps, 1.5).unwrap();
+            assert_eq!(shape.rect, px(button.r.offset(apps.x, apps.y), 1.5));
+            assert_ne!(shape.rect, px(apps, 1.5));
+            assert_eq!(start_shape(&[], apps, 1.5), None);
+        }
+    }
+    #[test]
     fn start_opens_where_it_is_told_to() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
@@ -1702,6 +1746,9 @@ mod tests {
             for at in [StartAt::Pill, StartAt::Middle, StartAt::Button] {
                 st.cfg.search.start_at = at;
                 assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
+                assert_eq!(fold_owner(&st, &What::Start, edge, Side::Here), (at == StartAt::Button).then_some(Island::Apps));
+                assert_eq!(fold_owner(&st, &What::Start, edge, Side::Pill), None);
+                assert_eq!(fold_owner(&st, &What::Home, edge, Side::Here), edge.upright().then_some(Island::Pill));
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
         }
