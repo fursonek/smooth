@@ -331,8 +331,37 @@ pub enum Exported {
 }
 
 /// The pins in what `Export-StartLayout` writes, in their order. It puts the apps of a folder in a row and does not tell
-/// that there was one. `None`: this is something else, such as the layout of Windows 10.
-pub fn exported(json: &str) -> Option<Vec<Exported>> {
+/// that there was one. `None`: this is something else.
+pub fn exported(layout: &str) -> Option<Vec<Exported>> {
+    exported_json(layout).or_else(|| exported_tiles(layout))
+}
+/// The tiles of Windows 10, which come as XML: group after group, each of them row by row. What is in a folder stays together.
+fn exported_tiles(xml: &str) -> Option<Vec<Exported>> {
+    let attribute = |tag: &str, name: &str| {
+        let value = tag.split_once(&format!(" {name}=\""))?.1.split_once('"')?.0.trim();
+        let plain = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")];
+        (!value.is_empty()).then(|| plain.iter().fold(value.to_string(), |v, (code, sign)| v.replace(code, sign)))
+    };
+    let (mut group, mut folder, mut out) = (0, None, vec![]);
+    // Everything up to the first tag is not one.
+    for tag in xml.split_once("<start:Group")?.1.split('<') {
+        let number = |name| attribute(tag, name).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        let place = (number("Row"), number("Column"));
+        match tag.split([' ', '>', '/']).find(|s| !s.is_empty()).unwrap_or_default() {
+            "start:Group" if !tag.starts_with('/') => group += 1,
+            "start:Folder" => folder = (!tag.starts_with('/')).then_some(place),
+            "start:Tile" | "start:DesktopApplicationTile" => {
+                let app = || attribute(tag, "AppUserModelID").or_else(|| attribute(tag, "DesktopApplicationID")).map(Exported::App);
+                let pin = attribute(tag, "DesktopApplicationLinkPath").map(Exported::Link).or_else(app);
+                out.extend(pin.map(|p| ((group, folder.unwrap_or(place), place), p)));
+            }
+            _ => {}
+        }
+    }
+    out.sort_by_key(|(at, _)| *at);
+    Some(out.into_iter().map(|(_, pin)| pin).collect())
+}
+fn exported_json(json: &str) -> Option<Vec<Exported>> {
     let root: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
     let text = |pin: &serde_json::Value, key: &str| pin.get(key)?.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let pin = |p| text(p, "desktopAppLink").map(Exported::Link).or_else(|| text(p, "packagedAppId").or_else(|| text(p, "desktopAppId")).map(Exported::App));
@@ -438,6 +467,26 @@ mod tests {
         let pins = [Exported::Link(r"%APPDATA%\Editor.lnk".into()), Exported::App("One!App".into()), Exported::App("MSEdge".into())];
         assert_eq!(exported(&format!("\u{feff}{json}")), Some(pins.into()));
         assert!(["", "{}", "<LayoutModificationTemplate/>", r#"{"pinnedList":1}"#].iter().all(|s| exported(s).is_none()));
+    }
+    #[test]
+    fn reads_the_tiles_of_windows_10() {
+        let xml = r#"<LayoutModificationTemplate Version="1"><LayoutOptions StartTileGroupCellWidth="6" />
+            <defaultlayout:StartLayout GroupCellWidth="6">
+              <start:Group Name="">
+                <start:Tile Size="2x2" Column="2" Row="2" AppUserModelID="Photos!App" />
+                <start:DesktopApplicationTile Size="2x2" Column="0" Row="2" DesktopApplicationLinkPath="%ALLUSERSPROFILE%\This &amp; That.lnk" />
+                <start:Folder Name="" Size="2x2" Column="1" Row="0">
+                  <start:Tile Size="2x2" Column="4" Row="0" AppUserModelID="Notes!App" />
+                  <start:Tile Size="2x2" Column="0" Row="9" AppUserModelID="Mail!App" />
+                </start:Folder>
+                <start:Tile Size="2x2" Column="4" Row="0" AppUserModelID="Post!App" />
+              </start:Group>
+              <start:Group Name="Two"><start:DesktopApplicationTile Column="0" Row="0" DesktopApplicationID="MSEdge"/></start:Group>
+            </defaultlayout:StartLayout></LayoutModificationTemplate>"#;
+        let id = |s: &str| Exported::App(s.into());
+        let pins = [id("Notes!App"), id("Mail!App"), id("Post!App"), Exported::Link(r"%ALLUSERSPROFILE%\This & That.lnk".into()), id("Photos!App"), id("MSEdge")];
+        assert_eq!(exported(xml), Some(pins.into()));
+        assert_eq!(exported("<start:Group Name=\"\"></start:Group>"), Some(vec![]));
     }
     #[test]
     fn letting_go_over_an_app_makes_a_folder_at_once() {
