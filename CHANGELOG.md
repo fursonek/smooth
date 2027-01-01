@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- On computers with Thunderbolt or USB4, there is a button with a bolt at the lower edge of quick settings. It has a colour while something is
+  connected. A click shows each device with its speed and version, and tells about the controller and its driver.
+
 ## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.
