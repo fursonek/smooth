@@ -513,6 +513,7 @@ How much they grow = Kuinka paljon ne kasvavat
 Let icons hop = Anna kuvakkeiden hypätä
 On a click, while an app starts and when it wants attention = Napsautettaessa, sovelluksen käynnistyessä ja sen kaivatessa huomiota
 Round off square icons = Pyöristä neliökuvakkeet
+Highlight under the pointer = Korostus osoittimen alla
 Marks under open apps = Merkit avoimien sovellusten alla
 Dots = Pisteet
 Lines = Viivat

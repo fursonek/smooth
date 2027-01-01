@@ -512,6 +512,7 @@ How much they grow = 拡大する大きさ
 Let icons hop = アイコンを跳ねさせる
 On a click, while an app starts and when it wants attention = クリック時、アプリの起動中、通知があるとき
 Round off square icons = 四角いアイコンの角を丸める
+Highlight under the pointer = ポインターの下を強調表示
 Marks under open apps = 開いているアプリの印
 Dots = ドット
 Lines = 線

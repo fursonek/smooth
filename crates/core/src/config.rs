@@ -504,6 +504,8 @@ pub struct Bar {
     pub growth: f32,
     /// Icons hop on a click, while an app starts and when it wants attention.
     pub hop: bool,
+    /// A light patch lies behind the icon the pointer is on.
+    pub highlight: bool,
     /// Icons that are full squares, such as those of many games, get round corners.
     pub round_icons: bool,
     /// Behind the apps.
@@ -1155,6 +1157,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
+            highlight: true,
             hop: true,
             round_icons: false,
             recycle_bin: false,

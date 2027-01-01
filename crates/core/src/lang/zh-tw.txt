@@ -512,6 +512,7 @@ How much they grow = 放大多少
 Let icons hop = 圖示跳動
 On a click, while an app starts and when it wants attention = 點擊時、應用程式啟動時以及需要注意時
 Round off square icons = 將方形圖示變圓角
+Highlight under the pointer = 醒目提示指標下方
 Marks under open apps = 已開啟應用程式下的標記
 Dots = 圓點
 Lines = 線條

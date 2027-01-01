@@ -417,6 +417,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.magnify",
             "bar.growth",
             "bar.hop",
+            "bar.highlight",
             "bar.round_icons",
             "bar.recycle_bin",
             "bar.middle_click_closes",
@@ -949,6 +950,7 @@ fn apps(l: &mut List) {
     if cfg.look.style == MotionStyle::Springy {
         l.toggle(tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), cfg.bar.hop, |c| c.bar.hop ^= true);
     }
+    l.toggle(tr("Highlight under the pointer"), "", cfg.bar.highlight, |c| c.bar.highlight ^= true);
     l.toggle(tr("Round off square icons"), "", cfg.bar.round_icons, |c| c.bar.round_icons ^= true);
     l.pick(tr("Marks under open apps"), "", picks!(cfg.bar.marks, bar.marks; tr("Dots") => Marks::Dots, tr("Lines") => Marks::Lines, tr("Off") => Marks::None));
     switcher(l);

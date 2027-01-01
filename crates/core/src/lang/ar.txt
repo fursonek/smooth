@@ -518,6 +518,7 @@ How much they grow = مقدار التكبير
 Let icons hop = السماح بقفز الأيقونات
 On a click, while an app starts and when it wants attention = عند النقر وبدء التطبيق وطلب انتباهك
 Round off square icons = تدوير زوايا الأيقونات المربعة
+Highlight under the pointer = إبراز ما تحت المؤشر
 Marks under open apps = علامات تحت التطبيقات المفتوحة
 Dots = نقاط
 Lines = خطوط

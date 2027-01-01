@@ -703,6 +703,19 @@ pub mod tests {
     }
 
     #[test]
+    fn without_the_highlight_no_app_lights_up_and_all_can_be_clicked() {
+        let easel = Easel::new();
+        let mut st = state();
+        let mut spots = |on: bool| {
+            st.cfg.bar.highlight = on;
+            let out = easel.draw(&st, screen(1080.0), (300.0, 40.0), |ui| crate::views::bar::draw(ui, smooth_core::config::Island::Apps));
+            (out.spots.len(), out.spots.iter().filter(|s| s.glow.is_some()).count())
+        };
+        let (all, lit) = spots(true);
+        assert!(all > 0 && lit == all);
+        assert_eq!(spots(false), (all, 0));
+    }
+    #[test]
     fn the_plus_adds_what_was_typed() {
         let easel = Easel::new();
         let mut st = state();

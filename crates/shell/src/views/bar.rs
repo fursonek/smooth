@@ -165,6 +165,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
             s.glow = s.glow.map(|r| r * st.cfg.look.corners / 100.0);
         }
     }
+    if i == Island::Apps && !st.cfg.bar.highlight {
+        ui.out.spots.iter_mut().for_each(|s| s.glow = None);
+    }
 }
 
 /// The meters, which need no new picture while what they say stays the same.

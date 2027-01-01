@@ -512,6 +512,7 @@ How much they grow = Hvor meget de vokser
 Let icons hop = Lad ikonerne hoppe
 On a click, while an app starts and when it wants attention = Ved klik, mens en app starter, og når den vil have opmærksomhed
 Round off square icons = Afrund firkantede ikoner
+Highlight under the pointer = Fremhæv under markøren
 Marks under open apps = Mærker under åbne apps
 Dots = Prikker
 Lines = Streger
