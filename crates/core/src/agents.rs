@@ -108,7 +108,12 @@ fn phase(r: &Row) -> Phase {
 
 /// The threads the user has started. When a helper of one of them waits, the thread does.
 pub fn agents(rows: &[Row], by: Maker) -> Vec<Agent> {
-    let agent = |r: &Row| Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r), by, within: vec![] };
+    let agent = |r: &Row| {
+        let phase = phase(r);
+        // A later cancelled T3 run can be listed while a request from the earlier run is still pending.
+        let run = if by == Maker::T3 && phase.waits() && r.status == "cancelled" { String::new() } else { r.run.clone() };
+        Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run, phase, by, within: vec![] }
+    };
     let mut out: Vec<Agent> = rows.iter().filter(|r| r.parent.is_empty()).map(agent).collect();
     for r in rows.iter().filter(|r| !r.parent.is_empty()) {
         let asks = phase(r);
@@ -153,7 +158,8 @@ pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
             let before = was.iter().find(|b| b.id == a.id);
             match a.phase {
                 Phase::Idle | Phase::Working => false,
-                Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase),
+                // A request can be answered and another run can ask again between two readings.
+                Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase || a.by == Maker::T3 && !b.run.is_empty() && !a.run.is_empty() && b.run != a.run),
                 Phase::Done | Phase::Failed => before.is_some_and(|b| b.run != a.run || b.phase == Phase::Working || b.phase.waits()),
             }
         })
@@ -207,6 +213,30 @@ mod tests {
             assert_eq!(wsl(off), None, "{off}");
         }
     }
+    #[test]
+    fn a_new_run_can_ask_again_before_the_next_look() {
+        let asks = |run: &str, request: &str| agents(&[Row { run: run.into(), request: request.into(), ..row("a", "running") }], Maker::T3);
+        for (request, expected) in [("user_input", Phase::Question), ("command", Phase::Approval)] {
+            let first = asks("first", request);
+            let second = asks("second", request);
+            // The first was answered and another run reached the same state between readings.
+            assert_eq!(news(&first, &second).iter().map(|a| a.phase).collect::<Vec<_>>(), [expected]);
+            assert!(news(&second, &second).is_empty(), "a repeated reading is not news");
+            let unknown = asks("", request);
+            assert!(news(&unknown, &second).is_empty(), "learning a run id does not make the same wait new");
+            assert!(news(&second, &unknown).is_empty(), "losing a run id does not make the same wait new");
+            let cancelled = agents(&[Row { run: "called off".into(), request: request.into(), ..row("a", "cancelled") }], Maker::T3);
+            assert_eq!(cancelled[0].phase, expected);
+            assert!(news(&second, &cancelled).is_empty(), "a cancelled run is not another request");
+            assert!(news(&cancelled, &second).is_empty(), "returning to the pending run is not another request");
+            // Other readers can use a message/completion id instead of the active run's id.
+            for by in [Maker::Copilot, Maker::OpenCode] {
+                let change = |run: &str| agents(&[Row { run: run.into(), request: request.into(), ..row("a", "running") }], by);
+                assert!(news(&change("first"), &change("second")).is_empty());
+            }
+        }
+    }
+
     #[test]
     fn only_changes_are_news() {
         let v = |s: &str, run: &str| agents(&[Row { run: run.into(), ..row("a", s) }], Maker::T3);
