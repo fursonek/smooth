@@ -1087,7 +1087,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 _ => String::new(),
             };
             let icon = place(r, icon, edge);
-            let draw = match st.app_icon(&t.id) {
+            let draw = match st.task_icon(&t.id) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };

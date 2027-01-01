@@ -1114,6 +1114,29 @@ impl State {
     pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
         self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)).or_else(|| self.icon(id))
     }
+    /// Only taskbar buttons use presence. Start, search and custom artwork keep their icons.
+    pub fn task_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
+        fn teams(id: &str) -> bool {
+            let file = id.rsplit(['/', '\\']).next().unwrap_or_default();
+            file.eq_ignore_ascii_case("ms-teams.exe")
+                || file.eq_ignore_ascii_case("teams.exe")
+                || id.eq_ignore_ascii_case("MSTeams_8wekyb3d8bbwe!MSTeams")
+                || id.eq_ignore_ascii_case("MicrosoftTeams_8wekyb3d8bbwe!MicrosoftTeams")
+        }
+        if !self.cfg.bar.icons.contains_key(id)
+            && (teams(id)
+                || id.get(id.len().saturating_sub(4)..).is_some_and(|s| s.eq_ignore_ascii_case(".lnk"))
+                    && self.shortcuts.iter().any(|s| s.file.eq_ignore_ascii_case(id) && (teams(&s.program) || teams(&s.id))))
+        {
+            let mut icons = self.tray.iter().enumerate().filter(|(_, i)| i.teams && i.available());
+            if let Some((i, _)) = icons.next().filter(|_| icons.next().is_none()) {
+                if let Some(Some(icon)) = self.icons.borrow().get(&format!("tray:{i}")) {
+                    return Some(icon.clone());
+                }
+            }
+        }
+        self.app_icon(id)
+    }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         self.sender_of(&n.aumid, &n.app)
@@ -1537,6 +1560,35 @@ pub mod tests {
             assert_eq!(now(Animations::On, Saving::Always), (true, true));
             assert_eq!(now(Animations::Off, Saving::Never), (false, false));
         }
+    }
+    #[test]
+    fn teams_follows_the_tray_slot_and_respects_custom_artwork() {
+        let mut st = with(vec![]);
+        let app = "MSTeams_8wekyb3d8bbwe!MSTeams";
+        let own = Bitmap::new(1, 1, vec![0; 4]);
+        let live = Bitmap::new(1, 1, vec![1; 4]);
+        let saved = Bitmap::new(1, 1, vec![2; 4]);
+        for (key, art) in [(app, &own), ("tray:1", &live), ("custom", &saved)] {
+            st.icons.borrow_mut().insert(key.into(), Some(art.clone()));
+        }
+        let mut icon = os::tray::Icon::default();
+        icon.image = Some(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        icon.tip = "Teams".into();
+        st.tray.push(icon.clone());
+        assert!(Rc::ptr_eq(&st.task_icon(app).unwrap(), &own));
+        icon.teams = true;
+        st.tray.push(icon.clone());
+        st.shortcuts.push(smooth_core::tasks::Shortcut { id: app.into(), file: "Chat.lnk".into(), program: String::new() });
+        for id in [app, "Chat.lnk", "Teams.exe"] {
+            assert!(Rc::ptr_eq(&st.task_icon(id).unwrap(), &live));
+        }
+        st.cfg.bar.icons.insert(app.into(), "custom".into());
+        assert!(Rc::ptr_eq(&st.task_icon(app).unwrap(), &saved));
+        st.cfg.bar.icons.clear();
+        st.tray.push(icon);
+        assert!(Rc::ptr_eq(&st.task_icon(app).unwrap(), &own));
+        st.tray.clear();
+        assert!(Rc::ptr_eq(&st.task_icon(app).unwrap(), &own));
     }
     #[test]
     fn an_app_keeps_its_own_icon_until_the_chosen_one_is_there() {

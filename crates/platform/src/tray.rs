@@ -25,6 +25,8 @@ pub struct Icon {
     guid: u128,
     /// Window handles, list positions and tooltips can all change during a session.
     pub pin_key: String,
+    /// Resolved when the callback window is registered, never during painting.
+    pub teams: bool,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -51,6 +53,18 @@ impl Icon {
             self.guid == 0 && self.hwnd == hwnd && self.uid == uid
         }
     }
+}
+
+fn teams_exe(path: &str) -> bool {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    file.eq_ignore_ascii_case("ms-teams.exe") || file.eq_ignore_ascii_case("teams.exe")
+}
+
+#[test]
+fn teams_uses_the_owner_executable_and_not_a_substring() {
+    assert!(teams_exe(r"C:\Apps\MS-Teams.exe"));
+    assert!(teams_exe("Teams.exe"));
+    assert!(!teams_exe("other-teams.exe"));
 }
 
 fn pin_key(r: &Request, by_guid: bool) -> String {
@@ -238,6 +252,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
+                if at.is_none() || r.hwnd != o.hwnd || r.what == ADD {
+                    o.teams = crate::util::process_path(window_pid(r.hwnd)).is_some_and(|path| teams_exe(&path));
+                }
                 (o.hwnd, o.uid) = (r.hwnd, r.uid);
             }
             if r.flags & NIF_MESSAGE.0 != 0 {
