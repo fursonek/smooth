@@ -985,6 +985,29 @@ fn place(r: Rect, icon: f32, edge: Edge) -> Rect {
     let (x, y) = edge.inward(1.0);
     rect(r.cx() - icon / 2.0 + x, r.cy() - icon / 2.0 + y, icon, icon)
 }
+/// How long a dot is, and the gap between dots, in the Dots marks.
+const DOT: f32 = 4.0;
+const DOT_GAP: f32 = 3.0;
+
+/// The spans of the marks under an icon, from the middle out: where each begins, relative to the
+/// middle of the icon, and how long it is. Neither kind counts past three windows. Dots are dots —
+/// one per window, never joined — while Lines keeps one line that grows with the windows.
+fn mark_spans(marks: Marks, windows: usize, icon_w: f32) -> Vec<(f32, f32)> {
+    let n = windows.min(3);
+    match marks {
+        Marks::Lines => {
+            let w = icon_w * (0.5 + 0.25 * (n.saturating_sub(1) as f32));
+            vec![(-w / 2.0, w)]
+        }
+        Marks::Dots => {
+            let total = n as f32 * DOT + (n.saturating_sub(1) as f32) * DOT_GAP;
+            (0..n).map(|i| (-total / 2.0 + i as f32 * (DOT + DOT_GAP), DOT)).collect()
+        }
+        // Off shows a mark only for attention, and that one is the full line.
+        Marks::None => vec![(-icon_w / 2.0, icon_w)],
+    }
+}
+
 /// The place of a mark that begins there along the bar. Icons grow away from the edge of the screen, so it is on the side
 /// of the edge.
 fn mark(r: Rect, edge: Edge, from: f32, len: f32) -> Rect {
@@ -1110,13 +1133,6 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 line(format!("dot:{key}"), (icon.w * p.percent as f32 / 100.0).max(4.0), col);
                 line(format!("line:{key}"), icon.w, c.faint.alpha(c.faint.a * 0.6));
             } else if !t.windows.is_empty() && (alert || st.cfg.bar.marks != Marks::None) {
-                let lines = st.cfg.bar.marks == Marks::Lines;
-                let w = match t.windows.len() {
-                    _ if lines => icon.w * if on || alert { 1.0 } else { 0.6 },
-                    _ if on || alert => 16.0,
-                    1 => 4.0,
-                    _ => 9.0,
-                };
                 let col = if alert {
                     c.warn
                 } else if on {
@@ -1124,7 +1140,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: mark(r, edge, edge.turn(r.center_point()).0 - w / 2.0, w), draw: Drawn::Dot(col), badge: None, magnify: false });
+                let middle = edge.turn(r.center_point()).0;
+                for (i, (from, len)) in mark_spans(st.cfg.bar.marks, t.windows.len(), icon.w).into_iter().enumerate() {
+                    let key = if i == 0 { format!("dot:{key}") } else { format!("dot:{key}#{i}") };
+                    ui.out.sprites.push(Sprite { key, r: mark(r, edge, middle + from, len), draw: Drawn::Dot(col), badge: None, magnify: false });
+                }
             }
         });
     }
@@ -2054,5 +2074,33 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn marks_count_the_windows_up_to_three() {
+        use super::*;
+        let icon = 26.0;
+        // Dots: one separate dot per window, centred under the icon, never past three.
+        assert_eq!(mark_spans(Marks::Dots, 1, icon), [(-2.0, DOT)]);
+        assert_eq!(mark_spans(Marks::Dots, 2, icon), [(-5.5, DOT), (1.5, DOT)]);
+        assert_eq!(mark_spans(Marks::Dots, 7, icon), [(-9.0, DOT), (-2.0, DOT), (5.0, DOT)]);
+        for n in 0..=9 {
+            let spans = mark_spans(Marks::Dots, n, icon);
+            assert_eq!(spans.len(), n.min(3), "{n} windows");
+            let (first, last) = (spans.first().map(|s| s.0), spans.last().map(|s| s.0 + s.1));
+            if let (Some(a), Some(b)) = (first, last) {
+                assert!((a + b).abs() < 0.01, "{n} windows are centred: {spans:?}");
+                assert!(b - a <= icon, "{n} windows fit under the icon: {spans:?}");
+            }
+            assert!(spans.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0), "{n} windows do not run together: {spans:?}");
+        }
+        // Lines: one line that grows with the windows, to the icon's width at three.
+        assert_eq!(mark_spans(Marks::Lines, 1, icon), [(-6.5, 13.0)]);
+        assert_eq!(mark_spans(Marks::Lines, 2, icon), [(-9.75, 19.5)]);
+        assert_eq!(mark_spans(Marks::Lines, 3, icon), [(-13.0, 26.0)]);
+        assert_eq!(mark_spans(Marks::Lines, 9, icon), mark_spans(Marks::Lines, 3, icon));
+        // Off: the mark a call for attention gets is still the full line, whatever the count.
+        assert_eq!(mark_spans(Marks::None, 1, icon), [(-13.0, 26.0)]);
+        assert_eq!(mark_spans(Marks::None, 5, icon), [(-13.0, 26.0)]);
     }
 }
