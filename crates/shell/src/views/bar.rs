@@ -408,12 +408,13 @@ pub fn volume_glyph(st: &State) -> char {
         loud(st.sound.volume)
     }
 }
+/// At 0 % nothing is heard either, so it looks as if muted.
 pub fn loud(v: f32) -> char {
-    match (v * 100.0) as u32 {
-        0 => g::VOLUME[0],
-        1..=33 => g::VOLUME[1],
-        34..=66 => g::VOLUME[2],
-        _ => g::VOLUME[3],
+    match (v * 100.0).round() as u32 {
+        0 => g::MUTE,
+        1..=33 => g::VOLUME[0],
+        34..=66 => g::VOLUME[1],
+        _ => g::VOLUME[2],
     }
 }
 pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
@@ -2048,6 +2049,11 @@ mod tests {
             assert!(out.sprites.iter().any(|s| s.key == key), "missing icon sprite for {title}");
             assert!(out.sprites.iter().any(|s| s.key == format!("title:{key}") && !s.magnify && matches!(&s.draw, Drawn::Label(t, _, _) if t == title)), "missing label sprite for {title}");
         }
+    }
+    #[test]
+    fn no_sound_looks_muted() {
+        use super::*;
+        assert_eq!([0.0, 0.004, 0.01, 0.5, 1.0].map(loud), [g::MUTE, g::MUTE, g::VOLUME[0], g::VOLUME[1], g::VOLUME[2]]);
     }
     #[test]
     fn codes_are_split_in_half() {
