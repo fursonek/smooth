@@ -399,6 +399,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.calendar",
             "status.hidden",
             "status.battery_percent",
+            "status.monochrome_battery",
             "status.devices",
             "status.keyboard",
             "status.keyboard_pill",
@@ -854,6 +855,7 @@ fn islands(l: &mut List) {
                 &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
                 picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
             );
+            l.toggle(tr("Monochrome battery icon"), "", cfg.status.monochrome_battery, |c| c.status.monochrome_battery ^= true);
         }
     }
     if st.net.bluetooth.is_some() {

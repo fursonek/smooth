@@ -402,7 +402,7 @@ pub fn net_glyph(st: &State) -> char {
     }
 }
 pub fn volume_glyph(st: &State) -> char {
-    if st.sound.muted {
+    if st.sound.device.is_empty() || st.sound.muted || (st.sound.volume * 100.0).round() as u32 == 0 {
         g::MUTE
     } else {
         loud(st.sound.volume)
@@ -694,10 +694,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
                             // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
                             (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+                            (Symbol::Network, _) => {
+                                let glyph = net_glyph(st);
+                                let sz = if glyph == g::ETHERNET { 14.5 } else { 15.5 };
+                                f.icon(glyph, sz, if st.net.online { c.text } else { c.dim });
+                            }
+                            (Symbol::Sound, _) => {
+                                let muted = st.sound.device.is_empty() || st.sound.muted || (st.sound.volume * 100.0).round() as u32 == 0;
+                                f.icon(volume_glyph(st), 15.5, if muted { c.dim } else { c.text });
+                            }
                             (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                let col = if st.cfg.status.monochrome_battery { c.text } else { battery_color(b, &c, c.text) };
+                                f.icon(battery_glyph(b), 15.5, col);
                                 let low = b.percent <= Status::LOW && !b.plugged;
                                 let number = match st.cfg.status.battery_percent {
                                     Percentage::Always => true,

@@ -858,6 +858,8 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
+    /// Keep the charging and battery-saver battery fill monochrome instead of green/amber.
+    pub monochrome_battery: bool,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
     pub keyboard: Shows,
@@ -1214,6 +1216,7 @@ impl Default for Status {
             calendar: false,
             hidden: vec![],
             battery_percent: Percentage::Always,
+            monochrome_battery: false,
             devices: false,
             keyboard: Shows::Auto,
             keyboard_pill: true,
