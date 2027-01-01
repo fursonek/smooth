@@ -331,6 +331,7 @@ VPN = VPN
 Lock screen = صفحه قفل
 Recovery = بازیابی
 Touchpad = صفحه لمسی
+gestures, three-finger tap = حرکت‌ها, ضربه با سه انگشت
 Sign-in options = گزینه‌های ورود به سیستم
 Device encryption = رمزگذاری دستگاه
 Fonts = قلم‌ها

@@ -329,6 +329,7 @@ VPN = VPN
 Lock screen = Màn hình khóa
 Recovery = Khôi phục
 Touchpad = Bàn di chuột
+gestures, three-finger tap = cử chỉ, chạm ba ngón tay
 Sign-in options = Tùy chọn đăng nhập
 Device encryption = Mã hóa thiết bị
 Fonts = Phông chữ

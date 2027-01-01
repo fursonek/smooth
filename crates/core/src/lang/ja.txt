@@ -325,6 +325,7 @@ VPN = VPN
 Lock screen = ロック画面
 Recovery = 回復
 Touchpad = タッチパッド
+gestures, three-finger tap = ジェスチャ, 3 本指タップ
 Sign-in options = サインイン オプション
 Device encryption = デバイスの暗号化
 Fonts = フォント

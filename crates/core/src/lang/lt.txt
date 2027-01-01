@@ -328,6 +328,7 @@ VPN = VPN
 Lock screen = Užrakinimo ekranas
 Recovery = Atkūrimas
 Touchpad = Jutiklinis pultas
+gestures, three-finger tap = gestai, bakstelėjimas trimis pirštais
 Sign-in options = Prisijungimo parinktys
 Device encryption = Įrenginio šifravimas
 Fonts = Šriftai

@@ -329,6 +329,7 @@ VPN = VPN
 Lock screen = Zaključan ekran
 Recovery = Oporavak
 Touchpad = Dodirna tabla
+gestures, three-finger tap = покрети, додир са три прста
 Sign-in options = Opcije prijavljivanja
 Device encryption = Šifrovanje uređaja
 Fonts = Fontovi

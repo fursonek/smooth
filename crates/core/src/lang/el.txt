@@ -326,6 +326,7 @@ VPN = VPN
 Lock screen = Οθόνη κλειδώματος
 Recovery = Αποκατάσταση
 Touchpad = Επιφάνεια αφής
+gestures, three-finger tap = χειρονομίες, πάτημα με τρία δάχτυλα
 Sign-in options = Επιλογές εισόδου
 Device encryption = Κρυπτογράφηση συσκευής
 Fonts = Γραμματοσειρές

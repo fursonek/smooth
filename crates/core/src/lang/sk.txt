@@ -328,6 +328,7 @@ VPN = VPN
 Lock screen = Uzamknutá obrazovka
 Recovery = Obnovenie
 Touchpad = Dotykový panel
+gestures, three-finger tap = gestá, ťuknutie tromi prstami
 Sign-in options = Možnosti prihlásenia
 Device encryption = Šifrovanie zariadenia
 Fonts = Písma

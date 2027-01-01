@@ -327,6 +327,7 @@ VPN = VPN
 Lock screen = Lukitusnäyttö
 Recovery = Palautus
 Touchpad = Kosketuslevy
+gestures, three-finger tap = eleet, kolmen sormen napautus
 Sign-in options = Kirjautumisasetukset
 Device encryption = Laitteen salaus
 Fonts = Fontit

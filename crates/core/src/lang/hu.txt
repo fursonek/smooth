@@ -323,6 +323,7 @@ VPN = VPN
 Lock screen = Zárolási képernyő
 Recovery = Helyreállítás
 Touchpad = Érintőpad
+gestures, three-finger tap = kézmozdulatok, háromujjas koppintás
 Sign-in options = Bejelentkezési lehetőségek
 Device encryption = Eszköztitkosítás
 Fonts = Betűtípusok

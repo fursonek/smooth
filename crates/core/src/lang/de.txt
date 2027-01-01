@@ -326,6 +326,7 @@ VPN = VPN
 Lock screen = Sperrbildschirm
 Recovery = Wiederherstellung
 Touchpad = Touchpad
+gestures, three-finger tap = Gesten, Tippen mit drei Fingern
 Sign-in options = Anmeldeoptionen
 Device encryption = Geräteverschlüsselung
 Fonts = Schriftarten

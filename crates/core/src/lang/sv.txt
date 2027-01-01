@@ -326,6 +326,7 @@ VPN = VPN
 Lock screen = Låsskärm
 Recovery = Återställning
 Touchpad = Pekplatta
+gestures, three-finger tap = gester, tryck med tre fingrar
 Sign-in options = Inloggningsalternativ
 Device encryption = Enhetskryptering
 Fonts = Teckensnitt

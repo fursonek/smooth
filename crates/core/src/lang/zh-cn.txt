@@ -325,6 +325,7 @@ VPN = VPN
 Lock screen = 锁屏界面
 Recovery = 恢复
 Touchpad = 触摸板
+gestures, three-finger tap = 手势, 三指点击
 Sign-in options = 登录选项
 Device encryption = 设备加密
 Fonts = 字体

@@ -327,6 +327,7 @@ VPN = VPN
 Lock screen = Låseskjerm
 Recovery = Gjenoppretting
 Touchpad = Styreplate
+gestures, three-finger tap = bevegelser, trykk med tre fingre
 Sign-in options = Påloggingsalternativer
 Device encryption = Enhetskryptering
 Fonts = Skrifter

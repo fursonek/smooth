@@ -327,6 +327,7 @@ VPN = VPN
 Lock screen = หน้าจอล็อก
 Recovery = การกู้คืน
 Touchpad = ทัชแพด
+gestures, three-finger tap = ท่าทาง, แตะด้วยสามนิ้ว
 Sign-in options = ตัวเลือกการลงชื่อเข้าใช้
 Device encryption = การเข้ารหัสอุปกรณ์
 Fonts = ฟอนต์

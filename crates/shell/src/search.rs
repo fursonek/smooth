@@ -29,7 +29,7 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Power and sleep", "battery, screen timeout", "ms-settings:powersleep", g::POWER),
     ("Storage", "free up space, temporary files", "ms-settings:storagesense", g::DISK),
     ("Mouse", "", "ms-settings:mousetouchpad", g::SETTINGS),
-    ("Touchpad", "", "ms-settings:devices-touchpad", g::SETTINGS),
+    ("Touchpad", "gestures, three-finger tap", "ms-settings:devices-touchpad", g::SETTINGS),
     ("Keyboard", "on-screen keyboard, sticky keys", "ms-settings:easeofaccess-keyboard", g::KEYBOARD),
     ("Language and region", "add a language, keyboard layout", "ms-settings:regionlanguage", g::GLOBE),
     ("Date and time", "time zone", "ms-settings:dateandtime", g::CLOCK),
@@ -346,6 +346,8 @@ mod tests {
             ("environment var", "Advanced system settings"),
             ("restore point", "Create a restore point"),
             ("time zone", "Date and time"),
+            ("gesture", "Touchpad"),
+            ("three-finger tap", "Touchpad"),
         ] {
             let found: Vec<_> = results(&st, q).into_iter().filter(|h| h.title == name).collect();
             assert!(found.len() == 1 && results(&st, q)[0].title == name, "{q}");

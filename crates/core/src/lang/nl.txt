@@ -327,6 +327,7 @@ VPN = VPN
 Lock screen = Vergrendelingsscherm
 Recovery = Systeemherstel
 Touchpad = Touchpad
+gestures, three-finger tap = gebaren, tikken met drie vingers
 Sign-in options = Aanmeldingsopties
 Device encryption = Apparaatversleuteling
 Fonts = Lettertypen

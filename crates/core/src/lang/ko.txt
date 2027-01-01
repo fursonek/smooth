@@ -324,6 +324,7 @@ VPN = VPN
 Lock screen = 잠금 화면
 Recovery = 복구
 Touchpad = 터치 패드
+gestures, three-finger tap = 제스처, 세 손가락 탭
 Sign-in options = 로그인 옵션
 Device encryption = 장치 암호화
 Fonts = 글꼴

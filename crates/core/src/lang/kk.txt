@@ -327,6 +327,7 @@ VPN = VPN
 Lock screen = Құлып экраны
 Recovery = Қалпына келтіру
 Touchpad = Сенсорлық тақта
+gestures, three-finger tap = қимылдар, үш саусақпен түрту
 Sign-in options = Кіру опциялары
 Device encryption = Құрылғыны шифрлау
 Fonts = Қаріптер

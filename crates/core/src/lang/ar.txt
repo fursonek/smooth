@@ -331,6 +331,7 @@ VPN = VPN
 Lock screen = شاشة القفل
 Recovery = الاسترداد
 Touchpad = لوحة اللمس
+gestures, three-finger tap = الإيماءات, النقر بثلاثة أصابع
 Sign-in options = خيارات تسجيل الدخول
 Device encryption = تشفير الجهاز
 Fonts = الخطوط

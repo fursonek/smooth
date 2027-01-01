@@ -325,6 +325,7 @@ VPN = VPN
 Lock screen = Ekran blokady
 Recovery = Odzyskiwanie
 Touchpad = Płytka dotykowa
+gestures, three-finger tap = gesty, stuknięcie trzema palcami
 Sign-in options = Opcje logowania
 Device encryption = Szyfrowanie urządzenia
 Fonts = Czcionki

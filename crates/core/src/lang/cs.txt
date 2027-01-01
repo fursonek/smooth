@@ -326,6 +326,7 @@ VPN = VPN
 Lock screen = Zamykací obrazovka
 Recovery = Obnovení
 Touchpad = Touchpad
+gestures, three-finger tap = gesta, klepnutí třemi prsty
 Sign-in options = Možnosti přihlášení
 Device encryption = Šifrování zařízení
 Fonts = Písma

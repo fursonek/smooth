@@ -325,6 +325,7 @@ VPN = VPN
 Lock screen = Layar kunci
 Recovery = Pemulihan
 Touchpad = Touchpad
+gestures, three-finger tap = gestur, ketuk tiga jari
 Sign-in options = Opsi masuk
 Device encryption = Enkripsi perangkat
 Fonts = Font

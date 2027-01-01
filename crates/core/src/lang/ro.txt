@@ -324,6 +324,7 @@ VPN = VPN
 Lock screen = Ecran de blocare
 Recovery = Recuperare
 Touchpad = Touchpad
+gestures, three-finger tap = gesturi, atingere cu trei degete
 Sign-in options = Opțiuni de conectare
 Device encryption = Criptarea dispozitivului
 Fonts = Fonturi

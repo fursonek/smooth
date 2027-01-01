@@ -325,6 +325,7 @@ VPN = VPN
 Lock screen = লক স্ক্রিন
 Recovery = রিকভারি
 Touchpad = টাচপ্যাড
+gestures, three-finger tap = অঙ্গভঙ্গি, তিন আঙুলের ট্যাপ
 Sign-in options = সাইন-ইনের বিকল্প
 Device encryption = ডিভাইস এনক্রিপশন
 Fonts = ফন্ট

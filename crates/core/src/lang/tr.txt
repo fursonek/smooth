@@ -326,6 +326,7 @@ VPN = VPN
 Lock screen = Kilit ekranı
 Recovery = Kurtarma
 Touchpad = Dokunmatik yüzey
+gestures, three-finger tap = hareketler, üç parmakla dokunma
 Sign-in options = Oturum açma seçenekleri
 Device encryption = Cihaz şifreleme
 Fonts = Yazı tipleri
