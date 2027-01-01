@@ -1088,6 +1088,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             let icon = place(r, icon, edge);
             let draw = match st.app_icon(&t.id) {
+                Some(b) if t.windows.len() > 1 => Drawn::Stack(b),
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
