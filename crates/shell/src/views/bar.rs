@@ -133,6 +133,15 @@ pub fn pill_height(st: &State, monitor: isize) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx) = (ui.st, ui.ctx);
     let (sh, upright) = (ui.p.shared(), st.cfg.bar.edge.upright());
+    // The music pill washes its glass in the colour of the cover, softly and only while it shows media.
+    let album = (i == Island::Pill && st.pill(ctx.monitor) == Pill::Media).then(|| cover_tint(st)).flatten();
+    if let Some(album) = album {
+        let a = ui.p.area();
+        let round = super::radius(st, &What::Island(i), (a.w, a.h));
+        let dark = ui.c.dark;
+        let wash = |t: f32| album.alpha(if dark { 0.26 } else { 0.18 } * t);
+        ui.p.fill_gradient(a, round, &[(0.0, wash(1.0)), (1.0, wash(0.68))], false);
+    }
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), (a.w, a.h)), whole.1);
@@ -1178,9 +1187,13 @@ fn resting(st: &State) -> String {
         _ => greeting(st),
     }
 }
+/// The colour of the album cover, when it is wanted, there is one, and the palette lets it show.
+fn cover_tint(st: &State) -> Option<Color> {
+    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && st.pal.edge.is_none())
+}
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && st.pal.edge.is_none()).unwrap_or(st.pal.accent)
+    cover_tint(st).unwrap_or(st.pal.accent)
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -1198,14 +1211,19 @@ fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
     let full = ui.p.measure(&t.title, 13.0, 600);
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-    let style = Ui::style(13.0, 600, c.text, Align::Left);
+    // Title and artist lean towards the cover colour, lightly enough to stay crisp on dark and light glass.
+    let (title_col, artist_col) = match cover_tint(st) {
+        Some(album) => (c.text.mix(album, 0.30).alpha(c.text.a), c.dim.mix(album, 0.22).alpha(c.dim.a)),
+        None => (c.text, c.dim),
+    };
+    let style = Ui::style(13.0, 600, title_col, Align::Left);
     if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
         ui.out.marquee = Some((title, t.title.clone(), style));
     } else {
         ui.p.text(&t.title, title, style);
     }
     if let Some(a) = artist {
-        ui.text(&t.artist, a, 11.5, 400, c.dim);
+        ui.text(&t.artist, a, 11.5, 400, artist_col);
     }
 }
 
@@ -1231,8 +1249,12 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     // A long line is written smaller before it is cut short.
     let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
     let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
+    let below_col = match cover_tint(st) {
+        Some(album) => ui.c.dim.mix(album, 0.22).alpha(ui.c.dim.a),
+        None => ui.c.dim,
+    };
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, below_col);
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
@@ -2054,5 +2076,26 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn the_cover_tint_follows_album_colour_and_the_palette() {
+        use super::*;
+        use smooth_compose::painter::Bitmap;
+        use smooth_platform::image::Pixels;
+        use std::sync::Arc;
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.look.album_colour = true;
+        let tint = smooth_core::color::rgb(0xff0000);
+        st.cover = Some((Arc::new(Pixels { w: 1, h: 1, bgra: vec![255, 0, 0, 255] }), Bitmap::new(1, 1, vec![255, 0, 0, 255]), Some(tint)));
+        assert_eq!(cover_tint(&st), Some(tint));
+        assert_eq!(music_color(&st), tint);
+        st.cfg.look.album_colour = false;
+        assert_eq!(cover_tint(&st), None);
+        assert_eq!(music_color(&st), st.pal.accent);
+        st.cfg.look.album_colour = true;
+        st.pal.edge = Some(Color::WHITE);
+        assert_eq!(cover_tint(&st), None, "a contrast theme keeps its own colours");
+        assert_eq!(music_color(&st), st.pal.accent);
     }
 }
