@@ -331,6 +331,11 @@ impl App {
                 }
             }
             Act::CloseWindow(h) => self.close_window(h),
+            Act::MinimizeWindow(h) => {
+                wins::minimize(h);
+                self.dirty |= topic::ALL;
+                self.after(Tick::Windows, 200);
+            }
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {

@@ -293,6 +293,8 @@ pub enum Act {
     /// Let go of the drive with that number, so that it can be pulled out.
     Eject(u32),
     CloseWindow(isize),
+    /// Put it away without closing it, from its preview.
+    MinimizeWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,

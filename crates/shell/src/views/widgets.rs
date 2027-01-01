@@ -727,6 +727,10 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     let x = h.cut_right(26.0);
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+        if !w.minimized {
+            let m = h.cut_right(26.0);
+            ui.icon_button(m.center(24.0, 24.0), g::MINUS, &format!("{} {}", tr("Minimize"), w.title), Act::MinimizeWindow(w.hwnd)).tip = None;
+        }
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
