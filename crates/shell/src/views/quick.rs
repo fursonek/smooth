@@ -498,7 +498,17 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.tip = Some(label.into());
 
     for d in receivers(st) {
-        line(ui, a.cut_top(44.0), (Tile::Power, device_glyph(d.kind)), &d.name, ("Logitech LIGHTSPEED", c.dim), true, d.battery, None);
+        let sub = if d.charging { format!("Logitech LIGHTSPEED · {}", tr("Charging")) } else { "Logitech LIGHTSPEED".into() };
+        line(
+            ui,
+            a.cut_top(44.0),
+            (Tile::Power, if d.charging { g::BOLT } else { device_glyph(d.kind) }),
+            &d.name,
+            (&sub, if d.charging { c.good } else { c.dim }),
+            true,
+            d.battery.map(|v| (v, d.charging)),
+            None,
+        );
     }
 
     // Use the tile area so the volume control and the tray stay under the pointer.
@@ -807,7 +817,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
                     None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
                 };
-                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, device(st, d));
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery.map(|v| (v, d.charging)), device(st, d));
             }
         }
         Quick::Vpn => {
@@ -860,10 +870,21 @@ fn under_way(connect: bool) -> &'static str {
 }
 /// Something that can be connected, and how things stand. Without anything to do it is left alone.
 #[allow(clippy::too_many_arguments)]
-fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<u8>, act: Option<Act>) {
+fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<(u8, bool)>, act: Option<Act>) {
     let c = ui.c;
     let mut q = r.inset(12.0, 0.0);
-    ui.p.icon(glyph, q.cut_left(20.0), 15.0, if on { c.accent } else { c.dim });
+    ui.p.icon(
+        glyph,
+        q.cut_left(20.0),
+        15.0,
+        if battery.is_some_and(|(_, charging)| charging) {
+            c.good
+        } else if on {
+            c.accent
+        } else {
+            c.dim
+        },
+    );
     q.cut_left(12.0);
     match &act {
         Some(Act::Device(_, connect) | Act::Vpn(_, connect)) => {
@@ -876,9 +897,9 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
         Some(_) => ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.faint),
         None => {}
     }
-    if let Some(b) = battery {
+    if let Some((b, charging)) = battery {
         q.cut_right(if act.is_some() { 10.0 } else { 0.0 });
-        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, device_color(b, &c));
+        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, if charging { c.good } else { device_color(b, &c) });
     }
     q.cut_right(8.0);
     ui.text(name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);

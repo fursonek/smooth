@@ -119,6 +119,8 @@ pub enum Tick {
     Devices,
     /// Read a LIGHTSPEED receiver only while its ring can be seen.
     Lightspeed,
+    /// Finish a short device charging colour transition.
+    DeviceCharge,
     Weather,
     Calendars,
     Github,
@@ -1087,6 +1089,12 @@ impl App {
                     self.at(Tick::Lightspeed, self.devices.receiver_next);
                 }
             }
+            Tick::DeviceCharge => {
+                self.dirty |= topic::NET;
+                if self.st.moves() && !self.st.saving() && self.st.device_charging.active(Instant::now()) {
+                    self.after(Tick::DeviceCharge, 16);
+                }
+            }
             Tick::Devices => {
                 let _ = self.to.net.send(net::Cmd::Devices);
                 // A headset only tells its battery some time after it has connected.
@@ -1654,8 +1662,14 @@ impl App {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
+                    let now = Instant::now();
+                    st.device_charging.update(&st.net.lightspeed, &n.lightspeed, now);
                     st.net = n;
+                    let animate = st.moves() && !st.saving() && st.device_charging.active(now);
                     self.dirty |= topic::NET;
+                    if animate {
+                        self.after(Tick::DeviceCharge, 16);
+                    }
                 }
             }
             Msg::Screens(v) => {

@@ -21,9 +21,10 @@ fn classify_reply<'a>(req: &[u8; 7], p: &'a [u8]) -> Reply<'a> {
     }
 }
 
-fn battery_percent(payload: &[u8]) -> Option<u8> {
+fn battery_reading(payload: &[u8]) -> Option<(u8, bool)> {
     match *payload {
-        [n @ 0..=100, _, _, ..] => Some(n),
+        // HID++ 0x1004: 1 = charging, 2 = slow charging, 3 = complete.
+        [n @ 0..=100, _, state, ..] => Some((n, matches!(state, 1 | 2))),
         _ => None,
     }
 }
@@ -53,7 +54,7 @@ fn receiver_key(path: &str) -> Option<String> {
 
 // Discover feature indices for this connection: the numbers can change at pairing
 // or after firmware updates. Only getter functions from these features are used.
-fn query_mouse(mut get: impl FnMut(u8, u8, [u8; 3]) -> Option<Vec<u8>>) -> Option<(String, u8)> {
+fn query_mouse(mut get: impl FnMut(u8, u8, [u8; 3]) -> Option<Vec<u8>>) -> Option<(String, u8, bool)> {
     let mut index = |id: u16| {
         let [hi, lo] = id.to_be_bytes();
         match get(0, 0, [hi, lo, 0])?.first().copied()? {
@@ -72,7 +73,7 @@ fn query_mouse(mut get: impl FnMut(u8, u8, [u8; 3]) -> Option<Vec<u8>>) -> Optio
     if get(power, 0, [0; 3])?.get(1)? & 2 == 0 {
         return None;
     }
-    let percent = battery_percent(&get(power, 1, [0; 3])?)?;
+    let (percent, charging) = battery_reading(&get(power, 1, [0; 3])?)?;
     let name = (|| {
         let n = *get(identity, 0, [0; 3])?.first()? as usize;
         if !(1..=64).contains(&n) {
@@ -91,7 +92,7 @@ fn query_mouse(mut get: impl FnMut(u8, u8, [u8; 3]) -> Option<Vec<u8>>) -> Optio
         (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_owned())
     })()
     .unwrap_or_else(|| "Logitech LIGHTSPEED".into());
-    Some((name, percent))
+    Some((name, percent, charging))
 }
 
 #[cfg(windows)]
@@ -210,8 +211,8 @@ mod win {
             // On its bundled receiver DEX uses slot 1. A second paired device can
             // occupy slot 2; do not probe all six Unifying slots on each update.
             for slot in [1, 2] {
-                if let Some((name, percent)) = query_mouse(|feature, function, arg| transport.get(slot, feature, function, arg)) {
-                    mice.push(Bluetooth { name, connected: true, kind: DeviceKind::Mouse, battery: Some(percent), ..Default::default() });
+                if let Some((name, percent, charging)) = query_mouse(|feature, function, arg| transport.get(slot, feature, function, arg)) {
+                    mice.push(Bluetooth { name, connected: true, kind: DeviceKind::Mouse, battery: Some(percent), charging, ..Default::default() });
                 }
             }
         }

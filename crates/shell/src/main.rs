@@ -102,7 +102,7 @@ fn device_battery_check() -> i32 {
     let readings: Vec<_> = smooth_platform::lightspeed::batteries()
         .into_iter()
         .filter(|d| d.connected)
-        .filter_map(|d| d.battery.filter(|&n| n <= 100).map(|n| serde_json::json!({"name": d.name, "percent": n})))
+        .filter_map(|d| d.battery.filter(|&n| n <= 100).map(|n| serde_json::json!({"name": d.name, "percent": n, "charging": d.charging})))
         .collect();
     let mut stdout = std::io::stdout().lock();
     let status = if readings.is_empty() { 2 } else { 0 };

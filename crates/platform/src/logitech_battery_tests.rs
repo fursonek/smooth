@@ -1,5 +1,5 @@
 //! Synthetic HID++ 2.0 fixtures; these exercise the production matcher without opening any device.
-use super::{battery_percent, classify_reply, receiver_key, Reply};
+use super::{battery_reading, classify_reply, receiver_key, Reply};
 
 const STATUS: [u8; 7] = [0x10, 1, 6, 0x1e, 0, 0, 0];
 
@@ -11,7 +11,7 @@ fn long_status(percent: u8, charging_state: u8) -> [u8; 20] {
 
 fn measured(req: &[u8; 7], packet: &[u8]) -> Option<u8> {
     match classify_reply(req, packet) {
-        Reply::Data(bytes) => battery_percent(bytes),
+        Reply::Data(bytes) => battery_reading(bytes).map(|(percent, _)| percent),
         _ => None,
     }
 }
@@ -37,8 +37,8 @@ fn a_genuine_empty_battery_is_distinct_from_missing_or_invalid_data() {
     for percent in [101, 255] {
         assert_eq!(measured(&STATUS, &long_status(percent, 0)), None);
     }
-    assert_eq!(battery_percent(&[]), None);
-    assert_eq!(battery_percent(&[0, 0]), None);
+    assert_eq!(battery_reading(&[]), None);
+    assert_eq!(battery_reading(&[0, 0]), None);
     let long = long_status(0, 0);
     for len in [0, 3, 7, 19] {
         assert!(matches!(classify_reply(&STATUS, &long[..len]), Reply::Ignore));
@@ -105,7 +105,7 @@ fn reads_discovered_feature_addresses_and_the_paired_mouse_name() {
             request => panic!("unexpected command: {request:?}"),
         })
     });
-    assert_eq!(reading, Some(("MyDEX".to_string(), 48)));
+    assert_eq!(reading, Some(("MyDEX".to_string(), 48, true)));
 }
 
 #[test]
@@ -135,4 +135,13 @@ fn a_wireless_keyboard_on_the_same_receiver_is_not_labeled_as_a_mouse() {
         })
     });
     assert!(result.is_none());
+}
+
+#[test]
+fn only_active_and_slow_charging_states_enable_charging() {
+    for (state, charging) in [(0, false), (1, true), (2, true), (3, false), (4, false), (255, false)] {
+        assert_eq!(super::battery_reading(&[48, 4, state]), Some((48, charging)));
+    }
+    assert_eq!(super::battery_reading(&[101, 4, 1]), None);
+    assert_eq!(super::battery_reading(&[48, 4]), None);
 }

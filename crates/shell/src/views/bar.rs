@@ -662,7 +662,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let rings = if st.cfg.status.devices { rings(&st.net.devices, &st.net.lightspeed) } else { vec![] };
             if !rings.is_empty() {
-                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
+                let words: Vec<_> = rings
+                    .iter()
+                    .map(|(d, v)| {
+                        let status = format!("{} {}", d.name, smooth_core::i18n::percent(*v));
+                        if d.charging {
+                            format!("{status} · {}", tr("Charging"))
+                        } else {
+                            status
+                        }
+                    })
+                    .collect();
                 // Do not send a USB receiver to the Bluetooth pairing page.
                 let receiver_shown = rings.iter().any(|(d, _)| st.net.lightspeed.iter().any(|r| std::ptr::eq(*d, r)));
                 let (label, quick) = if receiver_shown { (tr("Batteries of devices"), Quick::Main) } else { ("Bluetooth", Quick::Bluetooth) };
@@ -670,9 +680,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     for (n, (d, v)) in rings.iter().enumerate() {
                         f.gap(if n > 0 { 7.0 } else { 0.0 });
                         f.add(20.0, |ui, r| {
-                            let col = device_color(*v, &c);
+                            let charge = if st.moves() && !st.saving() {
+                                st.device_charging.amount(d, std::time::Instant::now())
+                            } else if d.charging {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            let col = device_color(*v, &c).mix(c.good, charge);
                             ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                            ui.p.icon(if d.charging { g::BOLT } else { device_glyph(d.kind) }, r, 9.0, col);
                         });
                     }
                 });
