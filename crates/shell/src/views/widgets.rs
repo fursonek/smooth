@@ -10,7 +10,7 @@ use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::stats::{By, Gpu};
-use smooth_platform::wins::Win;
+use smooth_platform::wins::{place, Win};
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
@@ -699,7 +699,8 @@ fn plays(st: &State, id: &str, w: &Win) -> bool {
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let st = ui.st;
-    let list = st.windows_on(id, ui.ctx.monitor);
+    let mut list = st.windows_on(id, ui.ctx.monitor);
+    list.sort_by_key(|w| place(w.hwnd));
     let mut area = ui.p.area();
     let player = preview_player(st, id);
     if let Some(p) = player {

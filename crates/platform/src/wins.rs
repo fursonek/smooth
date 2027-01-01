@@ -947,6 +947,17 @@ pub fn scaled() -> Vec<isize> {
 fn is_scaler(exe: &str) -> bool {
     file_stem(exe).eq_ignore_ascii_case("LosslessScaling")
 }
+/// Where a window sits on the desktop, for ordering previews left to right across monitors:
+/// its monitor's top-left corner, then its own.
+pub fn place(h: isize) -> (i32, i32, i32, i32) {
+    let w = hwnd(h);
+    let mut r = RECT::default();
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetWindowRect(w, &mut r) };
+    let mon = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
+    let (mx, my) = if unsafe { GetMonitorInfoW(mon, &mut m) }.as_bool() { (m.rcMonitor.left, m.rcMonitor.top) } else { (0, 0) };
+    (mx, my, r.left, r.top)
+}
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
 pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {
     unsafe {
