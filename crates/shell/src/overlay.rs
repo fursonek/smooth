@@ -61,16 +61,17 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    panel_owner(st, w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(st, w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
 }
 
 /// The island that normally expands, even when the panel is set to float.
-pub fn panel_owner(w: &What) -> Option<Island> {
+pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
+        What::Quick(_) if st.cfg.quick.at_pill => Some(Island::Pill),
         What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
@@ -589,9 +590,9 @@ impl Overlay {
         let edge = self.edge;
         let mut places = arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
-        if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
-            if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == *what).map(|s| s.rect.x) {
-                layout::hold(st, self.ctx, &mut places, Island::Status, x);
+        if let Some((what @ What::Quick(Quick::Tray | Quick::Main), i)) = panel.as_ref().and_then(|p| Some((&p.what, panel_owner(st, &p.what)?))) {
+            if let Some(x) = self.surface(Slot::Bar(i)).filter(|s| s.what == *what).map(|s| s.rect.x) {
+                layout::hold(st, self.ctx, &mut places, i, x);
             }
         }
         if self.alone {
@@ -619,7 +620,7 @@ impl Overlay {
         // Beside an upright bar a panel comes out of its island and goes back into it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(st, w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -1613,6 +1614,11 @@ mod tests {
             for i in [Island::Memory, Island::Cpu, Island::Gpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
                 assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i), "{i:?}");
             }
+            st.cfg.quick.at_pill = true;
+            assert_eq!(panel_owner(&st, &What::Quick(Quick::Sound)), Some(Island::Pill), "also where it floats");
+            assert_eq!(grows_from(&st, &What::Quick(Quick::Sound)), (!floating).then_some(Island::Pill));
+            assert_eq!(grows_from(&st, &What::Weather), (!floating).then_some(Island::Status), "the others do not care");
+            st.cfg.quick.at_pill = false;
             assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
             assert_eq!(grows_from(&st, &What::Windows("app".into())), None);
         }

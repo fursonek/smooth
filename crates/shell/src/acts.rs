@@ -139,7 +139,9 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (floats(&self.st, &w) || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    // The pill is somewhere else than the button that was clicked.
+                    let moved = matches!(w, What::Quick(_)) && self.st.cfg.quick.at_pill;
+                    let from = (floats(&self.st, &w) && !moved || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }

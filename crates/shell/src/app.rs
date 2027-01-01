@@ -2688,7 +2688,8 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Weather | What::Calendar => Island::Status,
+            What::Quick(_) => crate::overlay::panel_owner(&self.st, &what).unwrap_or(Island::Status),
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
