@@ -953,3 +953,5 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Drop here to hide = Drop here to hide
+What uses memory = What uses memory

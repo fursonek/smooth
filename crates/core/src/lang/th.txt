@@ -953,3 +953,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Drop here to hide = Drop here to hide
+What uses memory = What uses memory

@@ -734,6 +734,13 @@ impl Bar {
         match to {
             TrayDrop::Keep | TrayDrop::Among(_) => return,
             TrayDrop::Pin(Some(before)) if before == key => return,
+            TrayDrop::Hide => {
+                self.tray_pins.retain(|k| k != key);
+                if !self.tray_hidden.iter().any(|k| k == key) {
+                    self.tray_hidden.push(key.to_owned());
+                }
+                return;
+            }
             _ => self.tray_pins.retain(|k| k != key),
         }
         if let TrayDrop::Pin(before) = to {
@@ -805,6 +812,8 @@ pub enum TrayDrop {
     Out,
     /// In a panel, to the place of that one.
     Among(String),
+    /// Dropped onto the hidden zone in the tray panel.
+    Hide,
 }
 
 /// A browser as one of its profiles, in the words of the windows of that profile.
@@ -1981,5 +1990,16 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn dropping_a_tray_icon_into_hide_hides_and_unpins_it() {
+        let mut b = Bar::default();
+        b.drop_tray("app:1", &TrayDrop::Pin(None));
+        assert_eq!(b.tray_pins, ["app:1"]);
+        b.drop_tray("app:1", &TrayDrop::Hide);
+        assert!(b.tray_pins.is_empty());
+        assert_eq!(b.tray_hidden, ["app:1"]);
+        b.drop_tray("app:1", &TrayDrop::Hide);
+        assert_eq!(b.tray_hidden, ["app:1"], "hiding twice does not duplicate");
     }
 }

@@ -81,14 +81,29 @@ fn icons_behind_the_arrow_take_no_more_room_than_they_need() {
     assert_eq!([0, 1, 5, 6, 7, 11, 16, 20, 40].map(shape), [(1, 0), (1, 1), (5, 1), (3, 2), (4, 2), (6, 2), (6, 3), (5, 4), (6, 7)]);
     assert!((6..25).all(|n| n % across(n) != 1), "none is alone in the last row");
 }
+pub const TRAY_HIDE_KEY: &str = "__smooth_tray_hide__";
+
 pub fn tray_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = super::bar::other_tray(st, ctx).len().max(1);
-    (across(n) as f32 * 42.0 + 14.0, n.div_ceil(across(n)) as f32 * 42.0 + 14.0)
+    ((across(n) as f32 * 42.0 + 14.0).max(196.0), n.div_ceil(across(n)) as f32 * 42.0 + 14.0 + 36.0)
 }
 pub fn tray_panel(ui: &mut Ui) {
     let icons = super::bar::other_tray(ui.st, ui.ctx);
     let mut a = ui.p.area().inset(7.0, 7.0);
     tray_rows(ui, &mut a, &icons, across(icons.len()));
+    let foot = a.cut_bottom(30.0);
+    if let Some(drag) = &ui.st.tray_drag {
+        let hot = drag.to == smooth_core::config::TrayDrop::Hide;
+        ui.p.fill(foot, 9.0, if hot { ui.c.accent.alpha(0.18) } else { ui.c.track });
+        ui.p.text(
+            tr("Drop here to hide"),
+            foot,
+            smooth_compose::TextStyle { size: 12.0, weight: 500, align: smooth_compose::Align::Center, color: if hot { ui.c.accent } else { ui.c.dim }, wrap: false },
+        );
+        ui.spot(foot, tr("Drop here to hide"), 9.0, Act::None).drag = Some(TRAY_HIDE_KEY.into());
+    } else {
+        ui.button(foot, None, tr("What uses memory"), Kind::Normal, Act::Open(What::Widget(smooth_core::config::Island::Memory)));
+    }
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     let all = || st.screens.first().filter(|_| st.cfg.quick.all_screens);

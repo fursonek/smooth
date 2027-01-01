@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Drop here to hide = Drop here to hide
+What uses memory = What uses memory
