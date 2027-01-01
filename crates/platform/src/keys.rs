@@ -43,6 +43,8 @@ pub enum Key {
     Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// A key typed after Win+X, before its menu had the keyboard. It was kept from the window that was still in front.
+    Menu(u16),
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -64,6 +66,16 @@ pub static LOCKS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// Until when what is typed belongs to a Win+X menu that is on its way, in milliseconds since the start of Windows; 0 while
+/// there is none.
+static MENU_DUE: AtomicU64 = AtomicU64::new(0);
+/// A menu that has not come by then is not coming, and the keys are for whoever is in front again.
+const MENU_WAIT: u64 = 500;
+
+/// The menu that Win+X asked for has the keyboard, or there will be none.
+pub fn menu_settled() {
+    MENU_DUE.store(0, Relaxed);
+}
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
 
@@ -154,6 +166,8 @@ struct On {
     deaf: bool,
     /// What is in front gives way to nobody but Windows.
     locked: bool,
+    /// The Win+X menu has been asked for and does not have the keyboard yet.
+    menu_due: bool,
 }
 
 /// The modifiers as Windows sees them.
@@ -372,6 +386,12 @@ impl Machine {
                 }
             }
         }
+        // The Win+X menu has been asked for and is not there yet. What is typed now is meant for it, not for the window that
+        // is still in front. With Ctrl, Alt or Win it is a shortcut of something else.
+        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        if on.menu_due && !self.win && !self.alt && !ctrl && for_menu(v) {
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Menu(vk)) };
+        }
         out
     }
 }
@@ -393,6 +413,11 @@ fn may_change_language(vk: u16, down: bool, h: Held, modes: bool) -> bool {
         VIRTUAL_KEY(0x15..=0x1A | 0x1C..=0x1F | 0xF0..=0xF6) => down && modes,
         _ => false,
     }
+}
+
+/// The keys that the Win+X menu does something with.
+fn for_menu(v: VIRTUAL_KEY) -> bool {
+    matches!(v.0, 0x30..=0x39 | 0x41..=0x5A) || matches!(v, VK_RETURN | VK_SPACE | VK_ESCAPE | VK_TAB | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_HOME | VK_END)
 }
 
 /// The shortcuts of Windows that the shell can carry out by itself.
@@ -522,6 +547,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
                     deaf: false,
                     locked: false,
+                    menu_due: GetTickCount64() < MENU_DUE.load(Relaxed),
                 };
                 let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                 let vk = k.vkCode as u16;
@@ -571,6 +597,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if matches!(key, Key::Switch(_) | Key::SwitchApp(_)) {
                         SWITCHING.store(true, Relaxed);
                     }
+                    // The same for the Win+X menu, which is not there for a moment.
+                    if key == Key::System {
+                        MENU_DUE.store(GetTickCount64() + MENU_WAIT, Relaxed);
+                    }
                     STATE.with_borrow(|(_, post)| {
                         if let Some(p) = post {
                             p(key);
@@ -619,14 +649,28 @@ pub fn stop() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         SWITCHING.store(false, Relaxed);
+        menu_settled();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        switching: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+        menu_due: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -787,6 +831,28 @@ mod tests {
         // U, U, then R, T, E and the keys that move in the menu: all of them go on to the window in front, which is ours.
         let typed: Vec<_> = [0x55, 0x55, 0x52, 0x54, 0x45, VK_UP.0, VK_DOWN.0, VK_LEFT.0, VK_RIGHT.0, 0x0D, 0x1B].into_iter().flat_map(|k| [(k, true), (k, false)]).collect();
         assert!(run(&mut m, &ALL, &typed).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn keys_typed_before_the_win_x_menu_is_there_are_kept_for_it() {
+        const U: u16 = 0x55;
+        const T: u16 = 0x54;
+        const C: u16 = 0x43;
+        const CTRL: u16 = VK_LCONTROL.0;
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(LWIN, true), (VK_X.0, true), (VK_X.0, false), (LWIN, false)]);
+        let due = On { menu_due: true, ..ALL };
+        let v = run(&mut m, &due, &[(U, true), (U, true), (U, false)]);
+        assert_eq!(v[0], Verdict { swallow: true, mask: false, key: Some(Key::Menu(U)) });
+        assert_eq!(v[1], Verdict { swallow: true, ..Default::default() }, "a repeat is not a second press");
+        assert_eq!(v[2], Verdict { swallow: true, ..Default::default() });
+        // Shortcuts of other programs go their way.
+        let v = run(&mut m, &due, &[(CTRL, true), (C, true), (C, false), (CTRL, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // A release goes where its press went.
+        assert_eq!(run(&mut m, &ALL, &[(T, true)])[0], Verdict::default());
+        assert_eq!(run(&mut m, &due, &[(T, false)])[0], Verdict::default());
+        assert!(run(&mut m, &due, &[(T, true)])[0].swallow);
+        assert_eq!(run(&mut m, &ALL, &[(T, false)])[0], Verdict { swallow: true, ..Default::default() });
     }
     #[test]
     fn win_n_opens_notifications() {

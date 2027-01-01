@@ -19,6 +19,10 @@ pub enum Press {
     Enter,
     Left,
     Right,
+    /// To the first line.
+    Home,
+    /// To the last one.
+    End,
     Escape,
 }
 
@@ -35,6 +39,10 @@ pub struct Stroke {
 pub enum Outcome {
     /// Do what this line does. Only lines that can be chosen are counted.
     Choose(usize),
+    /// Move the focus to this line, and no more.
+    Focus(usize),
+    /// A letter that no line has. The key is taken, and the menu says so.
+    Wrong,
     /// One level up.
     Back,
     /// The key is taken, and nothing happens.
@@ -47,10 +55,14 @@ pub fn decide(lines: &[Line], focus: Option<usize>, nested: bool, s: Stroke) -> 
     match s.press {
         // A letter that repeats must not go on into the submenu: U held down would shut down.
         Press::Letter(_) if s.held || s.chord => Some(Outcome::Nothing),
-        Press::Letter(c) => Some(lines.iter().position(|l| l.letter == Some(c)).map_or(Outcome::Nothing, Outcome::Choose)),
-        // Nor may Enter, which lands on the first line of the submenu that it opens.
-        Press::Enter => Some(focus.filter(|f| !s.held && *f < lines.len()).map_or(Outcome::Nothing, Outcome::Choose)),
+        Press::Letter(c) => Some(lines.iter().position(|l| l.letter == Some(c)).map_or(Outcome::Wrong, Outcome::Choose)),
+        // Nor may Enter, which lands on the first line of the submenu that it opens. With Alt or Ctrl it is a shortcut of
+        // something else, such as Alt+Space.
+        Press::Enter => Some(focus.filter(|f| !s.held && !s.chord && *f < lines.len()).map_or(Outcome::Nothing, Outcome::Choose)),
         Press::Right => focus.filter(|f| lines.get(*f).is_some_and(|l| l.leads_down)).map(Outcome::Choose),
+        Press::Home | Press::End if lines.is_empty() => Some(Outcome::Nothing),
+        Press::Home => Some(Outcome::Focus(0)),
+        Press::End => Some(Outcome::Focus(lines.len() - 1)),
         Press::Left | Press::Escape if nested => Some(Outcome::Back),
         Press::Left | Press::Escape => None,
     }
@@ -71,11 +83,16 @@ mod tests {
         let at = |c| decide(&LINES, Some(2), false, press(Press::Letter(c)));
         assert_eq!(at('T'), Some(Outcome::Choose(0)));
         assert_eq!(at('U'), Some(Outcome::Choose(1)));
-        assert_eq!(at('Z'), Some(Outcome::Nothing), "a wrong one is taken, and that is all");
+        assert_eq!(at('Z'), Some(Outcome::Wrong), "a wrong one is taken, and chooses nothing");
     }
     #[test]
     fn a_held_or_chorded_key_chooses_nothing() {
-        for s in [Stroke { held: true, ..press(Press::Letter('U')) }, Stroke { chord: true, ..press(Press::Letter('U')) }, Stroke { held: true, ..press(Press::Enter) }] {
+        for s in [
+            Stroke { held: true, ..press(Press::Letter('U')) },
+            Stroke { chord: true, ..press(Press::Letter('U')) },
+            Stroke { held: true, ..press(Press::Enter) },
+            Stroke { chord: true, ..press(Press::Enter) },
+        ] {
             assert_eq!(decide(&LINES, Some(1), false, s), Some(Outcome::Nothing), "{s:?}");
         }
     }
@@ -91,6 +108,12 @@ mod tests {
         for focus in [None, Some(0), Some(9)] {
             assert_eq!(decide(&LINES, focus, false, press(Press::Right)), None, "{focus:?}");
         }
+    }
+    #[test]
+    fn home_and_end_move_and_choose_nothing() {
+        assert_eq!(decide(&LINES, Some(1), false, press(Press::Home)), Some(Outcome::Focus(0)));
+        assert_eq!(decide(&LINES, None, true, press(Press::End)), Some(Outcome::Focus(2)));
+        assert_eq!(decide(&[], None, false, press(Press::End)), Some(Outcome::Nothing));
     }
     #[test]
     fn left_and_escape_go_up_only_from_a_submenu() {

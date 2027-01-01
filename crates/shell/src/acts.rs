@@ -505,6 +505,9 @@ impl App {
                 // As in Windows, Shift with Restart leads to the recovery options.
                 let shift = win::held(VK_SHIFT);
                 self.close(false);
+                // From Win+X there is no panel whose closing hands the keyboard back, and after sleep or the lock screen it
+                // belongs to the program that had it.
+                self.hand_back();
                 self.save_now();
                 match s {
                     Session::Lock => util::session::lock(),
@@ -659,10 +662,13 @@ impl App {
             Act::Terminal(admin) => {
                 self.expect();
                 self.close(false);
+                let link = self.link.clone();
                 util::thread("terminal", move || {
                     // Where Windows has no terminal of its own, there is PowerShell.
                     let own = std::env::var("LOCALAPPDATA").map(|d| d + r"\Microsoft\WindowsApps\wt.exe").ok().filter(|p| std::fs::symlink_metadata(p).is_ok());
-                    util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin);
+                    if !util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin) {
+                        link.send(jobs::Msg::NotStarted(admin));
+                    }
                 });
             }
             Act::Url(u) => {

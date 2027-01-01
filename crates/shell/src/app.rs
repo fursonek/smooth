@@ -57,6 +57,8 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// The letters of a menu have been lit long enough.
+    WrongKey,
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -901,6 +903,10 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::StartGroup => self.arm_start_group(),
+            Tick::WrongKey => {
+                self.st.wrong_key = false;
+                self.dirty |= topic::VIEW;
+            }
             Tick::Minute => {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
                 let was_day = was.div_euclid(86_400);
@@ -1745,6 +1751,14 @@ impl App {
                 self.show(&id);
             }
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
+            Msg::NotStarted(admin) => {
+                // The keyboard may still be with us, from the menu that asked.
+                self.hand_back();
+                // As administrator, the likely reason is that the question of Windows was answered with no.
+                if !admin {
+                    self.say(tr("Terminal"), tr("That did not work"));
+                }
+            }
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.
@@ -2907,7 +2921,7 @@ impl App {
         }
     }
     /// Return the keyboard to whoever had it, if it is still with us.
-    fn hand_back(&mut self) {
+    pub fn hand_back(&mut self) {
         let mine = wins::foreground();
         if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
             // The window that was in front may be the one that was just closed.
@@ -2925,6 +2939,7 @@ impl App {
     }
     pub fn close_menu(&mut self) {
         (self.menu_back, self.focus_menu) = (None, None);
+        self.st.wrong_key = false;
         if let Some(menu) = self.shown.menu.take() {
             self.menu_input_method(&menu, true);
             self.show_focus(None);
@@ -2943,6 +2958,7 @@ impl App {
         self.clear_tray_menu();
         // Whoever opens a submenu says afterwards where it came from.
         (self.menu_back, self.focus_menu) = (None, None);
+        self.st.wrong_key = false;
         // One menu may take the place of another without that having been closed.
         if let Some(old) = self.shown.menu.clone() {
             self.menu_input_method(&old, true);

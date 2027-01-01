@@ -669,6 +669,8 @@ pub struct State {
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub can_hibernate: bool,
+    /// A letter that no line has was typed into the Win+X menu a moment ago.
+    pub wrong_key: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     /// Whether Windows and the apps are dark.
@@ -890,6 +892,7 @@ impl State {
             battery: None,
             saver: 0,
             can_hibernate: false,
+            wrong_key: false,
             screens: vec![],
             mode: None,
             all_dark: false,

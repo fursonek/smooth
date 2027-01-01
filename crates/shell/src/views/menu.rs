@@ -33,6 +33,8 @@ const NONE: char = '\0';
 /// The room for the letter at the end of a line, and before it.
 const CAP: f32 = 18.0;
 const CAP_GAP: f32 = 8.0;
+/// And for the arrow of a line that leads into a submenu.
+const ARROW: f32 = 12.0;
 
 /// A line that can be chosen.
 pub struct Choice {
@@ -50,6 +52,11 @@ pub fn above(m: &Menu) -> Option<Menu> {
 /// Whether this leads into a submenu.
 pub fn leads_down(a: &Act) -> bool {
     matches!(a, Act::Open(What::Menu(m)) if above(m).is_some())
+}
+/// Whether one of the two is the submenu of the other. The glass then moves from one into the other.
+pub fn kin(a: &What, b: &What) -> bool {
+    let (What::Menu(a), What::Menu(b)) = (a, b) else { return false };
+    above(a).as_ref() == Some(b) || above(b).as_ref() == Some(a)
 }
 /// The lines that can be chosen, in the order they are painted in: the first is `Place::Chrome(0)` of the menu.
 pub fn choices(st: &State, ctx: Ctx, m: &Menu) -> Vec<Choice> {
@@ -366,7 +373,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                     item
                 }
             };
-            let mut v = vec![line('L', g::LOCK, tr("Lock"), Session::Lock), line('S', g::MOON, tr("Sleep"), Session::Sleep)];
+            // The one of Win+X takes the place of that menu, so it says which line of it this is.
+            let mut v = if lettered { vec![says(QUESTION, tr("Shut down or sign out").into()), None] } else { vec![] };
+            v.extend([line('L', g::LOCK, tr("Lock"), Session::Lock), line('S', g::MOON, tr("Sleep"), Session::Sleep)]);
             if st.can_hibernate {
                 v.push(line('H', g::HIBERNATE, tr("Hibernate"), Session::Hibernate));
             }
@@ -477,7 +486,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
-        _ => sh.measure(&i.label, 13.0, 400, None).0,
+        _ => sh.measure(&i.label, 13.0, 400, None).0 + if leads_down(&i.act) { ARROW + CAP_GAP } else { 0.0 },
     });
     let cols = columns(m);
     let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
@@ -524,7 +533,8 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        let down = leads_down(&i.act);
+        ui.spot(r, &i.label, 11.0, i.act).key = i.key;
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
@@ -540,7 +550,16 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             let tall = CAP.min(r.h - 2.0);
             let cap = rect(end.x, end.cy() - tall / 2.0, end.w, tall);
             ui.plate(cap, 5.0, c.track);
-            ui.center(key.encode_utf8(&mut [0; 4]), cap, 11.0, 600, c.dim);
+            // A letter that no line has was typed: these are the ones that there are.
+            let lit = ui.st.wrong_key;
+            if lit {
+                ui.chosen(cap, 5.0, 0.35);
+            }
+            ui.center(key.encode_utf8(&mut [0; 4]), cap, 11.0, 600, if lit { c.text } else { c.dim });
+        }
+        if down {
+            ui.p.icon(g::RIGHT, q.cut_right(ARROW), 11.0, c.faint);
+            q.cut_right(CAP_GAP);
         }
         ui.text(&i.label, q, 13.0, 400, col);
     }
@@ -613,8 +632,18 @@ mod tests {
         for m in [Menu::Power, Menu::Bar, Menu::RecycleBin, Menu::AtRest] {
             assert!(!lettered(&m) && lines(&st, &m).iter().all(|l| l.key.is_none()), "{m:?}");
         }
-        // The two power menus differ in their letters only.
+        // The two power menus can do the same. The one of Win+X has letters and says where it is.
         assert_eq!(lines(&st, &Menu::Power).len(), lines(&st, &Menu::SystemPower).len());
+    }
+    #[test]
+    fn the_submenu_of_win_x_says_where_it_is() {
+        let st = with_hibernate();
+        let first = |m: Menu| items(&st, crate::ui::tests::screen(1080.0), &m).into_iter().flatten().next().map(|i| i.glyph);
+        assert_eq!(first(Menu::SystemPower), Some(QUESTION));
+        assert_ne!(first(Menu::Power), Some(QUESTION));
+        let (top, sub, other) = (What::Menu(Menu::System), What::Menu(Menu::SystemPower), What::Menu(Menu::Power));
+        assert!(kin(&top, &sub) && kin(&sub, &top));
+        assert!(!kin(&top, &other) && !kin(&top, &top));
     }
     #[test]
     fn single_letters_choose_their_tools() {

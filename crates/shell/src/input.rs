@@ -1682,12 +1682,14 @@ impl App {
             return false;
         }
         let press = match k {
-            // A to Z. On a Latin keyboard these codes follow the letters printed on the keys, on others they stand where
-            // the US letters are.
-            VIRTUAL_KEY(code @ 0x41..=0x5A) => Press::Letter(char::from(code as u8)),
+            // A to Z, and the digits, which no line has. On a Latin keyboard these codes follow the letters printed on the
+            // keys, on others they stand where the US letters are.
+            VIRTUAL_KEY(code @ (0x30..=0x39 | 0x41..=0x5A)) => Press::Letter(char::from(code as u8)),
             VK_RETURN | VK_SPACE => Press::Enter,
             VK_LEFT => Press::Left,
             VK_RIGHT => Press::Right,
+            VK_HOME => Press::Home,
+            VK_END => Press::End,
             VK_ESCAPE => Press::Escape,
             _ => return false,
         };
@@ -1704,9 +1706,20 @@ impl App {
         match outcome {
             menukeys::Outcome::Choose(line) => self.menu_choose(&menu, line, all[line].act.clone()),
             menukeys::Outcome::Back => self.menu_up(),
+            menukeys::Outcome::Focus(line) => match painted {
+                Some(n) => self.focus_on(n, Slot::Menu, Place::Chrome(line)),
+                None => self.focus_menu = Some(line),
+            },
+            menukeys::Outcome::Wrong => self.menu_wrong(),
             menukeys::Outcome::Nothing => {}
         }
         true
+    }
+    /// No line has that letter: the keys of those that there are light up for a moment.
+    fn menu_wrong(&mut self) {
+        self.st.wrong_key = true;
+        self.dirty |= topic::VIEW;
+        self.later(Tick::WrongKey, 350);
     }
     /// The screen on which this menu has been painted.
     fn painted(&self, menu: &Panel) -> Option<usize> {
@@ -1878,23 +1891,11 @@ impl App {
             Key::Language => self.look_at_keyboard(),
             Key::Win => toggle(self, What::Start, true),
             Key::System => {
-                let here = self.here();
-                if self.shown.menu.as_ref().is_some_and(|m| matches!(m.what, What::Menu(Menu::System | Menu::SystemPower)) && m.monitor == here) {
-                    return self.leave_menu();
-                }
-                // The keyboard goes back to the same window as before.
-                let before = self.before;
-                self.close(false);
-                self.before = before;
-                let from = self.screen(here).and_then(|s| {
-                    let bar = s.surface(Slot::Bar(Island::Apps)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
-                    let button = bar.page.out.spots.iter().find(|b| matches!(b.act, Act::Toggle(What::Start)));
-                    Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
-                });
-                if let Some(r) = from {
-                    self.open_menu(What::Menu(Menu::System), here, r.cx(), r.cy());
-                }
+                self.system_menu();
+                // It has the keyboard now, or there is none: from here on, what is typed arrives by itself.
+                keys::menu_settled();
             }
+            Key::Menu(k) => self.early_key(k),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
@@ -1951,6 +1952,32 @@ impl App {
                     wins::activate(h);
                 }
             }
+        }
+    }
+    /// Win+X: open the tools of the system, or put them away.
+    fn system_menu(&mut self) {
+        let here = self.here();
+        if self.shown.menu.as_ref().is_some_and(|m| matches!(m.what, What::Menu(Menu::System | Menu::SystemPower)) && m.monitor == here) {
+            return self.leave_menu();
+        }
+        // The keyboard goes back to the same window as before.
+        let before = self.before;
+        self.close(false);
+        self.before = before;
+        let from = self.screen(here).and_then(|s| {
+            let bar = s.surface(Slot::Bar(Island::Apps)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+            let button = bar.page.out.spots.iter().find(|b| matches!(b.act, Act::Toggle(What::Start)));
+            Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
+        });
+        if let Some(r) = from {
+            self.open_menu(What::Menu(Menu::System), here, r.cx(), r.cy());
+        }
+    }
+    /// A key that was typed before the Win+X menu had the keyboard; the hook has kept it for us. Without a menu it is
+    /// dropped: it was not meant for anything else.
+    fn early_key(&mut self, k: u16) {
+        if self.shown.menu.as_ref().is_some_and(|m| matches!(&m.what, What::Menu(m) if crate::views::menu::lettered(m))) {
+            self.key_down(k, false);
         }
     }
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
