@@ -294,6 +294,13 @@ impl Stash {
     pub fn get(&self, id: u64) -> Option<&StashItem> {
         self.items.iter().find(|i| i.id == id)
     }
+    /// The text that was copied last. What is kept for good moves up too when it is used, and was not copied then.
+    pub fn last_text(&self) -> Option<&str> {
+        self.items.iter().filter(|i| !i.pinned).find_map(|i| match &i.kind {
+            StashKind::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+    }
     pub fn remove(&mut self, id: u64) -> Vec<String> {
         let (gone, keep) = std::mem::take(&mut self.items).into_iter().partition(|i| i.id == id);
         self.items = keep;
@@ -376,6 +383,17 @@ mod tests {
         assert!(gone(31).is_empty());
         assert_eq!(gone(51).len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn the_last_text_is_one_that_was_copied() {
+        let mut s = Stash::default();
+        assert_eq!(s.last_text(), None);
+        for t in ["old", "new", "kept"] {
+            s.push(text(t), 1, None);
+        }
+        s.push(image(1), 1, None);
+        s.items.iter_mut().filter(|i| i.kind == text("kept")).for_each(|i| i.pinned = true);
+        assert_eq!(s.last_text(), Some("new"));
     }
     #[test]
     fn a_number_is_never_given_twice() {

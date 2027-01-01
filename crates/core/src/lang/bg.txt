@@ -705,6 +705,7 @@ Leave out keys and tokens = Пропускане на ключове и токе
 Text that looks like an access key or a private key is not remembered = Текст, който прилича на ключ за достъп или частен ключ, не се запомня
 Forget copied things after = Забравяне на копираното след
 What you keep stays = Каквото запазиш, остава
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Текст, който пазиш, може да има празни места: {date}, {time}, {weekday} и {clipboard}, последно копирания текст. Попълват се при поставяне.
 1 day = 1 ден
 1 week = 1 седмица
 1 month = 1 месец

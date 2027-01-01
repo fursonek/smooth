@@ -701,6 +701,7 @@ Leave out keys and tokens = কী আর টোকেন বাদ দাও
 Text that looks like an access key or a private key is not remembered = অ্যাক্সেস কী বা প্রাইভেট কী-র মতো দেখতে লেখা মনে রাখা হয় না
 Forget copied things after = কপি করা জিনিস ভুলে যাও
 What you keep stays = যা রেখে দাও তা থেকে যায়
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = রেখে দেওয়া লেখায় ফাঁকা জায়গা থাকতে পারে: {date}, {time}, {weekday} ও {clipboard}, অর্থাৎ শেষ কপি করা লেখা। পেস্ট করার সময় সেগুলো পূরণ হয়।
 1 day = 1 দিন পরে
 1 week = 1 সপ্তাহ পরে
 1 month = 1 মাস পরে

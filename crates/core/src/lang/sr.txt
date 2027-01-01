@@ -705,6 +705,7 @@ Leave out keys and tokens = Preskoči ključeve i tokene
 Text that looks like an access key or a private key is not remembered = Tekst koji liči na pristupni token ili privatni ključ ne pamti se
 Forget copied things after = Zaboravi kopirano posle
 What you keep stays = Što zadržiš, ostaje
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Tekst koji zadržiš može imati praznine: {date}, {time}, {weekday} i {clipboard}, poslednji kopirani tekst. Popunjavaju se pri lepljenju.
 1 day = 1 dana
 1 week = 1 nedelje
 1 month = 1 meseca

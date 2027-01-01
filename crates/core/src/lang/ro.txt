@@ -700,6 +700,7 @@ Leave out keys and tokens = Omite cheile și tokenurile
 Text that looks like an access key or a private key is not remembered = Textul care arată ca o cheie de acces sau o cheie privată nu este ținut minte
 Forget copied things after = Uită ce s-a copiat după
 What you keep stays = Ce păstrezi rămâne
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Un text păstrat poate avea spații libere: {date}, {time}, {weekday} și {clipboard}, ultimul text copiat. Se completează când îl lipești.
 1 day = 1 zi
 1 week = 1 săptămână
 1 month = 1 lună

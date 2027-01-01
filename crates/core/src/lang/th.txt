@@ -703,6 +703,7 @@ Leave out keys and tokens = ไม่เก็บคีย์และโทเ�
 Text that looks like an access key or a private key is not remembered = ข้อความที่ดูเหมือนคีย์เข้าถึงหรือคีย์ส่วนตัวจะไม่ถูกจำไว้
 Forget copied things after = ลืมสิ่งที่คัดลอกหลังจาก
 What you keep stays = สิ่งที่คุณเก็บไว้จะยังอยู่
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = ข้อความที่เก็บไว้มีช่องว่างให้เติมได้: {date}, {time}, {weekday} และ {clipboard} ซึ่งคือข้อความที่คัดลอกล่าสุด ช่องเหล่านี้จะถูกเติมเมื่อวาง
 1 day = 1 วัน
 1 week = 1 สัปดาห์
 1 month = 1 เดือน

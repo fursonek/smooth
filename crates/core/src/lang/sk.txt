@@ -704,6 +704,7 @@ Leave out keys and tokens = Vynechávať kľúče a tokeny
 Text that looks like an access key or a private key is not remembered = Text, ktorý vyzerá ako prístupový alebo súkromný kľúč, sa neuloží
 Forget copied things after = Zabudnúť skopírované po
 What you keep stays = Čo si ponecháte, zostane
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Text, ktorý si necháš, môže mať prázdne miesta: {date}, {time}, {weekday} a {clipboard}, teda naposledy skopírovaný text. Doplnia sa pri vložení.
 1 day = 1 dni
 1 week = 1 týždni
 1 month = 1 mesiaci

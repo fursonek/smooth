@@ -703,6 +703,7 @@ Leave out keys and tokens = Пропускати ключі й токени
 Text that looks like an access key or a private key is not remembered = Текст, схожий на ключ доступу або закритий ключ, не зберігається
 Forget copied things after = Забувати скопійоване через
 What you keep stays = Те, що ви зберегли, залишається
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = У збереженому тексті можуть бути пропуски: {date}, {time}, {weekday} і {clipboard}, останній скопійований текст. Вони заповнюються під час вставлення.
 1 day = 1 день
 1 week = 1 тиждень
 1 month = 1 місяць
