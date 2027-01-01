@@ -23,7 +23,7 @@ impl<K: Hash + Eq> Blinks<K> {
     }
     /// Lets go of those that have come to rest. Are there others left?
     pub fn rest(&mut self, now: Instant) -> bool {
-        self.0.retain(|_, b| now.duration_since(b.0) < REST);
+        self.0.retain(|_, b| now.saturating_duration_since(b.0) < REST);
         !self.0.is_empty()
     }
     pub fn on(&self, icon: &K) -> bool {
@@ -44,5 +44,7 @@ mod tests {
         assert!(!b.rest(at(4000)) && !b.on(&"chat"));
         // Once more, and much later again.
         assert_eq!([9000, 20_000, 21_000].map(|t| b.blank("chat", at(t))), [false, false, true]);
+        // Earlier timestamp must not panic.
+        assert!(b.rest(at(1000)));
     }
 }

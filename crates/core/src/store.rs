@@ -15,7 +15,7 @@ static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
 
 /// Turns what is in a file into what is written there, or back.
 pub type Open = fn(Vec<u8>) -> std::io::Result<Vec<u8>>;
-pub type Seal = fn(Vec<u8>) -> Vec<u8>;
+pub type Seal = fn(Vec<u8>) -> std::io::Result<Vec<u8>>;
 
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
@@ -184,7 +184,7 @@ impl Writer {
             for job in jobs {
                 match job {
                     Job::Write(path, bytes, seal) => {
-                        if write_atomic(&path, &seal(bytes)).is_err() {
+                        if seal(bytes).and_then(|b| write_atomic(&path, &b)).is_err() {
                             failed(&path);
                         }
                     }
@@ -198,12 +198,12 @@ impl Writer {
     /// An error here is one of the disk too: there was no thread to leave it to.
     pub fn write(&self, path: PathBuf, bytes: Vec<u8>, seal: Seal) -> std::io::Result<()> {
         match self.0.send(Job::Write(path, bytes, seal)) {
-            Err(SendError(Job::Write(path, bytes, seal))) => write_atomic(&path, &seal(bytes)),
+            Err(SendError(Job::Write(path, bytes, seal))) => write_atomic(&path, &seal(bytes)?),
             _ => Ok(()),
         }
     }
     pub fn save<T: Serialize>(&self, path: PathBuf, value: &T) -> std::io::Result<()> {
-        self.write(path, serde_json::to_vec_pretty(value)?, |b| b)
+        self.write(path, serde_json::to_vec_pretty(value)?, Ok)
     }
     /// Wait until everything is written. For the end of the program.
     pub fn finish(&self) {
@@ -335,7 +335,7 @@ mod tests {
         for n in 0..20 {
             w.save(dir.join("a.json"), &n).unwrap();
         }
-        w.write(dir.join("b.txt"), b"b".to_vec(), |b| [&b[..], b"!"].concat()).unwrap();
+        w.write(dir.join("b.txt"), b"b".to_vec(), |b| Ok([&b[..], b"!"].concat())).unwrap();
         w.finish();
         assert_eq!(load::<i32>(&dir.join("a.json")), 19);
         assert_eq!(read(&dir.join("b.txt")).as_deref(), Some("b!"));

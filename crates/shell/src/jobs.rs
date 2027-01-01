@@ -273,7 +273,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
         Err(_) => {
             let b = png.map_or_else(|| os::image::png(p), |b| Ok(b.to_vec())).ok()?;
             let n = b.len();
-            smooth_core::store::write_atomic(&path, &os::vault::seal(b)).ok()?;
+            smooth_core::store::write_atomic(&path, &os::vault::seal(b).ok()?).ok()?;
             n
         }
     };

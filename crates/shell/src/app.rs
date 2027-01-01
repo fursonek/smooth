@@ -741,9 +741,8 @@ impl App {
                 self.message(m);
             }
             let now = Instant::now();
-            let due: Vec<Tick> = self.timers.iter().filter(|t| t.1 <= now).map(|t| t.0).collect();
-            for t in due {
-                self.cancel(t);
+            while let Some(i) = self.timers.iter().position(|t| t.1 <= now) {
+                let t = self.timers.swap_remove(i).0;
                 self.tick(t);
             }
         }
@@ -3899,7 +3898,7 @@ impl App {
         let (st, to) = (&self.st, &self.writer);
         let mut ok = true;
         if u.config {
-            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
+            ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), Ok)).is_ok();
         }
         if u.todos {
             ok &= to.save(file(TODOS), &st.todos).is_ok();

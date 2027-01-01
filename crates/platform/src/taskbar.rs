@@ -27,7 +27,8 @@ pub fn explorer_bars() -> Vec<HWND> {
     unsafe {
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
             let mut after = None;
-            while let Ok(h) = FindWindowExW(None, after, class, None) {
+            for _ in 0..20_000 {
+                let Ok(h) = FindWindowExW(None, after, class, None) else { break };
                 let mut pid = 0;
                 GetWindowThreadProcessId(h, Some(&mut pid));
                 if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
