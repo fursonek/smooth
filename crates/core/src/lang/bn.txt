@@ -950,3 +950,7 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Repeat off = পুনরাবৃত্তি বন্ধ
+Repeat all = সব পুনরাবৃত্তি
+Repeat one = একটি পুনরাবৃত্তি
+Shuffle = এলোমেলো

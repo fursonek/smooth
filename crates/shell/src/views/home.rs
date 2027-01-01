@@ -303,6 +303,23 @@ fn media(ui: &mut Ui, r: Rect) {
         let back = tabs(st).first().copied().unwrap_or_default();
         ui.icon_button(b, g::TEXT, tr("Lyrics"), Act::Tab(if on { back } else { Tab::Lyrics })).role = Role::Toggle(on);
     }
+    if t.can_repeat || t.can_shuffle {
+        use smooth_platform::media::{Cmd, Repeat};
+        let (mode, next_cmd, label, active) = if t.shuffle {
+            (PlayMode::Shuffle, Cmd::PlayMode { shuffle: false, repeat: Repeat::All }, tr("Shuffle"), true)
+        } else if t.repeat == Repeat::One {
+            (PlayMode::RepeatOne, Cmd::PlayMode { shuffle: true, repeat: Repeat::All }, tr("Repeat one"), true)
+        } else {
+            (PlayMode::Sequence, Cmd::PlayMode { shuffle: false, repeat: Repeat::One }, tr("Repeat all"), false)
+        };
+        let b = top.cut_right(32.0);
+        let b = rect(b.x, b.y - 3.0, 28.0, 28.0);
+        let col = if active { c.text } else { c.dim };
+        draw_play_mode(ui, b, mode, col);
+        let s = ui.spot(b, label, 14.0, Act::Media(next_cmd));
+        s.role = Role::Toggle(active);
+        s.tip = Some(label.into());
+    }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
@@ -397,6 +414,58 @@ pub(super) fn transport_keys(
     }
     if let Some(cmd) = next {
         ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlayMode {
+    Sequence,
+    RepeatOne,
+    Shuffle,
+}
+
+/// Draw a rounded-cap polyline inside `box_r` (coordinates in 0..16 logical space).
+fn rounded_stroke(ui: &Ui, box_r: Rect, pts: &[(f32, f32)], width: f32, col: smooth_core::color::Color) {
+    let half = width / 2.0;
+    let sx = box_r.w / 16.0;
+    let sy = box_r.h / 16.0;
+    for pair in pts.windows(2) {
+        let (x0, y0) = (pair[0].0 * sx, pair[0].1 * sy);
+        let (x1, y1) = (pair[1].0 * sx, pair[1].1 * sy);
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 0.01 {
+            continue;
+        }
+        let (nx, ny) = (-dy / len * half, dx / len * half);
+        let quad = vec![(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)];
+        ui.p.contours(&[quad], box_r, col);
+    }
+    for &(px, py) in pts {
+        ui.p.circle(box_r.x + px * sx, box_r.y + py * sy, half, col);
+    }
+}
+
+/// Cohesive rounded vector play-mode icon (1.5px stroke): Sequence / Repeat-One / Shuffle.
+fn draw_play_mode(ui: &Ui, r: Rect, mode: PlayMode, col: smooth_core::color::Color) {
+    let box_r = r.center(15.0, 15.0);
+    let w = 1.45;
+    match mode {
+        PlayMode::Sequence | PlayMode::RepeatOne => {
+            rounded_stroke(ui, box_r, &[(2.4, 6.4), (2.4, 4.9), (3.6, 3.7), (12.8, 3.7)], w, col);
+            rounded_stroke(ui, box_r, &[(10.6, 1.8), (13.0, 3.7), (10.6, 5.6)], w, col);
+            rounded_stroke(ui, box_r, &[(13.6, 9.6), (13.6, 11.1), (12.4, 12.3), (3.2, 12.3)], w, col);
+            rounded_stroke(ui, box_r, &[(5.4, 10.4), (3.0, 12.3), (5.4, 14.2)], w, col);
+            if mode == PlayMode::RepeatOne {
+                ui.center("1", box_r.offset(0.0, 0.2), 7.6, 700, col);
+            }
+        }
+        PlayMode::Shuffle => {
+            rounded_stroke(ui, box_r, &[(2.2, 12.2), (5.2, 12.2), (10.4, 3.8), (13.0, 3.8)], w, col);
+            rounded_stroke(ui, box_r, &[(10.8, 1.9), (13.2, 3.8), (10.8, 5.7)], w, col);
+            rounded_stroke(ui, box_r, &[(2.2, 3.8), (5.2, 3.8), (10.4, 12.2), (13.0, 12.2)], w, col);
+            rounded_stroke(ui, box_r, &[(10.8, 10.3), (13.2, 12.2), (10.8, 14.1)], w, col);
+        }
     }
 }
 
@@ -826,6 +895,10 @@ mod tests {
             can_next: false,
             can_prev: false,
             can_seek: false,
+            repeat: smooth_platform::media::Repeat::Off,
+            can_repeat: false,
+            shuffle: false,
+            can_shuffle: false,
             source: Some(0),
             sources: 1,
         });

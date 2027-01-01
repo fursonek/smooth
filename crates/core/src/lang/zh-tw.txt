@@ -950,3 +950,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Repeat off = 關閉重複
+Repeat all = 清單重複
+Repeat one = 單曲重複
+Shuffle = 隨機播放

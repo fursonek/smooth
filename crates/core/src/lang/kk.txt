@@ -952,3 +952,7 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Repeat off = Қайталау өшірулі
+Repeat all = Барлығын қайталау
+Repeat one = Біреуін қайталау
+Shuffle = Араластыру

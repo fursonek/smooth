@@ -956,3 +956,7 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Repeat off = إيقاف التكرار
+Repeat all = تكرار الكل
+Repeat one = تكرار مقطوعة واحدة
+Shuffle = تشغيل عشوائي

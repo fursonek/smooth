@@ -951,3 +951,7 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Repeat off = Yineleme kapalı
+Repeat all = Tümünü yinele
+Repeat one = Birini yinele
+Shuffle = Karıştır

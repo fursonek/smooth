@@ -956,3 +956,7 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Repeat off = تکرار خاموش
+Repeat all = تکرار همه
+Repeat one = تکرار یک آهنگ
+Shuffle = پخش تصادفی

@@ -1045,6 +1045,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
+        repeat: os::media::Repeat::One,
+        can_repeat: true,
+        shuffle: true,
+        can_shuffle: true,
         source: Some(1),
         sources: 3,
     });

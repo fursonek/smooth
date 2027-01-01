@@ -949,3 +949,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Repeat off = 반복 끄기
+Repeat all = 전체 반복
+Repeat one = 한 곡 반복
+Shuffle = 셔플

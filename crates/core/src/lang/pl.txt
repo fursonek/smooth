@@ -946,3 +946,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Repeat off = Powtarzanie wyłączone
+Repeat all = Powtarzaj wszystko
+Repeat one = Powtarzaj jeden
+Shuffle = Losowo
