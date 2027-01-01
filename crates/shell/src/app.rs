@@ -904,6 +904,11 @@ impl App {
         if mixing != std::mem::replace(&mut self.mixing, mixing) {
             let _ = self.to.audio.send(audio::Cmd::Watch(mixing));
         }
+        let tile = self.panel() == Some(&What::Quick(Quick::Main)) && self.st.cfg.quick.tiles.contains(&Tile::Microphones);
+        let microphones = tile || self.st.cfg.bar.zone(Island::Microphone).is_some();
+        if microphones != std::mem::replace(&mut self.microphones, microphones) {
+            let _ = self.to.audio.send(audio::Cmd::WatchMicrophones(microphones));
+        }
         let sings = self.sings();
         if sings && !self.sings {
             self.later(Tick::Line, 0);
@@ -2975,13 +2980,8 @@ impl App {
     }
     /// Say which of the tiles are being looked at. Nobody reads anything for the others.
     fn watch(&mut self, panel: Option<&What>) {
-        let main = matches!(panel, Some(What::Quick(Quick::Main)));
-        let has = |t| main && self.st.cfg.quick.tiles.contains(&t);
-        let microphones = has(Tile::Microphones);
+        let has = |t| matches!(panel, Some(What::Quick(Quick::Main))) && self.st.cfg.quick.tiles.contains(&t);
         let net = net::Watch { hotspot: has(Tile::Hotspot), vpn: has(Tile::Vpn) || matches!(panel, Some(What::Quick(Quick::Vpn))) };
-        if std::mem::replace(&mut self.microphones, microphones) != microphones {
-            let _ = self.to.audio.send(audio::Cmd::WatchMicrophones(microphones));
-        }
         if std::mem::replace(&mut self.watched, net) != net {
             let _ = self.to.net.send(net::Cmd::Watch(net));
         }

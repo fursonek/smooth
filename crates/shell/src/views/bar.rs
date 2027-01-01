@@ -148,6 +148,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Microphone => Some([super::settings::island_name(i), &s.detail].join(" · ").trim_end_matches(" · ").into()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -156,6 +157,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Pill if upright => Some(s.detail.clone()),
             _ => None,
         };
+        if let Some(on) = st.sound.quiet.filter(|_| i == Island::Microphone) {
+            s.role = Role::Toggle(on);
+        }
     }
     let whole = ui.out.spots.len();
     island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
@@ -231,6 +235,11 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 .collect();
             all.join(comma())
         }
+        Island::Microphone => match st.sound.quiet {
+            Some(true) => tr("Muted").into(),
+            Some(false) => String::new(),
+            None => tr("Not connected").into(),
+        },
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
@@ -267,6 +276,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Microphone => Some((tr("Mute microphones").into(), st.sound.quiet.map_or(Act::Url("ms-settings:sound".into()), |on| Act::Quiet(!on)))),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -636,6 +646,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Microphone => {
+            let (glyph, col) = match st.sound.quiet {
+                Some(true) => (g::MIC_OFF, c.text),
+                Some(false) => (g::MIC, c.text),
+                None => (g::MIC, c.faint),
+            };
+            return f.add(H, |ui, r| ui.p.icon(glyph, r, 18.0, col));
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -1741,6 +1759,18 @@ mod tests {
         use super::*;
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
+    }
+    #[test]
+    fn a_click_on_the_microphone_mutes_it_or_lets_it_hear_again() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        let mut click = |quiet| {
+            st.sound.quiet = quiet;
+            whole(&st, Island::Microphone, 0).unwrap().1
+        };
+        assert!(matches!(click(Some(false)), Act::Quiet(true)));
+        assert!(matches!(click(Some(true)), Act::Quiet(false)));
+        assert!(matches!(click(None), Act::Url(_)), "without one there is only the page of Windows");
     }
 
     #[test]
