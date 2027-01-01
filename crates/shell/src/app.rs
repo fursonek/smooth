@@ -385,6 +385,7 @@ pub struct App {
     pub theirs: crate::start::Theirs,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
+    keyboard_notice: smooth_core::keyboard::Notice,
     /// Where the sound went when it was last heard of.
     output: String,
     banner: smooth_core::banner::Banner,
@@ -553,6 +554,7 @@ impl App {
             shots: Default::default(),
             theirs: Default::default(),
             bubble: Default::default(),
+            keyboard_notice: Default::default(),
             output: String::new(),
             banner: Default::default(),
             sketch: None,
@@ -1410,6 +1412,7 @@ impl App {
         if !on {
             if self.to.keyboard.take().is_some() {
                 self.st.keyboard = Default::default();
+                self.keyboard_notice = Default::default();
                 self.dirty |= topic::KEYBOARD;
             }
             return;
@@ -1424,19 +1427,27 @@ impl App {
         let to = self.to.keyboard.get_or_insert_with(|| keyboard::start(self.link.post(Msg::Keyboard)));
         let _ = to.send(a);
     }
+    /// The user pressed a layout shortcut.
+    pub fn language_key(&mut self) {
+        self.keyboard_notice.ask();
+        self.look_at_keyboard();
+    }
     /// Let a window type with another layout.
     pub fn type_with(&mut self, window: isize, id: isize) {
+        self.keyboard_notice.ask();
         self.ask_keyboard(keyboard::Ask::Choose(window, id));
     }
     /// The next one for the window in front, or the one before.
     pub fn next_layout(&mut self, by: i32) {
+        self.keyboard_notice.ask();
         self.ask_keyboard(keyboard::Ask::Next(wins::foreground(), by));
     }
     fn typed_with(&mut self, now: keyboard::Now) {
         let was = std::mem::replace(&mut self.st.keyboard, now);
         let now = &self.st.keyboard;
-        // Another window may well have another language. That is no news, only a change is.
-        if self.st.cfg.status.keyboard_pill && was.id != 0 && was.id != now.id && was.window == now.window {
+        let show = self.keyboard_notice.show(was.window, was.id, now.window, now.id, Instant::now());
+        // Another window may well have another language, or Windows may apply it moments after switching. That is no news, only a change is.
+        if self.st.cfg.status.keyboard_pill && show {
             let name = now.layout().map_or(String::new(), |l| l.name.clone());
             self.st.hush();
             self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
@@ -1682,6 +1693,7 @@ impl App {
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 self.replace_start();
+                self.keyboard_notice.foreground(wins::foreground(), Instant::now());
                 self.look_at_keyboard();
                 if self.game {
                     self.after(Tick::Windows, 40);
