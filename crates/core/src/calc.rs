@@ -8,7 +8,7 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
     let s = crate::quickadd::narrow(src);
     let s = s.trim().trim_end_matches('=');
     // Names of functions and of mean the same with capitals.
-    let s = s.to_lowercase();
+    let s = crosses(&s.to_lowercase());
     let s = match (comma, points) {
         (false, _) => ungroup(&s, ',', '.'),
         (true, true) => ungroup(&s, '.', ','),
@@ -26,6 +26,17 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
     let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
     let v = p.sum()?;
     (p.i == p.c.len() && v.is_finite()).then_some(v)
+}
+
+/// `12 x 5` → `12 * 5`, also with the letter of a Russian keyboard. Only between two numbers, and `0x10` is one by itself.
+fn crosses(s: &str) -> String {
+    let times = |(i, c): (usize, char)| {
+        let (before, after) = (&s[..i], &s[i + c.len_utf8()..]);
+        let number = before.trim_end().ends_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | '%'));
+        let hex = before.strip_suffix('0').is_some_and(|b| !b.ends_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | ',')));
+        number && !hex && after.trim_start().starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '(' | '-'))
+    };
+    s.char_indices().map(|(i, c)| if matches!(c, 'x' | 'х') && times((i, c)) { '*' } else { c }).collect()
 }
 
 /// `5,000` → `5000`. What is not grouped in thousands stays as it is: `1,5`, `0,500`. `part` stands between the thousands,
@@ -303,6 +314,17 @@ mod tests {
             for bad in ["1e", "1e+", "1e2", "1e309*0", "1e+*2"] {
                 assert_eq!(eval(bad, comma, comma), None, "{bad}");
             }
+        }
+    }
+    #[test]
+    fn an_x_between_numbers_means_times() {
+        let on = |s: &str| eval(s, false, false);
+        for (typed, result) in [("12 x 5", 60.0), ("12x5", 60.0), ("3 X 4 x 2", 24.0), ("(1+2)x(3+4)", 21.0), ("2 x -3", -6.0), ("50% x 80", 40.0), ("1,500 x 2", 3000.0), ("3 х 4", 12.0)] {
+            assert_eq!(on(typed), Some(result), "{typed}");
+        }
+        assert_eq!(eval("1,5 x 2", true, true), Some(3.0));
+        for typed in ["0x10", "x 5", "5 x", "3 x x 4", "max 3", "xbox 360", "windows 10 x64"] {
+            assert_eq!(on(typed), None, "{typed}");
         }
     }
     #[test]
