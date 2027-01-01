@@ -230,6 +230,7 @@ Mute microphones = قطع صدای میکروفون‌ها
 Microphone = میکروفون
 Dark mode = حالت تیره
 Of Windows and the apps = برای ویندوز و برنامه‌ها
+On the screen, to type by touch = روی صفحه، برای نوشتن با لمس
 Project = صفحه دوم
 Cast = پخش تصویر
 Accessibility = دسترس‌پذیری

@@ -224,6 +224,7 @@ Mute microphones = 將麥克風靜音
 Microphone = 麥克風
 Dark mode = 深色模式
 Of Windows and the apps = 適用於 Windows 與應用程式
+On the screen, to type by touch = 顯示在螢幕上，用觸控輸入
 Project = 投影
 Cast = 投放
 Accessibility = 協助工具

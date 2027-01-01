@@ -221,6 +221,7 @@ Mute microphones = माइक्रोफ़ोन म्यूट करे�
 Microphone = माइक्रोफ़ोन
 Dark mode = गहरा मोड
 Of Windows and the apps = Windows और ऐप्स के लिए
+On the screen, to type by touch = स्क्रीन पर, छूकर लिखने के लिए
 Project = प्रोजेक्ट करें
 Cast = कास्ट
 Accessibility = सुलभता

@@ -773,6 +773,16 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::TouchKeyboard => {
+                // What is typed goes to the window from before.
+                self.close(true);
+                let link = self.link.clone();
+                util::thread("touch keyboard", move || {
+                    if !smooth_platform::keyboard::touch() {
+                        link.send(crate::jobs::Msg::NotOpened(tr("Keyboard").into()));
+                    }
+                });
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

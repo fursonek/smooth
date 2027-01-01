@@ -226,6 +226,7 @@ Mute microphones = Вимкнути мікрофони
 Microphone = Мікрофон
 Dark mode = Темний режим
 Of Windows and the apps = Для Windows і програм
+On the screen, to type by touch = На екрані, для введення дотиком
 Project = Проєкція
 Cast = Трансляція
 Accessibility = Доступність

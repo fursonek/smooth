@@ -227,6 +227,7 @@ Mute microphones = Nutildyti mikrofonus
 Microphone = Mikrofonas
 Dark mode = Tamsusis režimas
 Of Windows and the apps = „Windows“ ir programoms
+On the screen, to type by touch = Ekrane, rašyti liečiant
 Project = Projektuoti
 Cast = Transliuoti
 Accessibility = Prieinamumas

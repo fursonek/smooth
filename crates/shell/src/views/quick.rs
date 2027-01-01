@@ -159,6 +159,7 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::Cast => (g::CAST, tr("Cast")),
         Tile::Project => (g::SCREEN, tr("Project")),
         Tile::Accessibility => (g::ACCESS, tr("Accessibility")),
+        Tile::Keyboard => (g::KEYBOARD, tr("Keyboard")),
     }
 }
 /// Where a right click leads: to the page Windows has for it, or else to the list of tiles.
@@ -176,6 +177,7 @@ fn page(t: Tile) -> Act {
         Tile::BatterySaver => "ms-settings:batterysaver",
         Tile::Project => "ms-settings:display",
         Tile::Accessibility => "ms-settings:easeofaccess",
+        Tile::Keyboard => "ms-settings:typing",
         _ => return Act::Open(What::Settings(Page::Quick)),
     };
     Act::Url(page.into())
@@ -439,6 +441,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Cast => (None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         Tile::Project => (None, Act::Url(smooth_platform::util::system("DisplaySwitch.exe"))),
         Tile::Accessibility => (None, page(t)),
+        Tile::Keyboard => (None, Act::TouchKeyboard),
         _ => return,
     };
     small(ui, r, t, glyph, name, on, act);

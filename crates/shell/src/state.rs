@@ -400,6 +400,8 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    /// The one on the screen, for typing by touch.
+    TouchKeyboard,
     Quit,
     RestartExplorer,
 }

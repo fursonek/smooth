@@ -223,6 +223,7 @@ Mute microphones = Oprește microfoanele
 Microphone = Microfon
 Dark mode = Mod întunecat
 Of Windows and the apps = Pentru Windows și aplicații
+On the screen, to type by touch = Pe ecran, pentru scris prin atingere
 Project = Proiectare
 Cast = Difuzare
 Accessibility = Accesibilitate

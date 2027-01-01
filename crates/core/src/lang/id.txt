@@ -224,6 +224,7 @@ Mute microphones = Bisukan mikrofon
 Microphone = Mikrofon
 Dark mode = Mode gelap
 Of Windows and the apps = Untuk Windows dan aplikasi
+On the screen, to type by touch = Di layar, untuk mengetik dengan sentuhan
 Project = Proyeksikan
 Cast = Transmisikan
 Accessibility = Aksesibilitas

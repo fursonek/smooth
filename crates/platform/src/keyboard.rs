@@ -7,9 +7,11 @@ use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::FOLDERID_ProgramFilesCommon;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const LAYOUTS: &str = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
@@ -223,6 +225,27 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
         }
     });
     tx
+}
+
+/// What the button of the keyboard on the taskbar of Windows talks to. It is not documented, but has been the same since
+/// Windows 10.
+const TOUCH: GUID = GUID::from_u128(0x4ce576fa_83dc_4f88_951c_9d0782b4e376);
+#[interface("37c994e7-432b-4834-a2f7-dce1f13b834b")]
+unsafe trait ITipInvocation: IUnknown {
+    unsafe fn toggle(&self, window: HWND) -> HRESULT;
+}
+/// Show the keyboard on the screen, or put it away. Takes a moment if its program has to be started first.
+pub fn touch() -> bool {
+    let toggle = || unsafe { CoCreateInstance::<_, ITipInvocation>(&TOUCH, None, CLSCTX_LOCAL_SERVER).and_then(|t| t.toggle(GetDesktopWindow()).ok()) };
+    if toggle().is_ok() {
+        return true;
+    }
+    let Some(dir) = crate::apps::known_dir(&FOLDERID_ProgramFilesCommon) else { return false };
+    crate::util::open(&dir.join(r"microsoft shared\ink\TabTip.exe").to_string_lossy())
+        && (0..20).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            toggle().is_ok()
+        })
 }
 
 #[cfg(test)]

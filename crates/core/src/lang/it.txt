@@ -225,6 +225,7 @@ Mute microphones = Disattiva i microfoni
 Microphone = Microfono
 Dark mode = Modalità scura
 Of Windows and the apps = Di Windows e delle app
+On the screen, to type by touch = Sullo schermo, per scrivere con il tocco
 Project = Proietta
 Cast = Trasmetti
 Accessibility = Accessibilità

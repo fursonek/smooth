@@ -223,6 +223,7 @@ Mute microphones = 마이크 음소거
 Microphone = 마이크
 Dark mode = 다크 모드
 Of Windows and the apps = Windows 및 앱
+On the screen, to type by touch = 화면에 표시, 터치로 입력
 Project = 화면 출력
 Cast = 캐스트
 Accessibility = 접근성

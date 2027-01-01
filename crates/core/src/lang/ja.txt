@@ -224,6 +224,7 @@ Mute microphones = マイクをミュート
 Microphone = マイク
 Dark mode = ダーク モード
 Of Windows and the apps = Windows とアプリ
+On the screen, to type by touch = 画面に表示し、タッチで入力
 Project = 表示モード
 Cast = キャスト
 Accessibility = アクセシビリティ

@@ -226,6 +226,7 @@ Mute microphones = Mykistä mikrofonit
 Microphone = Mikrofoni
 Dark mode = Tumma tila
 Of Windows and the apps = Windowsille ja sovelluksille
+On the screen, to type by touch = Näytöllä, kosketuksella kirjoittamiseen
 Project = Heijasta
 Cast = Suoratoisto
 Accessibility = Esteettömyys

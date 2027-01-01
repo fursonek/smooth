@@ -226,6 +226,7 @@ Mute microphones = ปิดเสียงไมโครโฟน
 Microphone = ไมโครโฟน
 Dark mode = โหมดมืด
 Of Windows and the apps = ของ Windows และแอป
+On the screen, to type by touch = บนหน้าจอ สำหรับพิมพ์ด้วยการสัมผัส
 Project = ฉายภาพ
 Cast = ส่งภาพขึ้นจอ
 Accessibility = การช่วยการเข้าถึง

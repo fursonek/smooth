@@ -227,6 +227,7 @@ Mute microphones = Stlmiť mikrofóny
 Microphone = Mikrofón
 Dark mode = Tmavý režim
 Of Windows and the apps = Vo Windows a v aplikáciách
+On the screen, to type by touch = Na obrazovke, na písanie dotykom
 Project = Premietať
 Cast = Prenášať
 Accessibility = Prístupnosť

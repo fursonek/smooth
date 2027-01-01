@@ -224,6 +224,7 @@ Mute microphones = মাইক্রোফোন মিউট করো
 Microphone = মাইক্রোফোন
 Dark mode = ডার্ক মোড
 Of Windows and the apps = Windows ও অ্যাপের জন্য
+On the screen, to type by touch = স্ক্রিনে, ছুঁয়ে লেখার জন্য
 Project = প্রজেক্ট করো
 Cast = কাস্ট
 Accessibility = অ্যাক্সেসিবিলিটি
