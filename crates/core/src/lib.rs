@@ -40,6 +40,7 @@ pub mod stash;
 pub mod stats;
 pub mod store;
 pub mod tasks;
+pub mod thunderbolt;
 pub mod toast;
 pub mod tray_menu;
 pub mod tray_refresh;
