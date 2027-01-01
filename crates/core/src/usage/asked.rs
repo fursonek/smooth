@@ -2,8 +2,42 @@
 use super::{length, moment, num, percentage, secs, Money, Plan, Window};
 use crate::date::DAY;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 const MONTH: i64 = 30 * DAY;
+
+/// Where the last direct answer for an account (`"claude"` or `"codex"`) is kept across restarts.
+fn asked_file(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("asked-{id}.json"))
+}
+fn valid_money(m: &Money) -> bool {
+    m.amount.is_finite() && m.amount.abs() < 1e10
+}
+fn valid_asked(plan: &Plan, id: &str) -> bool {
+    plan.id == id
+        && plan.seen > 0
+        && (!plan.windows.is_empty() || plan.balance.is_some())
+        && plan.balance.as_ref().is_none_or(valid_money)
+        && plan.windows.iter().all(|w| w.used.is_finite() && (0.0..=100.0).contains(&w.used) && w.resets_at >= 0 && w.length >= 0 && w.worth.as_ref().is_none_or(valid_money))
+}
+/// Reads the last saved direct reading for `id`, preserving its original `seen` timestamp.
+/// Returns `None` if missing, unreadable, or malformed.
+pub fn load_asked(dir: &Path, id: &str) -> Option<Plan> {
+    let text = std::fs::read_to_string(asked_file(dir, id)).ok()?;
+    let plan: Plan = serde_json::from_str(&text).ok()?;
+    valid_asked(&plan, id).then_some(plan)
+}
+/// Persists a direct reading atomically with its original timestamp; holds only limits, no credentials.
+pub fn save_asked(dir: &Path, plan: &Plan) -> std::io::Result<()> {
+    if !valid_asked(plan, &plan.id) {
+        return Ok(());
+    }
+    crate::store::save(&asked_file(dir, &plan.id), plan)
+}
+/// Removes any cached direct reading for `id` (e.g. when disabled or after an account switch).
+pub fn remove_asked(dir: &Path, id: &str) {
+    let _ = std::fs::remove_file(asked_file(dir, id));
+}
 
 /// What came of asking.
 #[derive(Clone, Debug, PartialEq)]
@@ -175,5 +209,50 @@ mod tests {
         assert_eq!(of(r#"{"unit":"usd","used":"12.50","limit":"unlimited","remainingPercent":100}"#), Report::Nothing);
         let Report::Limits(p) = of(r#"{"used":"1","limit":"0"}"#) else { panic!() };
         assert_eq!(p.windows[0].used, 100.0, "none at all is none left");
+    }
+    #[test]
+    fn cached_direct_reading_round_trips_and_beats_older_session_data() {
+        let dir = std::env::temp_dir().join(format!("smooth-asked-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let limits =
+            r#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":16,"windowDurationMins":300,"resetsAt":5000},"secondary":{"usedPercent":3,"windowDurationMins":10080,"resetsAt":90000}}}"#;
+        let Report::Limits(direct) = codex_report(&serde_json::from_str(limits).unwrap(), 2000) else { panic!() };
+        save_asked(&dir, &direct).unwrap();
+
+        let restored = load_asked(&dir, "codex").expect("restored cached codex plan");
+        assert_eq!(restored, direct);
+        assert_eq!(restored.seen, 2000, "preserves original timestamp so stale checks stay accurate");
+
+        // Older session data does not overwrite the restored direct reading.
+        let older_session = Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows: vec![win(0.0, 1000, 18000)], seen: 500, ..Default::default() };
+        assert_eq!(merge(vec![older_session, restored.clone()]), std::slice::from_ref(&restored));
+
+        // A newer session reading written while Smooth was closed wins over the older cache.
+        let newer_session = Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows: vec![win(42.0, 6000, 18000)], seen: 2500, ..Default::default() };
+        assert_eq!(merge(vec![newer_session.clone(), restored]), [newer_session]);
+
+        // Removing the cache clears it from disk.
+        remove_asked(&dir, "codex");
+        assert_eq!(load_asked(&dir, "codex"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn malformed_or_mismatched_cached_readings_are_ignored() {
+        let dir = std::env::temp_dir().join(format!("smooth-asked-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = asked_file(&dir, "codex");
+        for bad in [
+            "{not json",
+            r#"{"id":"claude","name":"Claude","maker":"Claude","windows":[{"used":10}],"seen":100}"#,
+            r#"{"id":"codex","name":"Codex","maker":"Codex","windows":[],"seen":100}"#,
+            r#"{"id":"codex","name":"Codex","maker":"Codex","windows":[{"used":10}],"seen":0}"#,
+            r#"{"id":"codex","name":"Codex","maker":"Codex","windows":[{"used":120}],"seen":100}"#,
+            r#"{"id":"codex","name":"Codex","maker":"Codex","windows":[{"used":-1}],"seen":100}"#,
+        ] {
+            std::fs::write(&file, bad).unwrap();
+            assert_eq!(load_asked(&dir, "codex"), None, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -19,6 +19,14 @@ pub enum Who {
     Claude,
     Codex,
 }
+impl Who {
+    fn id(self) -> &'static str {
+        match self {
+            Who::Claude => "claude",
+            Who::Codex => "codex",
+        }
+    }
+}
 /// How the last question went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Outcome {
@@ -50,11 +58,23 @@ struct Memory {
     at: Option<i64>,
     outcome: Outcome,
     plan: Option<Plan>,
+    loaded: bool,
+    /// Monotonic generation bumped on every ask and forget to reject stale in-flight answers.
+    epoch: u64,
 }
 static MEMORY: [Mutex<Memory>; 2] = [const { Mutex::new(Memory::NEW) }; 2];
 
 impl Memory {
-    const NEW: Memory = Memory { at: None, outcome: Outcome::None, plan: None };
+    const NEW: Memory = Memory { at: None, outcome: Outcome::None, plan: None, loaded: false, epoch: 0 };
+    /// Restores the last direct reading from disk once per process, keeping its original `seen` timestamp.
+    fn ensure_loaded(&mut self, dir: &Path, who: Who) {
+        if !self.loaded {
+            self.loaded = true;
+            if self.plan.is_none() {
+                self.plan = usage::load_asked(dir, who.id());
+            }
+        }
+    }
     /// Whether to ask now. `seen`: how old the newest numbers are, whoever they come from.
     fn due(&self, now: i64, seen: Option<i64>, by: Audience) -> bool {
         let within = |time: i64| [self.at, seen].into_iter().flatten().any(|t| (0..time).contains(&(now - t)));
@@ -65,9 +85,16 @@ impl Memory {
                 Audience::Panel => !within(AGAIN),
             }
     }
-    fn heard(&mut self, answer: Result<Report, Outcome>) {
+    fn begin(&mut self, now: i64) -> u64 {
+        self.at = Some(now);
+        self.epoch = self.epoch.wrapping_add(1);
+        self.epoch
+    }
+    fn heard(&mut self, answer: Result<Report, Outcome>) -> Option<Plan> {
+        let mut fresh = None;
         self.outcome = match answer {
             Ok(Report::Limits(p)) => {
+                fresh = Some(p.clone());
                 self.plan = Some(p);
                 Outcome::Limits
             }
@@ -75,38 +102,64 @@ impl Memory {
             Ok(Report::Spent) => Outcome::Spent,
             Err(o) => o,
         };
+        fresh
+    }
+    /// Commits an in-flight answer while holding the lock so disk writes serialize with `forget_in`.
+    fn finish_in(&mut self, dir: &Path, epoch: u64, answer: Result<Report, Outcome>) -> bool {
+        if matches!(answer, Ok(Report::Spent)) {
+            self.outcome = Outcome::Spent;
+            return true;
+        }
+        if self.epoch != epoch {
+            return false;
+        }
+        if let Some(plan) = self.heard(answer) {
+            let _ = usage::save_asked(dir, &plan);
+        }
+        true
+    }
+    fn forget_in(&mut self, dir: &Path, who: Who) {
+        let epoch = self.epoch.wrapping_add(1);
+        if self.outcome != Outcome::Spent {
+            *self = Memory { loaded: true, epoch, ..Memory::NEW };
+        } else {
+            self.plan = None;
+            self.loaded = true;
+            self.epoch = epoch;
+        }
+        usage::remove_asked(dir, who.id());
     }
 }
 
 /// What is known from asking so far.
 pub fn known(who: Who) -> (Option<Plan>, Outcome) {
-    let m = MEMORY[who as usize].lock().unwrap();
+    let mut m = MEMORY[who as usize].lock().unwrap();
+    m.ensure_loaded(&util::data_dir(), who);
     (m.plan.clone(), m.outcome)
 }
 /// It was switched off, or somebody else has signed in: the next question is the first again. Unless questions cost something.
 pub fn forget(who: Who) {
     let mut m = MEMORY[who as usize].lock().unwrap();
-    if m.outcome != Outcome::Spent {
-        *m = Memory::NEW;
-    }
+    m.forget_in(&util::data_dir(), who);
 }
 /// Ask if it is time to, which takes a moment. `true` if there is something new to tell.
 pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
-    {
+    let dir = util::data_dir();
+    let epoch = {
         let mut m = MEMORY[who as usize].lock().unwrap();
+        m.ensure_loaded(&dir, who);
         let now = util::now();
         if !m.due(now, seen, by) {
             return false;
         }
         // Nobody else asks while this one waits for the answer.
-        m.at = Some(now);
-    }
-    let answer = match who {
-        Who::Claude => find_claude().and_then(|exe| claude(&exe, &util::data_dir(), PATIENCE)),
-        Who::Codex => find_codex().ok_or(Outcome::Missing).and_then(|exe| codex(&exe, &util::data_dir(), PATIENCE)),
+        m.begin(now)
     };
-    MEMORY[who as usize].lock().unwrap().heard(answer);
-    true
+    let answer = match who {
+        Who::Claude => find_claude().and_then(|exe| claude(&exe, &dir, PATIENCE)),
+        Who::Codex => find_codex().ok_or(Outcome::Missing).and_then(|exe| codex(&exe, &dir, PATIENCE)),
+    };
+    MEMORY[who as usize].lock().unwrap().finish_in(&dir, epoch, answer)
 }
 
 /// Claude Code answers `/usage` by itself, and that costs nothing. Anything else in its place would be a question to the model, so these go to
@@ -236,7 +289,7 @@ mod tests {
 
     #[test]
     fn asks_only_when_it_is_worth_it() {
-        let due = |at, outcome, seen, by| Memory { at, outcome, plan: None }.due(5000, seen, by);
+        let due = |at, outcome, seen, by| Memory { at, outcome, plan: None, loaded: true, epoch: 0 }.due(5000, seen, by);
         assert!(due(None, Outcome::None, None, Audience::Bar) && due(None, Outcome::None, Some(4000), Audience::Panel));
         assert!(!due(None, Outcome::None, None, Audience::Nobody), "nobody sees it");
         assert!(!due(None, Outcome::None, Some(4500), Audience::Panel), "somebody else has just told");
@@ -321,6 +374,64 @@ Start-Sleep 300"#;
         let mut found = vec![];
         below(dir.clone(), 8, &mut found);
         assert_eq!(found, [deep.join("codex.exe")]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn restores_cached_reading_across_restarts_and_clears_on_forget() {
+        let (_, dir) = fake("restart-cache", "");
+        let sample = |used: f32, seen: i64| Plan {
+            id: "codex".into(),
+            name: "Codex".into(),
+            maker: "Codex".into(),
+            windows: vec![usage::Window { used, resets_at: seen + 3600, length: 18000, ..Default::default() }],
+            seen,
+            ..Default::default()
+        };
+
+        // First run records a direct reading and saves it.
+        let mut first = Memory::NEW;
+        let saved = first.heard(Ok(Report::Limits(sample(16.0, 10_000)))).unwrap();
+        usage::save_asked(&dir, &saved).unwrap();
+
+        // Simulated restart starts with empty Memory and restores the cached reading with its original timestamp.
+        let mut restarted = Memory::NEW;
+        restarted.ensure_loaded(&dir, Who::Codex);
+        assert_eq!(restarted.plan, Some(saved.clone()));
+        assert_eq!(restarted.outcome, Outcome::None);
+        assert!(!restarted.due(10_200, restarted.plan.as_ref().map(|p| p.seen), Audience::Panel), "fresh cache avoids immediate re-query");
+        assert!(restarted.due(12_000, restarted.plan.as_ref().map(|p| p.seen), Audience::Bar), "stale cache still triggers refresh");
+
+        // Fresh response replaces the cached file.
+        let newer = restarted.heard(Ok(Report::Limits(sample(22.0, 12_000)))).unwrap();
+        usage::save_asked(&dir, &newer).unwrap();
+        let mut third = Memory::NEW;
+        third.ensure_loaded(&dir, Who::Codex);
+        assert_eq!(third.plan, Some(newer));
+
+        // Forgetting clears both memory and disk cache, so another restart loads nothing.
+        third.forget_in(&dir, Who::Codex);
+        assert_eq!(third.plan, None);
+        let mut fourth = Memory::NEW;
+        fourth.ensure_loaded(&dir, Who::Codex);
+        assert_eq!(fourth.plan, None);
+
+        // An in-flight answer finishing after forget (even within the same second) is dropped and never re-persisted.
+        let mut racing = Memory::NEW;
+        let stale_epoch = racing.begin(15_000);
+        racing.forget_in(&dir, Who::Codex);
+        let active_epoch = racing.begin(15_000);
+        assert!(!racing.finish_in(&dir, stale_epoch, Ok(Report::Limits(sample(99.0, 15_000)))));
+        assert_eq!((racing.plan.as_ref(), usage::load_asked(&dir, "codex")), (None, None));
+        assert!(racing.finish_in(&dir, active_epoch, Ok(Report::Limits(sample(30.0, 15_001)))));
+        assert_eq!(usage::load_asked(&dir, "codex"), Some(sample(30.0, 15_001)));
+
+        // Report::Spent is always recorded even after forget, and forget preserves Spent while removing disk cache.
+        let spent_epoch = racing.begin(16_000);
+        racing.forget_in(&dir, Who::Codex);
+        assert!(racing.finish_in(&dir, spent_epoch, Ok(Report::Spent)));
+        assert_eq!((racing.outcome, racing.plan.as_ref(), usage::load_asked(&dir, "codex")), (Outcome::Spent, None, None));
+        racing.forget_in(&dir, Who::Codex);
+        assert_eq!(racing.outcome, Outcome::Spent);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1,9 +1,10 @@
 use super::num;
 use crate::i18n;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// An amount of money, or of whatever else a service counts in.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Money {
     pub amount: f64,
     /// `USD`, `credits`, or nothing.
