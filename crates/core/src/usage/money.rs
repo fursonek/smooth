@@ -25,7 +25,8 @@ impl Money {
     /// an empty account.
     pub(super) fn read(v: &Value, key: &str) -> Option<Money> {
         let (at, key) = if v.get(key)?.is_object() { (v.get(key)?, "amount") } else { (v, key) };
-        Money::new(num(at, &[key])?, at.get("currency").and_then(Value::as_str).unwrap_or_default())
+        let unit = at.get("currency").or_else(|| at.get("unit")).and_then(Value::as_str).unwrap_or_default();
+        Money::new(num(at, &[key])?, unit)
     }
     /// `$12.50`, or `12,50 $` where people write it that way.
     pub fn text(&self) -> String {
