@@ -641,6 +641,9 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
             all.extend(asked.filter(|_| cfg.ask_codex));
         }
     }
+    if cfg.gemini {
+        all.extend(antigravity_home().and_then(|r| antigravity_gemini(&r)));
+    }
     let files = os::agents::limits(cfg.t3);
     let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
     // It reads all accounts together, so one that stayed behind was removed there.
@@ -768,6 +771,24 @@ fn claude_app(f: Dated) -> Option<Plan> {
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
+}
+fn antigravity_home() -> Option<PathBuf> {
+    std::env::var_os("ANTIGRAVITY_TOOLS_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".antigravity_tools")))
+}
+fn antigravity_gemini(root: &Path) -> Option<Plan> {
+    let dir = root.join("accounts");
+    if let Ok(text) = std::fs::read_to_string(root.join("accounts.json")) {
+        for id in usage::antigravity_account_ids(&text) {
+            let f = dir.join(format!("{id}.json"));
+            if let Some(plan) = std::fs::read_to_string(&f).ok().and_then(|t| usage::antigravity_gemini(&t, age(&f).unwrap_or(0))) {
+                return Some(plan);
+            }
+        }
+    }
+    let mut files: Vec<_> =
+        std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).filter_map(|f| Some((age(&f)?, f))).collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files.into_iter().find_map(|(at, f)| std::fs::read_to_string(&f).ok().and_then(|t| usage::antigravity_gemini(&t, at)))
 }
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};

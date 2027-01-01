@@ -151,7 +151,8 @@ pub fn in_order(mut all: Vec<Plan>) -> Vec<Plan> {
     all.sort_by_key(|p| match p.maker.as_str() {
         "Claude" => 0,
         "Codex" => 1,
-        m => 2 + makers.iter().position(|x| x == m).unwrap_or(0),
+        "Gemini" => 2,
+        m => 3 + makers.iter().position(|x| x == m).unwrap_or(0),
     });
     all
 }
@@ -390,11 +391,100 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
+/// Candidate account ids from Antigravity Tools' `accounts.json`, current account first.
+pub fn antigravity_account_ids(json: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    let safe = |s: &str| !s.is_empty() && !s.contains(['/', '\\', '\0']) && !s.contains("..");
+    let mut ids = vec![];
+    let mut push = |id: &str| {
+        if safe(id) && !ids.iter().any(|x| x == id) {
+            ids.push(id.to_string());
+        }
+    };
+    if let Some(cur) = v.get("current_account_id").and_then(Value::as_str) {
+        push(cur);
+    }
+    let accounts = v.get("accounts").and_then(Value::as_array);
+    for active_only in [true, false] {
+        for a in accounts.into_iter().flatten() {
+            let disabled = a.get("disabled").and_then(Value::as_bool) == Some(true) || a.get("banned").and_then(Value::as_bool) == Some(true);
+            if active_only && disabled {
+                continue;
+            }
+            if let Some(id) = a.get("id").and_then(Value::as_str) {
+                push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// The Gemini quota recorded in an Antigravity Tools account file (`~/.antigravity_tools/accounts/<id>.json`).
+pub fn antigravity_gemini(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let quota = v.get("quota")?;
+    let mut best_seen = quota.get("last_updated").and_then(moment).filter(|t| *t > 0).unwrap_or(seen);
+    let mut windows = vec![];
+    if let Some(groups) = quota.get("quota_groups").and_then(Value::as_array) {
+        let is_gemini = |g: &Value| {
+            let by_bucket = g
+                .get("buckets")
+                .and_then(Value::as_array)
+                .is_some_and(|bs| bs.iter().any(|b| b.get("bucket_id").and_then(Value::as_str).is_some_and(|id| id.to_ascii_lowercase().starts_with("gemini"))));
+            let by_name = g.get("display_name").and_then(Value::as_str).is_some_and(|n| n.to_ascii_lowercase().contains("gemini"));
+            by_bucket || by_name
+        };
+        if let Some(group) = groups.iter().find(|g| is_gemini(g)) {
+            let mut five_hour = None;
+            let mut weekly = None;
+            for b in group.get("buckets").and_then(Value::as_array).into_iter().flatten() {
+                let Some(rem) = num(b, &["remaining_fraction"]).filter(|x| x.is_finite()) else { continue };
+                let used = ((1.0 - rem.clamp(0.0, 1.0)) * 100.0) as f32;
+                let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+                if let Some(obs) = b.get("observed_at").and_then(moment) {
+                    best_seen = best_seen.max(obs);
+                }
+                let kind = b.get("window").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+                let id = b.get("bucket_id").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+                if kind == "5h" || id.ends_with("-5h") {
+                    five_hour = Some(Window { label: String::new(), used, resets_at, length: 5 * 3600, worth: None });
+                } else if kind == "weekly" || id.ends_with("-weekly") {
+                    weekly = Some(Window { label: String::new(), used, resets_at, length: 7 * DAY, worth: None });
+                }
+            }
+            windows.extend(five_hour);
+            windows.extend(weekly);
+        }
+    }
+    if windows.is_empty() {
+        let mut best: Option<(f64, i64)> = None;
+        for m in quota.get("models").and_then(Value::as_array).into_iter().flatten() {
+            let Some(name) = m.get("name").and_then(Value::as_str) else { continue };
+            if !name.to_ascii_lowercase().starts_with("gemini") {
+                continue;
+            }
+            let Some(pct) = num(m, &["percentage"]).filter(|x| x.is_finite()) else { continue };
+            let pct = pct.clamp(0.0, 100.0);
+            let resets_at = m.get("reset_time").and_then(moment).unwrap_or(0);
+            if best.is_none_or(|(p, _)| pct < p) {
+                best = Some((pct, resets_at));
+            }
+        }
+        if let Some((pct, resets_at)) = best {
+            windows.push(Window { label: String::new(), used: (100.0 - pct) as f32, resets_at, length: 5 * 3600, worth: None });
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "gemini".into(), name: "Gemini".into(), maker: "Gemini".into(), windows, balance: None, seen: best_seen, spare: 0 })
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "maker": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}],
 /// "balance": 12.5, "currency": "USD"}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     if let Some(p) = t3(json) {
+        return vec![p];
+    }
+    if let Some(p) = antigravity_gemini(json, seen) {
         return vec![p];
     }
     let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
@@ -633,6 +723,39 @@ mod tests {
         assert_eq!((p.len(), &p[0].balance, p[0].maker.as_str(), p[0].windows.len()), (2, &money(12.4, "USD"), "API", 0));
         assert_eq!((&p[1].balance, p[1].maker.as_str(), p[1].windows[0].money(0.75)), (&money(3.0, "EUR"), "Claude", money(750.0, "USD")));
         assert_eq!(p[0].main(Number::Fullest, 0), None);
+    }
+    #[test]
+    fn reads_antigravity_gemini() {
+        let json = r#"{"id":"acc-1","quota":{"last_updated":1798509273,"quota_groups":[
+            {"display_name":"Gemini Models","buckets":[
+                {"bucket_id":"gemini-weekly","window":"weekly","remaining_fraction":0.915,"reset_time":"1970-01-03T00:00:00Z","observed_at":1798509274298},
+                {"bucket_id":"gemini-5h","window":"5h","remaining_fraction":0.7625,"reset_time":"1970-01-02T06:00:00Z","observed_at":1798509274298}
+            ]},
+            {"display_name":"Claude and GPT models","buckets":[
+                {"bucket_id":"3p-weekly","window":"weekly","remaining_fraction":0.0,"reset_time":"1970-01-04T00:00:00Z"}
+            ]}
+        ]}}"#;
+        let p = antigravity_gemini(json, 10).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("gemini", "Gemini", "Gemini", 1_798_509_274));
+        assert_eq!(p.windows.len(), 2);
+        assert_eq!((p.windows[0].resets_at, p.windows[0].length), (DAY + 6 * 3600, 5 * 3600));
+        assert!((p.windows[0].used - 23.75).abs() < 0.01);
+        assert_eq!((p.windows[1].resets_at, p.windows[1].length), (2 * DAY, 7 * DAY));
+        assert!((p.windows[1].used - 8.5).abs() < 0.01);
+        assert_eq!(own(json, "f", 10)[0].id, "gemini");
+        let models_only =
+            r#"{"quota":{"models":[{"name":"claude-opus","percentage":0},{"name":"gemini-4-neon","percentage":88,"reset_time":"1970-01-02T01:00:00Z"},{"name":"gemini-flash","percentage":95}]}}"#;
+        let m = antigravity_gemini(models_only, 42).unwrap();
+        assert_eq!((m.seen, m.windows), (42, vec![win(12.0, DAY + 3600, 5 * 3600)]));
+        for bad in ["", "[]", "{}", r#"{"quota":{}}"#, r#"{"quota":{"quota_groups":[{"display_name":"Claude","buckets":[{"bucket_id":"3p-5h","window":"5h","remaining_fraction":0.5}]}]}}"#] {
+            assert_eq!(antigravity_gemini(bad, 0), None, "{bad}");
+        }
+    }
+    #[test]
+    fn picks_antigravity_account_ids() {
+        let json = r#"{"current_account_id":"b","accounts":[{"id":"a","disabled":true},{"id":"../bad"},{"id":"c","disabled":false},{"id":"b","disabled":false}]}"#;
+        assert_eq!(antigravity_account_ids(json), ["b", "c", "a"]);
+        assert!(antigravity_account_ids("nope").is_empty());
     }
     #[test]
     fn reads_what_services_say_about_a_balance() {
