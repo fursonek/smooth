@@ -449,8 +449,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-pinned" => {
-            let pinned = ["Desktop", "Downloads", "Harbour plans"].map(|l| smooth_core::jumps::Jump { label: l.into(), exe: "explorer.exe".into(), args: String::new() });
-            st.jumps = vec![smooth_core::jumps::Group { title: tr("Pinned").into(), jumps: pinned.to_vec() }];
+            use smooth_core::jumps::{below, documents, Group};
+            let path = |n: &str| format!(r"C:\Notes\{n}.txt");
+            let pinned = documents(["Shopping", "Harbour plans"].map(path).to_vec());
+            let files = ["Letter", "Harbour plans", "Garden", "Recipes", "Books", "Ideas", "Trip"].map(path).to_vec();
+            let recent = documents(below(&pinned, files));
+            st.jumps = vec![Group { title: tr("Pinned").into(), jumps: pinned }, Group { title: tr("Recent").into(), jumps: recent }];
             What::Menu(Menu::App("Notes".into()))
         }
         "menu-recent" => {

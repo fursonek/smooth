@@ -1826,8 +1826,8 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
-            Msg::Documents(turn, pinned, mut files) => {
-                files.retain(|f| pinned.iter().all(|p| p.args != *f));
+            Msg::Documents(turn, pinned, files) => {
+                let files = smooth_core::jumps::below(&pinned, files);
                 if jobs::DOCUMENTS.counts(turn) && self.shown.menu.is_some() && !(pinned.is_empty() && files.is_empty()) {
                     let recent = Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) };
                     st.jumps.splice(..0, [Group { title: tr("Pinned").into(), jumps: pinned }, recent]);

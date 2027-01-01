@@ -52,6 +52,16 @@ pub fn pinned(b: &[u8]) -> Vec<String> {
     out.sort_by_key(|(pin, _)| *pin);
     out.into_iter().map(|(_, path)| path).collect()
 }
+/// The files that are listed below what is pinned. None of them twice, and only the last few: whoever pins something
+/// comes for that, and a long list would bury it.
+pub fn below(pinned: &[Jump], mut files: Vec<String>) -> Vec<String> {
+    const FEW: usize = 4;
+    files.retain(|f| pinned.iter().all(|p| !p.args.eq_ignore_ascii_case(f)));
+    if !pinned.is_empty() {
+        files.truncate(FEW);
+    }
+    files
+}
 
 /// Does the program list anything recent itself? Many only have tasks and leave the files to Windows.
 pub fn has_recent(groups: &[Group]) -> bool {
@@ -108,6 +118,14 @@ mod tests {
         for n in 0..b.len() {
             assert!(pinned(&b[..n]).len() <= 2);
         }
+    }
+    #[test]
+    fn what_is_pinned_keeps_the_rest_short() {
+        let files: Vec<_> = (0..9).map(|n| format!(r"C:\{n}.txt")).collect();
+        let pin = |p: &str| Jump { args: p.into(), ..Default::default() };
+        assert_eq!(below(&[], files.clone()), files);
+        assert_eq!(below(&[pin(r"c:\1.TXT"), pin(r"C:\other.txt")], files.clone()), [0, 2, 3, 4].map(|n| files[n].clone()));
+        assert!(below(&[pin(r"C:\0.txt")], files[..1].to_vec()).is_empty());
     }
     #[test]
     fn a_menu_takes_what_fits() {
