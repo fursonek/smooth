@@ -421,6 +421,9 @@ pub struct Hit {
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
+    /// Whether the result matched the letters that were typed (also in the other layout), rather than another reading
+    /// of them or the web fallback.
+    pub direct: bool,
 }
 
 #[derive(Clone, Debug)]

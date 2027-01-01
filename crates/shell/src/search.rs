@@ -67,13 +67,14 @@ pub fn tool(name: &str) -> Option<(char, &'static str, Act)> {
 }
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score, direct: true }
 }
 
-fn app_hit(st: &State, app: &App, score: i32) -> Hit {
+fn app_hit(st: &State, app: &App, score: i32, direct: bool) -> Hit {
     let id = app.id.as_str();
     let game = id.starts_with("steam:");
     let mut h = hit(&app.name, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
+    h.direct = direct;
     h.more = app_actions(st, id, Some(app)).concat();
     h
 }
@@ -165,14 +166,16 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     // Typed in the other layout by mistake. What was typed right comes first.
     let mistaken = |name: &str| other.as_deref().filter(|o| o.is_ascii() || !name.is_ascii()).and_then(|o| search::score_exact(o, name)).map(|s| s - 90);
     let score = |name: &str| search::score(q, name).max(mistaken(name));
+    let reading = search::Reading::new(q);
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
     for a in &st.apps {
-        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)) {
-            // Something already open or pinned is more likely to be meant.
-            let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, a, s + known + habit(&a.id)));
-        }
+        let scored = score(&a.name).max(search::program_score(q, &a.target));
+        let heard = reading.score(&a.name);
+        let Some((s, direct)) = scored.map(|s| (s, true)).or_else(|| heard.map(|s| (s, false))) else { continue };
+        // Something already open or pinned is more likely to be meant.
+        let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
+        v.push(app_hit(st, a, s + known + habit(&a.id), direct));
     }
     let commands: [(&'static str, char, Act); 18] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
@@ -235,7 +238,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
     let (name, url) = st.cfg.search.web(q);
-    v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    let mut web = hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40);
+    web.direct = false;
+    v.push(web);
     sort(&mut v);
     v
 }
@@ -249,7 +254,7 @@ pub fn habit(h: &Hit) -> Option<&str> {
     }
 }
 pub fn sort(v: &mut [Hit]) {
-    v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
+    v.sort_by(|a, b| b.direct.cmp(&a.direct).then(b.score.cmp(&a.score)).then(a.title.len().cmp(&b.title.len())));
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
@@ -317,10 +322,24 @@ mod tests {
         assert_eq!(results(&st, "вшысщкв")[0].title, "вшысщкв");
     }
     #[test]
+    fn a_russian_name_or_reading_finds_the_app() {
+        let mut st = state();
+        st.apps[0].name = "Kilo".into();
+        for typed in ["кило", "лшдщ"] {
+            assert_eq!(results(&st, typed)[0].title, "Kilo", "{typed}");
+        }
+        st.apps[1].name = "Километры".into();
+        let found = results(&st, "кило");
+        assert_eq!((found[0].title.as_str(), found[1].title.as_str()), ("Километры", "Kilo"));
+        assert!(found[0].direct && !found[1].direct);
+        st.apps[0].name = "Кило".into();
+        assert_eq!(results(&st, "kilo")[0].title, "Кило");
+    }
+    #[test]
     fn a_hit_uses_the_matched_app_for_its_name_and_actions() {
         let st = state();
         let app = App { id: "notes".into(), name: "Notes".into(), target: r"C:\Notes\notes.exe".into(), remove: Remove::Entry(Default::default()), ..Default::default() };
-        let h = app_hit(&st, &app, 100);
+        let h = app_hit(&st, &app, 100, true);
         assert_eq!(h.title, app.name);
         assert!(h.more.iter().any(|m| matches!(&m.2, Act::Reveal(path) if path == &app.target)));
         assert!(h.more.iter().any(|m| matches!(&m.2, Act::Open(What::Menu(Menu::Uninstall(id))) if id == &app.id)));
