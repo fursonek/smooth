@@ -126,6 +126,19 @@ impl Seen {
         self.0.values_mut().for_each(|(_, e)| e.wifi.connected = false);
         self.0.extend(list.into_iter().map(|e| (e.wifi.ssid.clone(), (now, e))));
         self.0.retain(|_, (at, _)| now.duration_since(*at) < KEEP);
+        self.sorted()
+    }
+    /// Replace with the fresh results of a completed scan so networks that disappeared drop out while new ones appear.
+    fn replace(&mut self, list: Vec<Entry>, now: Instant) -> Vec<Wifi> {
+        if list.len() > 1 || self.0.len() <= 1 {
+            self.0.clear();
+        } else {
+            self.0.values_mut().for_each(|(_, e)| e.wifi.connected = false);
+        }
+        self.0.extend(list.into_iter().map(|e| (e.wifi.ssid.clone(), (now, e))));
+        self.sorted()
+    }
+    fn sorted(&self) -> Vec<Wifi> {
         let mut out: Vec<Wifi> = self.0.values().map(|(_, e)| e.wifi.clone()).collect();
         // The one in use first, then those that are saved, then the strongest.
         out.sort_by(|a, b| (!a.connected, !a.known, b.signal, &a.ssid).cmp(&(!b.connected, !b.known, a.signal, &b.ssid)));
@@ -345,6 +358,15 @@ impl Wlan {
     fn read(&self, net: &mut Net, seen: &mut Seen) {
         match self.entries() {
             Ok(l) => (net.networks, net.blocked) = (seen.update(l, Instant::now()), false),
+            Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
+        }
+    }
+    fn read_fresh(&self, net: &mut Net, seen: &mut Seen) {
+        match self.entries() {
+            Ok(l) => {
+                let list = if net.joining.is_none() { seen.replace(l, Instant::now()) } else { seen.update(l, Instant::now()) };
+                (net.networks, net.blocked) = (list, false);
+            }
             Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
         }
     }
@@ -601,6 +623,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut pending: Option<Scan> = None;
         let mut last = None;
         let mut attempts = Attempts::default();
+        let mut booted = false;
         let mut cmd = Cmd::Refresh;
         loop {
             let mut scan = matches!(cmd, Cmd::Scan);
@@ -610,7 +633,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
                     if let Some(done) = pending.take_if(|s| s.notice.until == until) {
-                        done.wlan.read(&mut net, &mut seen);
+                        done.wlan.read_fresh(&mut net, &mut seen);
                     }
                 }
                 Cmd::WifiPower(on) => power(on, |r| is(r, RadioKind::WiFi)),
@@ -743,9 +766,12 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             }
             if net.wifi != Some(true) {
                 pending = None;
-            } else if scan && pending.is_none() {
+            } else if (!booted || scan) && pending.is_none() {
+                booted = true;
                 if let Some(w) = Wlan::open() {
-                    w.read(&mut net, &mut seen);
+                    if net.networks.is_empty() {
+                        w.read(&mut net, &mut seen);
+                    }
                     if !net.blocked {
                         pending = Scan::start(w, own.clone());
                     }

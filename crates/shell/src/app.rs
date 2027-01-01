@@ -3036,7 +3036,10 @@ impl App {
                             self.st.night = os::night::get();
                         }
                         let _ = self.to.net.send(net::Cmd::Refresh);
-                        // The tile names the one that is connected.
+                        // Preload Wi-Fi networks and Bluetooth devices while Quick Settings is open so subpages populate immediately.
+                        if self.st.net.wifi == Some(true) {
+                            let _ = self.to.net.send(net::Cmd::Scan);
+                        }
                         let _ = self.to.net.send(net::Cmd::Devices);
                     }
                     _ => {}

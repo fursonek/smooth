@@ -223,20 +223,17 @@ fn foot_height(st: &State) -> f32 {
     }
 }
 
+fn main_height(st: &State, ctx: Ctx) -> f32 {
+    let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
+    PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
+}
+
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
+    let base = main_height(st, ctx);
     let h = match q {
-        Quick::Main => {
-            let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st)
-        }
-        Quick::Wifi | Quick::Bluetooth => 440.0,
-        Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
+        Quick::Main => base,
+        Quick::Wifi | Quick::Bluetooth | Quick::Vpn | Quick::Sound | Quick::Power => base.max(360.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => {
-            let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
-            PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
-        }
     };
     (W, h.min(ctx.h - 24.0))
 }
