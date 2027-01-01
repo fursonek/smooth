@@ -20,8 +20,11 @@
 @add_articles = la, un, une, du, de, des, au, aux, mon, ma, mes, ton, ta, tes, son, sa, ses, notre, votre, leur
 @add_joiners = à, a, le, ce
 @add_at = à, a
+@add_plain = à midi
+@add_midday = à midi, midi
+@add_half = et demie, et demi
 @add_am = matin, matin à, ce matin, ce matin à, du matin
-@add_pm = soir, soir à, ce soir, ce soir à, du soir, cet après-midi, cet après-midi à, cet apres-midi, de l'après-midi, de l’après-midi
+@add_pm = soir, soir à, ce soir, ce soir à, du soir, après-midi, apres-midi, cet après-midi, cet après-midi à, cet apres-midi, de l'après-midi, de l’après-midi
 @add_clock = h, heures, heure
 @add_hours = h, heure, heures
 @add_minutes = min, mn, minute, minutes

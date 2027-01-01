@@ -16,8 +16,8 @@
 @add_ordinals = e, ste, de
 @add_joiners = om, op, aanstaande, deze, komende
 @add_at = om
-@add_am = 's ochtends, 's morgens, 's nachts
-@add_pm = 's middags, 's avonds
+@add_am = 's ochtends, 's morgens, 's nachts, in de ochtend, in de morgen, vanochtend, vanmorgen
+@add_pm = 's middags, 's avonds, in de middag, in de avond, vanmiddag
 @add_clock = uur, u
 @add_hours = u, uur, uren
 @add_minutes = min, minuut, minuten

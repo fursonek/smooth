@@ -17,7 +17,7 @@
 @add_ordinals = :e, :a, e
 @add_joiners = kl, kl., klockan, på, den, nu på
 @add_at = kl, kl., klockan
-@add_am = på morgonen, på förmiddagen, på fm
+@add_am = på morgonen, på förmiddagen, på fm, bitti
 @add_pm = på eftermiddagen, på kvällen, på em, kväll
 @add_hours = tim, timme, timmar
 @add_minutes = min, minut, minuter

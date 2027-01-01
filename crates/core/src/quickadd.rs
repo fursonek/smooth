@@ -114,7 +114,7 @@ fn minutes(say: Say, m: &str) -> Option<i64> {
 }
 
 /// How a part of the day can begin that is also said beside a number of other things: "Abends 2 Tabletten".
-const ORDINARY: [&str; 35] = [
+const ORDINARY: [&str; 41] = [
     "am",
     "in",
     "en",
@@ -150,6 +150,12 @@ const ORDINARY: [&str; 35] = [
     "de",
     "à",
     "pela",
+    "esta",
+    "après-midi",
+    "apres-midi",
+    "vanochtend",
+    "vanmorgen",
+    "vanmiddag",
 ];
 /// A time that begins at this word: minutes after midnight, how many words it takes, and whether it could be a price.
 fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
@@ -466,6 +472,21 @@ fn apart(w: &'static Words, part: &str) -> String {
     out + rest
 }
 
+/// Dutch and German write a day and a part of it as one word: `morgenavond`, `Montagabend`. It becomes `morgen in de avond`.
+fn day_and_part(say: Say, word: &str) -> Option<String> {
+    let low = word.to_lowercase();
+    let in_one = |w: &&Words| {
+        let days = [&w.tomorrow, &w.after_tomorrow].into_iter().chain(&w.days).flatten().filter(|d| !w.short.contains(d));
+        days.filter_map(|d| {
+            let part = low.strip_prefix(d).filter(|p| !p.is_empty())?;
+            let whole = w.am.iter().chain(&w.pm).filter(|h| h.rsplit(' ').next() == Some(part)).min_by_key(|h| h.len())?;
+            Some(format!("{} {whole}", word.get(..d.len())?))
+        })
+        .next()
+    };
+    say.iter().find_map(in_one)
+}
+
 /// `page` is the day that is meant when the text names none.
 pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
     read(&words(), text, today, page)
@@ -482,6 +503,7 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         };
         text = narrow(&text).split_whitespace().map(|p| split(p) + " ").collect();
     }
+    text = text.split_whitespace().map(|p| day_and_part(say, p).unwrap_or(p.into()) + " ").collect();
     let toks: Vec<&str> = text.split_whitespace().collect();
     // The point of a large Turkish `İ` is a sign of its own when it is small.
     let low: Vec<String> = toks.iter().map(|t| bare(&narrow(t)).to_lowercase().replace('\u{307}', "")).collect();
@@ -715,6 +737,35 @@ mod tests {
     use super::*;
     fn say(codes: &[&str]) -> Vec<&'static Words> {
         codes.iter().map(|c| crate::i18n::find(c).unwrap().words()).collect()
+    }
+    #[test]
+    fn parts_of_the_day() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        for (lang, text, title, ahead, time) in [
+            ("nl", "Tandarts morgenochtend om 9", "Tandarts", 1, Some(540)),
+            ("nl", "Tandarts morgenmiddag om 3", "Tandarts", 1, Some(900)),
+            ("nl", "Tandarts morgenavond om 8", "Tandarts", 1, Some(1200)),
+            ("nl", "Tandarts Maandagmorgen om 9 uur", "Tandarts", 4, Some(540)),
+            ("nl", "Vrijdagavond om 8 eten met Ann", "eten met Ann", 1, Some(1200)),
+            ("nl", "Tandarts vanmiddag om 3", "Tandarts", 0, Some(900)),
+            ("nl", "Vanmiddag 3 vrienden", "Vanmiddag 3 vrienden", 0, None),
+            ("nl", "Vrijdagavondborrel", "Vrijdagavondborrel", 0, None),
+            ("de", "Zahnarzt Montagabend um 8", "Zahnarzt", 4, Some(1200)),
+            ("de", "Zahnarzt Montagmorgen um 9", "Zahnarzt", 4, Some(540)),
+            ("de", "Zahnarzt am Freitagnachmittag um 3", "Zahnarzt", 1, Some(900)),
+            ("es", "Cena esta tarde a las 7", "Cena", 0, Some(1140)),
+            ("es", "Esta tarde 3 amigos", "Esta tarde 3 amigos", 0, None),
+            ("es", "Comer mañana al mediodía", "Comer", 1, Some(720)),
+            ("fr", "Dentiste demain après-midi à 3h", "Dentiste", 1, Some(900)),
+            ("fr", "Après-midi 3 amis", "Après-midi 3 amis", 0, None),
+            ("fr", "Déjeuner demain à midi", "Déjeuner", 1, Some(720)),
+            ("fr", "Déjeuner samedi midi", "Déjeuner", 2, Some(720)),
+            ("fr", "Déjeuner à midi et demie", "Déjeuner", 0, Some(750)),
+            ("sv", "Tandläkare i morgon bitti kl 9", "Tandläkare", 1, Some(540)),
+        ] {
+            let got = read(&say(&["en", lang]), text, t, t).map(|e| (e.title, e.day.days() - t.days(), e.minutes));
+            assert_eq!(got, Some((title.into(), ahead, time)), "{text}");
+        }
     }
     fn some() -> Vec<&'static Words> {
         say(&["en", "pl", "ru"])
