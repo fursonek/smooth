@@ -273,6 +273,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.pin_drag = Some(d);
             What::Start
         }
+        "search-ai" | "search-ai-answer" | "search-ai-busy" | "search-ai-error" => {
+            st.cfg.search.local_ai = true;
+            let q = if smooth_core::i18n::tag().starts_with("ru") { "ии: как изменить громкость приложения?" } else { "ai: change an app's volume" };
+            st.drafts.insert(Field::Search, TextBox::new(q));
+            st.field = Some(Field::Search);
+            st.results = match name {
+                "search-ai-answer" => crate::search::local_answer_rows(smooth_core::local_ai::Answer { page: Some("Volume mixer".into()) }),
+                "search-ai-busy" => vec![crate::search::local_busy_row(smooth_core::local_ai::question(q).unwrap_or_default())],
+                "search-ai-error" => vec![crate::search::local_error_row(smooth_core::local_ai::question(q).unwrap_or_default())],
+                _ => crate::search::results(st, q),
+            };
+            st.selected = 0;
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

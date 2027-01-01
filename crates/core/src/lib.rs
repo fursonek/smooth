@@ -26,6 +26,7 @@ pub mod ics;
 pub mod jumps;
 pub mod keyboard;
 pub mod layout;
+pub mod local_ai;
 pub mod looks;
 pub mod lyrics;
 pub mod night;

@@ -134,8 +134,31 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// The assistant is separate from search, and its result is never executed automatically.
+pub fn local_ask_row(q: &str) -> Hit {
+    let (sub, act) = if smooth_core::local_ai::valid_question(q) { (q, Act::LocalAsk(q.into())) } else { (tr("Find a setting"), Act::None) };
+    hit(tr("Ask local AI"), sub, IconRef::Glyph(g::BOLT), tr("Command"), act, 1000)
+}
+pub fn local_busy_row(q: &str) -> Hit {
+    hit(tr("Waiting for local AI"), q, IconRef::Glyph(g::BOLT), tr("Result"), Act::None, 1000)
+}
+pub fn local_answer_rows(answer: smooth_core::local_ai::Answer) -> Vec<Hit> {
+    if let Some((glyph, label, action)) = answer.page.as_deref().filter(|p| smooth_core::local_ai::PAGES.contains(p)).and_then(tool) {
+        return vec![hit(label, tr("Windows settings"), IconRef::Glyph(glyph), tr("Settings"), action, 1000)];
+    }
+    vec![hit(tr("Nothing found"), tr("Find a setting"), IconRef::Glyph(g::INFO), tr("Result"), Act::None, 1000)]
+}
+pub fn local_error_row(q: &str) -> Hit {
+    hit(tr("Local AI unavailable"), tr("Try again"), IconRef::Glyph(g::INFO), tr("Result"), Act::LocalAsk(q.into()), 1000)
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
+    if st.cfg.search.local_ai {
+        if let Some(q) = smooth_core::local_ai::question(query) {
+            return vec![local_ask_row(q)];
+        }
+    }
     let q = query.trim();
     if q.is_empty() {
         return vec![];
@@ -253,6 +276,9 @@ pub fn sort(v: &mut [Hit]) {
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
+    if st.cfg.search.local_ai && smooth_core::local_ai::question(query).is_some() && !previous.is_empty() {
+        return previous.to_vec();
+    }
     let mut v = results(st, query);
     if !v.is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
@@ -270,6 +296,36 @@ mod tests {
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
+    #[test]
+    fn local_assistant_is_off_by_default_and_explicit_when_enabled() {
+        let mut st = state();
+        assert!(!st.cfg.search.local_ai);
+        assert!(results(&st, "ai: startup").iter().all(|h| !matches!(h.act, Act::LocalAsk(_))));
+        st.cfg.search.local_ai = true;
+        let ordinary = results(&st, "notep");
+        assert!(matches!(ordinary[0].act, Act::Launch(_)));
+        let ask = results(&st, "ии: как выключить автозапуск?");
+        assert_eq!(ask.len(), 1);
+        assert!(matches!(&ask[0].act, Act::LocalAsk(q) if q == "как выключить автозапуск?"));
+    }
+
+    #[test]
+    fn local_answer_can_only_offer_allowed_pages_not_execute_them() {
+        let good = local_answer_rows(smooth_core::local_ai::Answer { page: Some("Startup apps".into()) });
+        assert_eq!(good.len(), 1);
+        assert!(matches!(&good[0].act, Act::Url(url) if url == "ms-settings:startupapps"));
+        for page in smooth_core::local_ai::PAGES {
+            assert!(matches!(&local_answer_rows(smooth_core::local_ai::Answer { page: Some((*page).into()) })[0].act, Act::Url(url) if url.starts_with("ms-settings:")), "{page}");
+        }
+        let mut st = state();
+        st.cfg.search.local_ai = true;
+        assert!(matches!(results(&st, "ai:")[0].act, Act::None));
+        for page in ["Restart", "Recovery", "powershell.exe", "https://example.com"] {
+            let bad = local_answer_rows(smooth_core::local_ai::Answer { page: Some(page.into()) });
+            assert!(matches!(bad[0].act, Act::None));
+        }
+    }
+
     #[test]
     fn the_obvious_answer_comes_first() {
         let st = state();

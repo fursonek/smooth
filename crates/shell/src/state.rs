@@ -238,6 +238,10 @@ impl Act {
 #[derive(Clone)]
 pub enum Act {
     None,
+    /// Explicitly switch between ordinary search and local AI.
+    LocalMode,
+    /// A user explicitly pressed Enter in the local AI search mode.
+    LocalAsk(String),
     Open(What),
     Toggle(What),
     Close,
