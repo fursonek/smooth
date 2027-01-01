@@ -15,6 +15,8 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Alt+Win+1…9: the menu of that app, with what it offers and its jump list.
+    AppMenu(usize),
     Quick,
     /// Win+X: the tools of the system.
     System,
@@ -371,6 +373,11 @@ impl Machine {
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+            }
+            // Alt is not AltGr here: Ctrl with it types, and is left alone above.
+            if self.alt && !ctrl && !self.shift && on.win && (0x31..=0x39).contains(&vk) {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppMenu(vk as usize - 0x31)) };
             }
             if !self.alt && !ctrl {
                 let k = match vk {
@@ -757,6 +764,25 @@ mod tests {
         }
         let keys = [(ALT, true), (TAB, true), (TAB, false), (ALT, false), (VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false)];
         assert!(run(&mut Machine::default(), &on, &keys).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn alt_win_and_a_number_open_the_menu_of_that_app() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const SHIFT: u16 = VK_LSHIFT.0;
+        let v = run(&mut Machine::default(), &ALL, &[(ALT, true), (LWIN, true), (0x33, true), (0x33, false), (LWIN, false), (ALT, false)]);
+        assert_eq!((v[2].key, v[2].swallow), (Some(Key::AppMenu(2)), true));
+        assert_eq!(v[3].key, None, "holding it does not open it again and again");
+        // With Ctrl it is AltGr and types; with Shift it is not the menu either.
+        for keys in [
+            &[(ALT, true), (CTRL, true), (LWIN, true), (0x33, true), (0x33, false), (LWIN, false), (CTRL, false), (ALT, false)][..],
+            &[(ALT, true), (SHIFT, true), (LWIN, true), (0x33, true), (0x33, false), (LWIN, false), (SHIFT, false), (ALT, false)][..],
+        ] {
+            let v = run(&mut Machine::default(), &ALL, keys);
+            assert!(v.iter().all(|x| x.key != Some(Key::AppMenu(2))), "{keys:?}");
+        }
+        // With our keys off it stays with Windows.
+        let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(ALT, true), (LWIN, true), (0x33, true), (0x33, false), (LWIN, false), (ALT, false)]);
+        assert!(v.iter().all(|x| x.key != Some(Key::AppMenu(2))));
     }
     #[test]
     fn when_windows_takes_no_keys_from_us() {

@@ -1855,6 +1855,16 @@ impl App {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
+            Key::AppMenu(n) => {
+                // The menu of the nth app of the main screen, from its bar: right-clicking it.
+                let main = self.st.main;
+                let at = At { monitor: main, ..self.keyboard() };
+                if let Some(id) = self.st.apps_on(main).get(n).map(|t| t.id.clone()) {
+                    let from = self.screens.iter().find(|s| s.m.id == main).map(|s| s.anchor(&self.st));
+                    let (x, y) = from.map_or((at.x, at.y), |r| (r.cx(), r.y));
+                    self.open_menu(What::Menu(Menu::App(id)), main, x, y);
+                }
+            }
             Key::VolumeUp => self.volume(2),
             Key::VolumeDown => self.volume(-2),
             Key::Mute => {
