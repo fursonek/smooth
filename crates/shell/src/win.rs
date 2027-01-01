@@ -616,6 +616,10 @@ pub fn capture(h: Option<isize>) {
         }
     }
 }
+pub fn cursor_hidden() -> bool {
+    let mut info = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    unsafe { GetCursorInfo(&mut info).is_ok() && info.flags == CURSORINFO_FLAGS(0) }
+}
 pub fn cursor_confined() -> bool {
     unsafe {
         let mut r = RECT::default();

@@ -341,6 +341,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    pub reveal_on: Option<(isize, isize)>,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -527,6 +528,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            reveal_on: None,
             game: false,
             xbox: false,
             explorer: taskbar::main_bar(),
@@ -1031,9 +1033,14 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                // A window may have come into the corner by now.
+                let target = self.reveal_on.take();
                 self.look_around();
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                let front = wins::foreground();
+                if let Some(s) = self.screens.iter().find(|s| target == Some((s.m.id, front)) && s.side != Side::Here && !self.full(s.m.id) && self.at_edge(s)) {
+                    // A game can hide the pointer before Windows reports full screen.
+                    if self.st.cfg.games.step_aside && win::cursor_hidden() && wins::monitor_of(front) == s.m.id {
+                        return;
+                    }
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -1680,6 +1687,8 @@ impl App {
             Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.cancel(Tick::Reveal);
+                self.reveal_on = None;
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
@@ -2473,6 +2482,13 @@ impl App {
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
+        // Some games keep their frame. Check the size before looking up the program.
+        let fills = wins::fullscreen_game(front);
+        let known = (fills.is_some() || !scaled.is_empty() && scaled.contains(&wins::monitor_of(front))) && {
+            let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
+            exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| !e.is_empty() && exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe)
+        };
+        let fullscreen = |h| if h == front && known && self.st.cfg.games.step_aside { fills } else { wins::fullscreen(h) };
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
@@ -2481,9 +2497,7 @@ impl App {
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
-            if self.xbox
-                || scaled.contains(&s.m.id)
-                || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
+            if self.xbox || scaled.contains(&s.m.id) || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
             {
                 covered.push(s.m.id);
             }
@@ -2495,12 +2509,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
         }
-        let front_is_game = !covered.is_empty() && {
-            let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
-            let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            let large = || wins::fullscreen(front).is_some() || scaled.contains(&wins::monitor_of(front));
-            self.xbox || known && large() || wins::game_running()
-        };
+        let front_is_game = !covered.is_empty() && (self.xbox || known || wins::game_running());
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
         let changed = game != self.game;
@@ -2521,9 +2530,9 @@ impl App {
         }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
-            if !near && !busy {
+            if full(game, &covered, m) || !near && !busy {
                 self.revealed = None;
             } else {
                 self.after(Tick::Look, 400);
@@ -2539,11 +2548,14 @@ impl App {
         }
         self.aside();
     }
+    pub fn full(&self, id: isize) -> bool {
+        full(self.game, &self.covered, id)
+    }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
-            let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
+            let full = self.full(id);
             if self.screens[n].keep_off(&self.st, full) {
                 self.dirty |= topic::CLOCK;
             }
@@ -2555,7 +2567,7 @@ impl App {
                 self.after(Tick::Look, 400);
             }
             // As the taskbar of Windows does, until somebody has looked.
-            let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
+            let called = away && calls_bar(self.game, full, self.st.cfg.bar.on_alert) && self.st.alerts(id) && !self.quiet();
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
@@ -2566,7 +2578,7 @@ impl App {
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
-                revealed: self.revealed == Some(id),
+                revealed: !full && self.revealed == Some(id),
                 used: called || panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
@@ -3739,6 +3751,19 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
+// The bar has its own switch. Over a film, leave the screen alone as before.
+fn calls_bar(game: bool, full: bool, on_alert: bool) -> bool {
+    on_alert && (game || !full)
+}
+
+fn full(game: bool, covered: &[isize], screen: isize) -> bool {
+    if game {
+        taken(covered, screen)
+    } else {
+        covered.contains(&screen)
+    }
+}
+
 /// Does a game have this screen? One that is not seen on any may have them all.
 fn taken(covered: &[isize], screen: isize) -> bool {
     covered.is_empty() || covered.contains(&screen)
@@ -3803,6 +3828,18 @@ mod tests {
         let all = [win(1, true), win(2, false), win(3, false)];
         let seen = |behind: &[isize]| in_sight(&all, behind).map(|w| w.hwnd).collect::<Vec<_>>();
         assert_eq!((seen(&[]), seen(&[2])), (vec![2, 3], vec![3]));
+    }
+
+    #[test]
+    fn a_game_keeps_the_edge_but_can_be_called_by_a_flash() {
+        assert!(full(true, &[1], 1));
+        assert!(!full(true, &[1], 2));
+        assert!(full(true, &[], 1));
+        assert!(!full(false, &[], 1));
+        assert!(calls_bar(true, true, true));
+        assert!(!calls_bar(true, true, false));
+        assert!(!calls_bar(false, true, true));
+        assert!(calls_bar(false, false, true));
     }
 
     #[test]

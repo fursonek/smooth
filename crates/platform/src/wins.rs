@@ -602,6 +602,14 @@ pub fn behind_desktop() -> Vec<isize> {
 
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
+    fullscreen_with(h, false)
+}
+/// Like [`fullscreen`], but also counts a known game that kept its window frame while covering the monitor
+/// (such as a borderless-windowed game that retains `WS_THICKFRAME` or `WS_MAXIMIZE`).
+pub fn fullscreen_game(h: isize) -> Option<isize> {
+    fullscreen_with(h, true)
+}
+fn fullscreen_with(h: isize, allow_framed: bool) -> Option<isize> {
     unsafe {
         let w = hwnd(h);
         // The property is how a window says itself that it is not one in full screen.
@@ -625,7 +633,7 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
+        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || allow_framed || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
     }
 }
 /// Is this a window for a moment, right over `ours`? A screenshot tool puts one over everything, and the taskbar would not show
