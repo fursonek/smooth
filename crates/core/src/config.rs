@@ -522,6 +522,8 @@ pub struct Bar {
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
     pub previews: Previews,
+    /// The windows of an app are a list of their titles and not live pictures.
+    pub preview_titles: bool,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub meters: Meters,
@@ -1168,6 +1170,7 @@ impl Default for Bar {
             jumps: true,
             badges: true,
             previews: Previews::Always,
+            preview_titles: false,
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,

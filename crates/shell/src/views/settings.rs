@@ -429,6 +429,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.jumps",
             "bar.badges",
             "bar.previews",
+            "bar.preview_titles",
             "bar.peek",
             "switcher.place",
             "switcher.by_click",
@@ -932,6 +933,7 @@ fn apps(l: &mut List) {
     if cfg.bar.several != Several::Apart {
         let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
         l.pick(tr("Window previews"), tr("While pointing at an app"), which);
+        l.toggle(tr("Titles instead of pictures"), tr("A list of the windows of an app"), cfg.bar.preview_titles, |c| c.bar.preview_titles ^= true);
     }
     l.toggle(tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), cfg.bar.peek, |c| c.bar.peek ^= true);
     for id in &cfg.bar.hidden_apps {
