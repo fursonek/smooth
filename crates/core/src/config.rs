@@ -147,6 +147,11 @@ choice!(
     /// Whether to go easy on the battery: while Windows does, in any case, or never.
     Saving { Windows, Always, Never }
 );
+choice!(
+    /// How far the picture on a TURZX (Turing Smart Screen) display is turned from upright.
+    /// `Rotate90` is landscape, `Rotate180` upside-down portrait, `Rotate270` reverse landscape, `Rotate360` upright.
+    TurzxRotation { Rotate90, Rotate180, Rotate270, Rotate360 }
+);
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(
@@ -333,6 +338,75 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub tools: Tools,
+    /// The Turing Smart Screen: what it shows and how it does it.
+    pub turzx: Turzx,
+}
+
+/// What the small TURZX display shows. Only readings of this computer and the weather are allowed here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Turzx {
+    pub enabled: bool,
+    pub rotation: TurzxRotation,
+    /// A picture for the background; empty is the built-in gradient.
+    pub background: String,
+    /// Seconds between finished pictures.
+    pub refresh_secs: u16,
+    /// 0–100.
+    pub brightness: u8,
+    /// -1 … 3: the relative size of the large readings. 0 is the standard size.
+    pub value_size: i8,
+    /// -1 … 3: the relative size of secondary details (GPU memory, temperature and the like).
+    pub detail_size: i8,
+    /// -1 … 3: the relative size of the disk lines.
+    pub disk_size: i8,
+    /// Up to two drive letters. `C` is the default and the first disk used when the setting is still at its default.
+    pub disks: Vec<String>,
+    pub widgets: TurzxWidgets,
+}
+impl Default for Turzx {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            rotation: TurzxRotation::Rotate90,
+            background: String::new(),
+            refresh_secs: 3,
+            brightness: 85,
+            value_size: 0,
+            detail_size: 0,
+            disk_size: 0,
+            disks: vec!["C".into()],
+            widgets: TurzxWidgets::default(),
+        }
+    }
+}
+impl Turzx {
+    pub const SIZE_MIN: i8 = -1;
+    pub const SIZE_MAX: i8 = 3;
+    pub const MAX_DISKS: usize = 2;
+}
+impl TurzxRotation {
+    /// Whether this turn puts the 320x480 panel on its side.
+    pub fn landscape(self) -> bool {
+        matches!(self, Self::Rotate90 | Self::Rotate270)
+    }
+}
+
+/// The readings that may be put on TURZX.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TurzxWidgets {
+    pub cpu: bool,
+    pub gpu: bool,
+    pub ram: bool,
+    pub disk: bool,
+    pub lan: bool,
+    pub weather: bool,
+}
+impl Default for TurzxWidgets {
+    fn default() -> Self {
+        Self { cpu: true, gpu: true, ram: true, disk: true, lan: true, weather: true }
+    }
 }
 
 /// Something of Windows another program can stand in for.
@@ -1389,6 +1463,7 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
+            turzx: section(&t, "turzx"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1442,6 +1517,24 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        self.turzx.brightness = self.turzx.brightness.min(100);
+        self.turzx.refresh_secs = self.turzx.refresh_secs.clamp(2, 60);
+        self.turzx.value_size = self.turzx.value_size.clamp(Turzx::SIZE_MIN, Turzx::SIZE_MAX);
+        self.turzx.detail_size = self.turzx.detail_size.clamp(Turzx::SIZE_MIN, Turzx::SIZE_MAX);
+        self.turzx.disk_size = self.turzx.disk_size.clamp(Turzx::SIZE_MIN, Turzx::SIZE_MAX);
+        let mut disks: Vec<String> = vec![];
+        for s in &self.turzx.disks {
+            let s = s.trim().trim_end_matches(':');
+            let mut letters = s.chars();
+            if let Some(c) = letters.next().filter(|c| c.is_ascii_alphabetic()).filter(|_| letters.next().is_none()) {
+                let letter = c.to_ascii_uppercase().to_string();
+                if !disks.contains(&letter) {
+                    disks.push(letter);
+                }
+            }
+        }
+        disks.truncate(Turzx::MAX_DISKS);
+        self.turzx.disks = disks;
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -1981,5 +2074,22 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn turzx_rotation_round_trips_and_values_stay_sane() {
+        let c = Config::parse("[turzx]\nenabled = false\nrotation = \"rotate270\"\nbackground = 'C:\\\\Pictures\\\\glass.png'\nrefresh_secs = 1\nbrightness = 200\nvalue_size = 9\ndetail_size = -9\ndisk_size = 2\ndisks = [\"c:\", \"C\", \"D:\", \"E\"]\n[turzx.widgets]\ncpu = false\ngpu = true\nram = false\ndisk = true\nlan = false\nweather = false\n");
+        assert!(!c.turzx.enabled);
+        assert_eq!(c.turzx.rotation, TurzxRotation::Rotate270);
+        assert_eq!(c.turzx.refresh_secs, 2);
+        assert_eq!(c.turzx.brightness, 100);
+        assert_eq!((c.turzx.value_size, c.turzx.detail_size, c.turzx.disk_size), (3, -1, 2));
+        assert_eq!(c.turzx.disks, ["C", "D"], "letters are normalised, deduplicated and limited to two");
+        assert_eq!(c.turzx.widgets, TurzxWidgets { cpu: false, gpu: true, ram: false, disk: true, lan: false, weather: false });
+        let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(again.turzx, c.turzx);
+        // A missing section is the useful default, not a screen that waits to be configured.
+        let d = Config::default().turzx;
+        assert!(d.enabled && d.rotation == TurzxRotation::Rotate90 && d.disks == ["C"]);
+        assert_eq!((d.value_size, d.detail_size, d.disk_size), (0, 0, 0));
     }
 }

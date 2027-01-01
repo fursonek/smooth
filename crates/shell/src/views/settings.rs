@@ -34,6 +34,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Turzx => (g::SCREEN, tr("TURZX display")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -268,6 +269,9 @@ impl List<'_, '_, '_> {
 }
 
 macro_rules! picks {
+    ($cur:expr, $a:ident . $b:ident . $c:ident; $($label:expr => $val:expr),+ $(,)?) => {
+        &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b.$c = $val) as Change)),+]
+    };
     ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
     };
@@ -482,6 +486,18 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Turzx => &[
+            "turzx.enabled",
+            "turzx.rotation",
+            "turzx.background",
+            "turzx.refresh_secs",
+            "turzx.brightness",
+            "turzx.value_size",
+            "turzx.detail_size",
+            "turzx.disk_size",
+            "turzx.disks",
+            "turzx.widgets",
+        ],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -518,6 +534,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Alerts => alerts(l),
         Page::Keys => keys(l),
         Page::Ai => ai(l),
+        Page::Turzx => turzx(l),
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
@@ -1305,6 +1322,108 @@ fn ai(l: &mut List) {
     l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Ai, (!on).then_some(Zone::Middle)))));
     l.section(tr("Notifications"));
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
+}
+
+fn turzx(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg.turzx;
+    l.section(tr("TURZX display"));
+    l.toggle(tr("Show on TURZX"), tr("Only performance readings and the weather go to this screen"), cfg.enabled, |c| c.turzx.enabled ^= true);
+    if !cfg.enabled {
+        l.note(&format!("TURZX · {}", tr("Off")));
+        return;
+    }
+    let status = crate::turzx::status();
+    let state = match status.state {
+        smooth_turzx::State::Off => tr("Off"),
+        smooth_turzx::State::Searching => tr("Looking for the display…"),
+        smooth_turzx::State::Connected => tr("Connected"),
+        smooth_turzx::State::Error => tr("Not connected"),
+    };
+    let mut line = "TURZX".to_string();
+    if !status.port.is_empty() {
+        line += " · ";
+        line.push_str(&status.port);
+    }
+    line += " · ";
+    line.push_str(state);
+    if status.state == smooth_turzx::State::Error && !status.detail.is_empty() {
+        line += " — ";
+        line.push_str(&status.detail);
+    }
+    l.note(&line);
+
+    l.pick(
+        tr("Rotation"),
+        tr("How the picture lies on the small screen"),
+        picks!(cfg.rotation, turzx.rotation; "90°" => TurzxRotation::Rotate90, "180°" => TurzxRotation::Rotate180, "270°" => TurzxRotation::Rotate270, "360°" => TurzxRotation::Rotate360),
+    );
+    l.pick(tr("Refresh every"), tr("Time between two complete pictures"), picks!(cfg.refresh_secs, turzx.refresh_secs; tr("2 s") => 2, tr("3 s") => 3, tr("5 s") => 5, tr("10 s") => 10));
+    l.amount(tr("Brightness"), &format!("{}%", cfg.brightness), cfg.brightness as f32 / 100.0, Slide::TurzxBrightness);
+    let bg = if cfg.background.is_empty() { tr("Built-in gradient") } else { std::path::Path::new(&cfg.background).file_name().and_then(|s| s.to_str()).unwrap_or(&cfg.background) };
+    l.button(tr("Background"), bg, tr("Choose"), Act::TurzxBackground);
+    if !cfg.background.is_empty() {
+        l.button(tr("Background"), bg, tr("Reset"), Act::Set(Rc::new(|c| c.turzx.background.clear())));
+    }
+
+    l.section(tr("Font sizes"));
+    l.pick(tr("Main values"), tr("Large readings such as CPU load"), picks!(cfg.value_size, turzx.value_size; "-1" => -1i8, "0" => 0i8, "1" => 1i8, "2" => 2i8, "3" => 3i8));
+    l.pick(tr("Additional data"), tr("GPU memory, temperature and other details"), picks!(cfg.detail_size, turzx.detail_size; "-1" => -1i8, "0" => 0i8, "1" => 1i8, "2" => 2i8, "3" => 3i8));
+    l.pick(tr("Disk data"), tr("Disk letters, load and capacity on the disk card"), picks!(cfg.disk_size, turzx.disk_size; "-1" => -1i8, "0" => 0i8, "1" => 1i8, "2" => 2i8, "3" => 3i8));
+    l.note(tr("0 is the current size; -1 is smaller and 3 is the largest"));
+
+    l.section(tr("What to show"));
+    l.toggle(tr("Processor"), tr("Load, updated with every picture"), cfg.widgets.cpu, |c| c.turzx.widgets.cpu ^= true);
+    l.toggle(tr("Graphics card"), tr("Load, memory and temperature"), cfg.widgets.gpu, |c| c.turzx.widgets.gpu ^= true);
+    l.toggle(tr("Memory"), tr("Used memory and its share of the total"), cfg.widgets.ram, |c| c.turzx.widgets.ram ^= true);
+    l.toggle(tr("Disks"), tr("Activity and used space of the selected drive"), cfg.widgets.disk, |c| c.turzx.widgets.disk ^= true);
+    l.toggle(tr("Network"), tr("Download and upload speed of the selected adapter"), cfg.widgets.lan, |c| c.turzx.widgets.lan ^= true);
+    l.toggle(tr("Weather"), tr("Temperature, conditions and humidity from Open-Meteo"), cfg.widgets.weather, |c| c.turzx.widgets.weather ^= true);
+    if cfg.widgets.weather && st.cfg.weather.town.is_none() {
+        l.note(tr("Weather comes from Open-Meteo once you choose one"));
+        l.button(tr("Town"), tr("Choose it on the weather page"), tr("Choose"), Act::Open(What::Settings(Page::Feeds)));
+    }
+    if cfg.widgets.disk {
+        l.section(tr("Disks on the TURZX card"));
+        l.note(tr("The card fits two disks; C: is used by default."));
+        let mut rows: Vec<(char, String)> = smooth_platform::stats::disks().into_iter().map(|d| (d.letter, d.name())).collect();
+        for letter in &cfg.disks {
+            if let Some(c) = letter.chars().next() {
+                if !rows.iter().any(|(at, _)| *at == c) {
+                    rows.push((c, format!("{c}:")));
+                }
+            }
+        }
+        rows.sort_by_key(|(letter, _)| *letter);
+        if rows.is_empty() {
+            l.note(tr("No disks found"));
+        }
+        for (letter, name) in rows {
+            let key = letter.to_string();
+            let on = cfg.disks.iter().any(|x| x.eq_ignore_ascii_case(&key));
+            let full = cfg.disks.len() >= Turzx::MAX_DISKS;
+            let sub = if on {
+                tr("Shown on the TURZX card")
+            } else if full {
+                tr("Two disks are already selected. Clear one first to choose another.")
+            } else {
+                ""
+            };
+            l.switch(
+                &name,
+                sub,
+                on,
+                Act::Set(Rc::new(move |c| {
+                    if let Some(i) = c.turzx.disks.iter().position(|x| x.eq_ignore_ascii_case(&key)) {
+                        c.turzx.disks.remove(i);
+                    } else if c.turzx.disks.len() < Turzx::MAX_DISKS {
+                        c.turzx.disks.push(key.clone());
+                    }
+                })),
+            );
+        }
+    }
+    l.note(tr("The processor, graphics card and network adapter follow the bar's islands; disks are selected above."));
 }
 
 fn feeds(l: &mut List) {

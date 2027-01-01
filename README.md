@@ -201,6 +201,28 @@ Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
+## TURZX display
+
+Smooth can drive a TURZX (Turing Smart Screen) 3.5-inch display connected to the PC over USB. It draws a compact dashboard
+of the same Windows readings its bar uses: CPU load, graphics card load and memory, RAM, disk activity and space, LAN
+download/upload speed and Open-Meteo weather. Nothing else from Smooth is sent to the screen.
+
+Open *Settings → TURZX display* to switch it on or off, choose the readings, the background picture, brightness, refresh
+interval, font sizes and the picture rotation (90°, 180°, 270° or 360°). All changes apply straight away. The main values,
+additional data and disk lines each have five sizes from -1 to 3, with 0 as the original size. The disk card shows up to
+two chosen disks with each one's load and used capacity; C: is selected by default. The background is cropped to fill the
+screen, and the built-in dark gradient is used until a picture is chosen. Weather takes its town and units from Smooth's
+weather settings; without a town the weather card shows a short hint.
+
+![TURZX display, landscape](docs/images/turzx-landscape.png)
+![TURZX display, portrait](docs/images/turzx-portrait.png)
+
+The driver is native Rust in [`crates/turzx`](crates/turzx): the serial port is opened through the Windows serial API,
+the frame is rendered with GDI and converted to RGB565 in Rust. It talks to the classic 3.5-inch Turing serial protocol
+(`VID_1A86`, `PID_5722`, a `USBSER` COM port), which Windows enumerates automatically. The newer revision B answers the
+HELLO probe with a different protocol and is left alone rather than sent an incompatible frame. A frame is about 300 kB
+and takes roughly two seconds over the serial link, so refresh intervals below two seconds are not offered.
+
 ## What it costs
 
 Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:

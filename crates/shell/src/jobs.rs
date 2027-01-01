@@ -126,6 +126,8 @@ pub enum Msg {
     DesktopChanged,
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// A background picture chosen for the TURZX display.
+    TurzxBackground(String),
     /// The drives that can be pulled out.
     Drives(Vec<os::drives::Drive>),
     /// Whether that one may be pulled out now.
@@ -829,6 +831,16 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::picture() {
             link.send(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)));
+        }
+    });
+}
+
+/// Let the user choose a background picture for the TURZX display.
+pub fn choose_turzx_background(link: &Link) {
+    let link = link.clone();
+    thread("turxz background", move || {
+        if let Some(p) = crate::pick::picture() {
+            link.send(Msg::TurzxBackground(p));
         }
     });
 }
