@@ -295,8 +295,10 @@ pub enum Act {
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
-    TimerPause,
-    TimerStop,
+    TimerPause(u32),
+    TimerStop(u32),
+    /// Show what it takes to set one more, or hide it.
+    TimerMore,
     Stopwatch,
     /// Go on for five more minutes with what is over.
     Snooze,
@@ -428,15 +430,27 @@ pub struct Timer {
     pub ends: Instant,
     pub paused: Option<Duration>,
     pub focus: bool,
+    /// The break after focus.
+    pub rest: bool,
+    /// Tells it from the others. Given when it starts.
+    pub id: u32,
 }
 impl Timer {
     pub fn new(secs: i64, focus: bool) -> Timer {
-        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus }
+        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus, rest: false, id: 0 }
     }
     /// A stopwatch that has been going for so long.
     pub fn up(gone: Duration) -> Timer {
         let now = Instant::now();
-        Timer { total: 0, ends: now.checked_sub(gone).unwrap_or(now), paused: None, focus: false }
+        Timer { total: 0, ends: now.checked_sub(gone).unwrap_or(now), paused: None, focus: false, rest: false, id: 0 }
+    }
+    pub fn name(&self) -> &'static str {
+        match self {
+            t if t.focus => tr("Focus"),
+            t if t.rest => tr("Break"),
+            t if t.counts_up() => tr("Stopwatch"),
+            _ => tr("Timer"),
+        }
     }
     pub fn counts_up(&self) -> bool {
         self.total == 0
@@ -461,6 +475,69 @@ impl Timer {
         if let Some(t) = self.paused.take() {
             self.ends = if self.counts_up() { Timer::up(t).ends } else { Instant::now() + t };
         }
+    }
+}
+/// The timers that are going. The pill shows the first one: of those that run the next to end, then a stopwatch, then those
+/// that are paused. They change places only when one starts or ends, so that a button stays under the pointer.
+#[derive(Clone, Debug, Default)]
+pub struct Timers {
+    all: Vec<Timer>,
+}
+impl std::ops::Deref for Timers {
+    type Target = [Timer];
+    fn deref(&self) -> &[Timer] {
+        &self.all
+    }
+}
+impl Timers {
+    /// There is one stopwatch and one time to focus; a new one takes the place of the old one. Focus also ends the break.
+    pub fn start(&mut self, mut t: Timer) {
+        self.all.retain(|o| !(t.counts_up() && o.counts_up() || t.focus && (o.focus || o.rest)));
+        t.id = self.all.iter().map(|o| o.id).max().unwrap_or(0) + 1;
+        self.all.push(t);
+        self.sort();
+    }
+    pub fn stop(&mut self, id: u32) {
+        self.all.retain(|t| t.id != id);
+        self.sort();
+    }
+    /// Hold it, or let it go on.
+    pub fn pause(&mut self, id: u32) {
+        if let Some(t) = self.all.iter_mut().find(|t| t.id == id) {
+            if t.paused.is_some() {
+                t.go_on();
+            } else {
+                t.paused = Some(t.left());
+            }
+        }
+    }
+    fn sort(&mut self) {
+        self.all.sort_by_key(|t| (t.paused.is_some(), t.counts_up(), t.ends));
+    }
+    /// Those whose time is up are no longer among them.
+    pub fn take_over(&mut self) -> Vec<Timer> {
+        let (over, on) = std::mem::take(&mut self.all).into_iter().partition(|t| t.over());
+        self.all = on;
+        self.sort();
+        over
+    }
+    pub fn focus(&self) -> Option<&Timer> {
+        self.iter().find(|t| t.focus)
+    }
+    /// Milliseconds until there is something new to see: the next second of the first one that runs, or the end of any.
+    pub fn next(&self) -> Option<u64> {
+        let running = || self.iter().filter(|t| t.paused.is_none());
+        let first = running().next()?;
+        let (left, ms) = (first.left(), first.left().subsec_millis() as u64);
+        let second = if first.counts_up() {
+            1002 - ms
+        } else if ms > 988 || left.is_zero() {
+            1
+        } else {
+            ms + 2
+        };
+        let end = running().filter(|t| !t.counts_up()).map(|t| t.left().as_millis() as u64 + 2).min();
+        Some(end.map_or(second, |e| e.min(second)))
     }
 }
 
@@ -740,7 +817,9 @@ pub struct State {
     pub desks: os::desks::Desks,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
-    pub timer: Option<Timer>,
+    pub timers: Timers,
+    /// Another timer is being set next to those that are going.
+    pub timer_more: bool,
 
     // The interface itself.
     pub tab: Tab,
@@ -939,7 +1018,8 @@ impl State {
             desks: Default::default(),
             wallpapers: vec![],
             recent: vec![],
-            timer: None,
+            timers: Timers::default(),
+            timer_more: false,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -1342,7 +1422,7 @@ impl State {
     }
     /// What it shows when nothing has just happened. That can last for hours.
     pub fn pill_rest(&self) -> Pill {
-        if self.timer.is_some() {
+        if !self.timers.is_empty() {
             Pill::Timer
         } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
@@ -1379,7 +1459,7 @@ impl State {
     /// What the pill of an upright bar tells in full once, and then in short. `None`: nothing, or something that says so itself.
     pub fn pill_news(&self) -> Option<String> {
         match self.pill_rest() {
-            Pill::Timer => self.timer.as_ref().map(|t| format!("timer{}{}", t.focus, t.total)),
+            Pill::Timer => self.timers.first().map(|t| format!("timer{}{}", t.focus, t.total)),
             Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
             Pill::Media => Some("music".into()),
@@ -1668,6 +1748,54 @@ pub mod tests {
         assert!(Timer { ends: Instant::now(), ..Timer::new(60, false) }.over());
     }
     #[test]
+    fn several_timers_run_next_to_each_other() {
+        let mut all = Timers::default();
+        let totals = |t: &Timers| t.iter().map(|t| t.total).collect::<Vec<_>>();
+        assert_eq!(all.next(), None);
+        for t in [Timer::new(600, false), Timer::up(Duration::ZERO), Timer::new(60, false), Timer::new(1500, true)] {
+            all.start(t);
+        }
+        assert_eq!(totals(&all), [60, 600, 1500, 0]);
+        let ids: std::collections::HashSet<u32> = all.iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), 4);
+        all.start(Timer::up(Duration::from_secs(5)));
+        all.start(Timer::new(1200, true));
+        assert_eq!(totals(&all), [60, 600, 1200, 0], "one stopwatch and one focus");
+        let first = all[0].id;
+        all.pause(first);
+        assert_eq!(totals(&all), [60, 600, 1200, 0], "nothing moves away from under the pointer");
+        assert!(all[0].paused.is_some() && all.next().is_some());
+        all.start(Timer::new(300, false));
+        assert_eq!(totals(&all), [300, 600, 1200, 0, 60]);
+        all.stop(all[1].id);
+        assert_eq!(totals(&all), [300, 1200, 0, 60]);
+        all.start(Timer { ends: Instant::now(), ..Timer::new(7, false) });
+        assert!(all.next().is_some_and(|ms| ms <= 2));
+        assert_eq!(all.take_over().iter().map(|t| t.total).collect::<Vec<_>>(), [7]);
+        assert_eq!(all.len(), 4);
+    }
+    #[test]
+    fn focus_ends_the_break() {
+        let mut all = Timers::default();
+        all.start(Timer { rest: true, ..Timer::new(300, false) });
+        all.start(Timer::new(300, false));
+        all.start(Timer::new(1500, true));
+        assert!(all.len() == 2 && all.focus().is_some() && all.iter().all(|t| !t.rest));
+    }
+    #[test]
+    fn the_end_of_any_timer_is_on_time() {
+        let mut all = Timers::default();
+        let in_ms = |ms| Instant::now() + Duration::from_millis(ms);
+        all.start(Timer { ends: in_ms(400), ..Timer::new(60, false) });
+        all.pause(all[0].id);
+        assert_eq!(all.next(), None, "nothing to do while it is paused");
+        all.start(Timer::up(Duration::from_millis(100)));
+        assert!(all.next().is_some_and(|ms| (700..=902).contains(&ms)));
+        all.start(Timer { ends: in_ms(5300), ..Timer::new(60, false) });
+        all.start(Timer { ends: in_ms(5100), ..Timer::new(60, false) });
+        assert!(all.next().is_some_and(|ms| ms <= 102));
+    }
+    #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
@@ -1752,7 +1880,7 @@ pub mod tests {
         st.cfg.pill.quiet = vec!["a".into()];
         assert!(st.song_news(Some(&b)).is_none(), "the pill leaves this player out");
         st.cfg.pill.quiet.clear();
-        st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
+        st.timers.start(Timer { ends: Instant::now(), ..Timer::new(60, false) });
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill(0) == Pill::Media);

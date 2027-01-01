@@ -223,6 +223,11 @@ pub struct KeptTimer {
     pub at: i64,
     pub paused: bool,
     pub focus: bool,
+    /// The break after focus.
+    pub rest: bool,
+    /// Those that run next to it. Versions that know only one timer go on with this one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<KeptTimer>,
 }
 impl KeptTimer {
     /// Milliseconds left now, if it still runs, or passed for one that counts up.
@@ -338,11 +343,15 @@ mod tests {
     }
     #[test]
     fn a_timer_goes_on() {
-        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
+        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, ..Default::default() };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
-        assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
+        assert_eq!(KeptTimer { paused: true, ..t.clone() }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);
-        assert_eq!(KeptTimer { total: 0, ..t }.now(1002), Some(92_000), "a stopwatch has gone on");
+        assert_eq!(KeptTimer { total: 0, ..t.clone() }.now(1002), Some(92_000), "a stopwatch has gone on");
+        let several = KeptTimer { more: vec![KeptTimer { total: 60, ..t.clone() }], ..t.clone() };
+        assert_eq!(serde_json::from_str::<KeptTimer>(&serde_json::to_string(&several).unwrap()).unwrap(), several);
+        let old = serde_json::from_str::<KeptTimer>(r#"{"total":600,"left":90000,"at":1000,"paused":false,"focus":true}"#).unwrap();
+        assert!(old == t && !serde_json::to_string(&t).unwrap().contains("more"), "as before for a single one");
     }
     #[test]
     fn forgets_only_what_is_not_the_users() {

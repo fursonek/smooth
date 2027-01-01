@@ -1345,7 +1345,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.x = keys.width;
         }
         Pill::Timer => {
-            let Some(t) = &st.timer else { return };
+            let Some(t) = st.timers.first() else { return };
             let (time, full) = t.shown();
             f.gap(10.0);
             f.add(28.0, |ui, r| {
@@ -1356,25 +1356,14 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let like = if t.counts_up() { time.replace(|c: char| c.is_ascii_digit(), "0") } else { countdown(t.total) };
             f.sized(&time, &like, 15.0, 600, c.text);
             f.gap(8.0);
-            f.text(
-                if t.paused.is_some() {
-                    tr("Paused")
-                } else if t.focus {
-                    tr("Focus")
-                } else if t.counts_up() {
-                    tr("Stopwatch")
-                } else {
-                    tr("Timer")
-                },
-                12.5,
-                400,
-                c.dim,
-            );
+            let name = if t.paused.is_some() { tr("Paused") } else { t.name() };
+            let others = st.timers.len() - 1;
+            f.text(&if others > 0 { format!("{name} +{others}") } else { name.into() }, 12.5, 400, c.dim);
             f.gap(10.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
-                ui.icon_button(r, gl, l, Act::TimerPause);
+                ui.icon_button(r, gl, l, Act::TimerPause(t.id));
             });
             f.gap(8.0);
         }
@@ -1562,7 +1551,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             f.gap(9.0);
         }
         Pill::Timer => {
-            let Some(t) = &st.timer else { return };
+            let Some(t) = st.timers.first() else { return };
             let (time, full) = t.shown();
             f.gap(9.0);
             f.add(28.0, |ui, r| {
