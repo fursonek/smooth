@@ -6,7 +6,9 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{
+    Ai, AtRest, Bar, BatteryStyle, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol,
+};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -416,7 +418,74 @@ pub fn loud(v: f32) -> char {
         _ => g::VOLUME[3],
     }
 }
-pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
+/// The same 17-point drawing fits the bar in either direction and the Quick settings footer.
+pub fn battery_icon(ui: &mut Ui, r: Rect, b: &smooth_platform::power::Battery) {
+    let c = &ui.st.pal;
+    let col = battery_color(b, c, c.text);
+    let p = &mut ui.p;
+    let (x, y) = r.center_point();
+    let level = b.percent.min(100) as f32 / 100.0;
+    let style = ui.st.cfg.status.battery_style;
+    if style == BatteryStyle::Classic {
+        return p.icon(battery_glyph(b), r, 17.0, col);
+    }
+    let upright = style == BatteryStyle::Upright;
+    let (body, terminal) = if upright { (rect(x - 5.0, y - 6.5, 10.0, 15.0), rect(x - 2.0, y - 8.5, 4.0, 1.5)) } else { (rect(x - 8.5, y - 5.0, 15.0, 10.0), rect(x + 7.0, y - 2.0, 1.5, 4.0)) };
+    p.fill(terminal, 0.75, col);
+    let radius = if style == BatteryStyle::Capsule { 5.0 } else { 2.0 };
+    // Windows clears the charging flag at full charge and at a charge limit.
+    if b.plugged || b.charging {
+        let solid = b.charging || b.percent == 100;
+        if solid {
+            p.fill(body, radius, col);
+        } else {
+            p.stroke(body, radius, 1.25, col);
+        }
+        let ink = if solid { c.solid } else { col };
+        if b.charging {
+            bolt(p, body, ink);
+        } else {
+            plug(p, body, ink);
+        }
+        return;
+    }
+    if style == BatteryStyle::Capsule {
+        p.fill(body, radius, col.alpha(if b.percent == 0 { 0.5 } else { 0.26 }));
+        if level > 0.0 {
+            // Keep a visible sliver at the curved end even at one percent.
+            p.clip(rect(body.x, body.y, (body.w * level).max(2.0), body.h));
+            p.fill(body, radius, col);
+            p.unclip();
+        }
+    } else {
+        p.stroke(body, radius, 1.25, col);
+        let inside = body.inset(2.0, 2.0);
+        if upright && level > 0.0 {
+            let h = (inside.h * level).max(1.5);
+            p.fill(rect(inside.x, inside.bottom() - h, inside.w, h), 0.65, col);
+        } else if !upright {
+            let bars = ((level * 4.0).round() as u8).max(u8::from(b.percent > 0));
+            for i in 0..bars {
+                p.fill(rect(inside.x + 3.0 * f32::from(i), inside.y, 2.0, inside.h), 0.4, col);
+            }
+        }
+    }
+}
+
+fn plug(p: &smooth_compose::Painter, r: Rect, col: Color) {
+    let (x, y) = r.center_point();
+    for dx in [-2.25, 1.0] {
+        p.fill(rect(x + dx, y - 3.5, 1.25, 2.5), 0.5, col);
+    }
+    p.fill(rect(x - 3.0, y - 1.5, 6.0, 3.5), 1.2, col);
+    p.fill(rect(x - 0.75, y + 1.5, 1.5, 2.0), 0.5, col);
+}
+
+fn bolt(p: &smooth_compose::Painter, r: Rect, col: Color) {
+    p.contours(&[vec![(5.0, 0.0), (0.0, 5.5), (3.0, 5.5), (2.0, 10.0), (7.0, 4.5), (4.0, 4.5)]], r.center(7.0, 10.0), col);
+}
+
+fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
     if b.plugged {
         g::CHARGING[i.min(10)]
@@ -697,7 +766,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                f.add(19.0, |ui, r| battery_icon(ui, r, b));
                                 let low = b.percent <= Status::LOW && !b.plugged;
                                 let number = match st.cfg.status.battery_percent {
                                     Percentage::Always => true,
@@ -2011,6 +2080,52 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn plugged_in_stays_visible_when_charging_stops() {
+        use super::*;
+        use crate::ui::tests::{state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        for &style in BatteryStyle::ALL {
+            st.cfg.status.battery_style = style;
+            let pixels = |percent, charging, plugged| {
+                let b = smooth_platform::power::Battery { percent, charging, plugged, saver: false, minutes: None };
+                easel.pixels(&st, |ui| battery_icon(ui, rect(0.0, 0.0, 19.0, 19.0), &b))
+            };
+            if style == BatteryStyle::Segmented {
+                assert!(pixels(78, false, false) != pixels(100, false, false));
+                assert!(pixels(1, false, false) != pixels(0, false, false));
+            }
+            for percent in [80, 100] {
+                let connected = pixels(percent, false, true);
+                assert!(connected != pixels(percent, false, false), "{style:?} at {percent}%");
+                assert!(connected != pixels(percent, true, true), "{style:?} at {percent}%");
+            }
+        }
+    }
+    #[test]
+    fn battery_styles_keep_the_same_space_as_charge_changes() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = state();
+        let ctx = screen(1080.0);
+        st.cfg.status.battery_percent = Percentage::Never;
+        for edge in [Edge::Top, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            let mut expected = None;
+            for &style in BatteryStyle::ALL {
+                st.cfg.status.battery_style = style;
+                for (percent, charging, plugged, saver) in [(0, false, false, false), (9, false, false, true), (65, false, false, false), (55, true, true, false), (100, false, true, false)] {
+                    st.battery = Some(smooth_platform::power::Battery { percent, charging, plugged, saver, minutes: None });
+                    let extent = size(&st, &sh, ctx, Island::Status);
+                    assert_eq!(*expected.get_or_insert(extent), extent);
+                    easel.draw(&st, ctx, extent, |ui| draw(ui, Island::Status));
+                }
+            }
+        }
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

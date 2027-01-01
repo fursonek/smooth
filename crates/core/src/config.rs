@@ -132,6 +132,7 @@ choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
+choice!(BatteryStyle { Capsule, Classic, Segmented, Upright });
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
     /// The thin line around the glass.
@@ -857,6 +858,7 @@ pub struct Status {
     /// A click on the clock opens the calendar, and not all that the pill has.
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
+    pub battery_style: BatteryStyle,
     pub battery_percent: Percentage,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
@@ -1213,6 +1215,7 @@ impl Default for Status {
             two_lines: false,
             calendar: false,
             hidden: vec![],
+            battery_style: BatteryStyle::Capsule,
             battery_percent: Percentage::Always,
             devices: false,
             keyboard: Shows::Auto,
@@ -1599,6 +1602,17 @@ mod tests {
         let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!((c.status.hidden, c.status.seconds), (vec![Symbol::Sound], true));
         assert_eq!(Config::parse("[status]\nhidden = [\"toaster\"]\nseconds = true").status, Status { seconds: true, ..Default::default() });
+    }
+    #[test]
+    fn battery_style_defaults_to_capsule_and_round_trips_independently() {
+        let mut c = Config::parse("[status]\nbattery_percent = 'never'");
+        assert_eq!(c.status.battery_style, BatteryStyle::Capsule);
+        for &style in BatteryStyle::ALL {
+            c.status.battery_style = style;
+            let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+            assert_eq!(saved.status.battery_style, style);
+            assert_eq!(saved.status.battery_percent, Percentage::Never);
+        }
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {

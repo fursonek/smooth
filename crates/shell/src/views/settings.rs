@@ -398,6 +398,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.two_lines",
             "status.calendar",
             "status.hidden",
+            "status.battery_style",
             "status.battery_percent",
             "status.devices",
             "status.keyboard",
@@ -849,6 +850,11 @@ fn islands(l: &mut List) {
     if st.battery.is_some() {
         symbol(l, tr("Battery"), Symbol::Battery);
         if cfg.status.shows(Symbol::Battery) {
+            l.pick(
+                tr("Battery icon style"),
+                "",
+                picks!(cfg.status.battery_style, status.battery_style; tr("Classic") => BatteryStyle::Classic, tr("Capsule") => BatteryStyle::Capsule, tr("Segmented") => BatteryStyle::Segmented, tr("Upright") => BatteryStyle::Upright),
+            );
             l.pick(
                 tr("Battery percentage"),
                 &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
@@ -1443,6 +1449,28 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn battery_style_choices_apply_and_reset_on_the_islands_page() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        st.drafts.insert(Field::Find, smooth_core::edit::TextBox::new("Battery icon style"));
+        let choices = |st: &State| easel.draw(st, screen(1080.0), (W, H), |ui| body(ui, Page::Islands)).spots.into_iter().filter(|s| s.detail == "Battery icon style").collect::<Vec<_>>();
+        st.battery = None;
+        assert!(choices(&st).is_empty());
+        st.battery = Some(smooth_platform::power::Battery { percent: 65, charging: false, plugged: false, saver: false, minutes: None });
+        let items = choices(&st);
+        assert_eq!(items.len(), BatteryStyle::ALL.len());
+        for (name, style) in [("Classic", BatteryStyle::Classic), ("Capsule", BatteryStyle::Capsule), ("Segmented", BatteryStyle::Segmented), ("Upright", BatteryStyle::Upright)] {
+            let item = items.iter().find(|s| s.label == name).unwrap();
+            let Act::Set(set) = &item.act else { panic!("missing action") };
+            set(&mut st.cfg);
+            assert_eq!(st.cfg.status.battery_style, style);
+        }
+        assert_eq!(st.cfg.reset(&reset(Page::Islands).1).status.battery_style, BatteryStyle::Capsule);
+        st.cfg.status.show(Symbol::Battery, false);
+        assert!(choices(&st).is_empty());
+    }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
