@@ -292,6 +292,9 @@ it is: a script that asks them every now and then and saves the answer is enough
 and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
 that one, because Google does not want other programs to.
 
+For [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#check-credit-balance), save the response from
+`GET /v1/credits`. Smooth shows `balance` in USD. It already accounts for lifetime spending (`total_used`) and excludes Token Pass credits.
+
 ## Known limits
 
 - Virtual desktops and Win+Tab stay with Windows. The island for them presses its shortcuts, which does nothing while a program that runs as

@@ -18,7 +18,20 @@ pub(super) fn plans(v: &Value, from: &str, seen: i64) -> Vec<Plan> {
         return groups.iter().filter_map(|g| antigravity(g, from, seen)).collect();
     }
     let router = |d: &Value| account("OpenRouter", Money::new(num(d, &["total_credits"])? - num(d, &["total_usage"])?, "USD"));
-    v.get("data").and_then(router).into_iter().collect()
+    let vercel = || {
+        // Leave custom accounts to the regular reader.
+        if ["name", "accounts", "windows", "currency"].iter().any(|key| v.get(*key).is_some()) {
+            return None;
+        }
+        if v.get("ok") == Some(&Value::Bool(false)) || matches!(v.get("status").and_then(Value::as_str), Some("error" | "signed-out" | "failed")) {
+            return None;
+        }
+        // Both fields are USD strings. Lifetime spend is already deducted from the balance.
+        let dollars = |key: &str| v.get(key)?.as_str()?.parse::<f64>().ok().filter(|n| n.is_finite());
+        dollars("total_used")?;
+        account("Vercel AI Gateway", Money::new(dollars("balance")?, "USD"))
+    };
+    v.get("data").and_then(router).or_else(vercel).into_iter().collect()
 }
 /// One of the groups of models Antigravity has limits for, as `agy usage --json` prints them.
 fn antigravity(group: &Value, from: &str, seen: i64) -> Option<Plan> {

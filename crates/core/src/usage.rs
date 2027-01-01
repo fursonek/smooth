@@ -643,6 +643,46 @@ mod tests {
         assert!(own(r#"{"data":{"total_credits":100.5}}"#, "f", 5).is_empty());
     }
     #[test]
+    fn vercel_keeps_the_balance_apart_from_lifetime_spend_and_token_pass() {
+        for (json, amount) in [
+            (r#"{"balance":"95.50","total_used":"4.50","token_pass":{"remaining":"12.34","window":{"limit":"4.00","used":"1.25"}}}"#, 95.5),
+            (r#"{"balance":"0.0003","total_used":"100","token_pass":null}"#, 0.0003),
+            (r#"{"balance":"0","total_used":"123.45"}"#, 0.0),
+        ] {
+            let plans = own(json, "credits.json", 123);
+            assert_eq!(plans.len(), 1, "{json}");
+            let p = &plans[0];
+            assert_eq!((p.id.as_str(), p.name.as_str(), p.seen), ("credits.json#Vercel AI Gateway USD", "Vercel AI Gateway", 123));
+            assert_eq!(p.balance, Money::new(amount, "USD"));
+            assert!(p.windows.is_empty());
+        }
+    }
+    #[test]
+    fn vercel_needs_both_amounts_as_finite_strings() {
+        for json in [
+            r#"{"balance":"5"}"#,
+            r#"{"total_used":"5"}"#,
+            r#"{"balance":"NaN","total_used":"2"}"#,
+            r#"{"balance":"5","total_used":"inf"}"#,
+            r#"{"balance":5,"total_used":"2"}"#,
+            r#"{"balance":"5","total_used":2}"#,
+            r#"{"balance":"5","total_used":"2","currency":"EUR"}"#,
+            r#"{"balance":"5","total_used":"2","ok":false}"#,
+            r#"{"balance":"5","total_used":"2","status":"error"}"#,
+        ] {
+            assert!(own(json, "f", 0).is_empty(), "{json}");
+        }
+    }
+    #[test]
+    fn vercel_fields_do_not_take_over_custom_accounts() {
+        let p = own(r#"{"name":"Work","balance":"5","total_used":"2"}"#, "f", 0);
+        assert_eq!((p[0].name.as_str(), &p[0].balance), ("Work", &Money::new(5.0, "")));
+        let p = own(r#"{"name":"Work","balance":"5","total_used":"2","windows":[{"used":40}]}"#, "f", 0);
+        assert_eq!((p[0].name.as_str(), p[0].windows[0].used), ("Work", 40.0));
+        let p = own(r#"{"balance":"5","total_used":"2","accounts":[{"name":"Lab","balance":7,"currency":"EUR"}]}"#, "f", 0);
+        assert_eq!((p[0].name.as_str(), &p[0].balance), ("Lab", &Money::new(7.0, "EUR")));
+    }
+    #[test]
     fn session_and_week_go_together_if_there_are_both() {
         let model = Window { label: "Opus".into(), ..win(99.0, 0, 7 * DAY) };
         let lengths = |windows: Vec<Window>, both| Plan { windows, ..Default::default() }.shown(&Ai { both, ..Default::default() }, 0).iter().map(|w| (w.used, w.length)).collect::<Vec<_>>();
