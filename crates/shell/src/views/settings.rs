@@ -729,6 +729,11 @@ fn islands(l: &mut List) {
             let sub = if here { l.room(i) } else { "" };
             l.switch(island_name(i), sub, on, act);
         }
+        if cfg.pill.music {
+            l.section(tr("Pill"));
+            let on = cfg.bar.music_on(&key);
+            l.switch(tr("Music"), "", on, Act::Set(Rc::new(move |c| c.bar.on_screen(&key, |s| s.no_music = on))));
+        }
         return;
     }
     l.section(tr("On the bar"));

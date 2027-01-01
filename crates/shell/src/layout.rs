@@ -47,7 +47,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let long = |ctx: Ctx, i: Island| match i {
-        Island::Pill if edge.upright() => bar::pill_slot(st, sh),
+        Island::Pill if edge.upright() => bar::pill_slot(st, sh, ctx.monitor),
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
@@ -116,7 +116,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 }
 /// Whether the pill tells something next to an upright bar that has no place for it at rest.
 fn tells_beside(st: &State, monitor: isize) -> bool {
-    st.cfg.pill.at_rest == AtRest::Nothing && st.pill_rest() == Pill::Idle && st.pill_lies(monitor)
+    st.cfg.pill.at_rest == AtRest::Nothing && st.pill_rest(monitor) == Pill::Idle && st.pill_lies(monitor)
 }
 /// The pill of an upright bar reaches over the windows as far as it needs to, around its place in the column. So nothing
 /// that it tells moves the others.
