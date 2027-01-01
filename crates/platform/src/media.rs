@@ -281,23 +281,34 @@ fn place<T: PartialEq>(all: &[T], one: &T, app: &str, name: impl Fn(&T) -> Strin
     })
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session]) -> Result<Track> {
+/// Many players do not say where they stopped. Then the old position would be behind by all that has been heard since, as if somebody
+/// had gone back. `told`: whether the player has said anything about the position since `last`.
+fn stopped(t: &mut Track, last: Option<&Track>, told: bool) {
+    let same = |l: &&Track| (&l.app, &l.title, &l.artist) == (&t.app, &t.title, &t.artist);
+    if let Some(l) = last.filter(same).filter(|_| !t.playing && !told) {
+        t.position = l.now();
+    }
+}
+
+/// Also what the player itself has said about the position, and when, to see whether that is new.
+fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session]) -> Result<(Track, (i64, i64))> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
     let end = t.EndTime()?.Duration as f64 / TICKS - t.StartTime()?.Duration as f64 / TICKS;
     // The position is as old as its timestamp says.
-    let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
+    let said = (t.Position()?.Duration, t.LastUpdatedTime()?.UniversalTime);
+    let stamp = said.1 as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
-    Ok(Track {
+    let track = Track {
         app: name(s),
         title: song.0.clone(),
         artist: song.1.clone(),
         cover: song.2.clone(),
         playing,
-        position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
+        position: (said.0 as f64 / TICKS + age).max(0.0),
         duration: end.max(0.0),
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
@@ -305,7 +316,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
         source: place(all, s, &name(s), name),
         sources: all.len(),
-    })
+    };
+    Ok((track, said))
 }
 
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
@@ -329,6 +341,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         // Has a missing cover been asked for a second time?
         let mut again = false;
         let mut last: Option<Track> = None;
+        let mut said = None;
         let (mut news, mut wish) = (News { sessions: true, ..Default::default() }, None);
         let mut transports = Vec::new();
         let mut players = Vec::new();
@@ -418,7 +431,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|(t, _)| !t.title.is_empty()).map(|(mut t, new)| {
+                stopped(&mut t, last.as_ref(), said.replace(new) != Some(new));
+                t
+            });
             if now != last {
                 last = now.clone();
                 post(now);
@@ -447,6 +463,35 @@ mod tests {
         let paused = [player("video", true), player("songs", false), player("radio", false)];
         assert_eq!(follow("video", "songs", &paused, &quiet), "songs");
         assert_eq!(follow("video", "", &paused, &quiet), "video");
+    }
+    #[test]
+    fn music_stops_where_it_was_even_if_the_player_does_not_say() {
+        let track = |playing, position| Track {
+            app: "songs".into(),
+            title: "One".into(),
+            artist: String::new(),
+            cover: None,
+            playing,
+            position,
+            duration: 200.0,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            source: None,
+            sources: 1,
+        };
+        let after = |last: &Track, mut t: Track, told| {
+            stopped(&mut t, Some(last), told);
+            t.now()
+        };
+        let Some(at) = Instant::now().checked_sub(Duration::from_secs(40)) else { return };
+        let playing = Track { at, ..track(true, 10.0) };
+        assert!((after(&playing, track(false, 10.0), false) - 50.0).abs() < 1.0, "what it said is 40 seconds old");
+        assert_eq!(after(&playing, track(false, 120.0), true), 120.0, "somebody went there");
+        assert_eq!(after(&track(false, 50.0), track(false, 10.0), false), 50.0, "it stays there");
+        assert_eq!(after(&playing, Track { title: "Two".into(), ..track(false, 0.0) }, false), 0.0, "another song");
+        assert!(after(&playing, track(true, 52.0), false) < 53.0, "it goes on");
     }
     #[test]
     fn a_player_is_found_by_its_name_only_if_that_is_its_own() {

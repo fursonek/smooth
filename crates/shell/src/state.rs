@@ -557,6 +557,8 @@ pub struct Hint {
 
 /// How long paused music stays in the pill, where one can go on with it.
 const SILENCE: Duration = Duration::from_secs(300);
+/// How long a player may take to go on after somebody went to another place in the song.
+const SEEK: Duration = Duration::from_secs(10);
 
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
@@ -657,6 +659,8 @@ pub struct State {
     pub track: Option<os::media::Track>,
     /// Since when it has been silent.
     pub silent: Option<Instant>,
+    /// When somebody went to another place in the song, if it has not gone on since.
+    pub sought: Option<Instant>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -879,6 +883,7 @@ impl State {
             wanted: Default::default(),
             track: None,
             silent: None,
+            sought: None,
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -1361,7 +1366,8 @@ impl State {
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+        let news = self.cfg.home.new_songs && self.heard(next);
+        !open && now.playing && !next.playing && now.app == next.app && (news || self.next_event().is_some() || !self.busy_agents().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -1369,8 +1375,23 @@ impl State {
         if (&was.title, &was.artist, &was.app) != (&is.title, &is.artist, &is.app) {
             is.playing.then_some(Duration::from_millis(2500))
         } else {
-            (was.playing != is.playing).then_some(Duration::from_millis(1500))
+            let seeking = if is.playing { self.sought.is_some_and(|t| t.elapsed() < SEEK) } else { self.seeks(is) };
+            (was.playing != is.playing && !seeking).then_some(Duration::from_millis(1500))
         }
+    }
+    /// Players pause while somebody goes to another place in the song. That is no news, nor is that it goes on there.
+    fn seeks(&self, next: &os::media::Track) -> bool {
+        let same = |t: &&os::media::Track| (&t.title, &t.artist, &t.app) == (&next.title, &next.artist, &next.app);
+        let began = |t: &os::media::Track| t.playing || self.sought.is_some();
+        !next.playing && self.track.as_ref().filter(same).is_some_and(|t| began(t) && (next.now() - t.now()).abs() >= 1.5)
+    }
+    /// What is playing now, or has stopped.
+    pub fn hear(&mut self, next: Option<os::media::Track>) {
+        let silent = next.as_ref().filter(|t| !t.playing);
+        let same = silent.zip(self.track.as_ref()).is_some_and(|(a, b)| (&a.title, &a.artist, &a.app) == (&b.title, &b.artist, &b.app));
+        self.sought = if silent.is_some_and(|t| self.seeks(t)) { Some(Instant::now()) } else { self.sought.filter(|_| same) };
+        self.silent = silent.map(|_| self.silent.unwrap_or_else(Instant::now));
+        self.track = next;
     }
     /// When silent music leaves the pill to what the user has chosen to see there. The greeting has always waited for its end.
     pub fn gives_way(&self) -> Option<Instant> {
@@ -1747,6 +1768,7 @@ pub mod tests {
         st.track = Some(a.clone());
         assert!(st.song_news(Some(&b)).is_none(), "nobody asked for it");
         st.cfg.home.new_songs = true;
+        assert!(st.between_songs(Some(&song("One", false)), false), "a brief pause while seeking waits");
         assert!(st.song_news(Some(&b)).is_some() && st.song_news(Some(&song("One", false))).is_some());
         assert!(st.song_news(Some(&a)).is_none() && st.song_news(None).is_none());
         st.cfg.pill.quiet = vec!["a".into()];
@@ -1756,6 +1778,30 @@ pub mod tests {
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill(0) == Pill::Media);
+    }
+    #[test]
+    fn going_to_another_place_in_a_song_is_no_news() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.home.new_songs = true;
+        let at = |position, playing| os::media::Track { position, ..track("a", playing) };
+        st.hear(Some(at(10.0, true)));
+        assert!(st.song_news(Some(&at(90.0, false))).is_none(), "the player pauses for it");
+        st.hear(Some(at(90.0, false)));
+        assert!(st.song_news(Some(&at(90.0, true))).is_none(), "and goes on, however long it took to load");
+        st.hear(Some(at(120.0, false)));
+        assert!(st.song_news(Some(&at(120.0, true))).is_none(), "the pointer went further");
+        st.hear(Some(at(120.0, true)));
+        assert!(st.song_news(Some(&at(120.0, false))).is_some(), "this is a pause");
+        st.hear(Some(at(120.0, false)));
+        assert!(st.song_news(Some(&at(120.0, true))).is_some());
+        st.hear(Some(at(30.0, false)));
+        assert!(st.song_news(Some(&at(30.0, true))).is_some(), "it was paused before somebody went there");
+        st.hear(Some(at(30.0, true)));
+        st.hear(Some(at(90.0, false)));
+        st.sought = Instant::now().checked_sub(SEEK);
+        assert!(st.sought.is_none() || st.song_news(Some(&at(90.0, true))).is_some(), "it has been silent for long");
+        st.hear(None);
+        assert!(st.sought.is_none());
     }
     #[test]
     fn music_that_is_left_out_is_not_in_the_pill() {
