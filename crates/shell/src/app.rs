@@ -157,8 +157,12 @@ pub enum Tick {
     Rescan,
     /// Switch night light, once the clicks have stopped.
     Night,
-    /// Read the batteries of the devices with a ring.
+    /// Read Bluetooth battery levels.
     Devices,
+    /// Read a LIGHTSPEED receiver only while its ring can be seen.
+    Lightspeed,
+    /// Finish a short device charging colour transition.
+    DeviceCharge,
     Weather,
     Calendars,
     Github,
@@ -255,14 +259,16 @@ fn replace_pictures(have: &mut HashMap<isize, Rc<Bitmap>>, new: Vec<(isize, os::
     !same
 }
 
-/// About the batteries of Bluetooth devices.
+/// When to read the batteries of connected peripherals.
 struct Devices {
     /// Whether Windows tells about those that come and go.
     watched: bool,
     /// One has come since they were read.
     fresh: bool,
-    /// When to read them again.
+    /// When to read Bluetooth batteries again.
     next: Instant,
+    /// Independent of Bluetooth device notifications and of its quick panel.
+    receiver_next: Instant,
 }
 
 pub struct Services {
@@ -630,7 +636,7 @@ impl App {
             apps_at: None,
             apps_again: vec![],
             config_at,
-            devices: Devices { watched: false, fresh: false, next: Instant::now() },
+            devices: Devices { watched: false, fresh: false, next: Instant::now(), receiver_next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             reminded_at: start_now,
@@ -1187,6 +1193,19 @@ impl App {
                 self.st.night = os::night::get();
                 self.dirty |= topic::POWER;
             }
+            Tick::Lightspeed => {
+                if self.rings_visible() {
+                    let _ = self.to.net.send(net::Cmd::Lightspeed);
+                    self.devices.receiver_next = Instant::now() + Duration::from_secs(30);
+                    self.at(Tick::Lightspeed, self.devices.receiver_next);
+                }
+            }
+            Tick::DeviceCharge => {
+                self.dirty |= topic::NET;
+                if self.st.moves() && !self.st.saving() && self.st.device_charging.active(Instant::now()) {
+                    self.after(Tick::DeviceCharge, 16);
+                }
+            }
             Tick::Devices => {
                 let _ = self.to.net.send(net::Cmd::Devices);
                 // A headset only tells its battery some time after it has connected.
@@ -1535,16 +1554,22 @@ impl App {
         self.cancel(Tick::Devices);
         self.look_at_devices();
     }
-    /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
+    fn rings_visible(&self) -> bool {
+        self.st.cfg.status.devices && self.visible && !self.game && self.shows(|i| i == Island::Status)
+    }
+    /// Bluetooth reports connection changes. A receiver is sampled only while the rings are wanted.
     fn look_at_devices(&mut self) {
         let on = self.st.cfg.status.devices && self.visible;
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
+            self.devices.receiver_next = self.devices.next;
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        if self.rings_visible() {
             self.at(Tick::Devices, self.devices.next);
+            self.at(Tick::Lightspeed, self.devices.receiver_next);
         } else {
+            self.cancel(Tick::Lightspeed);
             self.cancel(Tick::Devices);
         }
     }
@@ -1804,8 +1829,14 @@ impl App {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
+                    let now = Instant::now();
+                    st.device_charging.update(&st.net.lightspeed, &n.lightspeed, now);
                     st.net = n;
+                    let animate = st.moves() && !st.saving() && st.device_charging.active(now);
                     self.dirty |= topic::NET;
+                    if animate {
+                        self.after(Tick::DeviceCharge, 16);
+                    }
                 }
             }
             Msg::Screens(v) => {

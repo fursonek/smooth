@@ -17,6 +17,8 @@ pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    /// True only when the device explicitly reports active charging.
+    pub charging: bool,
     pub kind: DeviceKind,
     /// Its number in Windows; 0 if it has none.
     pub container: u128,
@@ -140,9 +142,41 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
     all
 }
 
+/// A short, one-shot transition for devices newly reporting active charging.
+#[derive(Default)]
+pub struct ChargeTransitions {
+    started: std::collections::HashMap<String, std::time::Instant>,
+}
+impl ChargeTransitions {
+    const DURATION: std::time::Duration = std::time::Duration::from_millis(250);
+
+    pub fn update(&mut self, old: &[Bluetooth], new: &[Bluetooth], now: std::time::Instant) {
+        let charging = |d: &Bluetooth| d.connected && d.charging && d.battery.is_some();
+        self.started.retain(|name, start| now.saturating_duration_since(*start) < Self::DURATION && new.iter().any(|d| &d.name == name && charging(d)));
+        for d in new.iter().filter(|d| charging(d)) {
+            // A name shared by several devices cannot unambiguously identify a transition.
+            if new.iter().filter(|other| other.name == d.name).count() == 1 && !old.iter().any(|other| other.name == d.name && charging(other)) {
+                self.started.insert(d.name.clone(), now);
+            }
+        }
+    }
+
+    pub fn active(&self, now: std::time::Instant) -> bool {
+        self.started.values().any(|start| now.saturating_duration_since(*start) < Self::DURATION)
+    }
+
+    pub fn amount(&self, device: &Bluetooth, now: std::time::Instant) -> f32 {
+        if !device.connected || !device.charging || device.battery.is_none() {
+            return 0.0;
+        }
+        let t = self.started.get(&device.name).map_or(1.0, |start| (now.saturating_duration_since(*start).as_secs_f32() / Self::DURATION.as_secs_f32()).min(1.0));
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
 /// Those with a ring on the bar. There is room for three, and what is nearly empty matters most.
-pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
-    let mut all: Vec<_> = devices.iter().filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
+pub fn rings<'a>(devices: &'a [Bluetooth], lightspeed: &'a [Bluetooth]) -> Vec<(&'a Bluetooth, u8)> {
+    let mut all: Vec<_> = devices.iter().chain(lightspeed).filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
     while all.len() > 3 {
         let fullest = (0..all.len()).max_by_key(|i| all[*i].1).unwrap_or(0);
         all.remove(fullest);
@@ -241,6 +275,43 @@ mod tests {
     fn three_rings_at_most_and_never_without_the_emptiest() {
         let d = |name: &str, connected, battery| Bluetooth { name: name.into(), connected, battery, ..Default::default() };
         let all = [d("a", true, Some(90)), d("b", true, Some(12)), d("c", true, None), d("d", true, Some(100)), d("e", true, Some(50)), d("f", false, Some(1))];
-        assert_eq!(rings(&all).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
+        assert_eq!(rings(&all, &[]).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
+    }
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn charging_transition_is_short_and_does_not_restart_on_new_percent() {
+        let t = Instant::now();
+        let mut effect = ChargeTransitions::default();
+        let mouse = Bluetooth { name: "Mouse".into(), connected: true, battery: Some(48), charging: true, ..Default::default() };
+        effect.update(&[], std::slice::from_ref(&mouse), t);
+        assert_eq!(effect.amount(&mouse, t), 0.0);
+        let half = t + Duration::from_millis(125);
+        assert!((0.45..0.55).contains(&effect.amount(&mouse, half)));
+        let updated = Bluetooth { battery: Some(49), ..mouse.clone() };
+        effect.update(std::slice::from_ref(&mouse), std::slice::from_ref(&updated), half);
+        let end = t + Duration::from_millis(250);
+        assert_eq!(effect.amount(&updated, end), 1.0);
+        assert!(!effect.active(end));
+        let unplugged = Bluetooth { charging: false, ..updated.clone() };
+        effect.update(std::slice::from_ref(&updated), std::slice::from_ref(&unplugged), end);
+        assert_eq!(effect.amount(&unplugged, end), 0.0);
+    }
+
+    #[test]
+    fn disconnected_devices_end_the_transition() {
+        let t = Instant::now();
+        let mut effect = ChargeTransitions::default();
+        let mouse = Bluetooth { name: "Mouse".into(), connected: true, charging: true, battery: Some(2), ..Default::default() };
+        effect.update(&[], std::slice::from_ref(&mouse), t);
+        assert!(effect.active(t));
+        effect.update(std::slice::from_ref(&mouse), &[], t);
+        assert!(!effect.active(t));
+        assert!(!Bluetooth::default().charging);
     }
 }

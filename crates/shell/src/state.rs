@@ -666,6 +666,7 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    pub device_charging: smooth_core::bluetooth::ChargeTransitions,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
@@ -888,6 +889,7 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            device_charging: Default::default(),
             battery: None,
             saver: 0,
             can_hibernate: false,
