@@ -1845,6 +1845,7 @@ impl App {
                 self.dirty |= topic::LISTS;
             }
             Msg::Words(found) => self.words(found),
+            Msg::CodeRead(found) => self.code_read(found),
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}

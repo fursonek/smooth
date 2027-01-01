@@ -14,9 +14,9 @@ use smooth_compose::Bitmap;
 use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
-use smooth_core::rect;
 use smooth_core::secrets::looks_secret;
 use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
+use smooth_core::{qr, rect};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
@@ -331,6 +331,22 @@ impl App {
                 if self.copy(&t) {
                     self.say(tr("Text copied"), &t.split_whitespace().take(30).collect::<Vec<_>>().join(" "));
                     if self.remembers(&t) {
+                        self.keep(StashKind::Text(t));
+                    }
+                }
+            }
+            Err(e) => self.say(tr("Windows could not read this picture"), &e),
+        }
+    }
+    /// A QR code was looked for in a picture. Where it leads is for the user to see first, so nothing is opened.
+    pub fn code_read(&mut self, found: Result<Option<String>, String>) {
+        match found {
+            Ok(None) => self.say(tr("No QR code in this picture"), ""),
+            Ok(Some(t)) => {
+                let secret = qr::is_secret(&t);
+                if self.copy(&t) {
+                    self.say(tr("Text copied"), if secret { "" } else { &t });
+                    if !secret && self.remembers(&t) {
                         self.keep(StashKind::Text(t));
                     }
                 }

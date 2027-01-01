@@ -1,5 +1,9 @@
 //! A QR code for a short text, by ISO/IEC 18004: bytes, the lowest level of error correction, versions 1 to 20.
 //! Read from a clean screen it needs no more, and the smaller code is easier to catch.
+//! What others made is read by `read`, in every version and level.
+
+mod read;
+pub use read::{is_secret, read};
 
 /// Codewords for error correction in each block and the number of blocks, by version.
 const BLOCKS: [(usize, usize); 20] =

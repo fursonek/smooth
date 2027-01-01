@@ -192,6 +192,7 @@ fn typed_text() {
     feed(&["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"], |t| drop(codes::find(t)));
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
         let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::shortcut(t), search::as_url(t), search::encode(t));
+        let _ = smooth_core::qr::read(21, t.len() / 21, &t.as_bytes()[..t.len() / 21 * 21]);
     });
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {

@@ -313,6 +313,8 @@ pub enum Act {
     StashClear,
     /// Copy the words in a picture.
     Words(String),
+    /// Copy what the QR code in a picture says.
+    ReadCode(String),
     /// Look at what is selected in the list with all the room there is, or go back to the list.
     Peek,
     Sort(Sort),

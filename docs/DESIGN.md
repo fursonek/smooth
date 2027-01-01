@@ -236,7 +236,8 @@ knows how long the other program comes back to it. A list that cannot be opened 
 
 Text that looks like an access key, a token or a private key is not remembered (`core/secrets.rs`). The patterns are few and strict: a commit, an address
 or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
-`core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone.
+`core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone. A code in a
+picture is read by `core/qr/read.rs`, and what it says is only copied: where a code leads cannot be seen from outside, so nothing opens by itself.
 
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
