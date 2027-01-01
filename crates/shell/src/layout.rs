@@ -95,14 +95,19 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, width, GAP, margin);
     }
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+        let rest = match p.kind {
+            Island::Pill if !edge.upright() => bar::pill_height(st, ctx.monitor).min(bar::PILL_H),
+            Island::Pill => bar::PILL_H,
+            _ => bar::H,
+        };
         let deep = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill && !edge.upright() => bar::pill_height(st, ctx.monitor),
             _ => rest,
         };
         // Panels grow away from the edge.
-        (p.kind, edge.place((ctx.w, ctx.h), Seat { at: p.x, len: p.w, off: margin + (bar::PILL_H - rest) / 2.0, deep }))
+        let off = if grown.is_some_and(|(i, _)| i == p.kind) && p.kind == Island::Pill { margin } else { margin + (bar::PILL_H - rest) / 2.0 };
+        (p.kind, edge.place((ctx.w, ctx.h), Seat { at: p.x, len: p.w, off, deep }))
     };
     let mut out: Vec<_> = placed.into_iter().map(place).collect();
     if edge.upright() && !st.pill_away(ctx.monitor) {
@@ -127,7 +132,8 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
         Some((_, r)) => {
             let most = (edge.turn(screen).0 - margin - len).max(margin);
             let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(margin, most);
-            *r = edge.place(screen, Seat { at, len, off: margin, deep });
+            let off = margin + (bar::PILL_H - deep.min(bar::PILL_H)) / 2.0;
+            *r = edge.place(screen, Seat { at, len, off, deep });
         }
         None if tells_beside(st, ctx.monitor) => all.push((Island::Pill, edge.place(screen, Seat { at: alone(st, ctx, len), len, off: strip(st), deep }))),
         None => {}
@@ -136,7 +142,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
-    let pill = if st.cfg.bar.edge.upright() { bar::PILL_H } else { bar::pill_height(st, monitor) };
+    let pill = if st.cfg.bar.edge.upright() { bar::PILL_H } else { bar::pill_height(st, monitor).max(bar::PILL_H) };
     st.cfg.bar.distance + pill + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
 }
 /// How tall a panel of an island can be.
@@ -303,7 +309,18 @@ mod tests {
         st.cfg.pill.at_rest = AtRest::Weather;
         assert_eq!(width(&st), date);
         st.cfg.pill.at_rest = AtRest::Dot;
-        assert_eq!(width(&st), bar::PILL_H);
+        assert_eq!(width(&st), bar::H);
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            let all = islands(&st, &sh, &mut ctx, None);
+            let seat = |i: Island| edge.seat((ctx.w, ctx.h), all.iter().find(|p| p.0 == i).unwrap().1);
+            let (dot, status) = (seat(Island::Pill), seat(Island::Status));
+            assert_eq!((dot.len, dot.deep, dot.off), (bar::H, bar::H, status.off), "{edge:?}");
+        }
+        st.cfg.bar.edge = Edge::Bottom;
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert_eq!(islands(&st, &sh, &mut ctx, None).iter().find(|p| p.0 == Island::Pill).unwrap().1.h, bar::PILL_H);
+        st.volume_until = None;
 
         st.cfg.pill.at_rest = AtRest::Nothing;
         let mut shown = |st: &State, grown| islands(st, &sh, &mut ctx, grown).iter().any(|i| i.0 == Island::Pill);

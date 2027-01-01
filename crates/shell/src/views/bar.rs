@@ -46,7 +46,13 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
         let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
         let h = match i {
-            Island::Pill if down => PILL_H,
+            Island::Pill if down => {
+                if dot_at_rest(st, &st.pill(ctx.monitor)) {
+                    H
+                } else {
+                    PILL_H
+                }
+            }
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
@@ -112,21 +118,28 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     island(&mut f, st, ctx, i);
     f.size()
 }
+/// Whether the pill is resting as a single dot, so it aligns with the other islands.
+fn dot_at_rest(st: &State, what: &Pill) -> bool {
+    *what == Pill::Idle && st.cfg.pill.at_rest == AtRest::Dot
+}
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
-    brief(&mut f, st, st.pill_rest());
+    let what = st.pill_rest();
+    let h = if dot_at_rest(st, &what) { H } else { PILL_H };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, down: true };
+    brief(&mut f, st, what);
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_height(st, ctx.monitor), down: false };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
         Pill::Toast => 62.0,
+        what if dot_at_rest(st, &what) => H,
         _ => PILL_H,
     }
 }
@@ -1268,8 +1281,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
-            // As round as it gets.
-            (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            // As round as it gets, and the same height as the islands beside it.
+            (AtRest::Dot, _) => f.add(H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
             (AtRest::Weather, Some(w)) => {
                 f.gap(16.0);
                 f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
@@ -1562,7 +1575,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 f.text(&st.day_number(day), 17.0, 600, c.text);
                 f.gap(9.0);
             }
-            _ => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            _ => f.add(f.h, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
         },
         Pill::Agents => {
             let list = st.busy_agents();
