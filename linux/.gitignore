@@ -1,0 +1,14 @@
+/.dev/
+/target/
+/artifacts/
+__pycache__/
+*.py[cod]
+*.swp
+*.swo
+*.bak
+.env
+.env.*
+clipboard.key
+stash*.json
+*.local.toml
+*.log

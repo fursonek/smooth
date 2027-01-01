@@ -1,0 +1,96 @@
+name: linux-security
+
+on:
+  push:
+    branches: ["linux/**", "main"]
+    paths:
+      - "linux/**"
+      - ".github/workflows/linux-security.yml"
+      - ".gitleaks.toml"
+  pull_request:
+    paths:
+      - "linux/**"
+      - ".github/workflows/linux-security.yml"
+      - ".gitleaks.toml"
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
+
+      - name: Install verified cargo-audit and cargo-deny binaries
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o /tmp/cargo-audit.tgz \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz"
+          echo "b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  /tmp/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf /tmp/cargo-audit.tgz --strip-components=1 -C "$HOME/.local/bin" "cargo-audit-x86_64-unknown-linux-gnu-v0.23.0/cargo-audit"
+
+          curl -fsSL -o /tmp/cargo-deny.tar.gz \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz"
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  /tmp/cargo-deny.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/cargo-deny.tar.gz --strip-components=1 -C "$HOME/.local/bin" "cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny"
+
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run cargo-audit
+        working-directory: linux
+        run: cargo-audit audit --ignore RUSTSEC-2026-0192 -f Cargo.lock
+
+      - name: Run cargo-deny (advisories, bans, licenses, sources)
+        working-directory: linux
+        run: cargo-deny check all
+
+  secret-and-python-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install verified gitleaks binary
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C "$HOME/.local/bin" gitleaks
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run gitleaks across repository history
+        run: gitleaks detect --config .gitleaks.toml --no-banner --redact
+
+      - name: Run Bandit on Linux Python scripts (Medium/High)
+        run: |
+          python3 -m pip install --quiet bandit==1.9.4
+          bandit -ll \
+            linux/smooth \
+            linux/extension/annotate \
+            linux/extension/ddc \
+            linux/extension/drag-source \
+            linux/tests/drop-receiver \
+            linux/tests/guard_check.py \
+            linux/tests/meter.py \
+            linux/tests/mixed.py

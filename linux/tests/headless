@@ -1,0 +1,52 @@
+#!/bin/bash
+# Run in a private HOME, runtime directory, dconf, bus and Wayland display.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+base="$PWD"
+mkdir -p artifacts
+run=$(mktemp -d "$base/target/v.XXXXXX")
+export HOME="$run" XDG_DATA_HOME="$run/data" XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache"
+export XDG_RUNTIME_DIR="$run/r" SMOOTH_HOME="$run/smooth" SMOOTH_RENDER="$base/artifacts"
+export SMOOTH_CASES="${*:-bar home start quick settings-look}"
+export SMOOTH_HZ="${SMOOTH_HZ:-60}"
+[[ "$SMOOTH_HZ" =~ ^[1-9][0-9]{1,2}$ ]]
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/gnome-shell/extensions" "$SMOOTH_HOME"
+chmod 700 "$XDG_RUNTIME_DIR"
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XDG_SESSION_ID GNOME_SHELL_SESSION_MODE
+export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland
+export GTK_IM_MODULE=gtk-im-context-simple
+export MUTTER_DEBUG_DUMMY_MODE_SPECS=1920x1080
+uuid=smooth@fursonek.linux
+ext="$XDG_DATA_HOME/gnome-shell/extensions/$uuid"
+mkdir "$ext"
+cp extension/* "$ext/"
+if [[ ${SMOOTH_RELEASE:-0} == 1 ]]; then
+    cp target/package/{smoothd,libsmooth_motion_gi.so,Smooth-1.0.typelib} "$ext/"
+else
+    cp target/debug/{smoothd,libsmooth_motion_gi.so,Smooth-1.0.typelib} "$ext/"
+fi
+cp tests/driver.js "$ext/"
+gsettings set org.gnome.mutter experimental-features "[]"
+gsettings set org.gnome.shell enabled-extensions "['$uuid']"
+gsettings set org.gnome.shell welcome-dialog-last-shown-version '50.1'
+gsettings set org.gnome.desktop.background picture-uri 'file:///usr/share/backgrounds/iryge-Anomaly.png'
+gsettings set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/iryge-Anomaly.png'
+gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
+gsettings set org.gnome.desktop.media-handling automount false
+gsettings set org.gnome.desktop.media-handling automount-open false
+gsettings set org.gnome.desktop.session idle-delay 0
+gsettings set org.gnome.desktop.screensaver lock-enabled false
+echo "$run" > artifacts/last-run
+rm -f artifacts/done
+# The only compositor contacted here is the one started by this bus.
+timeout -k 4 "${SMOOTH_TIMEOUT:-65}" dbus-run-session -- bash -c '
+    gnome-shell --headless --no-x11 --wayland-display smooth-test --force-animations --virtual-monitor "1920x1080@$SMOOTH_HZ" ${SMOOTH_EXTRA_MONITOR:-} &
+    shell=$!
+    trap "kill $shell 2>/dev/null || true" EXIT
+    while kill -0 "$shell" 2>/dev/null && ! test -e "$SMOOTH_RENDER/done"; do sleep 0.3; done
+    kill -TERM "$shell" 2>/dev/null || true
+    wait "$shell"
+' > artifacts/shell.log 2>&1 || { tail -45 artifacts/shell.log; exit 1; }
+test -f artifacts/done
+test "$(cat artifacts/done)" = ok
+if grep -aE "JS ERROR|Smooth daemon:|Extension smooth@|smooth@fursonek.linux/.*js:" artifacts/shell.log; then exit 1; fi

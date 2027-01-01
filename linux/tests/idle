@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p artifacts
+mode=${1:-idle}
+[[ "$mode" == idle || "$mode" == idle-default ]]
+make package
+export SMOOTH_IDLE_SECONDS=${SMOOTH_IDLE_SECONDS:-20}
+rm -f artifacts/idle.pid
+SMOOTH_RELEASE=1 SMOOTH_TIMEOUT=$((SMOOTH_IDLE_SECONDS + 30)) tests/headless "$mode" >"artifacts/$mode.log" 2>&1 &
+testpid=$!
+for _ in {1..90}; do
+    test -f artifacts/idle.pid && break
+    sleep .2
+done
+python3 - <<'PY' | tee "artifacts/$mode-results.txt"
+from pathlib import Path
+import os, time
+p=Path('/proc')/Path('artifacts/idle.pid').read_text().strip()
+def sample(p):
+    fields=(p/'stat').read_text().split()
+    return sum(int(n) for n in fields[13:15])
+shell=p.parent/(p/'stat').read_text().split()[3]
+tasks=[p,shell]
+start=time.monotonic()
+before=[sample(t) for t in tasks]
+time.sleep(int(os.environ['SMOOTH_IDLE_SECONDS']))
+elapsed=time.monotonic()-start
+for t,n in zip(tasks,before):
+    cpu=(sample(t)-n)/os.sysconf('SC_CLK_TCK')/elapsed*100
+    rss=int((t/'statm').read_text().split()[1])*os.sysconf('SC_PAGE_SIZE')/1024**2
+    print((t/'comm').read_text().strip(), f'{elapsed:.1f}s idle, CPU {cpu:.3f}%, RSS {rss:.1f} MiB')
+    if t==p:assert cpu<1
+PY
+wait "$testpid"

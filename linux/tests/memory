@@ -1,0 +1,68 @@
+#!/bin/bash
+# Compare fresh Shell processes. Disabling in-place leaves the extension's JS cached.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target artifacts
+make package >artifacts/memory-build.log 2>&1
+report=$(mktemp "$PWD/artifacts/memory.XXXXXX")
+export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland GSETTINGS_BACKEND=keyfile
+export LIBGL_ALWAYS_SOFTWARE=1 GTK_IM_MODULE=gtk-im-context-simple
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XDG_SESSION_ID GNOME_SHELL_SESSION_MODE SMOOTH_RENDER
+for mode in off on on off off on; do
+    run=$(mktemp -d "$PWD/target/ram.XXXXXX")
+    export HOME="$run" XDG_DATA_HOME="$run/data" XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache"
+    export XDG_RUNTIME_DIR="$run/r" SMOOTH_HOME="$run/smooth" mode
+    mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/gnome-shell/extensions" "$SMOOTH_HOME"
+    chmod 700 "$XDG_RUNTIME_DIR"
+    cp -r target/package "$XDG_DATA_HOME/gnome-shell/extensions/smooth@fursonek.linux"
+    cat > "$SMOOTH_HOME/config.toml" <<'TOML'
+[general]
+size=125.0
+updates=false
+[bar]
+order=['disk','memory','cpu','apps','pill','status','ai']
+hide='always'
+[status]
+keyboard='never'
+keyboard_pill=false
+TOML
+    gsettings set org.gnome.shell enabled-extensions "[]"
+    if [[ $mode == on ]]; then gsettings set org.gnome.shell enabled-extensions "['smooth@fursonek.linux']"; fi
+    gsettings set org.gnome.shell welcome-dialog-last-shown-version '50.1'
+    gsettings set org.gnome.desktop.media-handling automount false
+    gsettings set org.gnome.desktop.media-handling automount-open false
+    gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
+    gsettings set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/iryge-Anomaly.png'
+    timeout -k 4 40 dbus-run-session -- bash -eu -c '
+        gnome-shell --headless --no-x11 --wayland-display smooth-memory --virtual-monitor 1920x1080@144 >"$HOME/shell.log" 2>&1 &
+        shell=$!
+        trap "kill $shell 2>/dev/null || true" EXIT
+        gdbus wait --session --timeout=15 org.gnome.Shell
+        sleep 7
+        if [[ $mode == on ]]; then pgrep -x -P "$shell" smoothd >/dev/null; fi
+        for i in 1 2 3; do
+            awk -v mode="$mode" -v pid="$shell" "/^Rss:/ {rss=\$2} /^Pss:/ {pss=\$2} /^Private_(Clean|Dirty):/ {uss+=\$2} END {print mode,pid,rss,pss,uss}" /proc/"$shell"/smaps_rollup
+            sleep 1
+        done
+        kill -TERM "$shell"
+        wait "$shell"
+    ' >"$run/session.log" 2>&1
+    grep -E '^(off|on) [0-9]+ [0-9]+ [0-9]+ [0-9]+$' "$run/session.log" | tee -a "$report"
+done
+python3 - "$report" <<'PY'
+import sys
+from statistics import median
+
+samples = {'off': [], 'on': []}
+with open(sys.argv[1]) as run:
+    for line in run:
+        mode, pid, *counts = line.split()
+        samples[mode].append([int(x)/1024 for x in counts])
+print('Median GNOME Shell memory (MiB), RSS / PSS / private')
+results = {}
+for mode, rows in samples.items():
+    assert len(rows) == 9
+    results[mode] = [median(column) for column in zip(*rows)]
+    print(mode, *(round(n, 1) for n in results[mode]))
+print('Change', *(round(a-b, 1) for a,b in zip(results['on'],results['off'])))
+PY

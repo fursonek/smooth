@@ -1,0 +1,34 @@
+# cargo-deny configuration for the Smooth Linux port (smoothd).
+# Keep dependency sources, licenses, and advisories audited in CI.
+
+[advisories]
+# RUSTSEC-2026-0192: `ttf-parser` 0.25.1 is marked unmaintained (no patched
+# release). In smoothd it is used solely in `src/painter.rs::symbol_offset()`
+# to read glyph metrics from the trusted, compile-time embedded
+# `extension/SmoothSymbols.ttf` asset; it never parses untrusted input.
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser parses only the compile-time bundled SmoothSymbols.ttf; no patched release exists. Track migration to skrifa." },
+]
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "GPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "0BSD",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

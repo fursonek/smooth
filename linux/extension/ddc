@@ -1,0 +1,44 @@
+#!/usr/bin/python3
+"""Only address the I²C bus belonging to this exact active DRM connector."""
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+def bus_for(connector):
+    if not re.fullmatch(r"[\w.-]+", connector):
+        return None
+    buses = set()
+    for card in Path("/sys/class/drm").glob("card[0-9]*-"+connector):
+        if not re.fullmatch(r"card\d+-"+re.escape(connector), card.name):
+            continue
+        if (card/"status").read_text().strip() != "connected":
+            continue
+        target = (card/"ddc").resolve().name
+        if re.fullmatch(r"i2c-\d+", target):
+            buses.add(target[4:])
+    return next(iter(buses)) if len(buses) == 1 else None
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        return 2
+    bus = bus_for(sys.argv[1])
+    if not bus:
+        return 1
+    def ddc(*args):
+        return subprocess.run(["ddcutil", "--bus", bus, "--terse", *args], capture_output=True, text=True, timeout=6, check=True).stdout
+    if len(sys.argv)==3:
+        ddc("setvcp", "10", str(max(0,min(65535,int(sys.argv[2])))))
+        return 0
+    match = re.search(r"VCP\s+10\s+C\s+(\d+)\s+(\d+)", ddc("getvcp","10"))
+    if not match:
+        return 1
+    print(json.dumps([int(v) for v in match.groups()]))
+    return 0
+
+if __name__=="__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.SubprocessError):
+        sys.exit(1)

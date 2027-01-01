@@ -1,0 +1,95 @@
+name: linux-ci
+
+on:
+  push:
+    branches: ["linux/**", "main"]
+    paths:
+      - "linux/**"
+      - "crates/core/**"
+      - "crates/motion/**"
+      - "crates/shapes/**"
+      - "crates/compose/src/reading.rs"
+      - "crates/platform/src/calendars.rs"
+      - "crates/platform/src/audio.rs"
+      - ".github/workflows/linux-ci.yml"
+  pull_request:
+    paths:
+      - "linux/**"
+      - "crates/core/**"
+      - "crates/motion/**"
+      - "crates/shapes/**"
+      - "crates/compose/src/reading.rs"
+      - "crates/platform/src/calendars.rs"
+      - "crates/platform/src/audio.rs"
+      - ".github/workflows/linux-ci.yml"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            gobject-introspection \
+            libgirepository-2.0-dev \
+            libpango1.0-dev \
+            libcairo2-dev \
+            libpulse-dev \
+            fonts-ubuntu \
+            desktop-file-utils \
+            shellcheck
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            linux -> target
+
+      - name: Verify formatting and Clippy
+        run: |
+          cargo fmt --check
+          cargo clippy --bins --lib --locked -- -D warnings
+
+      - name: Run Rust unit and protocol tests
+        run: make test
+
+      - name: Build release package and native guard with -Werror
+        run: |
+          CFLAGS="-O2 -Wall -Wextra -Werror" make package
+          test -x target/package/smoothd
+          test -x target/package/smooth-guard
+          test -f target/package/libsmooth_motion_gi.so
+          test -f target/package/Smooth-1.0.typelib
+
+      - name: Check Python syntax and shell scripts
+        run: |
+          python3 -m py_compile smooth extension/annotate extension/ddc extension/drag-source tests/drop-receiver tests/guard_check.py tests/meter.py tests/mixed.py
+          shellcheck -S warning scripts/build-deb.sh tests/audio tests/baseline tests/headless tests/idle tests/memory tests/rollback tests/views
+
+      - name: Verify JavaScript syntax
+        run: |
+          for f in extension/*.js tests/driver.js; do
+            node --check --input-type=module < "$f"
+          done

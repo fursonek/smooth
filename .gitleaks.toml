@@ -1,0 +1,18 @@
+# Gitleaks configuration for Smooth (unofficial Linux port).
+# Extends default rules and allowlists ONLY verified synthetic test fixtures
+# and non-secret symbol comparisons.
+title = "Smooth gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Verified upstream synthetic test fixtures and non-secret code"
+paths = [
+  '''^crates/core/src/secrets\.rs$''',
+  '''^crates/platform/src/net\.rs$''',
+]
+stopwords = [
+  "Clutter.KEY_1",
+  "XChaCha20Poly1305",
+]

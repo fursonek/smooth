@@ -1,0 +1,26 @@
+#!/usr/bin/python3
+"""Test window for a native cross-client drop on the private Wayland display."""
+import os
+import gi
+from pathlib import Path
+gi.require_version("Gtk","4.0")
+from gi.repository import Gtk, Gdk, Gio, GObject
+
+def activate(app):
+    window=Gtk.ApplicationWindow(application=app,title='Smooth drop receiver',default_width=435,default_height=460)
+    label=Gtk.Label(label='Drop a test clip here')
+    files = os.getenv("SMOOTH_DROP_FILE") == "1"
+    def drop(widget, value, x, y):
+        if files:
+            value = value.get_files()[0].get_path()
+        label.set_label(str(value))
+        Path(os.environ['SMOOTH_HOME'],'dropped').write_text(str(value))
+        return True
+    target=Gtk.DropTarget.new(Gdk.FileList if files else GObject.TYPE_STRING,Gdk.DragAction.COPY)
+    target.connect('drop',drop)
+    label.add_controller(target)
+    window.set_child(label)
+    window.present()
+app=Gtk.Application(application_id='linux.fursonek.Smooth.Receiver',flags=Gio.ApplicationFlags.NON_UNIQUE)
+app.connect('activate',activate)
+app.run([])

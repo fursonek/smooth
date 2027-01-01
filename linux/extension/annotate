@@ -1,0 +1,128 @@
+#!/usr/bin/python3
+"""Edit a screenshot at its original resolution. Only Apply returns a PNG."""
+import base64
+import io
+import math
+import sys
+
+import cairo
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, Gtk
+
+class Editor(Gtk.ApplicationWindow):
+    def __init__(self, app, source):
+        super().__init__(application=app, title="Smooth • Annotate", default_width=960, default_height=680)
+        self.image = cairo.ImageSurface.create_from_png(source)
+        self.ops = []
+        self.redo = []
+        self.offset = (0, 0, 1)
+        self.mode = Gtk.DropDown.new_from_strings(["Pen", "Arrow", "Rectangle", "Highlight", "Redact"])
+        self.colors = Gtk.DropDown.new_from_strings(["Red", "Gold", "Teal", "White", "Black"])
+        self.width = Gtk.SpinButton.new_with_range(1, 80, 1)
+        self.width.set_value(5)
+        head = Gtk.HeaderBar()
+        self.set_titlebar(head)
+        for control in (self.mode, self.colors, self.width):
+            head.pack_start(control)
+        for name, action in [("Apply", self.apply), ("Redo", self.forward), ("Undo", self.back)]:
+            button = Gtk.Button(label=name)
+            button.connect("clicked", action)
+            if name == "Apply":
+                button.add_css_class("suggested-action")
+            head.pack_end(button)
+        self.canvas = Gtk.DrawingArea()
+        self.canvas.set_draw_func(self.draw)
+        self.set_child(self.canvas)
+        gesture = Gtk.GestureDrag()
+        gesture.connect("drag-begin", self.begin)
+        gesture.connect("drag-update", self.update)
+        self.canvas.add_controller(gesture)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self.key)
+        self.add_controller(keys)
+
+    def key(self, control, key, code, state):
+        if key == Gdk.KEY_Escape:
+            self.close()
+        elif state & Gdk.ModifierType.CONTROL_MASK and key == Gdk.KEY_z:
+            self.back()
+        elif state & Gdk.ModifierType.CONTROL_MASK and key == Gdk.KEY_s:
+            self.apply()
+        else:
+            return False
+        return True
+
+    def back(self, *_):
+        if self.ops:
+            self.redo.append(self.ops.pop())
+            self.canvas.queue_draw()
+
+    def forward(self, *_):
+        if self.redo:
+            self.ops.append(self.redo.pop())
+            self.canvas.queue_draw()
+
+    def begin(self, gesture, x, y):
+        dx, dy, z = self.offset
+        point = ((x-dx)/z, (y-dy)/z)
+        self.redo.clear()
+        self.ops.append((self.mode.get_selected(), self.colors.get_selected(), self.width.get_value(), [point, point]))
+
+    def update(self, gesture, dx, dy):
+        if self.ops:
+            points = self.ops[-1][-1]
+            z = self.offset[-1]
+            points.append((points[0][0]+dx/z, points[0][1]+dy/z))
+            self.canvas.queue_draw()
+
+    def draw(self, area, cr, w, h):
+        iw, ih = self.image.get_width(), self.image.get_height()
+        z = min(w/iw, h/ih)
+        self.offset = ((w-iw*z)/2, (h-ih*z)/2, z)
+        cr.translate(*self.offset[:2])
+        cr.scale(z, z)
+        self.paint(cr)
+
+    def paint(self, cr):
+        cr.set_source_surface(self.image)
+        cr.paint()
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        for mode, color, width, points in self.ops:
+            rgb = [(1, .12, .22), (1, .78, .04), (0, .75, .68), (1, 1, 1), (0, 0, 0)][color]
+            cr.set_source_rgba(*rgb, .38 if mode == 3 else 1)
+            cr.set_line_width(width * (4 if mode == 3 else 1))
+            x, y = points[0]
+            u, v = points[-1]
+            cr.move_to(x, y)
+            if mode in (0, 3):
+                for point in points:
+                    cr.line_to(*point)
+            elif mode == 1:
+                cr.line_to(u, v)
+                angle = math.atan2(v-y, u-x)
+                for a in (angle-.48, angle+.48):
+                    cr.move_to(u, v)
+                    cr.line_to(u-4*width*math.cos(a), v-4*width*math.sin(a))
+            else:
+                cr.rectangle(x, y, u-x, v-y)
+                if mode == 4:
+                    cr.set_source_rgb(0, 0, 0)
+                    cr.fill()
+            cr.stroke()
+
+    def apply(self, *_):
+        output = cairo.ImageSurface(cairo.FORMAT_ARGB32, self.image.get_width(), self.image.get_height())
+        self.paint(cairo.Context(output))
+        buf = io.BytesIO()
+        output.write_to_png(buf)
+        print(base64.b64encode(buf.getvalue()).decode("ascii"))
+        self.close()
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(2)
+    app = Gtk.Application(application_id="linux.fursonek.Smooth.Annotate", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.connect("activate", lambda app: Editor(app, sys.argv[1]).present())
+    app.run([])

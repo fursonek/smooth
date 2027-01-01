@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<repository version="1.2" xmlns="http://www.gtk.org/introspection/core/1.0"
+ xmlns:c="http://www.gtk.org/introspection/c/1.0">
+ <namespace name="Smooth" version="1.0" shared-library="libsmooth_motion_gi.so"
+   c:identifier-prefixes="Smooth" c:symbol-prefixes="smooth">
+  <function name="sample" c:identifier="smooth_sample">
+   <return-value transfer-ownership="none"><type name="none" c:type="void"/></return-value>
+   <parameters>
+    <parameter name="omega" transfer-ownership="none"><type name="gfloat"/></parameter>
+    <parameter name="zeta" transfer-ownership="none"><type name="gfloat"/></parameter>
+    <parameter name="from" transfer-ownership="none"><type name="gfloat"/></parameter>
+    <parameter name="velocity" transfer-ownership="none"><type name="gfloat"/></parameter>
+    <parameter name="target" transfer-ownership="none"><type name="gfloat"/></parameter>
+    <parameter name="elapsed" transfer-ownership="none"><type name="gfloat"/></parameter>
+    <parameter name="x" direction="out" transfer-ownership="none"><type name="gfloat" c:type="float*"/></parameter>
+    <parameter name="v" direction="out" transfer-ownership="none"><type name="gfloat" c:type="float*"/></parameter>
+   </parameters>
+  </function>
+ </namespace>
+</repository>

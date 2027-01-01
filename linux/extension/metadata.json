@@ -1,0 +1,9 @@
+{
+    "uuid": "smooth@fursonek.linux",
+    "name": "Smooth",
+    "description": "Smooth 0.7.1 for GNOME Shell, with the native smoothd backend",
+    "shell-version": ["50"],
+    "session-modes": ["user", "unlock-dialog"],
+    "version": 13,
+    "url": "https://github.com/fursonek/smooth"
+}

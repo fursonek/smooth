@@ -3,6 +3,8 @@
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
+> **Unofficial Linux port:** This fork also includes an independent, unofficial community port for **Ubuntu / GNOME Shell 50 / Wayland** under [`linux/`](linux/README.md). The upstream Windows 11 implementation, crates, license (`GPL-3.0-only` / `MIT OR Apache-2.0`), and repository history are preserved unchanged. See [`linux/SECURITY.md`](linux/SECURITY.md) and [`linux/THIRD_PARTY_NOTICES.md`](linux/THIRD_PARTY_NOTICES.md) for details.
+
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program

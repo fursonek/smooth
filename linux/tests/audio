@@ -1,0 +1,33 @@
+#!/bin/bash
+# Real playback to a private null sink. The policy-only profile never loads
+# hardware, Bluetooth, camera or microphone devices.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p artifacts target
+run=$(mktemp -d "$PWD/target/audio.XXXXXX")
+export HOME="$run" XDG_DATA_HOME="$run/data" XDG_CACHE_HOME="$run/cache"
+export XDG_CONFIG_HOME="$run/config" XDG_RUNTIME_DIR="$run/r" XDG_STATE_HOME="$run/state"
+export PIPEWIRE_RUNTIME_DIR="$run/r" PIPEWIRE_REMOTE=pipewire-0 PULSE_SERVER="unix:$run/r/pulse/native"
+unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY DISPLAY PULSE_SINK PULSE_SOURCE SESSION_MANAGER
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/pipewire/pipewire-pulse.conf.d"
+chmod 700 "$XDG_RUNTIME_DIR"
+cat > "$XDG_CONFIG_HOME/pipewire/pipewire-pulse.conf.d/90-smooth.conf" <<'CONF'
+pulse.cmd = [
+    { cmd = "load-module" args = "module-null-sink sink_name=smooth_test rate=48000" }
+]
+CONF
+timeout -k 3 24 dbus-run-session -- bash -eu -c '
+    pipewire >"$HOME/pw.log" 2>&1 &
+    server=$!
+    for i in {1..40}; do test -S "$XDG_RUNTIME_DIR/pipewire-0" && break; sleep .05; done
+    test -S "$XDG_RUNTIME_DIR/pipewire-0"
+    wireplumber --profile=policy >"$HOME/wp.log" 2>&1 &
+    policy=$!
+    pipewire-pulse >"$HOME/pulse.log" 2>&1 &
+    pulse=$!
+    trap "kill $pulse $policy $server 2>/dev/null || true" EXIT
+    for i in {1..40}; do test -S "$XDG_RUNTIME_DIR/pulse/native" && break; sleep .05; done
+    test -S "$XDG_RUNTIME_DIR/pulse/native"
+    sleep .8
+    python3 tests/meter.py
+' | tee artifacts/audio-results.txt

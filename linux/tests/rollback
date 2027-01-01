@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p artifacts
+make package
+run=$(mktemp -d "$PWD/target/rollback.XXXXXX")
+export HOME="$run" XDG_DATA_HOME="$run/data" XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache"
+export XDG_RUNTIME_DIR="$run/r" SMOOTH_HOME="$run/smooth"
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XDG_SESSION_ID GNOME_SHELL_SESSION_MODE SMOOTH_RENDER
+export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=dconf
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/gnome-shell/extensions" "$SMOOTH_HOME"
+chmod 700 "$XDG_RUNTIME_DIR"
+cp -r target/package "$XDG_DATA_HOME/gnome-shell/extensions/smooth@fursonek.linux"
+timeout -k 4 95 dbus-run-session -- bash -eu -c '
+    gsettings set org.gnome.desktop.media-handling automount false
+    gsettings set org.gnome.mutter experimental-features "[]"
+    gsettings set org.gnome.shell welcome-dialog-last-shown-version "50.1"
+    gsettings set org.gnome.shell enabled-extensions "[\"ubuntu-dock@ubuntu.com\"]"
+    # Ubuntu mode starts its dock independently of enabled-extensions. Keep
+    # AppIndicators in the test, but avoid starting the desktop file manager
+    # or snap services on this isolated session bus.
+    gsettings set org.gnome.shell disabled-extensions "[\"ding@rastersoft.com\",\"tiling-assistant@ubuntu.com\",\"snapd-prompting@canonical.com\",\"snapd-search-provider@canonical.com\",\"web-search-provider@ubuntu.com\"]"
+    gnome-shell --headless --mode=ubuntu --no-x11 --wayland-display rollback --virtual-monitor 1920x1080@60 >artifacts/rollback-shell.log 2>&1 &
+    shell=$!
+    trap "kill $shell 2>/dev/null || true" EXIT
+    gdbus wait --session --timeout=15 org.gnome.Shell
+    sleep 2
+    python3 tests/guard_check.py
+    kill -TERM "$shell";wait "$shell"
+' >artifacts/rollback.log 2>&1 || { tail -30 artifacts/rollback.log; exit 1; }
+grep -a 'PASS' artifacts/rollback.log
+if grep -aE 'JS ERROR|Smooth daemon:|Extension smooth@|smooth@fursonek.linux/.*js:' artifacts/rollback-shell.log; then exit 1; fi

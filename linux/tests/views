@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+make debug
+views=(bar home dark light de ru live wallpaper solid floating expanding calm morph reverse all
+       widget-cpu widget-memory widget-network widget-disk widget-github widget-screentime
+       widget-ai widget-wallpaper quick wifi bluetooth sound power tray settings settings-look
+       settings-bar settings-home settings-alerts settings-keys settings-search settings-ai
+       settings-feeds settings-privacy settings-about todo month notes media player timer osd
+       privacy toast otp code hop magnify top hidden reveal reduced)
+SMOOTH_TIMEOUT=125 tests/headless "${views[@]}"
+cp artifacts/manifest.json artifacts/views.json
+cp artifacts/shell.log artifacts/views.log
+SMOOTH_TIMEOUT=100 SMOOTH_WINDOWS=1 tests/headless bar move-window fullscreen preview minimized switcher start search calc clips clips-pictures flight shot menu keys jpeg hidden-media quiet
+cp artifacts/bar.png artifacts/with-windows.png
+cp artifacts/manifest.json artifacts/windows.json
+cp artifacts/shell.log artifacts/windows.log
+for size in small normal large larger; do
+    SMOOTH_SHOWCASE=1 SMOOTH_SIZE="$size" tests/headless quick-icons
+    cp artifacts/shell.log "artifacts/center-$size.log"
+    cp artifacts/detail-quick-icons.png "artifacts/center-$size.png"
+done
+SMOOTH_TIMEOUT=38 tests/headless drag
+cp artifacts/manifest.json artifacts/drag.json
+cp artifacts/shell.log artifacts/drag.log
+SMOOTH_TIMEOUT=60 SMOOTH_EXTRA_MONITOR='--virtual-monitor 3840x2160@60' tests/headless bar home
+cp artifacts/manifest.json artifacts/mixed.json
+cp artifacts/shell.log artifacts/mixed.log
+cp artifacts/home.png artifacts/multi.png

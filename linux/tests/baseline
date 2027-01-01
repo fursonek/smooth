@@ -1,0 +1,29 @@
+#!/bin/bash
+# Compare Mutter and Shell diagnostics with no third-party extensions loaded.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target artifacts
+run=$(mktemp -d "$PWD/target/baseline.XXXXXX")
+export HOME="$run" XDG_DATA_HOME="$run/data" XDG_CONFIG_HOME="$run/config" XDG_CACHE_HOME="$run/cache"
+export XDG_RUNTIME_DIR="$run/r"
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XDG_SESSION_ID GNOME_SHELL_SESSION_MODE
+export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+gsettings set org.gnome.shell enabled-extensions "[]"
+gsettings set org.gnome.mutter experimental-features "[]"
+gsettings set org.gnome.shell welcome-dialog-last-shown-version '50.1'
+gsettings set org.gnome.desktop.media-handling automount false
+gsettings set org.gnome.desktop.media-handling automount-open false
+timeout -k 4 38 dbus-run-session -- bash -eu -c '
+    gnome-shell --headless --no-x11 --wayland-display baseline --force-animations --virtual-monitor 1920x1080@60 --virtual-monitor 3840x2160@60 &
+    shell=$!
+    trap "kill $shell 2>/dev/null || true" EXIT
+    gdbus wait --session --timeout=15 org.gnome.Shell
+    sleep 2
+    python3 tests/mixed.py
+    sleep 3
+    kill -TERM "$shell"
+    wait "$shell"
+' >artifacts/baseline.log 2>&1
+grep -aE '^\(gnome-shell.*(WARNING|CRITICAL|JS ERROR)' artifacts/baseline.log | cut -c1-180 || true

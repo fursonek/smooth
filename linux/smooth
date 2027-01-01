@@ -1,0 +1,352 @@
+#!/usr/bin/python3
+"""User-session installer and crash guard for Smooth. No root or system files."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import tomllib
+
+from gi.repository import Gio, GLib
+
+os.umask(0o077)
+UUID = 'smooth@fursonek.linux'
+DOCK = 'ubuntu-dock@ubuntu.com'
+BASE = Path(__file__).resolve().parent
+SYSTEM_ROOT = Path('/usr/share/gnome-shell/extensions')/UUID
+SYSTEM_INSTALL = BASE == SYSTEM_ROOT
+DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
+ROOT = SYSTEM_ROOT if SYSTEM_INSTALL else DATA/'gnome-shell/extensions'/UUID
+LINK = Path('/usr/bin/smooth') if SYSTEM_INSTALL else Path.home()/'.local/bin/smooth'
+ENTRY = DATA/'applications/smooth-linux.desktop'
+START = CONFIG/'autostart/smooth.desktop'
+RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
+RUN = RUNTIME/'smooth-session.json'
+SAVED = DATA/'smooth/dock.json'
+SHELL = Gio.Settings.new('org.gnome.shell')
+OPTIONS = ('enabled-extensions', 'disabled-extensions')
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+TOKEN_RE = re.compile(r'^[0-9a-f]{32}$')
+
+def valid_token(token):
+    return isinstance(token, str) and bool(TOKEN_RE.fullmatch(token))
+
+def load(path, ignore_corrupt=False):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (json.JSONDecodeError, OSError):
+        if ignore_corrupt:
+            return {}
+        raise
+
+def locked():
+    lock = (RUNTIME/'smooth.lock').open('a')
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+def dbus(method, name=UUID):
+    result = Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync('org.gnome.Shell.Extensions', '/org/gnome/Shell/Extensions',
+        'org.gnome.Shell.Extensions', method, GLib.Variant('(s)', (name,)), None,
+        Gio.DBusCallFlags.NONE, 6000, None)
+    return result.unpack()
+
+def change(values):
+    SHELL.delay()
+    for k, names in values.items():
+        if not SHELL.set_strv(k, names):
+            SHELL.revert()
+            raise RuntimeError('The desktop did not accept '+k)
+    SHELL.apply()
+    Gio.Settings.sync()
+
+def restore(token=None):
+    if token is not None and not valid_token(token):
+        return
+    with locked():
+        saved = load(SAVED)
+        saved_token = saved.get('token')
+        if not saved or not valid_token(saved_token) or (token and token != saved_token):
+            return
+        while GLib.MainContext.default().iteration(False):
+            pass
+        # Restore just our two memberships, preserving any unrelated changes.
+        changes = {}
+        for k in OPTIONS:
+            old = saved[k]
+            names = [n for n in SHELL.get_strv(k) if n not in (UUID, DOCK)]
+            for idx,n in enumerate(old):
+                if n in (UUID, DOCK):
+                    names.insert(min(idx,len(names)), n)
+            changes[k] = names
+        change(changes)
+        for k, names in changes.items():
+            if SHELL.get_strv(k) != names:
+                raise RuntimeError('Could not verify dock recovery. Retaining '+str(SAVED))
+        RUN.unlink(missing_ok=True)
+        SAVED.unlink()
+        trial=RUNTIME/('smooth-trial-'+saved_token)
+        if saved.get('trial') and trial.is_dir() and not trial.is_symlink():
+            shutil.rmtree(trial,ignore_errors=True)
+        (RUNTIME/('smooth-'+saved_token+'.ready')).unlink(missing_ok=True)
+
+def guard(token):
+    if not valid_token(token):
+        return
+    # This process belongs to a separate session. It blocks in poll, surviving
+    # the parent, the Shell extension, and SIGKILL of smoothd.
+    ready = RUNTIME/('smooth-'+token+'.ready')
+    try:
+        deadline = time.monotonic()+24
+        while time.monotonic()<deadline:
+            if not ready.is_file():
+                if load(RUN, ignore_corrupt=True).get('token')!=token:
+                    return
+                time.sleep(.08)
+                continue
+            message = load(ready, ignore_corrupt=True)
+            if message.get('token')==token and 'pid' in message:
+                pid = int(message['pid'])
+                if pid <= 1:
+                    time.sleep(.08)
+                    continue
+                fd = os.pidfd_open(pid)
+                # Replace the interpreter while idle. Passing the already-open
+                # pidfd avoids a race with process exit and PID reuse.
+                try:
+                    os.set_inheritable(fd, True)
+                    os.execv(ROOT/'smooth-guard', ['smooth-guard',str(fd),str(ROOT/'smooth'),token])
+                except OSError:
+                    # Retain crash recovery if the native helper is unavailable.
+                    os.set_inheritable(fd, False)
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                poller.poll()
+                os.close(fd)
+                break
+    finally:
+        recover(token)
+
+def recover(token):
+    for wait in (0,1,3,10,30,60,120,180,240):
+        try:
+            if wait:
+                time.sleep(wait)
+            restore(token)
+            return
+        except (GLib.Error,OSError,RuntimeError):
+            continue
+
+def spawn_guard(token):
+    # On Ubuntu an XDG autostart entry can be a transient systemd service.
+    # setsid alone would leave the watchdog in the launcher's cgroup, where
+    # systemd could reap it as soon as the launcher returns.
+    command=[str(ROOT/'smooth'),'--guard',token]
+    if (RUNTIME/'systemd/private').is_socket() and shutil.which('systemd-run'):
+        env=['--setenv='+key+'='+os.environ[key] for key in
+             ('XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS')
+             if key in os.environ]
+        task=subprocess.run(['systemd-run','--user','--quiet','--collect',
+                             '--property=Type=exec','--unit=smooth-guard-'+token,
+                             *env,'--',*command])
+        if task.returncode==0:
+            return
+    subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+def autostart(on):
+    if on:
+        if START.exists() and str(LINK) not in START.read_text():
+            raise SystemExit('Existing login entry preserved at '+str(START))
+        write(START, '[Desktop Entry]\nType=Application\nName=Smooth\nExec="'+str(LINK)+'" --login\nX-GNOME-Autostart-enabled=true\n')
+    elif START.exists() and str(LINK) in START.read_text():
+        START.unlink()
+
+def register_app():
+    if SYSTEM_INSTALL:
+        return
+    if ENTRY.exists() and 'X-Smooth-Managed=true' not in ENTRY.read_text():
+        return
+    write(ENTRY, f'[Desktop Entry]\nType=Application\nName=Smooth\nComment=Start the Smooth taskbar\nExec="{LINK}"\nIcon=preferences-desktop\nCategories=Utility;\nX-Smooth-Managed=true\n')
+
+def install():
+    if SYSTEM_INSTALL:
+        print('Smooth is installed system-wide by your package manager.')
+        print('Sign out and back in once, then run: smooth --autostart on')
+        return
+    if BASE==ROOT:
+        register_app()
+        return
+    assets = BASE/'extension'
+    if not assets.exists():
+        raise SystemExit('Install from the source checkout.')
+    subprocess.run(['make','package'],cwd=BASE,check=True)
+    if ROOT.exists() and not (ROOT/'.smooth-linux').exists():
+        raise SystemExit('Existing extension left intact at '+str(ROOT))
+    if (LINK.exists() or LINK.is_symlink()) and LINK.resolve() != ROOT/'smooth':
+        raise SystemExit('Existing launcher left intact at '+str(LINK))
+    ROOT.parent.mkdir(parents=True,exist_ok=True)
+    tmp=ROOT.with_name('.smooth-'+uuid.uuid4().hex)
+    shutil.copytree(BASE/'target/package',tmp)
+    old=tmp.with_name(tmp.name+'.old')
+    if ROOT.exists():
+        ROOT.rename(old)
+    try:
+        tmp.rename(ROOT)
+    except Exception:
+        if old.exists():
+            old.rename(ROOT)
+        raise
+    if old.exists():
+        shutil.rmtree(old)
+    LINK.parent.mkdir(parents=True,exist_ok=True)
+    if not LINK.is_symlink():
+        LINK.symlink_to(ROOT/'smooth')
+    register_app()
+    print('Installed',LINK)
+
+def wait_inactive():
+    for _ in range(100):
+        while GLib.MainContext.default().iteration(False):
+            pass
+        if dbus('GetExtensionInfo')[0].get('state') not in (1,8,9):
+            return
+        time.sleep(.08)
+    raise SystemExit('GNOME is still changing extensions. Dock settings restored.')
+
+def start(trial):
+    if not (ROOT/'.smooth-linux').exists():
+        install()
+    if load(SAVED):
+        restore()
+        wait_inactive()
+    if not dbus('GetExtensionInfo')[0]:
+        raise SystemExit('GNOME has not registered Smooth yet. Sign out and back in, then run smooth. The dock is unchanged.')
+    if SHELL.get_boolean('disable-user-extensions'):
+        raise SystemExit('User extensions are disabled in this GNOME session. Dock unchanged.')
+    token=uuid.uuid4().hex
+    home=os.getenv('SMOOTH_HOME','')
+    conf=(Path(home) if home else CONFIG/'smooth')/'config.toml'
+    replace=not trial
+    if conf.is_file() and not trial:
+        try:
+            replace=tomllib.loads(conf.read_text()).get('general',{}).get('replace_taskbar',True) is not False
+        except (tomllib.TOMLDecodeError,UnicodeError,AttributeError):
+            pass
+    if trial:
+        tmp=RUNTIME/('smooth-trial-'+token)
+        tmp.mkdir(mode=0o700)
+        if conf.is_file():
+            shutil.copyfile(conf,tmp/'config.toml')
+        home=str(tmp)
+    with locked():
+        before={k:list(SHELL.get_strv(k)) for k in OPTIONS}
+        if UUID in before[OPTIONS[0]] and UUID not in before[OPTIONS[1]]:
+            raise SystemExit('Smooth already enabled outside the launcher. Disable it before starting a managed session.')
+        state=dict(token=token,trial=trial,home=home,replace=replace,**before)
+        write(SAVED,json.dumps(state))
+        write(RUN,json.dumps(state))
+        spawn_guard(token)
+        enabled,disabled=[list(before[k]) for k in OPTIONS]
+        if replace:
+            enabled=[n for n in enabled if n!=DOCK]
+            if DOCK not in disabled:
+                disabled.append(DOCK)
+        if UUID not in enabled:
+            enabled.append(UUID)
+        change({OPTIONS[0]:enabled,OPTIONS[1]:[n for n in disabled if n!=UUID]})
+    ready=RUNTIME/('smooth-'+token+'.ready')
+    for _ in range(150):
+        if ready.exists() and load(ready).get('token')==token:
+            print('Smooth is running', 'alongside the dock' if not replace else 'in place of Ubuntu Dock')
+            return
+        time.sleep(.1)
+    restore(token)
+    raise SystemExit('Smooth did not report ready. Previous dock restored.')
+
+def main():
+    p=argparse.ArgumentParser()
+    m=p.add_mutually_exclusive_group()
+    for name in ['try','quit','restore','install','uninstall']:
+        m.add_argument('--'+name,action='store_true')
+    m.add_argument('--login',action='store_true',help=argparse.SUPPRESS)
+    m.add_argument('--guard',help=argparse.SUPPRESS)
+    m.add_argument('--recover',help=argparse.SUPPRESS)
+    m.add_argument('--autostart',choices=['on','off'])
+    m.add_argument('--render',nargs='+',metavar='VIEW')
+    m.add_argument('--version',action='version',version='Smooth 0.7.1')
+    a=p.parse_args()
+    if a.guard:
+        guard(a.guard)
+    elif a.recover:
+        recover(a.recover)
+    elif a.login:
+        for _ in range(90):
+            if not START.is_file():
+                return
+            try:
+                if dbus('GetExtensionInfo')[0]:
+                    break
+            except GLib.Error:
+                pass
+            time.sleep(.5)
+        if START.is_file():
+            # Test the installed extension alongside the stock dock before
+            # taking over in a fresh session. Never suppress a failed trial.
+            start(True)
+            start(False)
+    elif a.install:
+        install()
+    elif a.uninstall:
+        restore()
+        autostart(False)
+        if (ROOT/'smoothd').exists():
+            res = subprocess.run([str(ROOT/'smoothd'),'--claude','off'], check=False)
+            if res.returncode != 0:
+                print('Warning: could not disable Claude status line automatically.', file=sys.stderr)
+        if SYSTEM_INSTALL:
+            print('Smooth session entries removed. To uninstall the package, run: sudo apt remove smooth-linux')
+            return
+        if ENTRY.exists() and 'X-Smooth-Managed=true' in ENTRY.read_text():
+            ENTRY.unlink()
+        if LINK.is_symlink() and LINK.resolve()==ROOT/'smooth':
+            LINK.unlink()
+        if ROOT.is_dir() and not ROOT.is_symlink() and (ROOT/'.smooth-linux').exists():
+            shutil.rmtree(ROOT)
+    elif a.quit or a.restore:
+        restore()
+        if a.restore:
+            autostart(False)
+    elif a.autostart:
+        autostart(a.autostart=='on')
+    elif a.render:
+        subprocess.run(['make','debug'],cwd=BASE,check=True)
+        subprocess.run([str(BASE/'tests/headless'),*a.render],cwd=BASE,check=True)
+    else:
+        start(getattr(a,'try'))
+
+if __name__=='__main__':
+    main()

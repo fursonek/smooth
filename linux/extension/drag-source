@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""Native wl_data_device drag source. No clipboard mutation and no move action."""
+import json
+from pathlib import Path
+import sys
+
+import gi
+gi.require_version('Gtk', '4.0')
+from gi.repository import Gtk, Gdk, GLib, Gio
+
+def content(kind):
+    image = kind.get('Image')
+    files = kind.get('Files', [image] if image else [])
+    if files:
+        uris = [Gio.File.new_for_commandline_arg(path).get_uri() for path in files]
+        parts = [Gdk.ContentProvider.new_for_bytes('text/uri-list', GLib.Bytes.new(('\r\n'.join(uris)+'\r\n').encode()))]
+        if image:
+            img = Path(image)
+            if img.is_file():
+                with img.open('rb') as f:
+                    parts.append(Gdk.ContentProvider.new_for_bytes('image/png', GLib.Bytes.new(f.read())))
+        return Gdk.ContentProvider.new_union(parts)
+    return Gdk.ContentProvider.new_for_value(kind.get('Text') or kind['Code']['code'])
+
+def run(app):
+    w = Gtk.ApplicationWindow(application=app, title='Smooth drag source',
+                              decorated=False, resizable=False, focusable=False)
+    width = max(1, min(4096, int(sys.argv[1])))
+    height = max(1, min(4096, int(sys.argv[2])))
+    w.set_default_size(width, height)
+    css = Gtk.CssProvider()
+    css.load_from_string('window { background: rgba(25,25,25,0.007); box-shadow: none; border: 0; min-height: 0; min-width: 0; }')
+    Gtk.StyleContext.add_provider_for_display(w.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+    box=Gtk.Box(hexpand=True,vexpand=True)
+    w.set_child(box)
+    drag = Gtk.DragSource(actions=Gdk.DragAction.COPY)
+    drag.set_content(content(json.load(sys.stdin)))
+    box.add_controller(drag)
+    def begin(source, d):
+        print('begin', flush=True)
+        icon = Gtk.DragIcon.get_for_drag(d)
+        icon.set_child(Gtk.Box(width_request=1, height_request=1))
+    def cancel(*args):
+        print('cancel', flush=True)
+        return True
+    def end(source, d, deleted):
+        print('done' if d.get_selected_action() else 'cancel', flush=True)
+        app.quit()
+    drag.connect('drag-begin', begin)
+    drag.connect('drag-cancel', cancel)
+    drag.connect('drag-end', end)
+    click=Gtk.GestureClick(button=0)
+    def released(ctrl, count, x, y):
+        if 0<=x<w.get_width() and 0<=y<w.get_height() and not drag.get_drag():
+            print('click '+str(ctrl.get_current_button()),flush=True)
+    click.connect('released',released)
+    box.add_controller(click)
+    w.set_visible(True)
+    print('shown',flush=True)
+
+if __name__=='__main__':
+    if len(sys.argv) != 3:
+        sys.exit(2)
+    app=Gtk.Application(application_id='linux.fursonek.Smooth.Drag', flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.connect('activate',run)
+    app.run([])
