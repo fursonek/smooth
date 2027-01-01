@@ -1224,10 +1224,8 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
 fn spacing_pixels_and_text_stay_inside_their_owner() {
     use smooth_core::config::Meters;
     use Island::*;
-    let _queue =
-        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }) }
-            .unwrap();
-    let gfx = Gfx::new().unwrap();
+    let easel = crate::ui::tests::Easel::new();
+    let gfx = &easel.gfx;
     let mut st = demo(true, None, None);
     st.cfg.bar.left.clear();
     st.cfg.bar.right.clear();
@@ -1260,7 +1258,7 @@ fn spacing_pixels_and_text_stay_inside_their_owner() {
                         let cuts = gfx.shared.cut();
                         assert!(cuts.is_empty(), "ellipsis: {i:?} {scale} {form:?} {cuts:?}");
                         let mut any = false;
-                        for (j, pixel) in px.chunks_exact(4).enumerate() {
+                        for (j, pixel) in px.as_chunks::<4>().0.iter().enumerate() {
                             if pixel[3] < 8 {
                                 continue;
                             }

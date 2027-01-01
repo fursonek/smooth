@@ -2125,15 +2125,12 @@ pub(crate) mod tests {
         away_scaled(edge, 1.0, play)
     }
     pub(crate) fn away_scaled(edge: Edge, k: f32, play: impl FnOnce(&mut Overlay, &mut State)) {
-        use windows::Win32::System::WinRT::*;
-        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let easel = crate::ui::tests::Easel::new();
         let _ = win::register();
         let mut st = crate::render::demo(true, None, None);
         st.cfg.bar.edge = edge;
-        let gfx = Gfx::new().unwrap();
         let m = Monitor { id: 0, name: String::new(), x: -31000, y: -31000, w: (1920.0 * k) as i32, h: (1080.0 * k) as i32, scale: k, primary: false };
-        let mut o = Overlay::new(&gfx, &st, &m, false, false).unwrap();
+        let mut o = Overlay::new(&easel.gfx, &st, &m, false, false).unwrap();
         play(&mut o, &mut st);
     }
     /// What the compositor has been told is sent from inside of this.

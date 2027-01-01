@@ -360,10 +360,17 @@ one of them at most). `core/layout.rs` places them.
   without a screen.
 - Joined islands lie on one piece of glass (`Joint` in `overlay.rs`) and have none of their own, but each is painted, clicked and opened by itself. One
   that opens a panel leaves the piece until it is closed.
+- Only empty edges facing each other may shrink. `joined::share_edges` aims for 16 logical pixels between contents, keeping at least four on either
+  side and leaving each target at least 32 wide if it started that wide. The painter and the pointer use the same offsets. While the glass moves,
+  the pointer follows its current shape.
+- A changing meter grows at once. For a small decrease, `joined::Widths` can keep the old width for up to 2.5 seconds if there is room. While dragging,
+  the latest readings wait until the pointer is released.
 - Inside its piece a dragged island changes places with the others. Once it is pulled out over the end of the piece by `TEAR`, it comes off. The
   status comes apart the same way: weather, connection, sound, battery and clock can be islands of their own, and are part of it again once they are let
   go in it. Held still for a moment before it moves, all of a piece goes along. An app pulled out of the apps takes these along, if they are joined to
   something: there is hardly a place on them that is not an app.
+- Within the status, dragging one of those five parts previews a new `status.order`. Crossing the edge by 14 logical pixels starts the usual island
+  drag. Dropping a part back inserts just that part among the visible neighbours in reading order. Hidden parts keep their place in the saved order.
 - What touches, joins or comes off flows like a liquid (`shapes/liquid.rs` says how the outline runs, `Liquid` in `compose` draws it). The islands in it lose their
   own glass for that long. The outline is made anew for each picture on the screen (`jobs::beat`), but only while something in it moves: held still it costs
   nothing. With animations turned off, and on the strip, nothing flows.

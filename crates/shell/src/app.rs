@@ -3855,12 +3855,11 @@ mod tests {
     fn steady_drag_keeps_only_latest_readings() {
         let mut q = vec![];
         for i in 0..100 {
-            let mut stats = os::stats::Stats::default();
-            stats.down = i as f64;
+            let stats = os::stats::Stats { down: i as f64, ..Default::default() };
             defer_reading(&mut q, Msg::Stats(stats, None));
         }
         assert_eq!(q.len(), 1);
-        assert!(matches!(q.pop(),Some(Msg::Stats(v,_)) if v.down==99.0));
+        assert!(matches!(q.pop(), Some(Msg::Stats(v, _)) if v.down == 99.0));
     }
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {

@@ -1,5 +1,5 @@
 //! Space between neighbours sharing a single piece of glass.
-use crate::config::Island;
+use crate::config::{Island, StatusPart};
 use crate::layout::Item;
 use std::time::{Duration, Instant};
 
@@ -98,7 +98,6 @@ pub fn share_edges(items: &mut [Item<Island>], metrics: &[Bounds; Island::ALL.le
     }
 }
 
-use crate::config::StatusPart;
 /// Insert relative to visible centres in reading order. Hidden items keep
 /// their place when the item is dropped back between its original neighbours.
 pub fn insert(original: &[StatusPart], centres: &[(StatusPart, f32)], part: StatusPart, x: f32, mirrored: bool) -> Vec<StatusPart> {
