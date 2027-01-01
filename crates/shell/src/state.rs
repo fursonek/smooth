@@ -1309,6 +1309,10 @@ impl State {
     pub fn music(&self) -> Option<&os::media::Track> {
         self.track.as_ref().filter(|t| self.heard(t))
     }
+    /// The same for the pill of one screen.
+    fn music_on(&self, monitor: isize) -> Option<&os::media::Track> {
+        self.music().filter(|_| self.cfg.bar.music_on(self.key(monitor)))
+    }
     fn heard(&self, t: &os::media::Track) -> bool {
         self.cfg.pill.music && !self.cfg.pill.quiet.contains(&t.app)
     }
@@ -1352,23 +1356,28 @@ impl State {
             Pill::Toast
         } else if self.tells(monitor) && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
+        } else if self.new_song(monitor) {
             Pill::Media
         } else {
-            self.pill_rest()
+            self.pill_rest(monitor)
         }
     }
+    /// Whether it says for a moment what has become of the music.
+    pub fn new_song(&self, monitor: isize) -> bool {
+        self.song_until.is_some_and(|t| t > Instant::now()) && self.music_on(monitor).is_some()
+    }
     /// What it shows when nothing has just happened. That can last for hours.
-    pub fn pill_rest(&self) -> Pill {
+    pub fn pill_rest(&self, monitor: isize) -> Pill {
+        let music = self.music_on(monitor);
         if self.timer.is_some() {
             Pill::Timer
-        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
+        } else if music.is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
+        } else if music.is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1395,8 +1404,8 @@ impl State {
         self.silent.filter(|_| self.cfg.pill.at_rest != AtRest::Greeting).map(|t| t + SILENCE)
     }
     /// What the pill of an upright bar tells in full once, and then in short. `None`: nothing, or something that says so itself.
-    pub fn pill_news(&self) -> Option<String> {
-        match self.pill_rest() {
+    pub fn pill_news(&self, monitor: isize) -> Option<String> {
+        match self.pill_rest(monitor) {
             Pill::Timer => self.timer.as_ref().map(|t| format!("timer{}{}", t.focus, t.total)),
             Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
@@ -1409,7 +1418,7 @@ impl State {
     pub fn pill_lies(&self, monitor: isize) -> bool {
         let (what, now) = (self.pill(monitor), Instant::now());
         let news = [self.told_until, self.song_until.filter(|_| what == Pill::Media)].into_iter().flatten().any(|t| t > now);
-        let more = what != self.pill_rest() || news || self.keys.is_some_and(|k| k.monitor == monitor);
+        let more = what != self.pill_rest(monitor) || news || self.keys.is_some_and(|k| k.monitor == monitor);
         self.cfg.bar.edge.upright() && what != Pill::Idle && more && self.no_place.get() != Some(monitor)
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
@@ -1738,11 +1747,11 @@ pub mod tests {
             assert!(!st.pill_lies(1) && st.pill_lies(2), "where it is pointed at");
             st.keys = None;
         }
-        let playing = st.pill_news();
+        let playing = st.pill_news(1);
         assert!(playing.is_some());
         st.track = None;
-        assert_eq!((st.pill_news(), st.pill_lies(1)), (None, false));
-        assert_ne!(playing, st.pill_news());
+        assert_eq!((st.pill_news(1), st.pill_lies(1)), (None, false));
+        assert_ne!(playing, st.pill_news(1));
     }
     #[test]
     fn the_pill_keeps_the_song_until_the_next_one() {
@@ -1787,6 +1796,21 @@ pub mod tests {
         assert_eq!(st.pill(0), Pill::Media);
         st.cfg.pill.music = false;
         assert_eq!(st.pill(0), Pill::Idle);
+    }
+    #[test]
+    fn a_screen_can_leave_the_music_to_the_others() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into() }).into();
+        st.cfg.bar.on_screen("desk", |s| s.no_music = true);
+        st.track = Some(track("songs", true));
+        assert_eq!([1, 2].map(|m| st.pill(m)), [Pill::Idle, Pill::Media]);
+        // Neither does it tell of a new song there, but everything else.
+        st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
+        st.song_until = Some(Instant::now() + Duration::from_secs(60));
+        assert_eq!([1, 2].map(|m| st.pill(m)), [Pill::Timer, Pill::Media]);
+        // Alone it follows the settings for all.
+        st.displays.pop();
+        assert_eq!(st.pill(1), Pill::Media);
     }
     #[test]
     fn music_paused_in_the_pill_stays_there() {

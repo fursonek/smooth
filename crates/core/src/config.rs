@@ -571,6 +571,8 @@ pub struct OnScreen {
     pub hide: Option<Hide>,
     /// Islands that are left out there.
     pub without: Vec<Island>,
+    /// Its pill leaves out the music.
+    pub no_music: bool,
 }
 
 impl Bar {
@@ -619,6 +621,9 @@ impl Bar {
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
         self.screens.get(screen).is_none_or(|s| !s.without.contains(&i))
+    }
+    pub fn music_on(&self, screen: &str) -> bool {
+        self.screens.get(screen).is_none_or(|s| !s.no_music)
     }
     /// The rows of the bar, in the order in which they are on the screen.
     pub const ZONES: [Zone; 3] = [Zone::Left, Zone::Middle, Zone::Right];
@@ -1863,14 +1868,16 @@ mod tests {
     fn a_screen_differs_only_where_it_was_told_to() {
         let mut c = Config::parse("[bar]\nhide = 'covered'");
         c.bar.on_screen("tv", |s| s.hide = Some(Hide::Always));
-        c.bar.on_screen("desk", |s| s.without = vec![Island::Disk, Island::Pill]);
+        c.bar.on_screen("desk", |s| (s.without, s.no_music) = (vec![Island::Disk, Island::Pill], true));
         c.repair();
         let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         c.bar.hide = Hide::Never;
         assert_eq!((c.bar.hide_on("tv"), c.bar.hide_on("desk"), c.bar.hide_on("new")), (Hide::Always, Hide::Never, Hide::Never));
         assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, true, true));
+        assert!(!c.bar.music_on("desk") && c.bar.music_on("tv") && c.bar.music_on("new"));
         c.bar.on_screen("tv", |s| s.hide = None);
         assert!(!c.bar.screens.contains_key("tv"));
+        c.bar.on_screen("desk", |s| s.no_music = false);
         c.bar.reset_layout();
         c.repair();
         assert!(c.bar.screens.is_empty());

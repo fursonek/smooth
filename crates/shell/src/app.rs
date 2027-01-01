@@ -413,7 +413,7 @@ pub struct App {
     /// How often in a row not everything could be painted.
     unpainted: u32,
     /// What the pill of an upright bar has said last, see `State::pill_news`.
-    told: Option<String>,
+    told: Vec<String>,
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: tray::Hover,
     /// Apps being started, how many windows each had before, and how many hops are left.
@@ -608,7 +608,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             unpainted: 0,
-            told: None,
+            told: vec![],
             tray_click: None,
             tray_hover: Default::default(),
             starting: vec![],
@@ -782,9 +782,12 @@ impl App {
 
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.
     fn tell(&mut self) {
-        let news = self.st.cfg.bar.edge.upright().then(|| self.st.pill_news()).flatten();
+        let upright = self.screens.iter().filter(|s| s.edge.upright());
+        let mut news: Vec<_> = upright.filter_map(|s| self.st.pill_news(s.m.id)).collect();
+        // Most of the time all screens say the same.
+        news.dedup();
         if news != self.told {
-            self.st.told_until = news.is_some().then(|| Instant::now() + TOLD);
+            self.st.told_until = (!news.is_empty()).then(|| Instant::now() + TOLD);
             self.told = news;
         }
     }
@@ -2801,7 +2804,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
-        let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
+        let song = st.new_song(monitor);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);

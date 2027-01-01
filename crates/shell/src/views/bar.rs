@@ -113,9 +113,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     f.size()
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
-pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
+pub fn pill_slot(st: &State, sh: &Shared, monitor: isize) -> f32 {
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
-    brief(&mut f, st, st.pill_rest());
+    brief(&mut f, st, st.pill_rest(monitor));
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
@@ -1956,7 +1956,7 @@ mod tests {
                 assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
                 assert!(h > 0.0 || i == Island::Tray, "{i:?}");
             }
-            assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
+            assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh, ctx.monitor));
             // Pointed at it says all, and is as wide as on a bar that lies.
             st.keys = Some(Keys { monitor: 0, width: pill_width(&st, &sh, ctx), hold: false });
             let told = size(&st, &sh, ctx, Island::Pill);

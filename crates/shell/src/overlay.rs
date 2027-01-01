@@ -1069,7 +1069,7 @@ impl Overlay {
         let (mut from, mut to, mut deep) = (s.at, s.end(), s.off + s.deep / 2.0);
         if i == Island::Pill && self.edge.upright() {
             // All of its place in the column, or the pill would lie down and get up again under a pointer that is still.
-            let half = views::bar::pill_slot(st, &self.gfx.shared) / 2.0;
+            let half = views::bar::pill_slot(st, &self.gfx.shared, self.m.id) / 2.0;
             (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
         }
         if from < margin {

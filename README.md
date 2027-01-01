@@ -126,7 +126,8 @@ If the bar is at the top, panels open below it. Turn the switch off to let the i
 
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen. With several monitors, *Settings for* at the top of the pages *Bar*
-and *Islands* chooses one of them: whether it has a bar, when that hides, and which islands are left out there.
+and *Islands* chooses one of them: whether it has a bar, when that hides, which islands are left out there, and whether its pill
+shows the music.
 
 Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
