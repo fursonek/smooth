@@ -150,6 +150,54 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
     all
 }
 
+/// Tag on synthetic container ids of direct HID peripherals so they never collide with Windows ContainerIds.
+pub const PERIPHERAL_MARK: u128 = 1 << 120;
+
+/// Whether a recognized 2.4 GHz peripheral should be shown on the bar and in quick settings.
+pub fn peripheral_shown(key: &str, master: bool, auto: bool, shown: &[String], hidden: &[String]) -> bool {
+    master && !hidden.iter().any(|k| k == key) && (auto || shown.iter().any(|k| k == key))
+}
+
+/// Kysona / Compx (ATK, VXE, Pulsar, Kysona) 17-byte report 0x08 request with trailing checksum.
+/// Protocol from BatteryHub v1.1.5 src/drivers/kysona.cpp (GPL-3.0).
+pub fn kysona_request(cmd: u8) -> [u8; 17] {
+    let mut req = [0u8; 17];
+    req[0] = 0x08;
+    req[1] = cmd;
+    req[16] = kysona_checksum(&req[..16]);
+    req
+}
+
+pub fn kysona_checksum(part: &[u8]) -> u8 {
+    let sum: u8 = part.iter().take(16).fold(0u8, |acc, b| acc.wrapping_add(*b));
+    0x55u8.wrapping_sub(sum)
+}
+
+pub fn kysona_reply_is(cmd: u8, r: &[u8]) -> bool {
+    r.len() >= 17 && r[0] == 0x08 && r[1] == cmd && r[16] == kysona_checksum(&r[..16])
+}
+
+/// Evision keyboard battery request (0x1A on report 0x04), padded by caller to output report length.
+/// Protocol from BatteryHub v1.1.5 src/drivers/atk_keyboard.cpp (GPL-3.0).
+pub fn atkkb_request(seq: u16, vgn: bool) -> Vec<u8> {
+    let mut req = vec![0u8; 32];
+    req[0] = 0x04;
+    req[1] = (seq & 0xFF) as u8;
+    req[2] = (seq >> 8) as u8;
+    req[3] = 0x1A;
+    req[4] = if vgn { 0x06 } else { 0x00 };
+    req
+}
+
+/// Returns battery percent (0..=100) when an Evision reply matches sequence and status byte layout.
+pub fn atkkb_battery(seq: u16, r: &[u8]) -> Option<u8> {
+    if r.len() >= 10 && r[0] == 0x04 && r[1] == (seq & 0xFF) as u8 && r[2] == (seq >> 8) as u8 && r[3] == 0x1A && r[5] == 0 && r[6] == 0 && r[8] <= 100 && r[9] <= 2 {
+        Some(r[8])
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +290,52 @@ mod tests {
         let d = |name: &str, connected, battery| Bluetooth { name: name.into(), connected, battery, ..Default::default() };
         let all = [d("a", true, Some(90)), d("b", true, Some(12)), d("c", true, None), d("d", true, Some(100)), d("e", true, Some(50)), d("f", false, Some(1))];
         assert_eq!(rings(&all).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
+    }
+    #[test]
+    fn kysona_packets_checksum_and_filter_replies() {
+        let req = kysona_request(0x04);
+        assert_eq!(req.len(), 17);
+        assert_eq!(req[0], 0x08);
+        assert_eq!(req[1], 0x04);
+        assert_eq!(req[16], 0x55u8.wrapping_sub(0x0C));
+        let mut r = [0u8; 17];
+        r[0] = 0x08;
+        r[1] = 0x04;
+        r[6] = 40;
+        r[16] = kysona_checksum(&r[..16]);
+        assert!(kysona_reply_is(0x04, &r));
+        assert!(!kysona_reply_is(0x03, &r));
+        r[6] = 50; // corrupts checksum
+        assert!(!kysona_reply_is(0x04, &r));
+    }
+    #[test]
+    fn atkkb_packets_check_sequence_and_bounds() {
+        let req = atkkb_request(0x1234, false);
+        assert_eq!(req.len(), 32);
+        assert_eq!(&req[..4], &[0x04, 0x34, 0x12, 0x1A]);
+        assert_eq!(atkkb_request(0x1234, true)[4], 0x06);
+        let mut r = vec![0u8; 16];
+        r[0] = 0x04;
+        r[1] = 0x34;
+        r[2] = 0x12;
+        r[3] = 0x1A;
+        r[8] = 88;
+        r[9] = 1;
+        assert_eq!(atkkb_battery(0x1234, &r), Some(88));
+        assert_eq!(atkkb_battery(0x1235, &r), None);
+        r[8] = 101;
+        assert_eq!(atkkb_battery(0x1234, &r), None);
+        r[8] = 50;
+        r[5] = 1;
+        assert_eq!(atkkb_battery(0x1234, &r), None);
+    }
+    #[test]
+    fn peripheral_visibility_rules() {
+        assert!(peripheral_shown("k1", true, true, &[], &[]));
+        assert!(!peripheral_shown("k1", false, true, &[], &[]));
+        assert!(!peripheral_shown("k1", true, true, &[], &["k1".into()]));
+        assert!(!peripheral_shown("k1", true, false, &[], &[]));
+        assert!(peripheral_shown("k1", true, false, &["k1".into()], &[]));
+        assert!(!peripheral_shown("k1", true, false, &["k1".into()], &["k1".into()]));
     }
 }

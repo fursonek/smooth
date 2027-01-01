@@ -17,6 +17,7 @@ pub mod drives;
 pub mod files;
 mod gpu;
 mod headset;
+pub mod hid_battery;
 pub mod hotspot;
 pub mod image;
 pub mod indicator;
