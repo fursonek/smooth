@@ -543,6 +543,13 @@ fn for_dialogs() {
     }
 }
 
+/// Let a program come to the front by itself. Only whoever may do so can pass it on, see `foreground`.
+pub fn let_front(process: u32) -> bool {
+    let allow = || unsafe { AllowSetForegroundWindow(process) }.is_ok();
+    let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
+    allow() || unsafe { SendInput(&nothing, size_of::<INPUT>() as i32) } == 1 && allow()
+}
+
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
