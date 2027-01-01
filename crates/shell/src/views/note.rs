@@ -18,7 +18,7 @@ const MOST: f32 = 68.0;
 /// What it says, and where a click on it leads.
 pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
-        To::Sender | To::Flash | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
+        To::Sender | To::Flash | To::Timer(_) | To::Break | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
@@ -31,10 +31,14 @@ pub fn about(st: &State, n: &smooth_platform::notify::Note, flash: bool) -> Opti
     (!n.aumid.is_empty()).then(|| Act::Open(What::Menu(Menu::Sender(st.sender(n), flash))))
 }
 /// What else can be done about it: the words on the button, what they mean, and how wide it is.
-pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
+pub fn extra(st: &State, sh: &Shared, t: &Toast) -> Option<(String, String, Act, f32)> {
     let (label, name, act) = match &t.to {
-        To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
-        To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
+        To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes").into(), Act::Snooze),
+        To::Break => {
+            let next = format!("{} {}", tr("Focus"), st.cfg.home.focus_minutes);
+            (next.clone(), next, Act::Focus)
+        }
+        To::Event(Some(link)) => (tr("Join").into(), tr("Join").into(), Act::Join(link.clone())),
         _ => return None,
     };
     let w = sh.measure(&label, 13.0, 600, None).0.ceil() + 24.0;
@@ -71,11 +75,47 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&n.app, rect(X, 13.0, WORDS - 58.0, 17.0), 11.5, 400, c.faint);
     ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);
     ui.p.text(&n.body, rect(X, TOP, WORDS, a.h - TOP - 14.0), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
-    if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
-        ui.button(rect(a.w - w - 14.0, a.h - 42.0, w, 28.0), None, &label, Kind::Normal, act).label = name.into();
+    if let Some((label, name, act, w)) = extra(st, ui.p.shared(), t) {
+        ui.button(rect(a.w - w - 14.0, a.h - 42.0, w, 28.0), None, &label, Kind::Normal, act).label = name;
     }
     ui.icon_button(rect(a.w - 38.0, 8.0, 28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
     if let To::File(p) = &t.to {
         ui.icon_button(rect(a.w - 68.0, 8.0, 28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::{screen, state, Easel};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn after_a_break_the_next_round_is_one_click_away() {
+        let (easel, mut st) = (Easel::new(), state());
+        let mut offers = |t: &Timer| {
+            let note = smooth_platform::notify::Note {
+                id: 0,
+                app: "Smooth".into(),
+                aumid: String::new(),
+                title: "Time is up".into(),
+                body: String::new(),
+                at: 0,
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+            };
+            st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(20), to: t.end() });
+            let out = easel.draw(&st, screen(1080.0), (W, 100.0), draw);
+            let named = |f: fn(&Act) -> bool| out.spots.iter().find(|s| f(&s.act)).map(|s| s.label.clone());
+            (named(|a| matches!(a, Act::Focus)), named(|a| matches!(a, Act::Snooze)))
+        };
+        let rest = Timer { rest: true, ..Timer::new(300, false) };
+        assert_eq!(offers(&rest), (Some("Focus 25".into()), None));
+        let longer = (None, Some("Five more minutes".into()));
+        assert_eq!(offers(&Timer::new(300, false)), longer);
+        assert_eq!(offers(&Timer::new(1500, true)), longer);
     }
 }

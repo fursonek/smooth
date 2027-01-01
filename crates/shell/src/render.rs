@@ -580,7 +580,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         };
                     }
                     "stopwatch" => st.timer = Some(Timer::up(Duration::from_secs(754))),
-                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true, rest: false }),
                     _ => {}
                 }
                 (st.cfg.alerts.agents, st.cfg.alerts.copilot) = (Agents::All, Agents::All);
@@ -682,7 +682,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
-            ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
+            ("pill-timer", Some(v)) => {
+                st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false, rest: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t })
+            }
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);

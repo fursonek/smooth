@@ -3585,7 +3585,7 @@ impl App {
             let t: KeptTimer = store::load(&kept);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
-                let mut timer = Timer { total: t.total, ends: Instant::now(), paused: Some(left), focus: t.focus };
+                let mut timer = Timer { total: t.total, ends: Instant::now(), paused: Some(left), focus: t.focus, rest: t.rest };
                 if !t.paused {
                     timer.go_on();
                 }
@@ -3666,7 +3666,7 @@ impl App {
         self.dirty |= topic::TIMER;
         let kept = file("timer.json");
         if let Some(t) = &self.st.timer {
-            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
+            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus, rest: t.rest };
             let _ = store::save(&kept, &t);
         } else {
             let _ = std::fs::remove_file(kept);
@@ -3703,8 +3703,10 @@ impl App {
         let rest = if t.focus { self.st.cfg.home.break_minutes * 60 } else { 0 };
         let mut body = smooth_core::i18n::exact(t.total);
         if rest > 0 {
-            self.st.timer = Some(Timer::new(rest, false));
+            self.st.timer = Some(Timer { rest: true, ..Timer::new(rest, false) });
             body = pair(tr("Break"), smooth_core::i18n::exact(rest));
+        } else if t.rest {
+            body = pair(tr("Break"), body);
         }
         // Nothing was said of them while they came.
         let since = util::now() - t.total;
@@ -3714,7 +3716,7 @@ impl App {
             body = tr("Meanwhile: {}").replace("{}", &missed);
             self.st.tab = Tab::Notes;
         }
-        self.say_long(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &body, To::Timer(t.focus));
+        self.say_long(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &body, t.end());
         self.timer_changed();
     }
 

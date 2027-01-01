@@ -240,6 +240,7 @@ pub struct KeptTimer {
     pub at: i64,
     pub paused: bool,
     pub focus: bool,
+    pub rest: bool,
 }
 impl KeptTimer {
     /// Milliseconds left now, if it still runs, or passed for one that counts up.
@@ -363,10 +364,12 @@ mod tests {
     }
     #[test]
     fn a_timer_goes_on() {
-        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
+        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, rest: false };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
         assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);
+        let earlier = r#"{"total":600,"left":90000,"at":1000,"paused":false,"focus":true}"#;
+        assert_eq!(serde_json::from_str::<KeptTimer>(earlier).unwrap(), t, "from a version that did not know breaks");
         assert_eq!(KeptTimer { total: 0, ..t }.now(1002), Some(92_000), "a stopwatch has gone on");
     }
     #[test]

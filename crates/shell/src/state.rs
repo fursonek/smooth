@@ -431,15 +431,17 @@ pub struct Timer {
     pub ends: Instant,
     pub paused: Option<Duration>,
     pub focus: bool,
+    /// The break after focus.
+    pub rest: bool,
 }
 impl Timer {
     pub fn new(secs: i64, focus: bool) -> Timer {
-        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus }
+        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus, rest: false }
     }
     /// A stopwatch that has been going for so long.
     pub fn up(gone: Duration) -> Timer {
         let now = Instant::now();
-        Timer { total: 0, ends: now.checked_sub(gone).unwrap_or(now), paused: None, focus: false }
+        Timer { total: 0, ends: now.checked_sub(gone).unwrap_or(now), paused: None, focus: false, rest: false }
     }
     pub fn counts_up(&self) -> bool {
         self.total == 0
@@ -458,6 +460,14 @@ impl Timer {
             (countdown(left as i64), left % 60.0 / 60.0)
         } else {
             (countdown(left.ceil() as i64), left / self.total as f32)
+        }
+    }
+    /// Where the message about its end leads.
+    pub fn end(&self) -> To {
+        if self.rest {
+            To::Break
+        } else {
+            To::Timer(self.focus)
         }
     }
     pub fn go_on(&mut self) {
@@ -488,6 +498,8 @@ pub enum To {
     Update,
     /// A timer that is over; whether it was one to focus.
     Timer(bool),
+    /// A break that is over. More focus can follow.
+    Break,
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
 }
@@ -1771,7 +1783,7 @@ pub mod tests {
         st.cfg.pill.quiet = vec!["a".into()];
         assert!(st.song_news(Some(&b)).is_none(), "the pill leaves this player out");
         st.cfg.pill.quiet.clear();
-        st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
+        st.timer = Some(Timer { ends: Instant::now(), ..Timer::new(60, false) });
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill(0) == Pill::Media);

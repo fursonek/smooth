@@ -346,7 +346,12 @@ impl App {
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(Timer::new(s, false)),
-            Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
+            Act::Focus => {
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Break) {
+                    self.dismiss(0);
+                }
+                self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true));
+            }
             Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
@@ -936,7 +941,7 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
-        if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
+        if let Some(Toast { to: To::Timer(_) | To::Break, .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             audio::ring(false);
         }
         self.dirty |= topic::NOTES;

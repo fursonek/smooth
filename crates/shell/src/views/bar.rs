@@ -1434,8 +1434,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
                 });
             }
-            if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
-                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
+            if let Some((label, name, act, w)) = super::note::extra(st, f.sh, t) {
+                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name);
                 f.gap(6.0);
             }
             f.add(30.0, |ui, r| {
