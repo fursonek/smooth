@@ -499,16 +499,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
 
     for d in receivers(st) {
         let sub = if d.charging { format!("Logitech LIGHTSPEED · {}", tr("Charging")) } else { "Logitech LIGHTSPEED".into() };
-        line(
-            ui,
-            a.cut_top(44.0),
-            (Tile::Power, if d.charging { g::BOLT } else { device_glyph(d.kind) }),
-            &d.name,
-            (&sub, if d.charging { c.good } else { c.dim }),
-            true,
-            d.battery.map(|v| (v, d.charging)),
-            None,
-        );
+        line(ui, a.cut_top(44.0), (Tile::Power, device_glyph(d.kind)), &d.name, (&sub, if d.charging { c.good } else { c.dim }), true, d.battery.map(|v| (v, d.charging)), None);
     }
 
     // Use the tile area so the volume control and the tray stay under the pointer.

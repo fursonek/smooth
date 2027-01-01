@@ -689,7 +689,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             };
                             let col = device_color(*v, &c).mix(c.good, charge);
                             ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(if d.charging { g::BOLT } else { device_glyph(d.kind) }, r, 9.0, col);
+                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
                         });
                     }
                 });
