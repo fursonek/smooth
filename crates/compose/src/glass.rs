@@ -48,6 +48,13 @@ pub struct GlassStyle {
 }
 
 impl GlassStyle {
+    /// Room around a small composition target for the entire shadow, including its offset.
+    pub fn shadow_margin(&self) -> i32 {
+        if self.shadow.is_none() {
+            return 0;
+        }
+        (self.shadow_reach + self.shadow_drop.0.abs().max(self.shadow_drop.1.abs())).ceil() as i32
+    }
     /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `way`: where it falls, `(0, 1)` is down.
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());

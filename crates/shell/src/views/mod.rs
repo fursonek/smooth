@@ -1,4 +1,5 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+mod addon_panel;
 pub mod bar;
 pub mod clips;
 pub mod home;
@@ -64,6 +65,19 @@ pub fn title(st: &State, w: &What) -> String {
         What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
         What::Start => tr("Start").into(),
+        What::AddonPanel(id, _) => st.catalog.panel(&st.addons, id).map_or_else(
+            || tr("Add-ons").into(),
+            |(m, w, p)| {
+                let mut title = m.name().to_owned();
+                if !p.pending.is_empty() {
+                    title.push_str(&format!(", {} {} / {}", tr("Pending actions"), p.pending.len(), smooth_core::addons::MAX_PENDING));
+                }
+                if let Some((_, message)) = w.reply(p, smooth_core::i18n::language_code()) {
+                    title.push_str(&format!(", {message}"));
+                }
+                title
+            },
+        ),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
@@ -102,16 +116,17 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Gpu) => GPU,
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
-        What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
-        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
-        What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
+        What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS | VIEW,
+        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK | VIEW,
+        What::Island(I::Github) | What::Widget(I::Github) => GITHUB | VIEW,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
-        What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS | VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,
         What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
+        What::AddonPanel(..) => VIEW | PILL,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -126,6 +141,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
+        What::Settings(Page::Addons) => VIEW | EDIT | ICONS | UPDATE | PLAYERS | CLOCK,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
     }
 }
@@ -208,6 +224,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Calendar => home::month_size(st, ctx),
         What::Start => start::size(st, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
+        What::AddonPanel(id, _) => addon_panel::size(st, ctx, id),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
@@ -254,6 +271,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Calendar => home::month(ui),
         What::Start => start::draw(ui),
         What::StartFolder(_) => start::folder(ui),
+        What::AddonPanel(id, i) => addon_panel::draw(ui, id, *i),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
@@ -287,6 +305,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
+        What::AddonPanel(id, _) => addon_panel::body(ui, id),
         What::Update => update::body(ui),
         What::Menu(m) => menu::body(ui, m),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),

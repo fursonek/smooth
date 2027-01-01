@@ -245,6 +245,24 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
+            Pill::Addon(id) => {
+                let (m, w) = st.catalog.items.get(&id)?;
+                let (summary, detail) = st.provider_text(&id, w.as_ref());
+                let progress = w.as_ref().and_then(|w| w.percent).map(smooth_core::i18n::percent).unwrap_or_default();
+                let name = format!("{} · {summary} {progress} {detail}", m.name());
+                (
+                    name.trim().into(),
+                    Act::Open(if st.catalog.panel(&st.addons, &id).is_some() {
+                        What::AddonPanel(id, Island::Pill)
+                    } else if m.calendar {
+                        What::Calendar
+                    } else if m.inbox {
+                        What::Home
+                    } else {
+                        What::Settings(Page::Addons)
+                    }),
+                )
+            }
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
@@ -745,6 +763,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.sized(&time, &like, 13.5, 600, c.text);
             });
+            for (id, icon) in &st.status_buttons {
+                let Some((manifest, _)) = st.catalog.items.get(id) else { continue };
+                let label = manifest.name();
+                chunk(f, label, String::new(), Some(label.into()), Act::AddonStatus(id.clone()), &mut |f| f.icon(*icon, 15.0, c.dim));
+            }
             f.gap(6.0);
             return;
         }
@@ -1234,6 +1257,65 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
     ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
 }
+fn addon_pill(f: &mut Flow, st: &State, id: &str) {
+    let Some((manifest, widget)) = st.catalog.items.get(id) else { return };
+    let (summary, detail) = st.provider_text(id, widget.as_ref());
+    let progress = widget.as_ref().and_then(|w| w.percent);
+    let c = f.c;
+    let glyph = if manifest.calendar {
+        g::CALENDAR
+    } else if manifest.inbox {
+        g::BELL
+    } else if widget.as_ref().is_some_and(|w| w.download.is_some()) {
+        g::DOWNLOAD
+    } else {
+        g::APPS
+    };
+    if f.down {
+        f.add(PILL_H, |ui, r| {
+            if let Some(value) = progress {
+                ui.p.ring(r.cx(), r.cy(), 16.0, 2.6, value as f32 / 100.0, c.accent, c.track);
+                ui.center(&value.to_string(), r, 11.0, 600, c.text);
+            } else {
+                ui.p.icon(glyph, r, 17.0, c.accent);
+            }
+        });
+        return;
+    }
+    f.gap(14.0);
+    f.icon(glyph, 16.0, c.accent);
+    f.gap(9.0);
+    let second = if detail.is_empty() { manifest.name() } else { &detail };
+    let width = f.wide(&summary, 13.0, 600).max(f.wide(second, 11.5, 400)).ceil().clamp(96.0, 186.0);
+    f.add(width, |ui, r| {
+        if let Some(value) = progress {
+            ui.text(&summary, rect(r.x, 6.0, r.w, 20.0), 13.0, 600, c.text);
+            let track = rect(r.x, 30.0, r.w, 4.0);
+            ui.p.fill(track, 2.0, c.track);
+            if value > 0 {
+                ui.p.fill(rect(track.x, track.y, (track.w * value as f32 / 100.0).max(2.0), track.h), 2.0, c.accent);
+            }
+        } else {
+            ui.text(&summary, rect(r.x, 4.0, r.w, 20.0), 13.0, 600, c.text);
+            ui.text(second, rect(r.x, 23.0, r.w, 17.0), 11.5, 400, c.dim);
+        }
+    });
+    if let Some(value) = progress {
+        f.gap(8.0);
+        f.sized(&smooth_core::i18n::percent(value), &smooth_core::i18n::percent(100), 12.5, 600, c.text);
+    }
+    for (name, action) in st.provider_buttons(id) {
+        let width = (f.wide(&name, 13.0, 600).ceil() + 22.0).clamp(38.0, 104.0);
+        f.gap(6.0);
+        f.add(width, |ui, r| {
+            let spot = ui.button(r.center(width, 30.0), None, &name, Kind::Normal, action);
+            spot.detail = manifest.name().into();
+            spot.tip = Some(name);
+        });
+    }
+    f.gap(10.0);
+}
+
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let level = matches!(now, Pill::Volume | Pill::Light);
@@ -1267,6 +1349,7 @@ fn behind(f: &Flow) -> f32 {
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
     match what {
+        Pill::Addon(id) => addon_pill(f, st, &id),
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
             (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
@@ -1547,6 +1630,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
     };
     let sign = |f: &mut Flow, glyph: char| f.add(PILL_H, |ui, r| ui.p.icon(glyph, r, 17.0, c.dim));
     match what {
+        Pill::Addon(id) => addon_pill(f, st, &id),
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             (AtRest::Weather, Some(w)) => {
                 f.gap(8.0);
@@ -1979,6 +2063,33 @@ mod tests {
                 assert!(dot.off > 0.0 && dot.far() <= icon.off + 0.01, "{edge:?} {size}: {dot:?} {icon:?}");
                 assert!(icon.off + big > icon.far(), "it grows away from the edge");
             }
+        }
+    }
+
+    #[test]
+    fn standalone_status_buttons_are_independent_clock_neighbours() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let ctx = screen(1080.);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let easel = Easel::new();
+        for (id, glyph) in [("keys", g::KEYBOARD), ("vpn", g::SHIELD)] {
+            let manifest = smooth_core::addons::manifest(&format!("name='{id}'\nrepository='demo/{id}'\nversion='1.0.0'\nstandalone=true")).unwrap();
+            st.catalog.items.insert(id.into(), (manifest, None));
+            st.status_buttons.insert(id.into(), glyph);
+        }
+        for edge in [Edge::Bottom, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            let bounds = size(&st, &sh, ctx, Island::Status);
+            let out = easel.draw(&st, ctx, bounds, |ui| draw(ui, Island::Status));
+            let buttons: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::AddonStatus(_))).collect();
+            assert_eq!(buttons.len(), 2);
+            assert_eq!(buttons[0].label, "keys");
+            assert_eq!(buttons[1].label, "vpn");
+            let (a, b) = (buttons[0].r, buttons[1].r);
+            assert!(a.right() <= b.x || a.bottom() <= b.y);
+            assert!(b.right() <= bounds.0 && b.bottom() <= bounds.1);
         }
     }
 

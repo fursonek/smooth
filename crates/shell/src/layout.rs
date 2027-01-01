@@ -151,6 +151,7 @@ pub fn widget_owner(what: &What) -> Option<Island> {
         What::Weather | What::Calendar => Some(Island::Status),
         // More apps belongs to the overflow button. Keep the app icons available.
         What::Widget(i) if *i != Island::Apps => Some(*i),
+        What::AddonPanel(_, i) => Some(*i),
         _ => None,
     }
 }

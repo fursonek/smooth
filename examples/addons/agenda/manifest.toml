@@ -1,0 +1,10 @@
+name = "Team agenda"
+version = "1.0.0"
+repository = "example/smooth-agenda"
+description = "Reads a local agenda.ics file with a weekly meeting."
+calendar = true
+tags = ["calendar", "ICS", "team"]
+
+[i18n.pl]
+name = "Plan zespołu"
+description = "Czyta lokalny plik agenda.ics. Przykład zawiera cotygodniowe spotkanie."

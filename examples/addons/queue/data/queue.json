@@ -1,0 +1,24 @@
+{
+  "summary": "2 downloads",
+  "detail": "12.4 MB/s · 4 min remaining",
+  "i18n": {
+    "pl": {"summary":"2 pobierane pliki","detail":"12,4 MB/s · pozostały 4 min"},
+    "de": {"summary":"2 Downloads","detail":"12,4 MB/s · noch 4 Min."}
+  },
+  "target": "queue-42",
+  "percent": 64,
+  "rows": [
+    {
+      "title": "Design assets.zip", "detail": "720 MB / 1 GB", "percent": 72,
+      "button": {"key":"pause-assets","label":"Pause","i18n":{"pl":"Wstrzymaj"}}
+    },
+    {
+      "title": "Workshop.mp4", "detail": "240 MB / 500 MB", "percent": 48,
+      "button": {"key":"pause-video","label":"Pause","i18n":{"pl":"Wstrzymaj"}}
+    }
+  ],
+  "actions": [
+    {"key":"apply","label":"Apply","i18n":{"pl":"Zastosuj","de":"Anwenden"}},
+    {"key":"pause-all","label":"Pause all","i18n":{"pl":"Wstrzymaj oba","de":"Alle pausieren"}}
+  ]
+}

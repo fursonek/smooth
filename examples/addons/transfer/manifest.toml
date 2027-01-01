@@ -1,0 +1,17 @@
+name = "Transfer"
+version = "1.0.0"
+repository = "example/smooth-transfer"
+description = "Shows progress from transfer.json and can notify you when the download finishes."
+accent = "#239ad7"
+tags = ["download", "transfer", "progress"]
+
+[[options]]
+key = "unit"
+label = "Data unit"
+choices = ["MB", "MiB"]
+
+[i18n.pl]
+description = "Pokazuje postęp z pliku transfer.json i opcjonalnie powiadamia o zakończeniu pobierania."
+
+[i18n.pl.options.unit]
+label = "Jednostka danych"

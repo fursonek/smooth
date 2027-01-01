@@ -21,6 +21,7 @@ const ZONE_STEPS: u32 = 400_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
+    pub source: Option<String>,
     pub title: String,
     pub place: String,
     /// Local seconds.
@@ -73,6 +74,7 @@ struct Raw<'a> {
     more: Vec<Extra<'a>>,
     recurrence_id: Option<i64>,
     uid: String,
+    source: Option<String>,
     cancelled: bool,
 }
 
@@ -298,6 +300,11 @@ pub fn read_file(path: &Path, most: usize) -> Option<String> {
     if b.len() > most {
         return None;
     }
+    decode_file(b)
+}
+
+/// Decode the same bytes whose digest was verified by a local provider.
+pub fn decode_file(mut b: Vec<u8>) -> Option<String> {
     if b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff]) {
         let little = b[0] == 0xff;
         let (pairs, tail) = b[2..].as_chunks::<2>();
@@ -370,6 +377,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         }
         let Some(r) = cur.as_mut().filter(|_| nested == 0) else { continue };
         match name.as_str() {
+            "X-SMOOTH-SOURCE" if val.len() == 32 && val.bytes().all(|b| b.is_ascii_hexdigit()) => r.source = Some(val.into()),
             "SUMMARY" => r.title = unescape(val).chars().take(TITLE).collect(),
             "LOCATION" => {
                 let place = unescape(val);
@@ -392,7 +400,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             _ => {}
         }
     }
-    let moved: HashSet<(&str, i64)> = raws.iter().filter_map(|r| r.recurrence_id.map(|t| (r.uid.as_str(), t))).collect();
+    let moved: HashSet<_> = raws.iter().filter_map(|r| r.recurrence_id.map(|t| (r.source.as_deref(), r.uid.as_str(), t))).collect();
     let mut steps = STEPS;
     // Start, number of the event and end, with the last start on top: when more happens than fits, that one has to go.
     let mut kept: BinaryHeap<(i64, usize, i64)> = BinaryHeap::new();
@@ -426,7 +434,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         spans.dedup_by_key(|s| s.0);
         let skip: HashSet<i64> = r.skip.iter().copied().collect();
         for (s, end, _) in spans {
-            let gone = skip.contains(&s) || r.recurrence_id.is_none() && moved.contains(&(r.uid.as_str(), s));
+            let gone = skip.contains(&s) || r.recurrence_id.is_none() && moved.contains(&(r.source.as_deref(), r.uid.as_str(), s));
             if !gone && s < hi && (end > lo || s >= lo) {
                 if kept.len() == EVENTS {
                     // The starts are in order, so the rest of this event come later still.
@@ -443,7 +451,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         .into_iter()
         .map(|(start, at, end)| {
             let r = &raws[at];
-            Event { title: r.title.clone(), place: r.place.clone(), start, end, all_day: r.start.is_some_and(|x| x.1), link: r.link.clone() }
+            Event { source: r.source.clone(), title: r.title.clone(), place: r.place.clone(), start, end, all_day: r.start.is_some_and(|x| x.1), link: r.link.clone() }
         })
         .collect();
     out.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));

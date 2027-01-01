@@ -43,6 +43,13 @@ pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
+    AddonsChanged,
+    AddonPreview(Option<Box<crate::addons::Package>>),
+    AddonInstalled(String, bool),
+    AddonUpdate(String, String, String, smooth_core::addons::Update),
+    Addons(smooth_core::addons::Catalog),
+    CheckingCredential(String),
+    Credential(Result<bool, String>, Option<(String, smooth_core::addons::Account)>),
     /// What is pinned in the Start menu of Windows, if it tells.
     StartPins(Option<Vec<smooth_core::tasks::Shortcut>>),
     Key(os::keys::Key),

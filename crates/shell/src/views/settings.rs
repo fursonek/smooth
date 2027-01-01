@@ -35,6 +35,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Addons => (g::APPS, tr("Add-ons")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -312,6 +313,13 @@ pub fn details() -> [(Detail, &'static str); 5] {
     [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
 }
 
+pub fn addon_position(st: &State, id: &str) -> Option<Island> {
+    let (manifest, _) = st.catalog.items.get(id)?;
+    let default = manifest.panel?;
+    let Some(p) = st.addons.items.get(id) else { return Some(default) };
+    let slot = p.slot(default);
+    (slot != Island::Pill || !p.window || p.pill != smooth_core::addons::PillMode::Off).then_some(slot)
+}
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -484,6 +492,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
+        Page::Addons => &[],
         Page::About => &["general.updates"],
     }
 }
@@ -497,6 +506,9 @@ pub fn reset(p: Page) -> (&'static str, Vec<&'static str>) {
 
 fn rows(l: &mut List, p: Page) {
     page_rows(l, p);
+    if p == Page::Addons {
+        return;
+    }
     let (what, keys) = reset(p);
     let cfg = &l.ui.st.cfg;
     // While something is looked for this is done for every page, and then only what is found is worth the time.
@@ -519,8 +531,394 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Keys => keys(l),
         Page::Ai => ai(l),
         Page::Feeds => feeds(l),
+        Page::Addons => addons(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
+    }
+}
+
+fn addon_stamp(at: i64) -> String {
+    use smooth_core::date::{clock_seconds, Date};
+    if !(0..=253402300799).contains(&at) {
+        return "—".into();
+    }
+    let local = smooth_platform::util::to_local(at);
+    format!("{} {}", Date::of(local).key(), clock_seconds(local, true))
+}
+
+fn addons(l: &mut List) {
+    use smooth_core::addons::{credential_target, Preferences, Update};
+    use smooth_core::color::Color;
+    let st = l.ui.st;
+    let settings = &st.addons;
+    use crate::addons::Install;
+    l.field("GitHub", "https://github.com/owner/repo", Field::AddonRepo, "https://github.com/…");
+    let url = st.draft(Field::AddonRepo);
+    if !url.trim().is_empty() {
+        match &st.install_addon {
+            Install::Reading => l.note(tr("Looking for a new version…")),
+            Install::Saving => l.note(tr("Fetching the new version")),
+            Install::Preview(p) if smooth_core::addons::github(url) == Some(&p.manifest.repository) => {
+                let m = &p.manifest;
+                let mut features = if m.standalone {
+                    vec![tr("App")]
+                } else if m.inbox {
+                    vec![tr("App"), tr("Notifications")]
+                } else if m.island.is_empty() {
+                    vec![tr("Notifications")]
+                } else {
+                    vec!["Notch"]
+                };
+                if let Some(i) = m.panel {
+                    features.push(island_name(i));
+                }
+                if m.calendar {
+                    features.push(tr("Calendar"));
+                }
+                if m.needs_endpoint() {
+                    features.push("CalDAV");
+                }
+                if m.credentials {
+                    features.push(tr("Credential Manager"));
+                }
+                l.note(&format!("GitHub · {} · {}.toml · API {} · SHA-256 ✓", m.repository, p.id, m.api));
+                if !m.description().is_empty() {
+                    l.note(m.description());
+                }
+                l.button(&format!("{} · {}", m.name(), m.version), &features.join(" · "), tr("Install"), Act::InstallAddon);
+            }
+            x => {
+                let hint = match x {
+                    Install::Failed => format!("{} · GitHub Releases / TOML / SHA-256", tr("That did not work")),
+                    Install::Conflict(other) => format!("{} · {other}", tr("Conflict")),
+                    _ => "GitHub Releases · SHA-256".into(),
+                };
+                l.button(tr("Add-ons"), &hint, tr("Next"), Act::Submit(Field::AddonRepo));
+            }
+        }
+    }
+    for (id, other) in &st.catalog.conflicts {
+        l.note(&format!("{} · {id} / {other}", tr("Conflict")));
+    }
+    l.button(tr("Add-ons"), "addons/*/manifest.toml", tr("Open folder"), Act::Url(crate::app::file("addons").to_string_lossy().into_owned()));
+    for name in &st.catalog.invalid {
+        l.note(&format!("{} · {name}", tr("This file cannot be read")));
+    }
+    let off = Preferences::default();
+    for (id, (manifest, widget)) in &st.catalog.items {
+        let prefs = settings.items.get(id).unwrap_or(&off);
+        let change = |f: Rc<dyn Fn(&mut Preferences)>| {
+            let id = id.clone();
+            Act::Addon(Rc::new(move |s| {
+                let p = s.items.entry(id.clone()).or_default();
+                let attached = p.panel;
+                f(p);
+                if !p.enabled || p.block_actions || attached && !p.panel {
+                    p.clear_actions();
+                }
+            }))
+        };
+        let open = st.expanded_addon.as_ref() == Some(id);
+        let source = format!("{} · {} · API {}", manifest.repository, manifest.version, manifest.api);
+        let activity = st.catalog.activity.get(id).filter(|_| prefs.enabled);
+        let connection = activity.and_then(|a| {
+            use smooth_core::addons::Connection;
+            let (at, _) = a.heartbeat?;
+            let label = match a.connection(utc(st)) {
+                Some(Connection::Connected) => tr("Connected"),
+                Some(Connection::Connecting) => tr("Connecting…"),
+                Some(Connection::Offline) => tr("Not connected"),
+                Some(Connection::Error) => tr("Could not connect"),
+                None if a.running == Some(true) => tr("No response"),
+                None => tr("Not available"),
+            };
+            Some((at, label))
+        });
+        let mut status = widget.as_ref().filter(|_| prefs.enabled).map_or_else(|| source.clone(), |w| format!("{} · {}", manifest.version, w.text(smooth_core::i18n::language_code()).0));
+        if let Some((_, label)) = connection {
+            status = format!("{label} · {status}");
+        }
+        if let Some(mut row) = l.card(manifest.name(), &status, 98.0) {
+            let switch = row.cut_right(74.0);
+            let arrow = rect(row.right() - 33.0, row.y, 28.0, row.h);
+            l.ui.p.icon(if open { g::UP } else { g::DOWN }, arrow, 12.0, l.ui.c.dim);
+            let label = format!("{} · {}", manifest.name(), if open { tr("Close") } else { tr("Settings") });
+            l.ui.spot(row, &label, ROW_RADIUS, Act::AddonDetails((!open).then(|| id.clone()))).detail = connection.map_or_else(|| source.clone(), |(_, label)| format!("{label}, {source}"));
+            l.ui.toggle(switch, ROW_PAD, ROW_RADIUS, prefs.enabled, manifest.name(), change(Rc::new(|p| p.enabled = !p.enabled)));
+        }
+        if !open && l.find.is_none() {
+            continue;
+        }
+        let (x, width) = (l.a.x, l.a.w);
+        l.a.x += 16.0;
+        l.a.w -= 16.0;
+        if !manifest.description().is_empty() {
+            l.note(manifest.description());
+        }
+        if let Some((at, label)) = connection {
+            l.note(&format!("{} · {label} · {}", manifest.name(), addon_stamp(at)));
+        }
+        if let Some(at) = activity.and_then(|a| a.data) {
+            l.note(&format!("{} · {}", tr("Activity"), addon_stamp(at)));
+        }
+        let options = |l: &mut List, account: Option<&smooth_core::addons::Account>| {
+            for spec in &manifest.options {
+                let selected = account.and_then(|a| a.options.get(&spec.key)).or_else(|| prefs.options.get(&spec.key)).copied().unwrap_or_default();
+                let set = |index| {
+                    let key = spec.key.clone();
+                    let target = account.map(|a| a.key.clone());
+                    change(Rc::new(move |p| {
+                        if let Some(id) = &target {
+                            if let Some(a) = p.accounts.iter_mut().find(|a| a.key == *id) {
+                                a.options.insert(key.clone(), index);
+                            }
+                        } else {
+                            p.options.insert(key.clone(), index);
+                        }
+                    }))
+                };
+                let (label, labels) = manifest.option(spec, smooth_core::i18n::language_code());
+                if let Some(max) = spec.max {
+                    let v = spec.value(prefs);
+                    l.amount(label, &v.to_string(), v as f32 / max as f32, Slide::Addon(id.clone(), spec.key.clone()));
+                } else if labels.is_empty() {
+                    l.switch(label, manifest.name(), selected == 1, set(u8::from(selected != 1)));
+                } else {
+                    let index = if (selected as usize) < spec.choices.len() { selected } else { 0 };
+                    let choices: Vec<_> = labels.iter().enumerate().map(|(i, label)| (label.clone(), i as u8 == index, set(i as u8))).collect();
+                    l.choose(label, manifest.name(), &choices);
+                }
+            }
+        };
+        if manifest.provides_card() {
+            use smooth_core::addons::PillMode::*;
+            let choice = |name: &str, mode| {
+                let id = id.clone();
+                (name.into(), prefs.pill == mode, Act::Addon(Rc::new(move |s| s.set_pill(&id, mode))))
+            };
+            let mut modes = vec![choice(tr("Off"), Off)];
+            if !manifest.inbox && !manifest.calendar {
+                modes.push(choice(tr("Automatic"), Automatic));
+            }
+            modes.push(choice(tr("Pinned"), Pinned));
+            l.choose(tr("Pill"), manifest.name(), &modes);
+            l.switch(tr("New window"), manifest.name(), prefs.window, change(Rc::new(|p| p.window = !p.window)));
+        }
+        if manifest.panel.is_some() {
+            let position = addon_position(st, id).map_or_else(|| tr("New window"), island_name);
+            l.switch(tr("Show on the bar"), position, prefs.panel, change(Rc::new(|p| p.panel = !p.panel)));
+            if prefs.panel {
+                l.select(tr("Position"), manifest.name(), position, 164., Menu::AddonPosition(id.clone()));
+            }
+            if st.catalog.panel(settings, id).is_some() {
+                l.button(manifest.name(), position, tr("Open"), Act::Open(What::AddonPanel(id.clone(), Island::Pill)));
+            }
+        }
+        if manifest.provides_card() && !manifest.inbox && !manifest.calendar {
+            l.switch(tr("Allow actions"), manifest.name(), !prefs.block_actions, change(Rc::new(|p| p.block_actions = !p.block_actions)));
+        }
+        if !prefs.pending.is_empty() {
+            l.note(&format!("{} · {} / {}", tr("Pending actions"), prefs.pending.len(), smooth_core::addons::MAX_PENDING));
+        }
+        if manifest.inbox {
+            let mut senders = std::collections::BTreeMap::new();
+            if st.cfg.home.notifications && !st.notes_denied {
+                for n in st.notes.iter().filter(|n| !n.aumid.is_empty() && !st.mutes(n)) {
+                    senders.insert(n.aumid.clone(), n.app.clone());
+                }
+            }
+            if !prefs.sender.is_empty() {
+                senders.entry(prefs.sender.clone()).or_insert_with(|| prefs.sender.clone());
+            }
+            if senders.is_empty() {
+                l.note(tr("No notifications"));
+            }
+            for (sender, name) in senders {
+                let selected = prefs.sender == sender;
+                let set = change(Rc::new(move |p| p.sender = if selected { String::new() } else { sender.clone() }));
+                l.switch(&name, tr("Notifications"), selected, set);
+            }
+        }
+        if open && manifest.needs_endpoint() && prefs.enabled {
+            let width = l.a.w * 0.56;
+            if let Some(q) = l.row(tr("Add a calendar"), "URL · HTTPS", width) {
+                l.ui.field(rect(q.right() - width, q.cy() - 17.0, width, 34.0), Field::AddonUrl, "https://…", Some(g::ADD), 13.0);
+            }
+            if let Some((_, status)) = st.addon_connection.as_ref().filter(|(provider, _)| provider == id) {
+                l.note(status);
+            }
+            for (index, account) in prefs.accounts.iter().enumerate() {
+                let expanded = st.expanded_accounts.contains(&account.key);
+                let title = format!("#{} · {}", index + 1, short_url(&account.url));
+                let count = account.calendars.iter().filter(|c| c.enabled).count();
+                let status = st.catalog.sync.get(id).and_then(|map| map.get(&account.key));
+                let success = status.map(|s| s.success.as_str()).filter(|s| !s.is_empty()).unwrap_or(tr("Never"));
+                let pending = !account.request.is_empty() && status.is_none_or(|s| s.request != account.request);
+                let state = match status {
+                    _ if pending => "SmoothCalDAV.exe · …",
+                    Some(s) if s.state == "running" => tr("Connecting…"),
+                    Some(s) if s.state == "auth" => tr("Save or replace password"),
+                    Some(s) if s.state == "network" => tr("Could not connect"),
+                    Some(s) if s.state == "cancel" => tr("Not connected"),
+                    Some(s) if s.state == "error" => tr("Stopped by an error"),
+                    _ => "",
+                };
+                let detail = format!("{} · {count}/{} · {}", tr("Calendars"), account.calendars.len(), if state.is_empty() { success } else { state });
+                let edit = |action: Rc<dyn Fn(&mut smooth_core::addons::Account)>| {
+                    let key = account.key.clone();
+                    change(Rc::new(move |p| {
+                        if let Some(a) = p.accounts.iter_mut().find(|a| a.key == key) {
+                            action(a);
+                        }
+                    }))
+                };
+                if let Some(mut row) = l.card(&title, &detail, 98.0) {
+                    let switch = row.cut_right(74.0);
+                    let arrow = rect(row.right() - 33.0, row.y, 28.0, row.h);
+                    l.ui.p.icon(if expanded { g::UP } else { g::DOWN }, arrow, 12.0, l.ui.c.dim);
+                    l.ui.spot(row, &title, ROW_RADIUS, Act::AccountDetails(account.key.clone())).detail = detail;
+                    l.ui.toggle(
+                        switch,
+                        ROW_PAD,
+                        ROW_RADIUS,
+                        !account.paused,
+                        &title,
+                        edit(Rc::new(|a| {
+                            a.paused = !a.paused;
+                            if !a.paused {
+                                a.request_sync();
+                            }
+                        })),
+                    );
+                }
+                if !expanded {
+                    continue;
+                }
+                l.a.x += 16.0;
+                l.a.w -= 16.0;
+                if !account.paused {
+                    let label = if state.is_empty() { tr("Last sync").to_owned() } else { format!("{} · {success}", tr("Last sync")) };
+                    let sub = match status {
+                        Some(s) if !state.is_empty() && !pending => format!("{state} · {}", s.attempt),
+                        _ if pending => state.to_owned(),
+                        _ => success.to_owned(),
+                    };
+                    l.button(&label, &sub, tr("Refresh"), edit(Rc::new(|a| a.request_sync())));
+                }
+                for calendar in &account.calendars {
+                    let modify = |action: Rc<dyn Fn(&mut smooth_core::addons::Collection)>| {
+                        let key = calendar.id.clone();
+                        edit(Rc::new(move |a| {
+                            if let Some(c) = a.calendars.iter_mut().find(|c| c.id == key) {
+                                action(c);
+                            }
+                        }))
+                    };
+                    let palette = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+                    let auto = calendar.local_color.is_empty();
+                    let hint = if auto { tr("Automatic") } else { &calendar.local_color };
+                    if let Some(mut row) = l.card(&calendar.name, hint, 300.0) {
+                        let toggle = row.cut_right(74.0);
+                        let key = calendar.id.clone();
+                        let toggle_calendar = edit(Rc::new(move |a| {
+                            if let Some(c) = a.calendars.iter_mut().find(|c| c.id == key) {
+                                c.enabled = !c.enabled;
+                                if !a.paused {
+                                    a.request_sync();
+                                }
+                            }
+                        }));
+                        l.ui.toggle(toggle, ROW_PAD, ROW_RADIUS, calendar.enabled, &calendar.name, toggle_calendar);
+                        for hex in palette.into_iter().rev() {
+                            let dot = row.cut_right(24.0).center(24.0, 30.0);
+                            let server = hex.is_empty();
+                            let col = Color::parse(if server { &calendar.color } else { hex }).unwrap_or(st.accent);
+                            l.ui.p.circle(dot.cx(), dot.cy(), 8.0, col);
+                            if server {
+                                l.ui.center("A", dot, 10.0, 600, if col.luminance() > 0.4 { Color::BLACK } else { Color::WHITE });
+                            }
+                            let selected = calendar.local_color == hex;
+                            if selected {
+                                l.ui.p.ring(dot.cx(), dot.cy(), 10.6, 1.5, 1.0, l.ui.c.text, l.ui.c.text);
+                            }
+                            let label = if server { tr("Automatic") } else { hex };
+                            let set = modify(Rc::new(move |c| c.local_color = hex.into()));
+                            let spot = l.ui.spot(dot, label, 12.0, set);
+                            spot.role = Role::Radio(selected);
+                            spot.detail = calendar.name.clone();
+                        }
+                    }
+                }
+                options(l, Some(account));
+                let label = tr("Save or replace password");
+                let w = l.ui.p.measure(label, 12.5, 600) + 32.0;
+                if let Some(mut q) = l.row(tr("Account settings"), &account.url, w + 40.0) {
+                    let key = account.key.clone();
+                    let remove = change(Rc::new(move |p| p.accounts.retain(|a| a.key != key)));
+                    l.ui.icon_button(q.cut_right(36.0).center(32.0, 32.0), g::CLOSE, tr("Remove"), remove).detail = title.clone();
+                    let act = Act::Credential(id.clone(), Some(account.key.clone()));
+                    l.ui.button(q.cut_right(w).center(w, 32.0), None, label, Kind::Normal, act).detail = title;
+                }
+                l.a.x -= 16.0;
+                l.a.w += 16.0;
+            }
+        }
+        if prefs.enabled {
+            let (label, button) = match st.addon_updates.get(id) {
+                Some(Update::Checking) => (tr("Looking for a new version…").into(), tr("Refresh")),
+                Some(Update::Current) => (tr("This is the newest version").into(), tr("Refresh")),
+                Some(Update::Available(r)) => (tr("Update to {}").replace("{}", &r.version.to_string()), tr("Update now")),
+                Some(Update::Installing) => (tr("Fetching the new version").into(), tr("Update now")),
+                Some(Update::Failed) => (tr("That did not work").into(), tr("Refresh")),
+                None => (tr("Look for new versions").into(), tr("Refresh")),
+            };
+            l.button(&label, &source, button, Act::UpdateAddon(id.clone()));
+        }
+        if !prefs.errors.is_empty() {
+            use smooth_core::addons::Problem;
+            l.button(tr("Error history"), manifest.name(), tr("Delete"), change(Rc::new(|p| p.errors.clear())));
+            for &(at, issue) in prefs.errors.iter().take(5) {
+                let label = match issue {
+                    Problem::Data => tr("This file cannot be read"),
+                    Problem::Connection => tr("Could not connect"),
+                    Problem::Action => tr("That did not work"),
+                    Problem::Update => tr("Look for new versions"),
+                    Problem::Sync => tr("Last sync"),
+                    Problem::Unresponsive => tr("No response"),
+                };
+                l.note(&format!("{} · {label}", addon_stamp(at)));
+            }
+        }
+        if let Some(version) = st.catalog.previous.get(id) {
+            l.button(&format!("{} · {} → {version}", tr("Version"), manifest.version), "manifest.toml", tr("Roll back"), Act::RollbackAddon(id.clone(), version.clone()));
+        }
+        if manifest.style.is_some() || manifest.accent.is_some() {
+            let custom = manifest.style.as_ref().map_or_else(|| tr("Accent"), |s| s.name.as_str());
+            l.choose(
+                tr("Appearance"),
+                manifest.name(),
+                &[("Smooth".into(), !prefs.custom_style, change(Rc::new(|p| p.custom_style = false))), (custom.into(), prefs.custom_style, change(Rc::new(|p| p.custom_style = true)))],
+            );
+        }
+        let folder = crate::app::file("addons").join(id);
+        if folder.is_dir() {
+            l.button(tr("Open folder"), &format!("addons/{id}/"), tr("Open"), Act::Url(folder.to_string_lossy().into_owned()));
+        }
+        if manifest.credentials {
+            l.button(tr("Credential Manager"), tr("saved passwords"), tr("Open"), Act::Url(crate::search::CREDENTIALS.into()));
+        }
+        if manifest.credentials && prefs.enabled && !manifest.needs_endpoint() {
+            l.button(tr("Save or replace password"), &credential_target(id).unwrap(), tr("Credential Manager"), Act::Credential(id.clone(), None));
+        }
+        if manifest.provides_card() && !manifest.inbox {
+            l.switch(tr("Notifications"), manifest.name(), prefs.notifications, change(Rc::new(|p| p.notifications = !p.notifications)));
+        }
+        if !manifest.caldav {
+            options(l, None);
+        }
+        l.a.x = x;
+        l.a.w = width;
+        l.a.cut_top(6.0);
     }
 }
 
@@ -1443,6 +1841,62 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn addon_headers_do_not_toggle_providers_and_only_one_details_section_opens() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let easel = Easel::new();
+        for id in ["one", "two"] {
+            let manifest = smooth_core::addons::manifest(&format!("name='{id}'\nrepository='demo/{id}'\nversion='1.0.0'\n[[options]]\nkey='unit'\nlabel='{id} option'")).unwrap();
+            st.catalog.items.insert(id.into(), (manifest, None));
+        }
+        let draw = |st: &State| easel.draw(st, screen(1080.0), (600.0, 1000.0), |ui| body(ui, Page::Addons));
+        let out = draw(&st);
+        assert!(out.spots.iter().all(|s| !s.label.ends_with(" option") && s.label != "Notch"));
+        let header = out.spots.iter().find(|s| matches!(&s.act,Act::AddonDetails(Some(id)) if id=="one")).unwrap();
+        let toggle = out.spots.iter().find(|s| s.label == "one" && matches!(s.role, Role::Toggle(false))).unwrap();
+        assert!(header.r.right() <= toggle.r.x);
+        st.expanded_addon = Some("one".into());
+        let out = draw(&st);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::AddonDetails(None))));
+        assert!(out.spots.iter().any(|s| s.label == "one option"));
+        assert!(!out.spots.iter().any(|s| s.label == "two option"));
+        assert!(st.addons.items.is_empty());
+    }
+    #[test]
+    fn calendar_url_is_scoped_to_the_expanded_provider() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let easel = Easel::new();
+        let m = smooth_core::addons::manifest("name='Calendar'\nrepository='demo/one'\nversion='1.0.0'\ncalendar=true\ncredentials=true\ncaldav=true").unwrap();
+        st.catalog.items.insert("one".into(), (m, None));
+        let prefs = st.addons.items.entry("one".into()).or_default();
+        prefs.enabled = true;
+        for key in ["1", "2"] {
+            prefs.accounts.push(smooth_core::addons::Account {
+                key: key.repeat(32),
+                url: "https://example.test/dav/".into(),
+                paused: false,
+                request: String::new(),
+                options: Default::default(),
+                calendars: vec![],
+            });
+        }
+        let visible = |st: &State| easel.draw(st, screen(1080.0), (600.0, 1000.0), |ui| body(ui, Page::Addons)).spots.iter().any(|s| matches!(s.act, Act::Field(Field::AddonUrl)));
+        assert!(!visible(&st));
+        st.expand_addon(Some("one".into()));
+        assert!(visible(&st));
+        st.expanded_accounts.insert("1".repeat(32));
+        let out = easel.draw(&st, screen(1080.0), (600.0, 1000.0), |ui| body(ui, Page::Addons));
+        assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::Credential(_, Some(_)))).count(), 1);
+        assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::AccountDetails(_))).count(), 2);
+        st.expanded_accounts.insert("2".repeat(32));
+        let out = easel.draw(&st, screen(1080.0), (600.0, 1000.0), |ui| body(ui, Page::Addons));
+        assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::Credential(_, Some(_)))).count(), 2);
+        st.drafts.insert(Field::AddonUrl, smooth_core::edit::TextBox::new("https://example.test/dav/"));
+        st.expand_addon(None);
+        assert!(st.draft(Field::AddonUrl).is_empty());
+    }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.

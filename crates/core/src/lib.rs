@@ -1,4 +1,5 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
+pub mod addons;
 pub mod agents;
 pub mod applist;
 pub mod banner;

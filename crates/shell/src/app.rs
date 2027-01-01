@@ -52,7 +52,7 @@ fn next_due_reminder(st: &State, last: i64, now: i64, reminded: &HashSet<(i64, S
     if before == 0 {
         return None;
     }
-    let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str(), e.place.as_str(), e.link.as_deref()));
+    let events = st.calendar_events().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str(), e.place.as_str(), e.link.as_deref()));
     let own = include_own.then(|| st.own.iter().filter(|e| !e.is_all_day()).map(|e| (e.start, e.title.as_str(), "", None))).into_iter().flatten();
     let (start, title, place, link) = events
         .chain(own)
@@ -166,6 +166,7 @@ pub enum Tick {
     Agents,
     /// Has somebody else changed the settings file?
     Reread,
+    Addons,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -205,6 +206,7 @@ const TOLD: Duration = Duration::from_millis(3500);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
+const ADDONS: &str = "addons.json";
 const CONFIG: &str = "config.toml";
 const TODOS: &str = "todos.json";
 const OWN: &str = "events.json";
@@ -227,6 +229,7 @@ struct AgentsOf {
 /// What must be written to disk.
 #[derive(Default)]
 pub struct Unsaved {
+    pub addons: bool,
     pub config: bool,
     pub todos: bool,
     pub own: bool,
@@ -310,6 +313,8 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    pub addons: crate::addons::Runtime,
+    pub addon_windows: std::collections::BTreeMap<String, crate::notch::Notch>,
     pub shown: Shown,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
@@ -506,6 +511,7 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
+        st.addons = store::load(&file(ADDONS));
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
         st.stash = store::load_with(&file(STASH), vault::unseal);
@@ -547,6 +553,8 @@ impl App {
             host,
             to,
             screens: vec![],
+            addons: Default::default(),
+            addon_windows: Default::default(),
             shown: Shown::default(),
             dirty: topic::ALL,
             switched: 0,
@@ -666,6 +674,7 @@ impl App {
         // To the very end.
         std::mem::forget(os::files::watch(&util::data_dir(), move || link.send(Msg::DataChanged)));
         a.watch_sources();
+        a.scan_addons();
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
@@ -792,7 +801,10 @@ impl App {
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
+        let dirty = if self.sync_status() { dirty | topic::KEYBOARD } else { dirty };
+        let dock = self.dock_bounds();
         for s in &mut self.screens {
+            s.dock_addon(&self.st, dock);
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
@@ -834,8 +846,9 @@ impl App {
             }
         }
         self.check_focus();
-        self.demand();
         self.aim();
+        self.refresh_addon_windows(dirty);
+        self.demand();
         crate::uia::publish(self);
     }
 
@@ -878,7 +891,8 @@ impl App {
             _ => None,
         };
         // Nobody reads a panel while the screen is off, though it may still be open.
-        if let Some(ms) = measure_every(self.shows(Island::meter), self.visible && widget.is_some_and(Island::meter), self.game, self.looks) {
+        let opened = self.visible && (widget.is_some_and(Island::meter) || self.addon_windows.values().any(|n| n.metering()));
+        if let Some(ms) = measure_every(self.shows(Island::meter), opened, self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -989,6 +1003,9 @@ impl App {
                 self.remind_between(last, self.st.now, true);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
+                    if !self.st.catalog.calendars.is_empty() {
+                        self.after(Tick::Addons, 0);
+                    }
                     self.dirty |= topic::GITHUB;
                     if !self.st.cfg.feeds.github.is_empty() {
                         self.later(Tick::Github, 0);
@@ -1242,6 +1259,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
+            Tick::Addons => self.scan_addons(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
@@ -1292,6 +1310,13 @@ impl App {
     // What the system says.
 
     fn event(&mut self, e: Ev) {
+        if let Some(action) = self.addon_windows.values_mut().find_map(|n| n.input(&e).then(|| n.command.take())) {
+            if let Some(action) = action {
+                self.act(action, self.keyboard());
+            }
+            self.dirty |= topic::VIEW;
+            return;
+        }
         match e {
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
@@ -1330,7 +1355,7 @@ impl App {
             }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
-                if self.st.cfg.feeds.clipboard {
+                if self.st.cfg.feeds.clipboard && !self.addons.prompting {
                     let _ = self.to.clips.send(());
                 }
             }
@@ -1446,6 +1471,8 @@ impl App {
                 }
                 self.after(Tick::Cover, 1500);
             }
+            Ev::AddonStatus(h) => self.register_status(h),
+            Ev::AddonDock(h) => self.addon_dock(h),
             Ev::Strip => {
                 for s in &mut self.screens {
                     s.check_strip(&self.st);
@@ -1899,7 +1926,7 @@ impl App {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
+                self.dirty |= if self.addon_windows.values().any(|n| n.metering()) || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
@@ -1964,6 +1991,82 @@ impl App {
                 self.schedule_icon_retry();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
+            }
+            Msg::AddonPreview(p) => {
+                use crate::addons::Install;
+                st.install_addon = match p {
+                    Some(p) => match st.catalog.conflict(&p.id, &p.manifest) {
+                        Some(other) => Install::Conflict(other.to_string()),
+                        None => Install::Preview(p),
+                    },
+                    None => Install::Failed,
+                };
+                self.dirty |= topic::VIEW;
+            }
+            Msg::AddonInstalled(id, ok) => {
+                use crate::addons::Install;
+                st.install_addon = if ok { Install::Idle } else { Install::Failed };
+                if ok {
+                    st.drafts.remove(&Field::AddonRepo);
+                    if st.addons.items.remove(&id).is_some() {
+                        self.unsaved.addons = true;
+                        self.after(Tick::Save, 400);
+                    }
+                    self.after(Tick::Addons, 0);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Msg::AddonUpdate(id, repo, version, result) => {
+                if self.st.catalog.items.get(&id).is_some_and(|(m, _)| m.repository == repo && m.version == version) {
+                    if matches!(result, smooth_core::addons::Update::Failed) {
+                        if let Some(p) = self.st.addons.items.get_mut(&id) {
+                            p.record_error(util::now(), smooth_core::addons::Problem::Update);
+                            self.unsaved.addons = true;
+                            self.after(Tick::Save, 400);
+                        }
+                    }
+                    self.st.addon_updates.insert(id, result);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::AddonsChanged => self.after(Tick::Addons, 250),
+            Msg::Addons(catalog) => self.update_addons(catalog),
+            Msg::CheckingCredential(id) => {
+                st.addon_connection = Some((id, tr("Connecting…").into()));
+                self.dirty |= topic::VIEW;
+            }
+            Msg::Credential(result, account) => {
+                if let Some((_, status)) = &mut st.addon_connection {
+                    *status = match &result {
+                        Ok(true) => tr("The settings are saved").into(),
+                        Ok(false) => String::new(),
+                        Err(error) => error.clone(),
+                    };
+                    self.dirty |= topic::VIEW;
+                }
+                self.addons.prompting = false;
+                if let (Ok(true), Some((id, account))) = (&result, account) {
+                    if st.catalog.items.get(&id).is_some_and(|(m, _)| m.needs_endpoint()) {
+                        if st.expanded_addon.as_ref() == Some(&id) && st.draft(Field::AddonUrl).trim() == account.url {
+                            st.drafts.remove(&Field::AddonUrl);
+                        }
+                        st.expanded_accounts.insert(account.key.clone());
+                        let accounts = &mut st.addons.items.entry(id).or_default().accounts;
+                        if let Some(old) = accounts.iter_mut().find(|a| a.key == account.key) {
+                            old.refresh(account.calendars);
+                        } else {
+                            accounts.push(account);
+                        }
+                        self.unsaved.addons = true;
+                        self.dirty |= topic::VIEW;
+                        self.save();
+                    }
+                }
+                match result {
+                    Ok(true) => self.say(tr("Credential Manager"), tr("The settings are saved")),
+                    Ok(false) => {}
+                    Err(error) => self.say(tr("Credential Manager"), &error),
+                }
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
@@ -2199,6 +2302,7 @@ impl App {
         };
         let round = cfg.bar.round_icons;
         self.st.colour(dark, accent);
+        win::addon_accent(self.host, self.st.pal.accent);
         let dark = self.st.pal.dark;
         if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -2387,7 +2491,7 @@ impl App {
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
-        self.st.cfg.pill.progress && self.sees_music()
+        self.st.cfg.pill.progress && self.sees_music() || self.addon_windows.values().any(|n| n.playing())
     }
     /// The screen where the pointer is on music in the pill, and how wide that is. On an upright bar the pill has more to
     /// say than there is room for, whatever it is.
@@ -2397,7 +2501,7 @@ impl App {
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
         let what = self.st.pill(s.m.id);
         if s.edge.upright() {
-            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
+            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents | Pill::Addon(_)).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
     }
@@ -2899,7 +3003,7 @@ impl App {
             None => self.here(),
         });
         let island = match &what {
-            What::Widget(i) => *i,
+            What::Widget(i) | What::AddonPanel(_, i) => *i,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -3901,6 +4005,9 @@ impl App {
         if u.config {
             ok &= st.cfg.text().and_then(|t| to.write(file(CONFIG), t.into_bytes(), |b| b)).is_ok();
         }
+        if u.addons {
+            ok &= to.save(file(ADDONS), &st.addons).is_ok();
+        }
         if u.todos {
             ok &= to.save(file(TODOS), &st.todos).is_ok();
         }
@@ -3926,6 +4033,7 @@ impl App {
     fn not_saved(&mut self, path: &Path) {
         let u = &mut self.unsaved;
         match path.file_name().and_then(|n| n.to_str()) {
+            Some(ADDONS) => u.addons = true,
             Some(CONFIG) => u.config = true,
             Some(TODOS) => u.todos = true,
             Some(OWN) => u.own = true,
@@ -4395,7 +4503,7 @@ mod tests {
         st.cfg.home.remind_minutes = 10;
         let start = smooth_core::date::Date::new(2026, 12, 24).at(15 * 60);
         let before = 600;
-        st.events.push(smooth_core::ics::Event { start, end: start + 1800, all_day: false, title: "Sync".into(), place: "Room 2".into(), link: None });
+        st.events.push(smooth_core::ics::Event { source: None, start, end: start + 1800, all_day: false, title: "Sync".into(), place: "Room 2".into(), link: None });
         // Simulate Tick::Clock / Home / Calendar / Clips advancing st.now right at the reminder second.
         st.now = start - before;
         let got = next_due_reminder(&st, start - before - 60, st.now, &HashSet::new(), true);
@@ -4403,11 +4511,30 @@ mod tests {
     }
 
     #[test]
+    fn reminders_include_enabled_addon_calendars_once() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.home.remind_minutes = 10;
+        let start = st.day.at(9 * 60);
+        let event = smooth_core::ics::Event { source: None, start, end: start + 1800, all_day: false, title: "Team".into(), place: String::new(), link: None };
+        let manifest = smooth_core::addons::manifest("name='Team'\nversion='1.0.0'\nrepository='demo/team'\ncalendar=true").unwrap();
+        st.catalog.items.insert("team".into(), (manifest, None));
+        st.catalog.calendars.insert("team".into(), smooth_core::addons::Calendar { digest: String::new(), day: st.day, events: vec![event] }.into());
+        let mut reminded = HashSet::new();
+        let due = |st: &State, seen: &_| next_due_reminder(st, start - 660, start - 600, seen, false);
+        assert_eq!(due(&st, &reminded), None);
+        st.addons.items.entry("team".into()).or_default().enabled = true;
+        let (time, title, _, _) = due(&st, &reminded).unwrap();
+        assert_eq!(title, "Team");
+        reminded.insert((time, title));
+        assert_eq!(due(&st, &reminded), None);
+    }
+
+    #[test]
     fn reminder_deduplicates_dst_fallback_and_calendar_sync() {
         let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.cfg.home.remind_minutes = 10;
         let start = smooth_core::date::Date::new(2026, 10, 25).at(2 * 60 + 30);
-        st.events.push(smooth_core::ics::Event { start, end: start + 1800, all_day: false, title: "On-call".into(), place: String::new(), link: None });
+        st.events.push(smooth_core::ics::Event { source: None, start, end: start + 1800, all_day: false, title: "On-call".into(), place: String::new(), link: None });
         st.own.push(smooth_core::store::OwnEvent { start: start + 60, title: "Local".into(), all_day: Some(false) });
 
         // Calendar sync (`include_own = false`) catches the ICS event but ignores own events.
@@ -4428,7 +4555,7 @@ mod tests {
         let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.cfg.home.remind_minutes = 10;
         let start = smooth_core::date::Date::new(2026, 12, 24).at(14 * 60);
-        st.events.push(smooth_core::ics::Event { start, end: start + 1800, all_day: false, title: "Late added".into(), place: String::new(), link: None });
+        st.events.push(smooth_core::ics::Event { source: None, start, end: start + 1800, all_day: false, title: "Late added".into(), place: String::new(), link: None });
 
         // Lead time (13:50) already passed before the event existed; fires at start (14:00).
         assert_eq!(next_due_reminder(&st, start - 60, start, &HashSet::new(), true).map(|(_, t, _, _)| t), Some("Late added".into()));

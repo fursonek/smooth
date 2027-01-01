@@ -73,6 +73,72 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if let Some(id) = val("addon").filter(|id| smooth_core::addons::valid_id(id)) {
+            let path = crate::addons::manifest_path(&crate::app::file("addons"), id);
+            let m = crate::addons::read(&path).and_then(|s| smooth_core::addons::manifest(&s)).ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
+            st.catalog.items.insert(id.into(), (m, None));
+            let prefs = st.addons.items.entry(id.into()).or_default();
+            prefs.enabled = true;
+            prefs.panel = has("attached") || name == "addon-panel";
+            prefs.custom_style = has("custom");
+            if has("sample-calendars") {
+                use smooth_core::addons::{Account, Collection};
+                let key = "a".repeat(32);
+                st.expanded_accounts.insert(key.clone());
+                let calendars = [("Personal", "#4ade80"), ("Work", "#7aa2f7"), ("Birthdays", "#fb923c")]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, color))| Collection {
+                        id: format!("{i:032x}"),
+                        url: format!("https://example.test/dav/{i}"),
+                        name: name.into(),
+                        color: color.into(),
+                        enabled: i < 2,
+                        local_color: if i == 1 { "#a78bfa".into() } else { String::new() },
+                    })
+                    .collect();
+                prefs.accounts.push(Account { key, url: "https://example.test/dav/".into(), paused: false, request: String::new(), options: Default::default(), calendars });
+            }
+            if has("expanded") {
+                st.expanded_addon = Some(id.into());
+            }
+        }
+        if matches!(name, "pill-addon" | "addon-window" | "addon-panel") || has("attached") {
+            quiet(&mut st);
+            let (id, (m, w)) = st.catalog.items.iter_mut().next().ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
+            if !m.provides_card() {
+                return Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG));
+            }
+            if m.inbox {
+                st.addons.items.get_mut(id).unwrap().sender = st.notes[0].aumid.clone();
+            } else if let Some(path) = val("snapshot") {
+                let sample = crate::addons::read(std::path::Path::new(path)).and_then(|s| smooth_core::addons::widget(&s));
+                *w = Some(sample.ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?);
+            } else if !m.calendar {
+                *w = smooth_core::addons::widget(
+                    r#"{"summary":"Archive.zip","detail":"720 MB / 1 GB","download":{"received":720,"total":1000},"actions":[{"key":"pause","label":"Pause","i18n":{"pl":"Wstrzymaj"}},{"key":"cancel","label":"Cancel","i18n":{"pl":"Anuluj","de":"Abbrechen"}}]}"#,
+                );
+            }
+            let id = id.clone();
+            st.addons.set_pill(&id, smooth_core::addons::PillMode::Pinned);
+            if name == "addon-window" {
+                let (w, h) = ((396.0 * scale).ceil() as u32, (164.0 * scale).ceil() as u32);
+                let bgra = gfx.offscreen(w, h, scale, |p| crate::notch::preview_window(p, &st, &id))?;
+                return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png", String::as_str)), &Pixels { w, h, bgra });
+            }
+        }
+        if let Some(tab) = name.strip_prefix("island-") {
+            if st.catalog.island(&st.addons).is_none() {
+                let profile =
+                    smooth_core::addons::manifest("name='Island'\nversion='1.0.0'\nrepository='example/island'\nisland=['clock','music','weather','calendar','system','network','battery','widgets']")
+                        .unwrap();
+                st.catalog.items.insert("island".into(), (profile, None));
+                st.addons.items.entry("island".into()).or_default().enabled = true;
+            }
+            let (w, h) = ((396.0 * scale).ceil() as u32, (164.0 * scale).ceil() as u32);
+            let bgra = gfx.offscreen(w, h, scale, |p| crate::notch::preview_island(p, &st, tab))?;
+            return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png", String::as_str)), &Pixels { w, h, bgra });
+        }
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
         }
@@ -143,6 +209,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
+        "addon-panel" => {
+            let (id, (m, _)) = st.catalog.items.first_key_value()?;
+            st.catalog.panel(&st.addons, id)?;
+            What::AddonPanel(id.clone(), m.panel?)
+        }
         "bar" => return Some(vec![]),
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
@@ -504,6 +575,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
+            Some(("settings", "addons")) if !st.catalog.items.is_empty() => What::Settings(Page::Addons),
+            Some(("settings", "addons")) => {
+                let id = String::from("calendar");
+                let manifest = smooth_core::addons::manifest(
+                    "repository = 'example/calendar'\nversion = '1.0.0'\nname = 'CalDAV'\ncredentials = true\ncalendar = true\ncaldav = true\n[[options]]\nkey = 'day'\nlabel = '24 h'",
+                )
+                .unwrap();
+                st.catalog.items.insert(id.clone(), (manifest, None));
+                st.addons.items.entry(id).or_default().enabled = true;
+                What::Settings(Page::Addons)
+            }
             Some(("settings", "pill")) => {
                 (st.cfg.pill.at_rest, st.cfg.pill.words) = (AtRest::Words, "Back at two".into());
                 st.bright = Some(70);
@@ -1156,7 +1238,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
-    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false, link: None };
+    let ev =
+        |t: &str, place: &str, d: i64, m: i64, len: i64| Event { source: None, title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false, link: None };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30), all_day: None }];
     st.weather = Some(Weather {

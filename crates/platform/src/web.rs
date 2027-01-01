@@ -40,7 +40,18 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    request(url, limit, so_far, None)
+}
+
+pub fn http_status(error: &Error) -> Option<u32> {
+    let code = error.code().0 as u32 & 0xffff;
+    (error.code() == status(code)).then_some(code)
+}
+
+pub mod dav;
+
+fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), account: Option<(&[u16], &[u16], bool)>) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -62,12 +73,23 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let verb = if account.is_some() { w!("PROPFIND") } else { w!("GET") };
+        let r = Handle::new(WinHttpOpenRequest(c.0, verb, &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if let Some((user, password, children)) = account {
+            let flags = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&flags.to_ne_bytes()))?;
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_AUTOLOGON_POLICY, Some(&WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH.to_ne_bytes()))?;
+            WinHttpSetCredentials(r.0, WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_BASIC.0, PCWSTR(user.as_ptr()), PCWSTR(password.as_ptr()), std::ptr::null_mut())?;
+            let headers = HSTRING::from(format!("Depth: {}\r\nContent-Type: application/xml; charset=utf-8\r\n", u8::from(children)));
+            let body = b"<d:propfind xmlns:d='DAV:' xmlns:c='urn:ietf:params:xml:ns:caldav'><d:prop><d:current-user-principal/><c:calendar-home-set/><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/><a:calendar-color xmlns:a='http://apple.com/ns/ical/'/></d:prop></d:propfind>";
+            WinHttpSendRequest(r.0, Some(&headers), Some(body.as_ptr().cast()), body.len() as u32, body.len() as u32, 0)?;
+        } else {
+            WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        }
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if code != 200 {
+        if code != if account.is_some() { 207 } else { 200 } {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
         let mut out = vec![];

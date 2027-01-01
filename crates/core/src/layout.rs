@@ -237,6 +237,20 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// Closest free place on the top edge, in monitor pixels. A modal overlay can cover it all.
+pub fn notch_position(screen: (i32, i32), size: (i32, i32), top: i32, gap: i32, boxes: &[(i32, i32, i32, i32, i32)]) -> Option<(i32, i32)> {
+    let (w, h) = size;
+    if w > screen.0 || h + top > screen.1 {
+        return None;
+    }
+    let center = (screen.0 - w) / 2;
+    let free = |x: i32| x >= 0 && x + w <= screen.0 && boxes.iter().all(|&(left, y, right, bottom, _)| x + w + gap <= left || x >= right + gap || top + h + gap <= y || top >= bottom + gap);
+    if free(center) {
+        return Some((center, top));
+    }
+    boxes.iter().flat_map(|&(left, _, right, _, _)| [left - w - gap, right + gap]).filter(|&x| free(x)).min_by_key(|x| (x - center).abs()).map(|x| (x, top))
+}
+
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -491,6 +505,16 @@ mod tests {
         move_item(&mut v, 0, 2);
         assert_eq!(v, [2, 3, 1, 4]);
     }
+    #[test]
+    fn notch_avoids_panels_and_hides_behind_modal_overlays() {
+        let place = |top, boxes: &[_]| notch_position((800, 600), (200, 40), top, 4, boxes);
+        assert_eq!(place(0, &[]), Some((300, 0)));
+        assert_eq!(place(44, &[(0, 0, 800, 40, 0)]), Some((300, 44)));
+        assert_eq!(place(0, &[(240, 0, 440, 120, 0)]), Some((444, 0)));
+        assert_eq!(place(0, &[(0, 0, 800, 600, 0)]), None);
+        assert_eq!(place(0, &[(0, 0, 340, 80, 0), (460, 0, 800, 80, 0)]), None);
+    }
+
     #[test]
     fn input_bounds_tightly_wraps_active_regions() {
         assert_eq!(input_bounds(&[], 1920, 1080), (0, 0, 1, 1));

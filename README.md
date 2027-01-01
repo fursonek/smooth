@@ -217,9 +217,18 @@ Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, Dece
 The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor
 time at rest comes from reading the load for the islands every two seconds, and from the sound wave while music plays.
 
+## Add-ons in this build
+
+Open *Settings → Add-ons* to try a local calendar, a progress card or an optional desktop island. A GitHub repository link
+installs a checked manifest. You choose when to enable or update it. Smooth never runs an add-on executable for you.
+Enable **New window** for a separate desktop card or choose **Pill → Automatic** for active transfers and unread counts.
+**Pinned** keeps one card available when the Pill is free. The [author guide](docs/ADDONS.md) covers [buttons and windows](docs/ADDONS.md#a-window-with-two-buttons),
+[a panel in an existing island](docs/ADDONS.md#attach-a-panel-to-an-island), [companion management](docs/ADDONS.md#manage-a-companion),
+[a custom island](docs/ADDONS.md#minimal-layout), [messaging](docs/ADDONS.md#connect-a-messaging-app), [game scores](docs/ADDONS.md#show-live-game-data), Orbit and CalDAV.
+
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
+There is no telemetry and you need no Smooth account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
 day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
 else talks to the network only once you switch it on:
 
@@ -229,16 +238,23 @@ else talks to the network only once you switch it on:
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
+| Add-on installation and updates | the repository you ask GitHub to check and its release manifest |
+| Optional CalDAV accounts | the login you enter goes to the HTTPS server you choose for calendar discovery. A separately started program reads events from that server |
 | Lyrics | title and artist of each song you play, once, to [LRCLIB](https://lrclib.net) |
 | AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
+
+Windows Credential Manager keeps add-on credentials you choose to save. Programs running as you may be able to read them.
+Server and calendar addresses, selections and local event files are plain text. Disabling an add-on leaves these files and credentials in place.
+For add-on buttons the preferences file retains the latest action key, target and request marker.
+An inbox card counts notifications from the sender you select. Smooth stores its app ID and keeps message content out of the add-on files.
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted for your Windows account; a picture
 you drag out or open is an ordinary file from then on. The list can be switched off, and
 leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
 switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
-also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
-and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
+also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in.
+Smooth never reads their keys. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 
 A program in the place of the taskbar sees more than most. None of this leaves your computer:
@@ -288,8 +304,8 @@ Where you pay by use there is no share, only what is left. Give that instead, or
 `currency` is a code of three letters, or a word such as `credits`. `maker` names the service an account belongs to, so that accounts of one
 service stand together. What [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance/) and
 [OpenRouter](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) answer to a question for the balance is understood as
-it is: a script that asks them every now and then and saves the answer is enough. The key stays with that script; Smooth has no place for one,
-and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
+it is: a script that asks them every now and then and saves the answer is enough. Keep the key with that script and out of the
+address. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
 that one, because Google does not want other programs to.
 
 ## Known limits

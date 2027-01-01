@@ -11,6 +11,7 @@ pub mod calendars;
 pub mod clipboard;
 pub mod copilot;
 mod counters;
+pub mod credentials;
 pub mod desks;
 pub mod downloads;
 pub mod drives;

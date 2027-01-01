@@ -149,7 +149,13 @@ pub fn publish(a: &App) {
         }
         (s.input, Rc::new(out))
     });
-    let all: HashMap<_, _> = all.collect();
+    let mut all: HashMap<_, _> = all.collect();
+    for n in a.addon_windows.values().filter(|n| n.bounds.2 > 0) {
+        let (x, y, ..) = n.bounds;
+        let nodes =
+            n.buttons().into_iter().enumerate().map(|(i, (name, r))| Node { id: i + 1, parent: 0, name, role: Some(Role::Button), r, value: 0.0, text: None, secret: false, hidden: false }).collect();
+        all.insert(n.input, Rc::new(Snap { origin: (x, y), nodes, focus: 0 }));
+    }
     SNAPS.set(all);
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {

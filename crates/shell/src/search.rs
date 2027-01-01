@@ -6,6 +6,8 @@ use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 use smooth_platform::apps::App;
 
+pub const CREDENTIALS: &str = "shell:::{1206F5F1-0569-412C-8FEC-3204630DFB70}";
+
 /// Pages of Windows settings and tools people look for: the name, what they might type instead, separated by commas, and
 /// what to open. Without a colon in it that is a file in the folder of the system.
 const PAGES: &[(&str, &str, &str, char)] = &[
@@ -56,7 +58,7 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Control Panel", "", "control.exe", g::SETTINGS),
     ("Network connections", "", "shell:::{7007ACC7-3202-11D1-AAD2-00805FC1270E}", g::NETWORK),
     ("Power options", "power plan", "shell:::{025A5937-A6BE-4686-A844-36FE4BEC8B6D}", g::BOLT),
-    ("Credential Manager", "saved passwords", "shell:::{1206F5F1-0569-412C-8FEC-3204630DFB70}", g::KEY),
+    ("Credential Manager", "saved passwords", CREDENTIALS, g::KEY),
 ];
 
 /// One of them by its name, if this Windows has it.

@@ -1,0 +1,41 @@
+name = "Queue"
+description = "Inspect transfers and apply bandwidth settings in the Network panel. This sample only records requests."
+repository = "example/smooth-queue"
+version = "1.0.0"
+api = 1
+min_smooth = "0.7.1"
+panel = "network"
+
+[[options]]
+key = "mode"
+label = "Priority"
+choices = ["Normal", "Background", "High"]
+inline = true
+
+[[options]]
+key = "limit"
+label = "Bandwidth limit (MB/s, 0 for unlimited)"
+max = 100
+inline = true
+
+[i18n.pl]
+name = "Kolejka"
+description = "Sprawdź pobieranie i ustaw prędkość w panelu sieci. Ten przykład tylko zapisuje żądania."
+
+[i18n.pl.options.mode]
+label = "Priorytet"
+choices = ["Normalny", "W tle", "Wysoki"]
+
+[i18n.pl.options.limit]
+label = "Limit prędkości (MB/s, 0 bez limitu)"
+
+[i18n.de]
+name = "Warteschlange"
+description = "Downloads und Bandbreite im Netzwerkbereich. Dieses Beispiel speichert nur Anfragen."
+
+[i18n.de.options.mode]
+label = "Priorität"
+choices = ["Normal", "Hintergrund", "Hoch"]
+
+[i18n.de.options.limit]
+label = "Bandbreite (MB/s, 0 für unbegrenzt)"

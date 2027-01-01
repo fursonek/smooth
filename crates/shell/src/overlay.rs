@@ -211,6 +211,21 @@ pub enum Slot {
 
 /// How often to ask again for the same strip. Explorer may have its reasons, and asking moves maximised windows.
 const STRIP_TRIES: u8 = 5;
+fn dock_depth((x, y, w, h): (i32, i32, i32, i32), panel: Option<RECT>, scale: f32) -> i32 {
+    let Some(r) = panel else { return 0 };
+    if r.left < x || r.right > x + w || r.left >= r.right || r.top <= y || r.top >= r.bottom || (r.bottom - (y + h)).abs() > (12. * scale).ceil() as i32 {
+        return 0;
+    }
+    (y + h - r.top + (6. * scale).round() as i32).min(h * 2 / 3)
+}
+#[test]
+fn docked_panel_only_lifts_its_own_screen() {
+    let r = RECT { left: 370, top: 775, right: 1550, bottom: 1072 };
+    assert_eq!(dock_depth((0, 0, 1920, 1080), Some(r), 1.), 311);
+    assert_eq!(dock_depth((1920, 0, 1920, 1080), Some(r), 1.), 0);
+    assert_eq!(dock_depth((0, 0, 1920, 1080), Some(RECT { bottom: 900, ..r }), 1.), 0);
+    assert_eq!(dock_depth((0, 0, 1920, 1080), None, 1.), 0);
+}
 
 /// Whether to ask Explorer for the strip once more. It gets a few tries, and all of them again once the strip has held.
 fn ask_again(tries: &mut u8, lost: bool) -> bool {
@@ -244,7 +259,7 @@ pub struct Overlay {
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
-    style: GlassStyle,
+    pub(crate) style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
@@ -252,6 +267,8 @@ pub struct Overlay {
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_tries: u8,
+    system_inset: i32,
+    addon_inset: i32,
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
@@ -270,7 +287,7 @@ pub struct Overlay {
     shot_flight: Option<ContainerVisual>,
     /// What is being dragged out of the stash.
     held: Option<Held>,
-    region: Vec<(i32, i32, i32, i32, i32)>,
+    pub(crate) region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
@@ -349,6 +366,8 @@ impl Overlay {
             thumbs_for: vec![],
             strip: None,
             strip_tries: 0,
+            system_inset: 0,
+            addon_inset: 0,
             bar: vec![],
             carriers: vec![],
             pop: None,
@@ -403,10 +422,29 @@ impl Overlay {
     pub fn make_room(&mut self, keyboard: Option<(i32, i32, i32, i32)>) {
         let m = &self.m;
         let free = keyboard.map_or(m.h, |r| smooth_core::layout::above_keyboard((m.x, m.y, m.x + m.w, m.y + m.h), r));
-        self.ctx.h = free as f32 / self.scale;
+        self.system_inset = m.h - free;
+        self.ctx.h = (m.h - self.system_inset.max(self.addon_inset)) as f32 / self.scale;
+    }
+    pub fn dock_addon(&mut self, st: &State, panel: Option<RECT>) {
+        let m = &self.m;
+        let extra = if self.edge == Edge::Bottom { dock_depth((m.x, m.y, m.w, m.h), panel, self.scale) } else { 0 };
+        if extra != self.addon_inset {
+            self.addon_inset = extra;
+            self.ctx.h = (m.h - self.system_inset.max(extra)) as f32 / self.scale;
+            if self.strip.is_some() {
+                self.reserve(st, true);
+            }
+        }
     }
     fn whole_screen(&self) -> (f32, f32) {
-        (self.m.w as f32, self.m.h as f32)
+        (self.m.w as f32, (self.m.h - self.bottom_inset()) as f32)
+    }
+    fn bottom_inset(&self) -> i32 {
+        if self.edge == Edge::Bottom {
+            self.system_inset.max(self.addon_inset)
+        } else {
+            0
+        }
     }
     /// A place on this screen as the bar sees it, in units of the interface.
     pub fn seat(&self, r: Rect) -> Seat {
@@ -469,7 +507,7 @@ impl Overlay {
             self.forget_strip();
             return;
         }
-        let deep = (layout::strip(st) * self.scale).round() as i32;
+        let deep = (layout::strip(st) * self.scale).round() as i32 + self.addon_inset;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, self.edge, deep);
     }
     /// Reserve the strip again if Explorer dropped it from this screen's work area. As a new one, since the old one may still
@@ -479,7 +517,7 @@ impl Overlay {
         if self.strip.is_none() || !smooth_platform::taskbar::calm(Duration::from_secs(1)) {
             return;
         }
-        let deep = (layout::strip(st) * self.scale).round() as i32;
+        let deep = (layout::strip(st) * self.scale).round() as i32 + self.addon_inset;
         let Some(work) = smooth_platform::taskbar::work_area(self.m.id) else { return };
         if ask_again(&mut self.strip_tries, smooth_platform::taskbar::strip_uncovered(work, &self.m, self.edge, deep)) {
             self.strip = None;
@@ -489,7 +527,7 @@ impl Overlay {
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
         let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
-        (r.left, r.top, r.right, r.bottom)
+        (r.left, r.top - self.bottom_inset(), r.right, r.bottom - self.bottom_inset())
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
@@ -1446,7 +1484,8 @@ impl Overlay {
             || self.held.is_some()
             || self.target.iter().flatten().any(|f| f.at().is_some());
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
-        let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
+        // Seats use the raised edge, but the compositor window is pinned to the physical monitor.
+        let rest = (!open).then(|| self.bottom_inset() + ((furthest + REACH) * self.scale).ceil() as i32);
         let full = if self.edge.upright() { self.m.w } else { self.m.h };
         let left = self.bar.iter().map(|b| b.1.glass.left(now)).max().unwrap_or_default();
         let h = |still| smooth_core::layout::show_height(self.reach, rest, full, still);

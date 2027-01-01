@@ -90,6 +90,8 @@ pub enum Ev {
     Explorer,
     /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
     Strip,
+    AddonDock(isize),
+    AddonStatus(isize),
     /// The session ends; keep what must be kept.
     Ending,
     /// Another instance was started with this request.
@@ -156,8 +158,11 @@ thread_local! {
 pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
+// Companions use +3 and +4 to register and receive replies on +5.
+const ADDON_DOCK: u32 = WM_APP + 3;
+const ADDON_STATUS: u32 = WM_APP + 4;
 /// Re-register the shell hook on its own thread after Explorer restarts.
-const REHOOK: u32 = WM_APP + 3;
+const REHOOK: u32 = WM_APP + 6;
 
 fn queue(q: &mut VecDeque<Ev>, e: Ev) {
     match (&e, q.back_mut()) {
@@ -392,6 +397,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 return DefWindowProcW(h, m, w, l);
             }
+            ADDON_STATUS => push(Ev::AddonStatus(w.0 as isize)),
+            ADDON_DOCK => push(Ev::AddonDock(w.0 as isize)),
             // ABN_POSCHANGED (1): Explorer recalculated the work area; check our strip.
             // ABN_FULLSCREENAPP (2) and friends: look at the windows again.
             STRIP if w.0 == 1 => push(Ev::Strip),
@@ -522,11 +529,22 @@ pub fn rehook() {
     }
 }
 
+/// Share the resolved accent, including wallpaper-derived colours. Reserve zero for older hosts.
+pub fn addon_accent(host: isize, c: smooth_core::color::Color) {
+    let channel = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    let value = u32::from_be_bytes([1, channel(c.r), channel(c.g), channel(c.b)]);
+    unsafe {
+        let _ = SetPropW(hwnd(host), w!("SmoothAddonAccentV1"), Some(HANDLE(value as _)));
+    }
+}
+
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
+        SetPropW(h, w!("SmoothAddonStatusV1"), Some(HANDLE(1 as _)))?;
+        SetPropW(h, w!("SmoothAddonDockV1"), Some(HANDLE(1 as _)))?;
         let hook = listen(id(h)).unwrap_or_else(|| {
             let _ = RegisterShellHookWindow(h);
             id(h)

@@ -191,6 +191,20 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::AddonPosition(id) => {
+            let current = super::settings::addon_position(st, id);
+            smooth_core::addons::PANEL_SLOTS
+                .iter()
+                .copied()
+                .map(Some)
+                .chain([None])
+                .map(|slot| {
+                    let key = id.clone();
+                    let label = slot.map_or_else(|| tr("New window"), super::settings::island_name);
+                    i(if current == slot { g::CHECK } else { NONE }, label, Act::Addon(std::rc::Rc::new(move |s| s.move_panel(&key, slot))))
+                })
+                .collect()
+        }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {
