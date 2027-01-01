@@ -396,6 +396,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.date",
             "status.two_lines",
             "status.calendar",
+            "status.zones",
             "status.hidden",
             "status.battery_percent",
             "status.devices",
@@ -871,7 +872,25 @@ fn islands(l: &mut List) {
     if cfg.status.keyboard != Shows::Never {
         l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
     }
+    zones(l);
     pill(l);
+}
+
+/// Each says how late it is there, so that one sees at once what it is for.
+fn zones(l: &mut List) {
+    let st = l.ui.st;
+    l.section(tr("Clocks for other time zones"));
+    for id in &st.cfg.status.zones {
+        let clock = st.clocks.iter().find(|k| k.id == *id);
+        let sub = clock.map_or(String::new(), |k| {
+            let (time, day) = st.elsewhere(k);
+            [day, &time].join(" ").trim_start().into()
+        });
+        let gone = id.clone();
+        // One that Windows does not know goes by what stands in the settings.
+        l.button(clock.map_or(id, |k| &k.name), &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.status.zones.retain(|z| *z != gone))));
+    }
+    l.button(tr("Add a time zone"), tr("Shown in Home, in the calendar, and when you point at the clock"), tr("Choose"), Act::Open(What::Menu(Menu::Zones)));
 }
 
 fn pill(l: &mut List) {

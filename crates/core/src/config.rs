@@ -850,6 +850,8 @@ pub struct Status {
     pub two_lines: bool,
     /// A click on the clock opens the calendar, and not all that the pill has.
     pub calendar: bool,
+    /// The other time zones with a clock, by the names of their keys in Windows, such as `Tokyo Standard Time`.
+    pub zones: Vec<String>,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
     /// A ring for the battery of each Bluetooth device that is connected.
@@ -1206,6 +1208,7 @@ impl Default for Status {
             date: DateShows::Day,
             two_lines: false,
             calendar: false,
+            zones: vec![],
             hidden: vec![],
             battery_percent: Percentage::Always,
             devices: false,
@@ -1419,6 +1422,8 @@ impl Config {
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
+        let mut seen = std::collections::HashSet::new();
+        self.status.zones.retain(|z| !z.is_empty() && seen.insert(z.clone()));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
@@ -1491,6 +1496,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_time_zone_has_one_clock() {
+        let mut c = Config::parse("[status]\nzones = ['A', '', 'B', 'A', 'C', 'D']");
+        c.repair();
+        assert_eq!(c.status.zones, ["A", "B", "C", "D"]);
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

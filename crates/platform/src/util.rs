@@ -69,14 +69,21 @@ pub fn now() -> i64 {
 const EPOCH: i64 = 11_644_473_600;
 /// Seconds of local time for a moment in UTC, daylight saving included.
 pub fn to_local(utc: i64) -> i64 {
+    local_of(None, utc).unwrap_or(utc)
+}
+/// The same in another time zone. `None` for the zone: the one of the computer.
+pub fn local_of(zone: Option<&DYNAMIC_TIME_ZONE_INFORMATION>, utc: i64) -> Option<i64> {
     unsafe {
         let t = ((utc + EPOCH) * 10_000_000) as u64;
         let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
         let (mut s, mut l, mut out) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
-        if FileTimeToSystemTime(&ft, &mut s).is_err() || SystemTimeToTzSpecificLocalTime(None, &s, &mut l).is_err() || SystemTimeToFileTime(&l, &mut out).is_err() {
-            return utc;
+        FileTimeToSystemTime(&ft, &mut s).ok()?;
+        match zone {
+            Some(z) => SystemTimeToTzSpecificLocalTimeEx(Some(z), &s, &mut l).ok()?,
+            None => SystemTimeToTzSpecificLocalTime(None, &s, &mut l).ok()?,
         }
-        ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
+        SystemTimeToFileTime(&l, &mut out).ok()?;
+        Some(((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH)
     }
 }
 pub fn local_now() -> i64 {
