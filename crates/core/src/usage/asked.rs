@@ -94,10 +94,51 @@ pub fn codex_report(answer: &Value, seen: i64) -> Report {
     report("codex", "Codex", windows.into_iter().flatten().collect(), seen)
 }
 
+/// Keep only the normalized limits and timestamps, never the server response.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct CodexReading {
+    signed_in: std::time::SystemTime,
+    seen: i64,
+    windows: Vec<Window>,
+}
+
+impl CodexReading {
+    pub fn new(plan: &Plan, signed_in: std::time::SystemTime) -> Self {
+        Self { signed_in, seen: plan.seen, windows: plan.windows.clone() }
+    }
+    pub fn restore(self, signed_in: std::time::SystemTime, now: i64) -> Option<Plan> {
+        if self.signed_in != signed_in || !(1..=now).contains(&self.seen) || self.windows.is_empty() || self.windows.len() > 3 {
+            return None;
+        }
+        if self.windows.iter().any(|w| !(0.0..=100.0).contains(&w.used) || w.length <= 0) {
+            return None;
+        }
+        let Report::Limits(p) = report("codex", "Codex", self.windows, self.seen) else { return None };
+        Some(p)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::merge;
     use super::*;
+
+    #[test]
+    fn a_direct_codex_reading_survives_a_restart_but_not_a_change_of_account() {
+        let answer = serde_json::json!({"rateLimits":{"primary":{"usedPercent":16},"secondary":{"usedPercent":3}},"token":"private"});
+        let Report::Limits(plan) = codex_report(&answer, 500) else { panic!() };
+        let login = std::time::UNIX_EPOCH;
+        let saved = serde_json::to_string(&CodexReading::new(&plan, login)).unwrap();
+        assert!(!saved.contains("private"));
+        let read = || serde_json::from_str::<CodexReading>(&saved).unwrap();
+        assert_eq!(read().restore(login + std::time::Duration::from_millis(1), 600), None);
+        assert_eq!(read().restore(login, 499), None);
+        let restored = read().restore(login, 9000).unwrap();
+        assert_eq!(restored, plan);
+        let session = |seen| Plan { seen, windows: vec![win(90.0, 0, 18000)], ..plan.clone() };
+        assert_eq!(merge(vec![session(100), restored.clone()]), std::slice::from_ref(&plan));
+        assert_eq!(merge(vec![restored, session(600)]), [session(600)]);
+    }
 
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { used, resets_at, length, ..Default::default() }

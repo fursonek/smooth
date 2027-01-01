@@ -9,11 +9,11 @@ mod asked;
 mod money;
 mod orca;
 mod saved;
-pub use asked::{claude_report, codex_report, Report};
+pub use asked::{claude_report, codex_report, CodexReading, Report};
 pub use money::Money;
 pub use orca::orca;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Window {
     /// What is limited, when it is not simply everything: a model, a feature.
     pub label: String,

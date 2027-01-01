@@ -606,9 +606,21 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
         let mut new = false;
         for (who, wanted, seen) in asks {
             if wanted {
-                new |= ask::ask(who, seen, by);
+                let login = (who == Who::Codex).then(codex_login).flatten();
+                let answered = ask::ask(who, seen, by);
+                if answered && who == Who::Codex {
+                    if login != codex_login() {
+                        ask::forget(who);
+                    } else if let (Some(stamp), (Some(plan), Outcome::Limits)) = (login, ask::known(who)) {
+                        let _ = smooth_core::store::save(&codex_cache(), &usage::CodexReading::new(&plan, stamp));
+                    }
+                }
+                new |= answered;
             } else {
                 ask::forget(who);
+                if who == Who::Codex && codex_cache().exists() {
+                    let _ = std::fs::remove_file(codex_cache());
+                }
             }
         }
         if new {
@@ -637,8 +649,12 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         let (asked, _) = ask::known(Who::Codex);
         if asked.as_ref().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
             ask::forget(Who::Codex);
-        } else {
-            all.extend(asked.filter(|_| cfg.ask_codex));
+        } else if cfg.ask_codex {
+            all.extend(asked.or_else(|| {
+                let stamp = codex_login()?;
+                let saved: usage::CodexReading = serde_json::from_slice(&std::fs::read(codex_cache()).ok()?).ok()?;
+                saved.restore(stamp, os::util::now())
+            }));
         }
     }
     let files = os::agents::limits(cfg.t3);
@@ -765,6 +781,12 @@ fn claude_app(f: Dated) -> Option<Plan> {
         *kept = Some((f, text));
     }
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
+}
+fn codex_cache() -> PathBuf {
+    data_dir().join("codex-limits.json")
+}
+fn codex_login() -> Option<std::time::SystemTime> {
+    codex_home()?.join("auth.json").metadata().ok()?.modified().ok()
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
