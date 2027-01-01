@@ -9,10 +9,10 @@ use smooth_core::start::Tile;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
-const TILE: f32 = 92.0;
-const COLUMN: f32 = 604.0 / 6.0;
-pub const ICON_SIZE: f32 = 40.0;
-pub const FOLDER_RADIUS: f32 = 11.5;
+const TILE: f32 = 80.0;
+const COLUMN: f32 = 96.0;
+pub const ICON_SIZE: f32 = 32.0;
+pub const FOLDER_RADIUS: f32 = 9.5;
 const HEADER: f32 = 30.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 7;
@@ -186,18 +186,18 @@ fn app_icon(ui: &Ui, r: Rect, id: &str) {
 
 /// Centre incomplete rows and let a single row use slightly larger icons.
 fn miniature(r: Rect, count: usize, i: usize) -> Rect {
-    let size = if count <= 2 { 16.0 } else { 14.0 };
+    let size = if count <= 2 { 13.0 } else { 11.0 };
     let x = match (count, i) {
         (1, _) | (3, 2) => 0.0,
-        (_, 0 | 2) => -8.0,
-        _ => 8.0,
+        (_, 0 | 2) => -6.5,
+        _ => 6.5,
     };
     let y = if count <= 2 {
         0.0
     } else if i < 2 {
-        -8.0
+        -6.5
     } else {
-        8.0
+        6.5
     };
     r.center(size, size).offset(x, y)
 }
@@ -275,11 +275,11 @@ pub fn folder_body(ui: &mut Ui) {
 
 /// The icon inside the shortcut's clickable area, also the origin of a folder opening.
 pub fn tile_icon(spot: Rect) -> Rect {
-    rect(spot.cx() - ICON_SIZE / 2.0, spot.y + 12.0, ICON_SIZE, ICON_SIZE)
+    rect(spot.cx() - ICON_SIZE / 2.0, spot.y + 10.0, ICON_SIZE, ICON_SIZE)
 }
 
 fn tile_name(ui: &Ui, r: Rect, name: &str) {
-    ui.center(name, rect(r.x + 5.0, r.bottom() - 31.0, r.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    ui.center(name, rect(r.x + 4.0, r.bottom() - 27.0, r.w - 8.0, 20.0), 11.5, 400, ui.c.text);
 }
 
 /// Draw both the static tiles and their individual layers during a drag.
