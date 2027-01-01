@@ -391,6 +391,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.gpu",
             "bar.card",
             "bar.desktops",
+            "bar.hide_show_desktop",
             "bar.tray_arrow",
             "status.seconds",
             "status.date",
@@ -809,6 +810,9 @@ fn islands(l: &mut List) {
         }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
+        }
+        if i == Island::ShowDesktop && now.is_some() {
+            l.toggle(tr("Hide the button"), tr("A click in its place still shows the desktop"), cfg.bar.hide_show_desktop, |c| c.bar.hide_show_desktop ^= true);
         }
     }
     // On an upright bar there is only room for the compact form.
