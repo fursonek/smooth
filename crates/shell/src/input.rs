@@ -1466,6 +1466,7 @@ impl App {
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
+            _ if menu && !ctrl && self.menu_key(k) => return,
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
@@ -1655,6 +1656,18 @@ impl App {
         if let Some((p, _)) = best {
             self.focus_on(n, slot, p);
         }
+    }
+    /// Choose the entry of the menu that has this letter, as Enter would.
+    fn menu_key(&mut self, k: VIRTUAL_KEY) -> bool {
+        let Some((n, Slot::Menu)) = self.front() else { return false };
+        let Some(s) = self.screens[n].surface(Slot::Menu) else { return false };
+        // The code of a key with a letter is that letter, also where the keyboard writes another script.
+        let has = |p: &Place| s.page.spot(*p).and_then(|s| s.key).is_some_and(|l| l as u16 == k.0);
+        let Some(p) = s.page.order().into_iter().find(has) else { return false };
+        self.key_used = true;
+        self.focus_on(n, Slot::Menu, p);
+        self.press_focus(false);
+        true
     }
     /// To the next entry of the menu that begins with a letter.
     fn menu_letter(&mut self, l: char) {

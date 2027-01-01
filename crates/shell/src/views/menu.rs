@@ -18,6 +18,8 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    /// The letter that chooses it at once.
+    key: Option<char>,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -45,9 +47,9 @@ pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, key: None });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, key: None });
+    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false, key: None });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -145,7 +147,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, key: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -236,20 +238,31 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
-            let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
-            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
+            // The letters are those of an English Windows 11, in every language.
+            let k = |key, glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, key: Some(key) });
+            let tools = [
+                ('P', "Installed apps"),
+                ('O', "Power options"),
+                ('V', "Event Viewer"),
+                ('Y', "About this PC"),
+                ('M', "Device Manager"),
+                ('W', "Network connections"),
+                ('K', "Disk Management"),
+                ('G', "Computer Management"),
+            ];
+            let mut v: Vec<_> = tools.into_iter().filter_map(|(key, name)| search::tool(name).map(|(glyph, label, act)| k(key, glyph, label, act))).collect();
             v.extend([
-                i(g::CODE, tr("Terminal"), Act::Terminal(false)),
-                i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
+                k('I', g::CODE, tr("Terminal"), Act::Terminal(false)),
+                k('A', g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
-                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-                i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
-                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
-                i(g::WINDOW, tr("Run"), Act::RunDialog),
+                k('T', g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
+                k('N', g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
+                k('E', g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
+                k('S', g::SEARCH, tr("Search"), Act::Open(What::Start)),
+                k('R', g::WINDOW, tr("Run"), Act::RunDialog),
                 None,
-                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
-                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+                k('U', g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
+                k('D', g::HIDE, tr("Show desktop"), Act::ShowDesktop),
             ]);
             v
         }
@@ -482,7 +495,7 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        ui.spot(r, &i.label, 11.0, i.act).key = i.key;
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
@@ -526,5 +539,16 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+    #[test]
+    fn every_tool_of_windows_has_a_letter_of_its_own() {
+        let all = items(&crate::ui::tests::state(), crate::ui::tests::screen(1080.0), &Menu::System);
+        let mut keys: Vec<char> = all.iter().flatten().map(|i| i.key.expect(&i.label)).collect();
+        assert!(keys.iter().all(char::is_ascii_uppercase), "they are compared with the codes of the keys");
+        assert!(all.iter().flatten().any(|i| i.key == Some('U') && matches!(i.act, Act::Open(What::Menu(Menu::Power)))));
+        let n = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), n);
     }
 }
