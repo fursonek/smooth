@@ -38,11 +38,15 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Sign-in options", "password, PIN, fingerprint", "ms-settings:signinoptions", g::KEY),
     ("Privacy and security", "camera, location, permissions", "ms-settings:privacy", g::SHIELD),
     ("Windows Security", "antivirus, firewall, virus scan", "windowsdefender:", g::SHIELD),
+    ("Core isolation", "memory integrity", "windowsdefender://coreisolation", g::SHIELD),
     ("Device encryption", "BitLocker", "ms-settings:deviceencryption", g::LOCK),
     ("Notifications", "do not disturb", "ms-settings:notifications", g::BELL),
     ("Accessibility", "text size, magnifier, animation effects, contrast", "ms-settings:easeofaccess", g::ACCESS),
     ("Night light", "", "ms-settings:nightlight", g::NIGHT),
     ("Taskbar", "", "ms-settings:taskbar", g::APPS),
+    ("Multitasking", "snap windows, virtual desktops", "ms-settings:multitasking", g::TASK_VIEW),
+    ("Clipboard", "clipboard history", "ms-settings:clipboard", g::PASTE),
+    ("Game mode", "", "ms-settings:gaming-gamemode", g::GAMEPAD),
     ("About this PC", "computer name, Windows version, system information", "ms-settings:about", g::INFO),
     ("Device Manager", "drivers", "devmgmt.msc", g::CPU),
     ("Computer Management", "", "compmgmt.msc", g::SCREEN),
@@ -346,6 +350,11 @@ mod tests {
             ("environment var", "Advanced system settings"),
             ("restore point", "Create a restore point"),
             ("time zone", "Date and time"),
+            ("core isolation", "Core isolation"),
+            ("memory integrity", "Core isolation"),
+            ("clipboard history", "Clipboard"),
+            ("snap windows", "Multitasking"),
+            ("game mode", "Game mode"),
         ] {
             let found: Vec<_> = results(&st, q).into_iter().filter(|h| h.title == name).collect();
             assert!(found.len() == 1 && results(&st, q)[0].title == name, "{q}");
