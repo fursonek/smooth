@@ -5,6 +5,8 @@ use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::{Shortcut, EXPLORER};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
@@ -818,8 +820,8 @@ fn start_layout() -> Option<String> {
 fn recent_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Recent"))
 }
-fn recent_links(dir: &Path) -> impl Iterator<Item = PathBuf> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|e| e == "lnk"))
+fn recent_links(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "lnk"))
 }
 /// Take a document off that list, as Windows does it: the shortcuts to it go, never the document.
 pub fn forget_recent(path: &str) {
@@ -828,18 +830,36 @@ pub fn forget_recent(path: &str) {
     }
 }
 fn forget(dir: &Path, path: &str) {
-    for f in recent_links(dir).filter(|f| link_target(&f.to_string_lossy()).is_some_and(|t| t.eq_ignore_ascii_case(path))) {
+    for f in recent_links(dir).map(|f| f.path()).filter(|f| link_target(&f.to_string_lossy()).is_some_and(|t| t.eq_ignore_ascii_case(path))) {
         let _ = std::fs::remove_file(f);
     }
 }
 /// Recently used documents, newest first: name and full path.
 pub fn recent(max: usize) -> Vec<(String, String)> {
+    static KNOWN: Mutex<Led> = Mutex::new(vec![]);
     let Some(dir) = recent_dir() else { return vec![] };
-    let mut v: Vec<_> = recent_links(&dir).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).collect();
+    // Nobody waits for the lock while a drive does not answer.
+    let mut known = std::mem::take(&mut *KNOWN.lock().unwrap());
+    let v = newest(&dir, max, &mut known);
+    *KNOWN.lock().unwrap() = known;
+    v
+}
+/// Shortcuts as they were when somebody looked, and where they led.
+type Led = Vec<((SystemTime, PathBuf), String)>;
+/// Windows takes some 8 ms to say where a shortcut leads, so it is only asked for those that are not `known`.
+fn newest(dir: &Path, max: usize, known: &mut Led) -> Vec<(String, String)> {
+    // The dates are in the listing already.
+    let mut v: Vec<_> = recent_links(dir).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.truncate(max * 4);
+    known.retain(|k| v.contains(&k.0));
     let mut out: Vec<(String, String)> = vec![];
-    for (_, p) in v.into_iter().take(max * 4) {
-        if let Some(t) = link_target(&p.to_string_lossy()) {
+    for l in v {
+        let led = known.iter().find(|k| k.0 == l).map(|k| k.1.clone());
+        if let Some(t) = led.clone().or_else(|| link_target(&l.1.to_string_lossy())) {
+            if led.is_none() {
+                known.push((l, t.clone()));
+            }
             let path = Path::new(&t);
             // Do not wake a sleeping network share just to list it.
             if !t.starts_with("\\\\") && path.is_file() && !out.iter().any(|o| o.1 == t) {
@@ -1192,6 +1212,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(done, Ok(()));
         assert_eq!(left, ["Other.lnk", "Plan.txt", "Plan.txt.bak"]);
+    }
+    #[test]
+    fn recent_documents_follow_their_shortcuts() {
+        let dir = std::env::temp_dir().join(format!("smooth-newest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["Plan.txt", "List.txt"] {
+            std::fs::write(dir.join(n), n).unwrap();
+        }
+        let (d, (done, wait)) = (dir.clone(), std::sync::mpsc::channel());
+        crate::util::thread("newest", move || {
+            let (link, mut known) = (d.join("One.lnk"), vec![]);
+            let names = |known: &mut Led| newest(&d, 6, known).into_iter().map(|r| r.0).collect::<Vec<_>>();
+            write_link(&link, &d.join("Plan.txt").to_string_lossy(), "", "").unwrap();
+            let first = names(&mut known);
+            // What is known is not asked for again.
+            known[0].1 = d.join("List.txt").to_string_lossy().into_owned();
+            let again = names(&mut known);
+            // Written anew it may lead elsewhere.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            write_link(&link, &d.join("Plan.txt").to_string_lossy(), "", "").unwrap();
+            let anew = names(&mut known);
+            std::fs::remove_file(&link).unwrap();
+            let gone = names(&mut known);
+            done.send((first, again, anew, gone, known.len())).unwrap();
+        });
+        let got = wait.recv_timeout(std::time::Duration::from_secs(20));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (plan, list) = (vec!["Plan.txt".to_string()], vec!["List.txt".to_string()]);
+        assert_eq!(got, Ok((plan.clone(), list, plan, vec![], 0)));
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {

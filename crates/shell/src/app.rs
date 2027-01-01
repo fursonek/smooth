@@ -2005,6 +2005,8 @@ impl App {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
             }
+            // Read at every opening of Start, and mostly the same.
+            Msg::Recent(v) if st.recent == v => {}
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
