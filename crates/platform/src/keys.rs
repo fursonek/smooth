@@ -43,6 +43,63 @@ pub enum Key {
     Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// Keys for a screenshot were pressed, for `since_snip` in another process.
+    Snip,
+}
+
+impl Key {
+    /// As one number, to be told to another process.
+    pub fn pack(self) -> usize {
+        let of = |kind: usize, n: usize, flag: bool| kind | (flag as usize) << 8 | n << 16;
+        match self {
+            Key::Win => of(1, 0, false),
+            Key::App(n, new) => of(2, n, new),
+            Key::Quick => of(3, 0, false),
+            Key::System => of(4, 0, false),
+            Key::Notifications => of(5, 0, false),
+            Key::Tray => of(6, 0, false),
+            Key::Search => of(7, 0, false),
+            Key::Clips => of(8, 0, false),
+            Key::Sound => of(9, 0, false),
+            Key::Switch(back) => of(10, 0, back),
+            Key::SwitchApp(back) => of(11, 0, back),
+            Key::SwitchDone => of(12, 0, false),
+            Key::SwitchKey(k) => of(13, k as usize, false),
+            Key::VolumeUp => of(14, 0, false),
+            Key::VolumeDown => of(15, 0, false),
+            Key::Mute => of(16, 0, false),
+            Key::Language => of(17, 0, false),
+            Key::Lock(num, on) => of(18, num as usize, on),
+            Key::Native(k, shift) => of(19, k as usize, shift),
+            Key::Snip => of(20, 0, false),
+        }
+    }
+    pub fn unpack(all: usize) -> Option<Key> {
+        let (n, flag) = (all >> 16 & 0xffff, all >> 8 & 1 != 0);
+        Some(match all & 0xff {
+            1 => Key::Win,
+            2 if n < 9 => Key::App(n, flag),
+            3 => Key::Quick,
+            4 => Key::System,
+            5 => Key::Notifications,
+            6 => Key::Tray,
+            7 => Key::Search,
+            8 => Key::Clips,
+            9 => Key::Sound,
+            10 => Key::Switch(flag),
+            11 => Key::SwitchApp(flag),
+            12 => Key::SwitchDone,
+            13 => Key::SwitchKey(n as u16),
+            14 => Key::VolumeUp,
+            15 => Key::VolumeDown,
+            16 => Key::Mute,
+            17 => Key::Language,
+            18 => Key::Lock(n != 0, flag),
+            19 => Key::Native(n as u16, flag),
+            20 => Key::Snip,
+            _ => return None,
+        })
+    }
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -65,9 +122,27 @@ pub static LOCKS: AtomicBool = AtomicBool::new(false);
 static LOCK_SEEN: (AtomicU8, AtomicU8) = (AtomicU8::new(0), AtomicU8::new(0));
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// All that says which keys are ours, but not whether the switcher is open.
+static SWITCHES: [&AtomicBool; 10] = [&WIN_ONLY, &WIN, &THEIR_START, &ALT_TAB, &SAME_APP, &VOLUME, &CLIPS, &SEARCH, &NOTES, &LOCKS];
+/// These as one number, to be told to another process. Never 0.
+pub fn switches() -> usize {
+    let all = SWITCHES.iter().enumerate().fold(1, |n, (i, s)| n | (s.load(Relaxed) as usize) << (i + 1));
+    all | (LANGUAGE.load(Relaxed) as usize) << 16
+}
+pub fn set_switches(n: usize) {
+    for (i, s) in SWITCHES.iter().enumerate() {
+        s.store(n >> (i + 1) & 1 != 0, Relaxed);
+    }
+    LANGUAGE.store((n >> 16 & 3) as u8, Relaxed);
+}
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
+
+/// Keys for a screenshot were pressed just now.
+pub fn mark_snip() {
+    SNIP.store(unsafe { GetTickCount64() }, Relaxed);
+}
 
 /// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
 pub fn since_snip() -> Option<u64> {
@@ -561,7 +636,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let vk = k.vkCode as u16;
                 let v = VIRTUAL_KEY(vk);
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
-                    SNIP.store(GetTickCount64(), Relaxed);
+                    mark_snip();
+                    if down {
+                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Snip)));
+                    }
                 }
                 if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
                     // A remapper may keep the key from Windows, and then the lock does not turn, whatever
@@ -1408,5 +1486,18 @@ mod tests {
             }
         }
         assert_eq!(type_keys(Order::NoRemap, &chord(&[LWIN])), (vec![Key::Win], 0));
+    }
+    #[test]
+    fn every_key_and_switch_can_be_told_to_another_process() {
+        for kind in 1..=20 {
+            let k = Key::unpack(kind | 1 << 8 | 5 << 16).unwrap();
+            assert_eq!((k.pack() & 0xff, Key::unpack(k.pack())), (kind, Some(k)));
+        }
+        assert_eq!((Key::unpack(0), Key::unpack(21), Key::unpack(Key::App(9, false).pack())), (None, None, None));
+        let was = switches();
+        let some = 1 | 1 << 1 | 1 << 4 | 1 << 10 | 2 << 16;
+        set_switches(some);
+        assert_eq!(switches(), some);
+        set_switches(was);
     }
 }

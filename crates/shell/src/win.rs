@@ -94,6 +94,10 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
+    /// The copy that hears the keys for us is there: its window and process.
+    Helper(isize, u32),
+    /// It has heard one, and with Alt+Tab the number of the switch.
+    Pressed(smooth_platform::keys::Key, isize),
     /// Something dragged over a window, at a point of the desktop; `None` when it leaves.
     Drag(isize, crate::drop::Load, Option<(i32, i32)>),
     /// Let go there: files, or else pictures that are none yet, or else text.
@@ -403,6 +407,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
+            _ if crate::helper::heard(m, w, l) => {}
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -786,6 +791,11 @@ pub fn cancel_ime(h: isize) {
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }
+}
+/// The window of the instance with this number.
+pub fn host_of(pid: u32) -> Option<isize> {
+    let h = unsafe { FindWindowW(HOST, &home()) }.ok()?;
+    (smooth_platform::wins::pid(h) == pid).then(|| id(h))
 }
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {

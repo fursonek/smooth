@@ -430,6 +430,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Hear the shortcuts over programs that run as administrator as well. Windows asks at every start.
+    pub admin_keys: bool,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -1109,6 +1111,7 @@ impl Default for General {
             second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
+            admin_keys: false,
         }
     }
 }

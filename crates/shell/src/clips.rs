@@ -317,11 +317,14 @@ impl App {
         }
     }
     pub fn copy_item(&mut self, id: u64) {
+        self.copy_with_hint(id, "");
+    }
+    fn copy_with_hint(&mut self, id: u64, hint: &str) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         if self.put(&k) {
             self.keep(k);
             self.close(true);
-            self.say(tr("Copied"), "");
+            self.say(tr("Copied"), hint);
         }
     }
     /// Text was read from a picture.
@@ -346,7 +349,7 @@ impl App {
         // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
-            return self.copy_item(id);
+            return self.copy_with_hint(id, if blocked { tr("Ctrl+V puts it where you want it") } else { "" });
         }
         // Moving up is for when nobody is looking any more.
         self.close(false);

@@ -785,13 +785,21 @@ pub fn elevated(pid: u32) -> bool {
 /// Whether we have the rights of an administrator while the desktop has only the ordinary ones. Where Windows does not
 /// ask for them (UAC is off), both have the same.
 pub fn raised() -> bool {
+    rights() == Some(windows::Win32::Security::TokenElevationTypeFull)
+}
+/// Whether the user is an administrator and Windows would give us those rights after asking. With an account that is none it would
+/// ask for the password of another one, and we would run as that.
+pub fn could_raise() -> bool {
+    rights() == Some(windows::Win32::Security::TokenElevationTypeLimited)
+}
+fn rights() -> Option<windows::Win32::Security::TOKEN_ELEVATION_TYPE> {
     use windows::Win32::Security::*;
     unsafe {
         let (mut t, mut kind, mut n) = (HANDLE::default(), TOKEN_ELEVATION_TYPE::default(), 0);
         let ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok()
             && GetTokenInformation(t, TokenElevationType, Some(&mut kind as *mut _ as _), size_of::<TOKEN_ELEVATION_TYPE>() as u32, &mut n).is_ok();
         let _ = CloseHandle(t);
-        ok && kind == TokenElevationTypeFull
+        ok.then_some(kind)
     }
 }
 

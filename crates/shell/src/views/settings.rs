@@ -480,7 +480,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.admin_keys", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -1178,6 +1178,11 @@ fn keys(l: &mut List) {
     if cfg.general.win_key {
         l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
     }
+    if st.can_raise {
+        l.warn = cfg.general.admin_keys && !st.over_admin && !st.asking;
+        let sub = if l.warn { tr("Not running. Switch it off and on to be asked again") } else { tr("Starts a small helper as administrator. Windows asks at every start") };
+        l.toggle(tr("Shortcuts over admin apps"), sub, cfg.general.admin_keys, |c| c.general.admin_keys ^= true);
+    }
     l.section(tr("All shortcuts"));
     for (k, t) in [
         ("Win", tr("Start and search")),
@@ -1200,7 +1205,9 @@ fn keys(l: &mut List) {
             l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
         }
     }
-    l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+    if !st.over_admin {
+        l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+    }
 }
 
 /// How it went when a program was asked for its limits.

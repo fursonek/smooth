@@ -159,6 +159,9 @@ Start, whatever we do. But it also tells everybody which window comes to the fro
 command its button has, and ours opens (`shell/start.rs`). While theirs is open, Windows gives the keyboard to nobody else, so it has to go first. If
 ours was open already, the key was meant to close it, and it stays closed. Win+E and the like, and Alt+Tab, are left to Windows there.
 
+With `general.admin_keys` a second copy of us runs as administrator and hears the keys over such programs as well (`shell/helper.rs`). It tells the
+shell which one was pressed and does nothing else, so the shell, and whatever it opens, keeps normal rights. While it is there, the shell has no hook.
+
 Who wants the Start menu of Windows can have it. Then the hook leaves Win alone and Ctrl+Esc to Windows, nothing is closed any more, and our button
 presses Ctrl+Esc: a hidden taskbar may not listen to its own command.
 

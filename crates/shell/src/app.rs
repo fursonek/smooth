@@ -308,6 +308,10 @@ pub struct App {
     pub link: Link,
     rx: Receiver<Msg>,
     host: isize,
+    /// The window of the copy that hears the keys, see `helper`.
+    pub helper: Option<isize>,
+    /// The number it gave the last switch.
+    pub switch_no: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
@@ -516,6 +520,8 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.can_raise = wins::could_raise();
+        st.over_admin = wins::elevated(std::process::id());
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
         let to = Services {
@@ -545,6 +551,8 @@ impl App {
             link,
             rx,
             host,
+            helper: None,
+            switch_no: 0,
             to,
             screens: vec![],
             shown: Shown::default(),
@@ -653,6 +661,7 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        a.call_helper(false);
         // Everything else arrives while the bar is already there.
         a.banners();
         wins::watch(a.link.post(Msg::Windows));
@@ -1110,6 +1119,9 @@ impl App {
                 for s in &mut self.screens {
                     s.check_strip(&self.st);
                 }
+                if self.helper.is_some_and(|h| !wins::exists(h)) {
+                    self.without_helper();
+                }
                 if self.to.keyboard.is_some() {
                     // Over a program that runs as administrator no keys are heard.
                     self.look_at_keyboard();
@@ -1457,6 +1469,25 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Helper(h, pid) if self.helper.is_none() && self.wants_helper() && crate::helper::valid(h, pid) => {
+                keys::stop();
+                self.helper = Some(h);
+                (self.st.over_admin, self.st.asking) = (true, false);
+                self.dirty |= topic::VIEW;
+                self.take_keys();
+            }
+            // Switched off while Windows was still asking.
+            Ev::Helper(h, _) => {
+                self.st.asking = false;
+                crate::helper::end(h);
+            }
+            Ev::Pressed(k, switch) => {
+                if switch > 0 {
+                    self.switch_no = switch;
+                    keys::SWITCHING.store(true, Relaxed);
+                }
+                self.key(k);
+            }
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1559,7 +1590,10 @@ impl App {
         let on = self.st.cfg.status.keyboard != Shows::Never && self.st.cfg.status.names_keyboard(&keyboard::ids());
         let seen = on && self.visible && !self.game;
         let two_ways = self.st.keyboard.layouts.iter().any(|l| smooth_core::keyboard::writes_two_ways(l.id));
-        keys::LANGUAGE.store(seen as u8 + (seen && two_ways) as u8, Relaxed);
+        let lang = seen as u8 + (seen && two_ways) as u8;
+        if keys::LANGUAGE.swap(lang, Relaxed) != lang && self.helper.is_some() {
+            self.take_keys();
+        }
         if !on {
             if self.to.keyboard.take().is_some() {
                 self.st.keyboard = Default::default();
@@ -1845,6 +1879,13 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
+            Msg::NoHelper(switched) => {
+                self.st.asking = false;
+                self.dirty |= topic::VIEW;
+                if switched {
+                    self.set(|c| c.general.admin_keys = false);
+                }
+            }
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -2325,6 +2366,9 @@ impl App {
             self.failed += 1;
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
+                if let Some(h) = self.helper {
+                    crate::helper::want(h, false);
+                }
                 keys::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
@@ -2434,6 +2478,32 @@ impl App {
             self.volume_shown();
         }
     }
+    fn wants_helper(&self) -> bool {
+        self.st.cfg.general.admin_keys && self.st.can_raise && !self.run.trial && !self.run.hands_off
+    }
+    /// Start the copy that hears the keys over programs of an administrator, or end it. A no to Windows takes back what was just
+    /// `switched` on. At the start the switch stays, or one question missed would turn it off for good.
+    fn call_helper(&mut self, switched: bool) {
+        match self.helper {
+            None if self.wants_helper() => {
+                let link = self.link.clone();
+                self.st.asking = true;
+                crate::helper::begin(move || link.send(Msg::NoHelper(switched)));
+            }
+            Some(h) if !self.wants_helper() => {
+                crate::helper::end(h);
+                self.without_helper();
+            }
+            _ => {}
+        }
+    }
+    /// It is gone, and we hear the keys ourselves.
+    fn without_helper(&mut self) {
+        self.helper = None;
+        self.st.over_admin = false;
+        self.dirty |= topic::VIEW;
+        self.take_keys();
+    }
     fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
@@ -2452,7 +2522,10 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        let any = win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks);
+        if let Some(h) = self.helper.filter(|h| wins::exists(*h)) {
+            crate::helper::want(h, any);
+        } else if any {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3765,6 +3838,9 @@ impl App {
         } else if other_keys(&was, &now) {
             self.take_keys();
         }
+        if was.general.admin_keys != now.general.admin_keys {
+            self.call_helper(true);
+        }
         if other_room(&was, &now) {
             // A slider changes it many times in a row.
             self.later(Tick::Settled, 300);
@@ -3953,6 +4029,9 @@ impl App {
         self.screen_time();
         self.save_now();
         audio::stop_listening();
+        if let Some(h) = self.helper.take() {
+            crate::helper::end(h);
+        }
         keys::stop();
         tray::stop();
         smooth_platform::indicator::stop();
