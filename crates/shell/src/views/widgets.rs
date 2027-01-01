@@ -42,7 +42,19 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
+            Island::Ai => (
+                404.0,
+                (PAD * 2.0
+                    + 34.0
+                    + if st.codex_picker.open {
+                        picker_height(st)
+                    } else if plans(st).next().is_none() {
+                        210.0
+                    } else {
+                        plans_height(st)
+                    })
+                .min(max),
+            ),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -428,6 +440,144 @@ fn plans_height(st: &State) -> f32 {
     all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
 }
 
+fn is_builtin_codex(p: &Plan) -> bool {
+    p.id == "codex" && p.maker == "Codex"
+}
+fn codex_switch_visible(st: &State) -> bool {
+    (st.cfg.ai.codex && st.cfg.ai.ask_codex && st.codex_picker.supported) || st.codex_picker.phase == crate::state::CodexPickerPhase::RecoveryRequired
+}
+fn codex_notice_text(n: smooth_core::codex_sessions::Notice) -> &'static str {
+    use smooth_core::codex_sessions::{Notice, UnavailableReason};
+    match n {
+        Notice::Unsupported => tr("Account switching is not supported by this Codex version."),
+        Notice::SingleLoginOnly => tr("Only one Codex login is saved."),
+        Notice::AlreadyActive => tr("That account is already active."),
+        Notice::Unavailable(UnavailableReason::Active) => tr("Active"),
+        Notice::Unavailable(UnavailableReason::Deactivated) => tr("Workspace is deactivated."),
+        Notice::Unavailable(UnavailableReason::AccessDenied) => tr("Access denied for this workspace."),
+        Notice::Unavailable(UnavailableReason::AccessUncertain) => tr("Workspace access could not be verified."),
+        Notice::Unavailable(UnavailableReason::Indistinguishable) => tr("Accounts look identical; show details or rename in Codex."),
+        Notice::DriftChanged => tr("Active account changed. Review the refreshed list."),
+        Notice::Switched => tr("Account switched and verified."),
+        Notice::StillSource => tr("Previous account is still active. Recheck before trying again."),
+        Notice::WrongAccount => tr("A different account is active. Select explicitly to change."),
+        Notice::UnableToVerify => tr("Unable to verify the active account."),
+        Notice::ChallengeRejected => tr("Sign-in challenge rejected. No browser was opened."),
+        Notice::LimitsUnavailable => tr("Limits unavailable."),
+        Notice::ListFailed => tr("Could not read saved Codex accounts."),
+    }
+}
+fn picker_height(st: &State) -> f32 {
+    use crate::state::CodexPickerPhase;
+    let p = &st.codex_picker;
+    let notice = if p.notice.is_some() || p.limits_unavailable { 30.0 } else { 0.0 };
+    match p.phase {
+        CodexPickerPhase::Confirming => 186.0 + notice,
+        CodexPickerPhase::RecoveryRequired => 152.0 + notice,
+        CodexPickerPhase::Loading | CodexPickerPhase::Checking | CodexPickerPhase::Switching | CodexPickerPhase::Verifying | CodexPickerPhase::Refreshing => 128.0 + notice,
+        CodexPickerPhase::Idle | CodexPickerPhase::Ready => (88.0 + notice + p.rows.len().max(1) as f32 * 44.0).min(360.0),
+    }
+}
+fn codex_action_button(ui: &mut Ui, line: &mut Rect) {
+    let recovering = ui.st.codex_picker.phase == crate::state::CodexPickerPhase::RecoveryRequired;
+    let label = if recovering { tr("Recheck") } else { tr("Switch") };
+    let act = if recovering { Act::CodexPickerRecheck } else { Act::CodexPickerOpen };
+    let w = (ui.p.measure(label, 12.0, 500) + 16.0).min((line.w * 0.45).max(54.0));
+    let r = line.cut_right(w);
+    line.cut_right(6.0);
+    ui.button(rect(r.x, r.y - 1.0, r.w, 24.0), None, label, Kind::Normal, act);
+}
+fn codex_picker(ui: &mut Ui, mut a: Rect) {
+    use crate::state::CodexPickerPhase;
+    use smooth_core::codex_sessions::UnavailableReason;
+    let (st, c) = (ui.st, ui.c);
+    let p = &st.codex_picker;
+    let mut head = a.cut_top(30.0);
+    let back_w = (ui.p.measure(tr("Back"), 12.0, 500) + 16.0).max(54.0);
+    ui.button(rect(head.x, head.y, back_w, 26.0), None, tr("Back"), Kind::Quiet, Act::CodexPickerClose);
+    head.cut_left(back_w + 8.0);
+    if p.actions.can_toggle_details {
+        let lbl = if p.show_details { tr("Hide details") } else { tr("Show details") };
+        let w = (ui.p.measure(lbl, 12.0, 500) + 16.0).min(130.0);
+        let r = head.cut_right(w);
+        ui.button(rect(r.x, r.y, r.w, 26.0), None, lbl, Kind::Quiet, Act::CodexPickerDetails);
+        head.cut_right(6.0);
+    }
+    ui.text(tr("Codex accounts"), head, 13.5, 600, c.text);
+    a.cut_top(6.0);
+    if let Some(n) = p.notice {
+        ui.text(codex_notice_text(n), a.cut_top(26.0), 12.0, 400, c.warn);
+        a.cut_top(4.0);
+    } else if p.limits_unavailable {
+        ui.text(tr("Limits unavailable."), a.cut_top(24.0), 12.0, 400, c.warn);
+        a.cut_top(4.0);
+    }
+    match p.phase {
+        CodexPickerPhase::Confirming => {
+            let card = a.cut_top(92.0);
+            ui.card(card);
+            let mut q = card.inset(12.0, 10.0);
+            let summary = tr("Switch from {} to {}?").replacen("{}", &p.source_label, 1).replacen("{}", &p.target_label, 1);
+            ui.text(&summary, q.cut_top(24.0), 13.0, 600, c.text);
+            ui.text(tr("Shared Codex clients using this home may see the new login."), q.cut_top(42.0), 12.0, 400, c.dim);
+            a.cut_top(10.0);
+            let row = a.cut_top(32.0).columns(2, 8.0);
+            ui.button(row[0], None, tr("Cancel"), Kind::Normal, Act::CodexPickerCancel);
+            if let (Some(op_id), true) = (p.op_id, p.actions.can_confirm) {
+                ui.button(row[1], None, tr("Confirm switch"), Kind::Primary, Act::CodexPickerConfirm(op_id));
+            } else {
+                ui.text(tr("Confirm switch"), row[1], 12.5, 500, c.faint);
+            }
+        }
+        CodexPickerPhase::RecoveryRequired => {
+            let card = a.cut_top(68.0);
+            ui.card(card);
+            let mut q = card.inset(12.0, 10.0);
+            ui.text(tr("Unable to verify the active account."), q.cut_top(22.0), 13.0, 600, c.text);
+            ui.text(tr("Recheck only reads the current state and never repeats a switch."), q.cut_top(26.0), 12.0, 400, c.dim);
+            a.cut_top(10.0);
+            ui.button(a.cut_top(32.0), None, tr("Recheck"), Kind::Primary, Act::CodexPickerRecheck);
+        }
+        CodexPickerPhase::Loading => ui.text(tr("Checking saved Codex accounts…"), a.cut_top(28.0), 12.5, 400, c.dim),
+        CodexPickerPhase::Checking => ui.text(tr("Checking current account…"), a.cut_top(28.0), 12.5, 400, c.dim),
+        CodexPickerPhase::Switching => ui.text(tr("Switching Codex account…"), a.cut_top(28.0), 12.5, 400, c.dim),
+        CodexPickerPhase::Verifying => ui.text(tr("Verifying active account…"), a.cut_top(28.0), 12.5, 400, c.dim),
+        CodexPickerPhase::Refreshing => ui.text(tr("Refreshing limits…"), a.cut_top(28.0), 12.5, 400, c.dim),
+        CodexPickerPhase::Idle | CodexPickerPhase::Ready => {
+            if p.rows.is_empty() {
+                ui.text(tr("No saved Codex accounts available."), a.cut_top(28.0), 12.5, 400, c.dim);
+                return;
+            }
+            for row in &p.rows {
+                let r = a.cut_top(40.0);
+                ui.card(r);
+                let mut q = r.inset(12.0, 8.0);
+                let label = if p.show_details { &row.detail_label } else { &row.private_label };
+                let badge = if row.is_active {
+                    Some(tr("Active"))
+                } else {
+                    match row.reason {
+                        Some(UnavailableReason::Deactivated) => Some(tr("Deactivated")),
+                        Some(UnavailableReason::AccessDenied) => Some(tr("Access denied")),
+                        Some(UnavailableReason::AccessUncertain) => Some(tr("Unavailable")),
+                        Some(UnavailableReason::Indistinguishable) => Some(tr("Duplicate")),
+                        _ => None,
+                    }
+                };
+                if let Some(b) = badge {
+                    let w = ui.p.measure(b, 11.5, 500) + 6.0;
+                    ui.right(b, q.cut_right(w), 11.5, 500, if row.is_active { c.accent } else { c.faint });
+                }
+                ui.text(label, q, 13.0, if row.is_active { 600 } else { 400 }, if row.eligible || row.is_active { c.text } else { c.faint });
+                if row.eligible && p.actions.can_select {
+                    ui.spot(r, label, 8.0, Act::CodexPickerSelect(row.generation, row.handle));
+                }
+                a.cut_top(4.0);
+            }
+        }
+    }
+}
+
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
@@ -437,9 +587,21 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
+    if st.codex_picker.open {
+        codex_picker(ui, a);
+        return;
+    }
     if plans(st).next().is_none() {
         let foot = a.cut_bottom(36.0);
-        ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
+        if st.codex_picker.phase == crate::state::CodexPickerPhase::RecoveryRequired {
+            let rec = a.cut_bottom(38.0);
+            ui.button(rect(rec.x, rec.y, rec.w, 32.0), None, tr("Recheck Codex account"), Kind::Primary, Act::CodexPickerOpen);
+        } else if st.codex_picker.supported && st.cfg.ai.codex && st.cfg.ai.ask_codex {
+            let sw = a.cut_bottom(38.0);
+            ui.button(rect(sw.x, sw.y, sw.w, 32.0), None, tr("Codex accounts"), Kind::Normal, Act::CodexPickerOpen);
+        }
+        let sub = if st.codex_picker.limits_unavailable { tr("Limits unavailable.") } else { tr("Choose where they should come from") };
+        ui.empty(a, g::BOLT, tr("No numbers yet"), sub);
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
@@ -484,7 +646,12 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
     let (mut head, mut q) = service(ui, r, &group[0].maker);
     let named = named(group);
     if !named {
+        if is_builtin_codex(group[0]) && codex_switch_visible(st) {
+            codex_action_button(ui, &mut head);
+        }
         rest(ui, &mut head, group[0], 14.0);
+    } else if group.iter().any(|p| is_builtin_codex(p)) && codex_switch_visible(st) {
+        codex_action_button(ui, &mut head);
     }
     ui.text(&group[0].maker, head, 14.0, 600, c.text);
     for p in group {
@@ -531,6 +698,9 @@ fn rest(ui: &Ui, line: &mut Rect, p: &Plan, size: f32) {
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     let (mut h, mut q) = service(ui, r, &p.maker);
+    if is_builtin_codex(p) && codex_switch_visible(st) {
+        codex_action_button(ui, &mut h);
+    }
     if let Some(old) = old(p, now) {
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
         ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
@@ -825,6 +995,49 @@ mod tests {
         st.accounts = vec![plan("Claude", "Claude", 3), plan("Codex", "Codex", 2), plan("Claude work", "Claude", 2)];
         assert_eq!(groups(&st).iter().map(|g| (g[0].maker.as_str(), g.len(), named(g))).collect::<Vec<_>>(), [("Claude", 2, true), ("Codex", 1, false)]);
         assert_eq!(plans_height(&st), 2.0 * (26.0 + HEAD) + GAP + 2.0 * LINE + 4.0 * PAIR + NEXT);
+    }
+
+    #[test]
+    fn codex_picker_privacy_gating_and_recovery() {
+        use crate::state::CodexPickerPhase;
+        use smooth_core::codex_sessions::{AllowedActions, PickerRow};
+        let easel = Easel::new();
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let panel = What::Widget(Island::Ai);
+
+        // Third-party plan sharing the "Codex" label must not trigger switching.
+        let third_party = Plan { id: "custom#Codex".into(), name: "Codex".into(), maker: "Codex".into(), ..Default::default() };
+        assert!(!is_builtin_codex(&third_party));
+        let builtin = Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), ..Default::default() };
+        assert!(is_builtin_codex(&builtin));
+
+        // Disabled setting hides switch button even if supported.
+        let mut st = example();
+        st.codex_picker.supported = true;
+        st.cfg.ai.codex = false;
+        st.cfg.ai.ask_codex = false;
+        assert!(!codex_switch_visible(&st));
+
+        // Recovery remains reachable even when no limits are available.
+        st.codex_picker.phase = CodexPickerPhase::RecoveryRequired;
+        st.codex_picker.limits_unavailable = true;
+        let out = easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::CodexPickerOpen)));
+
+        // Private labels shown by default; masked details only when toggled.
+        st.codex_picker.open = true;
+        st.codex_picker.phase = CodexPickerPhase::Ready;
+        st.codex_picker.actions = AllowedActions { can_select: true, can_toggle_details: true, can_recheck: true, can_close: true, ..Default::default() };
+        st.codex_picker.rows = vec![
+            PickerRow { handle: 0, generation: 1, private_label: "Account 1".into(), detail_label: "a***@e***.invalid".into(), is_active: true, eligible: false, reason: None, ambiguous_label: false },
+            PickerRow { handle: 1, generation: 1, private_label: "Account 2".into(), detail_label: "b***@e***.invalid".into(), is_active: false, eligible: true, reason: None, ambiguous_label: false },
+        ];
+        let out = easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::CodexPickerSelect(1, 1)) && s.label == "Account 2"));
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::CodexPickerSelect(1, 0))));
+        st.codex_picker.show_details = true;
+        let out_det = easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel));
+        assert!(out_det.spots.iter().any(|s| matches!(s.act, Act::CodexPickerSelect(1, 1)) && s.label == "b***@e***.invalid"));
     }
 
     #[test]

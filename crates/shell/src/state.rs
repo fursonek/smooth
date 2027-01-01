@@ -396,6 +396,13 @@ pub enum Act {
     KeepSettings,
     LoadSettings,
     Claude(Claude),
+    CodexPickerOpen,
+    CodexPickerClose,
+    CodexPickerDetails,
+    CodexPickerSelect(u64, usize),
+    CodexPickerConfirm(u64),
+    CodexPickerCancel,
+    CodexPickerRecheck,
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -600,6 +607,37 @@ impl TrayDrag {
     }
 }
 
+/// Redacted UI phase for the optional Codex account picker inside AI limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CodexPickerPhase {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Confirming,
+    Checking,
+    Switching,
+    Verifying,
+    Refreshing,
+    RecoveryRequired,
+}
+
+/// Redacted snapshot passed to views — holds no raw session IDs, workspace IDs, or full emails.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CodexPickerView {
+    pub open: bool,
+    pub supported: bool,
+    pub phase: CodexPickerPhase,
+    pub rows: Vec<smooth_core::codex_sessions::PickerRow>,
+    pub show_details: bool,
+    pub source_label: String,
+    pub target_label: String,
+    pub op_id: Option<u64>,
+    pub notice: Option<smooth_core::codex_sessions::Notice>,
+    pub limits_unavailable: bool,
+    pub actions: smooth_core::codex_sessions::AllowedActions,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -735,6 +773,7 @@ pub struct State {
     pub habits: Habits,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    pub codex_picker: CodexPickerView,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
@@ -936,6 +975,7 @@ impl State {
             habits: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            codex_picker: Default::default(),
             github: vec![],
             update: Update::default(),
             desktops: Default::default(),

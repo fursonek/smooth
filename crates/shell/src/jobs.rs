@@ -40,6 +40,102 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
+pub static CODEX_GEN: Turn = Turn(AtomicU64::new(0));
+static CODEX_HOLD: AtomicBool = AtomicBool::new(false);
+
+/// While switching or verifying Codex accounts, suppress unverified local readings.
+pub fn set_codex_hold(on: bool) {
+    CODEX_HOLD.store(on, SeqCst);
+}
+pub fn codex_hold() -> bool {
+    CODEX_HOLD.load(SeqCst)
+}
+
+/// Results produced by the serialized Codex session worker.
+pub enum CodexEvent {
+    Listed(Result<smooth_core::codex_sessions::SessionSnapshot, smooth_core::codex_sessions::ListFailure>),
+    Prechecked(Result<smooth_core::codex_sessions::SessionSnapshot, smooth_core::codex_sessions::ListFailure>),
+    SwitchReplied(smooth_core::codex_sessions::SwitchReply),
+    Verified(Result<smooth_core::codex_sessions::SessionSnapshot, smooth_core::codex_sessions::ListFailure>),
+    LimitsRefreshed(bool),
+}
+
+enum CodexCmd {
+    List { req_gen: u64, snap_gen: u64 },
+    Precheck { req_gen: u64, snap_gen: u64 },
+    Switch { req_gen: u64, target: smooth_core::codex_sessions::SessionKey },
+    Verify { req_gen: u64, snap_gen: u64 },
+    RefreshLimits { req_gen: u64, snap_gen: u64, expected: smooth_core::codex_sessions::SessionKey, limits_gen: u64 },
+}
+
+/// Single FIFO worker thread for Codex session RPCs so operations are strictly serialized.
+pub struct CodexWorker {
+    tx: Sender<CodexCmd>,
+}
+
+impl CodexWorker {
+    pub fn start(link: &Link) -> Self {
+        let (tx, rx) = channel::<CodexCmd>();
+        let link = link.clone();
+        thread("codex-sessions", move || {
+            let timeout = Duration::from_secs(30);
+            let dir = data_dir();
+            while let Ok(cmd) = rx.recv() {
+                let exe = ask::codex_session_exe();
+                match cmd {
+                    CodexCmd::List { req_gen, snap_gen } => {
+                        let res = exe.as_deref().ok_or(smooth_core::codex_sessions::ListFailure::Missing).and_then(|e| ask::codex_list_sessions(e, &dir, timeout, snap_gen));
+                        link.send(Msg::CodexSwitch(req_gen, CodexEvent::Listed(res)));
+                    }
+                    CodexCmd::Precheck { req_gen, snap_gen } => {
+                        let res = exe.as_deref().ok_or(smooth_core::codex_sessions::ListFailure::Missing).and_then(|e| ask::codex_list_sessions(e, &dir, timeout, snap_gen));
+                        link.send(Msg::CodexSwitch(req_gen, CodexEvent::Prechecked(res)));
+                    }
+                    CodexCmd::Switch { req_gen, target } => {
+                        let reply = match exe.as_deref() {
+                            Some(e) => ask::codex_switch_session(e, &dir, timeout, &target),
+                            None => smooth_core::codex_sessions::SwitchReply::Error,
+                        };
+                        link.send(Msg::CodexSwitch(req_gen, CodexEvent::SwitchReplied(reply)));
+                    }
+                    CodexCmd::Verify { req_gen, snap_gen } => {
+                        let res = exe.as_deref().ok_or(smooth_core::codex_sessions::ListFailure::Missing).and_then(|e| ask::codex_list_sessions(e, &dir, timeout, snap_gen));
+                        link.send(Msg::CodexSwitch(req_gen, CodexEvent::Verified(res)));
+                    }
+                    CodexCmd::RefreshLimits { req_gen, snap_gen, expected, limits_gen } => {
+                        let ok = ask::ask_codex_for_gen(limits_gen);
+                        // Recheck active pair after the limits read before allowing publication.
+                        let still_matches = ok && exe.as_deref().and_then(|e| ask::codex_list_sessions(e, &dir, timeout, snap_gen).ok()).is_some_and(|s| s.active.as_ref() == Some(&expected));
+                        if !still_matches {
+                            ask::invalidate_codex();
+                            set_codex_hold(true);
+                        } else {
+                            set_codex_hold(false);
+                            link.send(Msg::MoreLimits);
+                        }
+                        link.send(Msg::CodexSwitch(req_gen, CodexEvent::LimitsRefreshed(still_matches)));
+                    }
+                }
+            }
+        });
+        Self { tx }
+    }
+    pub fn list(&self, req_gen: u64, snap_gen: u64) {
+        let _ = self.tx.send(CodexCmd::List { req_gen, snap_gen });
+    }
+    pub fn precheck(&self, req_gen: u64, snap_gen: u64) {
+        let _ = self.tx.send(CodexCmd::Precheck { req_gen, snap_gen });
+    }
+    pub fn switch(&self, req_gen: u64, target: smooth_core::codex_sessions::SessionKey) {
+        let _ = self.tx.send(CodexCmd::Switch { req_gen, target });
+    }
+    pub fn verify(&self, req_gen: u64, snap_gen: u64) {
+        let _ = self.tx.send(CodexCmd::Verify { req_gen, snap_gen });
+    }
+    pub fn refresh_limits(&self, req_gen: u64, snap_gen: u64, expected: smooth_core::codex_sessions::SessionKey, limits_gen: u64) {
+        let _ = self.tx.send(CodexCmd::RefreshLimits { req_gen, snap_gen, expected, limits_gen });
+    }
+}
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -113,6 +209,8 @@ pub enum Msg {
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
+    /// Result from the serialized Codex session worker, tagged with the UI request generation.
+    CodexSwitch(u64, CodexEvent),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -568,6 +666,8 @@ fn age(p: &Path) -> Option<i64> {
 pub struct Found {
     /// A change to local sign-in state can mean a different account.
     pub codex_since: Option<i64>,
+    /// Generation of Codex account switches when these readings were collected.
+    pub codex_gen: u64,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// The same for Orca.
@@ -600,14 +700,14 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     thread("limits", move || {
         let Some((all, found)) = read_limits(&cfg) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
-        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
+        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex && !codex_hold(), seen("codex"))];
         // Nobody waits for the answers.
         link.send(Msg::Limits(all, found));
         let mut new = false;
         for (who, wanted, seen) in asks {
             if wanted {
                 new |= ask::ask(who, seen, by);
-            } else {
+            } else if who != Who::Codex || !codex_hold() {
                 ask::forget(who);
             }
         }
@@ -618,6 +718,8 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
 fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
+    let codex_gen = CODEX_GEN.0.load(SeqCst);
+    let hold = codex_hold();
     let app = claude_app_file();
     let claude = app.is_some();
     let mut all = vec![];
@@ -633,12 +735,17 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let since = || age(&home.as_ref()?.join("auth.json"));
     let codex_since = since();
     if let Some(home) = &home {
-        all.extend(codex(home.join("sessions"), codex_since));
-        let (asked, _) = ask::known(Who::Codex);
-        if asked.as_ref().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
-            ask::forget(Who::Codex);
-        } else {
-            all.extend(asked.filter(|_| cfg.ask_codex));
+        if !hold {
+            // Once an account switch has occurred, rely on verified live replies rather than unattributed session logs.
+            if codex_gen == 0 {
+                all.extend(codex(home.join("sessions"), codex_since));
+            }
+            let (asked, _) = ask::known(Who::Codex);
+            if codex_gen == 0 && asked.as_ref().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
+                ask::forget(Who::Codex);
+            } else {
+                all.extend(asked.filter(|_| cfg.ask_codex));
+            }
         }
     }
     let files = os::agents::limits(cfg.t3);
@@ -649,6 +756,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let orca = orca_file().map(|f| if cfg.orca { orca(f) } else { vec![] });
     let mut found = Found {
         codex_since,
+        codex_gen,
         t3: files.map(|_| t3.len()),
         orca: orca.as_ref().map(Vec::len),
         claude,
@@ -666,6 +774,9 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         };
         found.own.push(own.len());
         all.extend(own);
+    }
+    if !CODEX_GEN.counts(codex_gen) {
+        all.retain(|p| p.id != "codex");
     }
     // A slow custom source may have kept this worker alive across an account switch.
     (since() == codex_since).then(|| (usage::in_order(usage::merge(all)), found))
