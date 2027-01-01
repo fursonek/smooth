@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -377,6 +377,8 @@ pub struct App {
     /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
     /// are on another virtual desktop.
     pub recent: Vec<isize>,
+    /// Windows that were last seen here and are now on another virtual desktop.
+    elsewhere: HashSet<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -548,6 +550,7 @@ impl App {
             starting: vec![],
             switch_all: vec![],
             recent: vec![],
+            elsewhere: HashSet::new(),
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -1348,6 +1351,7 @@ impl App {
                     self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
                     self.flashes(&id);
                 }
+                self.glow_edge(wins::monitor_of(h));
             }
             return;
         }
@@ -2419,6 +2423,10 @@ impl App {
             let lately = st.closed.iter().map(String::as_str).chain(st.screen.lately()).filter(known);
             tasks.extend(smooth_core::tasks::recent(&tasks, lately, st.cfg.bar.recent.into()));
         }
+        // Those on another virtual desktop may be missing in the list, and did not open when they are back.
+        let arrived: Vec<isize> = smooth_core::tasks::arrived(&st.tasks, &tasks, |h| self.elsewhere.contains(&h)).collect();
+        self.elsewhere.extend(st.owner.keys());
+        self.elsewhere.retain(|h| wins::elsewhere(*h));
         for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
@@ -2437,6 +2445,9 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        for h in arrived {
+            self.glow_edge(wins::monitor_of(h));
+        }
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
@@ -2538,6 +2549,21 @@ impl App {
             self.close(false);
         }
         self.aside();
+    }
+    /// Glow the hidden edge of the screen with a window that opened or calls, unless something covers that screen.
+    fn glow_edge(&mut self, monitor: isize) {
+        if !self.st.cfg.bar.edge_glow_apps {
+            return;
+        }
+        let time = Duration::from_secs(self.st.cfg.bar.edge_glow_seconds.max(1) as u64);
+        for s in &mut self.screens {
+            let id = s.m.id;
+            if id != monitor || s.side == Side::Here || self.covered.contains(&id) {
+                continue;
+            }
+            let at = s.edge.turn((s.ctx.w, s.ctx.h)).0 / 2.0;
+            s.touched_for(self.motion, at, time);
+        }
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {

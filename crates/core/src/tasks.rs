@@ -59,6 +59,12 @@ pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
 }
 
+/// The windows with which apps have just opened. `known` are those that were there already, on another virtual desktop.
+/// Nothing opens with the first look at the windows, when there is no `before`.
+pub fn arrived<'a>(before: &'a [Task], now: &'a [Task], known: impl Fn(isize) -> bool + 'a) -> impl Iterator<Item = isize> + 'a {
+    opened(before, now).filter(|_| !before.is_empty()).filter(move |t| !t.windows.iter().any(|h| known(*h))).filter_map(|t| t.windows.first().copied())
+}
+
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
 /// one that was used last. `windows` are front to back.
 pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
@@ -561,6 +567,11 @@ mod tests {
         let now = [t("a", &[3]), t("b", &[1, 4]), t("c", &[]), t("d", &[5]), t("e", &[])];
         assert_eq!(opened(&before, &now).map(|t| t.id.as_str()).collect::<String>(), "ad");
         assert_eq!(opened(&now, &now).count(), 0);
+        let windows = |before, known: &[isize]| arrived(before, &now, |h| known.contains(&h)).collect::<Vec<_>>();
+        assert_eq!(windows(&before, &[]).len(), 2);
+        assert_eq!(windows(&before, &windows(&before, &[])[..1]), windows(&before, &[])[1..], "one was on another desktop");
+        assert!(windows(&now, &[]).is_empty());
+        assert!(windows(&[], &[]).is_empty(), "they were there before Smooth");
     }
     #[test]
     fn only_a_chosen_app_is_shown_against_its_will() {
