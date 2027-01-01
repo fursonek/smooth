@@ -1351,14 +1351,16 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
             let room = keys.width - COVER;
-            let left = room - 3.0 * KEY - 14.0;
+            // A video on its own leads nowhere, so there is only one key.
+            let count = if t.can_prev || t.can_next { 3.0 } else { 1.0 };
+            let left = room - count * KEY - 14.0;
             let step = if left >= 84.0 {
                 f.add(left, |ui, r| song(ui, st, t, r));
                 f.gap(6.0);
                 KEY
             } else {
-                let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
-                f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
+                let step = ((room - 8.0) / count).clamp(KEY, KEY + 10.0);
+                f.gap(((room - 8.0 - count * step) / 2.0).max(0.0));
                 step
             };
             let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
@@ -1367,14 +1369,13 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 // A song runs from left to right in every language.
                 all.reverse();
             }
-            for (can, glyph, label, cmd) in all {
+            for (can, glyph, label, cmd) in all.into_iter().filter(|k| count > 1.0 || k.0) {
                 f.add(step, |ui, r| {
                     let r = r.center(30.0, 30.0);
                     if can {
                         ui.icon_button(r, glyph, label, Act::Media(cmd));
                     } else {
-                        // It keeps its place, so that the others keep theirs.
-                        ui.p.icon(glyph, r, 15.0, c.faint);
+                        // Not there, but its place is, so that the others keep theirs.
                         ui.spot(r, label, 0.0, Act::None).glow = None;
                     }
                 });

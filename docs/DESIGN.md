@@ -212,6 +212,8 @@ Windows refuses while a file is open, and the pill passes that on.
 
 Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)
 until the pointer leaves, also when the next song has another title. Otherwise the keys and the neighbours would run away from the pointer.
+A key that the player cannot use is not shown. If it can use the other one, the place stays empty; with neither, as for a single video, Play is alone
+and the title has the room.
 
 The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then lrclib.net is asked once for each song, a little after it has begun,
 and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
