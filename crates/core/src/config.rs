@@ -176,6 +176,26 @@ choice!(
 );
 choice!(StartSize { Small, Normal, Large });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
+choice!(
+    /// How Everything orders file results. Windows Search keeps its own date-modified order.
+    EverythingSort { DateModified, RunCount, Name, Path, Size, DateCreated, DateAccessed, DateRun }
+);
+
+impl EverythingSort {
+    /// Values from Everything's QUERY2 IPC sort constants.
+    pub const fn ipc(self) -> u32 {
+        match self {
+            Self::Name => 1,
+            Self::Path => 3,
+            Self::Size => 6,
+            Self::DateCreated => 12,
+            Self::DateModified => 14,
+            Self::RunCount => 20,
+            Self::DateAccessed => 24,
+            Self::DateRun => 26,
+        }
+    }
+}
 
 impl Engine {
     /// Those with an address of their own.
@@ -984,6 +1004,10 @@ pub struct SearchCfg {
     pub files: bool,
     /// Ask the program Everything for them while it is running.
     pub everything: bool,
+    /// How Everything orders its file results.
+    pub everything_sort: EverythingSort,
+    /// Maximum number of file matches shown in Start search.
+    pub file_results: u32,
     /// The Windows key and the button open the Start menu of Windows.
     pub windows_start: bool,
     pub start_at: StartAt,
@@ -1255,6 +1279,8 @@ impl Default for SearchCfg {
             own: String::new(),
             files: true,
             everything: false,
+            everything_sort: EverythingSort::DateModified,
+            file_results: 10,
             windows_start: false,
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,

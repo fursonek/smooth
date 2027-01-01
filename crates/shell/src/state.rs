@@ -105,6 +105,8 @@ pub enum Menu {
     AtRest,
     /// What the web is searched with.
     Engine,
+    /// How Everything orders file search results.
+    EverythingSort,
     /// The drives the disk island can be about.
     Drive,
     /// The network adapters to measure.
@@ -180,6 +182,8 @@ pub enum Field {
     Words,
     /// The address of a search engine of one's own.
     Engine,
+    /// Maximum number of file-search results.
+    SearchResults,
     Filter,
     /// The search in what was copied.
     Clips,

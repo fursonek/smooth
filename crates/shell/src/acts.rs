@@ -1099,7 +1099,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::SearchResults | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1117,6 +1117,11 @@ impl App {
             Field::Engine => {
                 let own = if t.is_empty() || t.contains("://") { t } else { format!("https://{t}") };
                 self.set(|c| c.search.own = own)
+            }
+            Field::SearchResults => {
+                if let Ok(n) = t.parse::<u32>() {
+                    self.set(|c| c.search.file_results = n.clamp(1, 100));
+                }
             }
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();

@@ -57,6 +57,9 @@ What you chose for the same letters before comes first. Pinned apps can be dragg
 Below them are all apps, as tiles or as a list with letters. Start opens out of the pill, at its button or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
 
+When *Settings → Search → Everything* is enabled, file queries use [Everything's search syntax](https://www.voidtools.com/support/everything/search_syntax/), including operators, wildcards, and path or extension filters. Everything must be running; otherwise Smooth uses Windows Search.
+Everything 1.5a is recommended for the latest syntax; older 1.4 releases support the syntax available in their version.
+
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
 
 **On a touch screen** a tap is a click, a finger that rests opens the menu, and lists scroll with it and go on when they are pushed.
