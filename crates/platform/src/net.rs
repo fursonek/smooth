@@ -677,10 +677,17 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 }
                 _ => {}
             }
+            let (prev_name, prev_online, prev_wireless, prev_bt) = (net.name.clone(), net.online, net.wireless, net.bluetooth);
             status(&mut net);
             let all = radios();
             let on = |k| all.iter().find(|r| is(r, k)).map(sends);
             (net.wifi, net.bluetooth, net.airplane) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth), out(&resting(&all)));
+            if net.wifi == Some(true) && (net.name != prev_name || net.online != prev_online || net.wireless != prev_wireless) {
+                scan = true;
+            }
+            if net.bluetooth == Some(true) && prev_bt != Some(true) {
+                devices = true;
+            }
             net.flight = flight && net.airplane == Some(true) || crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1);
             if watch.hotspot {
                 net.hotspot = hotspot::get();

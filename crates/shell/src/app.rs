@@ -169,6 +169,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const ICON_CACHE: &str = "icons.bin";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -191,6 +192,7 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub icons: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -1745,7 +1747,12 @@ impl App {
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
+                let save_it = p.is_some() && crate::icons::cacheable(&k);
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                if save_it {
+                    self.unsaved.icons = true;
+                    self.after(Tick::Save, 2000);
+                }
                 self.dirty |= topic::ICONS;
             }
             Msg::StartPins(v) => {
@@ -1780,6 +1787,26 @@ impl App {
                 }
                 st.apps = v;
                 self.mend_pins();
+                if first {
+                    let cached = self.st.icons.borrow();
+                    let mut wanted = self.st.wanted.borrow_mut();
+                    let mut ask = |id: &str| {
+                        if !id.is_empty() && !cached.contains_key(id) {
+                            wanted.insert(id.to_string());
+                        }
+                    };
+                    for pin in &self.st.start_pins().0 {
+                        match pin {
+                            smooth_core::start::Pin::App(id) => ask(id),
+                            smooth_core::start::Pin::Folder(f) => f.apps.iter().for_each(|id| ask(id)),
+                        }
+                    }
+                    for app in &self.st.apps {
+                        if !app.id.starts_with("steam:") && !app.id.to_lowercase().ends_with(".lnk") && !app.id.to_lowercase().ends_with(".url") {
+                            ask(&app.id);
+                        }
+                    }
+                }
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
@@ -2058,6 +2085,15 @@ impl App {
     fn with_bar(&self, c: &Config) -> Vec<usize> {
         c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
     }
+    fn load_icon_cache(&self) {
+        let mut icons = self.st.icons.borrow_mut();
+        if icons.keys().any(|k| crate::icons::cacheable(k)) {
+            return;
+        }
+        for (k, p) in crate::icons::load_cache(&file(ICON_CACHE)) {
+            icons.entry(k).or_insert_with(|| Some(Bitmap::new(p.w, p.h, p.bgra)));
+        }
+    }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
@@ -2079,6 +2115,7 @@ impl App {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.restyle();
+        self.load_icon_cache();
         // Both take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
         let _ = self.to.power.send(power::Pick::Refresh);
@@ -3672,6 +3709,14 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.icons {
+            let icons = st.icons.borrow();
+            let blob = crate::icons::encode_cache(icons.iter().filter_map(|(k, v)| {
+                let b = v.as_ref()?;
+                Some((k.as_str(), b.w, b.h, b.bgra.as_slice()))
+            }));
+            ok &= to.write(file(ICON_CACHE), blob, |b| b).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3688,6 +3733,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(ICON_CACHE) => u.icons = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

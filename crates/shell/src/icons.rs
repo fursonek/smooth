@@ -49,3 +49,64 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     let app = || apps::icon(key, SIZE.load(Relaxed), LIGHT.load(Relaxed));
     own.or_else(app).or_else(|| apps::sender_icon(key)).or_else(|| window.and_then(wins::icon)).map(round)
 }
+
+const CACHE_MAGIC: &[u8; 4] = b"SMIC";
+const CACHE_VER: u32 = 1;
+const CACHE_MAX: usize = 400;
+
+/// Only cache app/shortcut icons on disk; skip ephemeral tray, preview, wallpaper and notification face bitmaps.
+pub fn cacheable(key: &str) -> bool {
+    !key.is_empty() && !key.starts_with("tray:") && !key.starts_with("preview:") && !key.starts_with(BIG) && !key.starts_with("wall:") && !key.starts_with(FACE)
+}
+
+/// Read persisted icons from disk when the cached size/theme/rounding flags match the current display settings.
+pub fn load_cache(path: &std::path::Path) -> Vec<(String, Pixels)> {
+    let Ok(bytes) = std::fs::read(path) else { return vec![] };
+    if bytes.len() < 18 || &bytes[0..4] != CACHE_MAGIC {
+        return vec![];
+    }
+    let u32_at = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?)) };
+    if u32_at(4) != Some(CACHE_VER) || u32_at(8) != Some(SIZE.load(Relaxed) as u32) || bytes[12] != LIGHT.load(Relaxed) as u8 || bytes[13] != ROUND.load(Relaxed) as u8 {
+        return vec![];
+    }
+    let count = u32_at(14).unwrap_or(0).min(CACHE_MAX as u32) as usize;
+    let mut pos = 18;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let Some(klen) = u32_at(pos).map(|n| n as usize) else { break };
+        pos += 4;
+        let Some(kbytes) = bytes.get(pos..pos + klen) else { break };
+        let Ok(key) = std::str::from_utf8(kbytes) else { break };
+        pos += klen;
+        let (Some(w), Some(h), Some(blen)) = (u32_at(pos), u32_at(pos + 4), u32_at(pos + 8).map(|n| n as usize)) else { break };
+        pos += 12;
+        let Some(bgra) = bytes.get(pos..pos + blen) else { break };
+        pos += blen;
+        if w > 0 && h > 0 && blen == (w as usize).saturating_mul(h as usize).saturating_mul(4) {
+            out.push((key.to_string(), Pixels { w, h, bgra: bgra.to_vec() }));
+        }
+    }
+    out
+}
+
+/// Serialize cached app icons into a compact binary blob for atomic background persistence.
+pub fn encode_cache<'a>(entries: impl Iterator<Item = (&'a str, u32, u32, &'a [u8])>) -> Vec<u8> {
+    let items: Vec<_> = entries.filter(|(k, w, h, b)| cacheable(k) && *w > 0 && *h > 0 && b.len() == (*w as usize) * (*h as usize) * 4).take(CACHE_MAX).collect();
+    let total: usize = 18 + items.iter().map(|(k, _, _, b)| 16 + k.len() + b.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(CACHE_MAGIC);
+    out.extend_from_slice(&CACHE_VER.to_le_bytes());
+    out.extend_from_slice(&(SIZE.load(Relaxed) as u32).to_le_bytes());
+    out.push(LIGHT.load(Relaxed) as u8);
+    out.push(ROUND.load(Relaxed) as u8);
+    out.extend_from_slice(&(items.len() as u32).to_le_bytes());
+    for (k, w, h, b) in items {
+        out.extend_from_slice(&(k.len() as u32).to_le_bytes());
+        out.extend_from_slice(k.as_bytes());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+        out.extend_from_slice(b);
+    }
+    out
+}
