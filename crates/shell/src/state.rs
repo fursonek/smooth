@@ -7,7 +7,7 @@ use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
+use smooth_core::feeds::{Prayer, PrayerDay, Town, Weather};
 use smooth_core::habits::Habits;
 use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
@@ -49,6 +49,7 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    Prayer,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -99,6 +100,8 @@ pub enum Menu {
     Screens,
     /// The ways to show the date.
     Date,
+    /// Prayer time calculation methods.
+    PrayerMethod,
     /// The layouts of the keyboard to choose from.
     Keyboard,
     /// What the pill can show at rest.
@@ -721,6 +724,9 @@ pub struct State {
     pub tray_drag: Option<TrayDrag>,
 
     pub weather: Option<Weather>,
+    pub prayers: Vec<PrayerDay>,
+    /// A prayer whose notification was already shown today.
+    pub last_prayer_alert: Option<(Date, Prayer)>,
     /// The day whose hours the weather shows.
     pub forecast: usize,
     pub towns: Vec<Town>,
@@ -923,6 +929,8 @@ impl State {
             tray: vec![],
             tray_drag: None,
             weather: None,
+            prayers: vec![],
+            last_prayer_alert: None,
             forecast: 0,
             towns: vec![],
             events: vec![],

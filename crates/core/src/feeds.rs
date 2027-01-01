@@ -12,6 +12,52 @@ pub struct Town {
     pub lon: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prayer {
+    Fajr,
+    Dhuhr,
+    Asr,
+    Maghrib,
+    Isha,
+}
+impl Prayer {
+    pub const ALL: [Prayer; 5] = [Prayer::Fajr, Prayer::Dhuhr, Prayer::Asr, Prayer::Maghrib, Prayer::Isha];
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Fajr => "Fajr",
+            Self::Dhuhr => "Dhuhr",
+            Self::Asr => "Asr",
+            Self::Maghrib => "Maghrib",
+            Self::Isha => "Isha",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrayerDay {
+    pub date: Date,
+    /// Five daily prayers in chronological order, as minutes after midnight.
+    pub times: [(Prayer, u16); 5],
+}
+
+/// AlAdhan's `data.timings` object, whose values may include a timezone suffix.
+pub fn prayer_day(json: &str, date: Date) -> Option<PrayerDay> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let timings = v.get("data")?.get("timings")?;
+    let at = |name: &str| {
+        let time = timings.get(name)?.as_str()?.split_whitespace().next()?;
+        let (h, m) = time.split_once(':')?;
+        let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
+        (h < 24 && m < 60).then_some(h * 60 + m)
+    };
+    Some(PrayerDay { date, times: [(Prayer::Fajr, at("Fajr")?), (Prayer::Dhuhr, at("Dhuhr")?), (Prayer::Asr, at("Asr")?), (Prayer::Maghrib, at("Maghrib")?), (Prayer::Isha, at("Isha")?)] })
+}
+
+/// The next prayer at or after the user's local time.
+pub fn next_prayer(days: &[PrayerDay], now: i64) -> Option<(Prayer, i64)> {
+    days.iter().flat_map(|day| day.times.iter().map(move |(prayer, minute)| (*prayer, day.date.at(*minute as i64)))).find(|(_, at)| *at >= now)
+}
+
 /// What to ask for a town, until there is an answer: as it was typed, and then with the comma that has to stand before
 /// a state or a country. `Auburn Washington` alone finds nothing, and `New York` must not be taken apart.
 pub fn town_names(typed: &str) -> Vec<String> {

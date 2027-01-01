@@ -118,6 +118,7 @@ pub enum Tick {
     /// Read the batteries of the devices with a ring.
     Devices,
     Weather,
+    Prayer,
     Calendars,
     Github,
     Limits,
@@ -597,7 +598,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Prayer, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -801,7 +802,16 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
-        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
+        let clock_seconds = self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status);
+        let prayer_countdown = self.shows(|i| i == Island::Status)
+            && self.st.cfg.status.shows(Symbol::Prayer)
+            && self.st.cfg.prayer.countdown
+            && smooth_core::feeds::next_prayer(&self.st.prayers, self.st.now).is_some_and(|(_, at)| match self.st.cfg.prayer.window {
+                smooth_core::config::PrayerWindow::Always => true,
+                smooth_core::config::PrayerWindow::HalfHour => at - self.st.now <= 30 * 60,
+                smooth_core::config::PrayerWindow::Hour => at - self.st.now <= 60 * 60,
+            });
+        if !(clock_seconds || prayer_countdown) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -899,7 +909,8 @@ impl App {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
                 let was_day = was.div_euclid(86_400);
                 self.remind(was);
-                self.dirty |= topic::CLOCK | topic::AGENDA;
+                self.dirty |= topic::CLOCK | topic::AGENDA | topic::PRAYERS;
+                self.prayer_notice();
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
                     if !self.st.cfg.feeds.github.is_empty() {
@@ -1087,6 +1098,12 @@ impl App {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t, self.st.cfg.weather.air);
                     self.after(Tick::Weather, 30 * 60_000);
+                }
+            }
+            Tick::Prayer => {
+                if self.st.cfg.status.shows(Symbol::Prayer) || self.st.cfg.prayer.notifications {
+                    jobs::prayers(&self.link, self.st.cfg.weather.town.clone(), self.st.cfg.prayer.method.code());
+                    self.after(Tick::Prayer, 6 * 60 * 60_000);
                 }
             }
             Tick::Calendars => {
@@ -1849,6 +1866,7 @@ impl App {
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Prayers(turn, _) if !jobs::PRAYERS.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1857,6 +1875,13 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
+            Msg::Prayers(_, Some(days)) => {
+                st.prayers = days;
+                self.dirty |= topic::PRAYERS;
+                self.prayer_notice();
+            }
+            Msg::Prayers(_, None) if st.cfg.status.shows(Symbol::Prayer) || st.cfg.prayer.notifications => self.later(Tick::Prayer, 15 * 60_000),
+            Msg::Prayers(_, None) => {}
             Msg::Here(_, Some((lat, lon))) => {
                 let town = smooth_core::feeds::Town { name: tr("Where I am").into(), region: String::new(), lat, lon };
                 self.set(|c| c.weather.town = Some(town));
@@ -2688,7 +2713,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Weather | What::Prayer | What::Calendar | What::Quick(_) => Island::Status,
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -2825,6 +2850,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
+            What::Prayer => self.after(Tick::Prayer, 0),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -3448,6 +3474,21 @@ impl App {
         let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
         self.say_long(&title, when.trim_end(), To::Event(link));
     }
+    fn prayer_notice(&mut self) {
+        if !self.st.cfg.prayer.notifications {
+            return;
+        }
+        let now = self.st.now;
+        let date = smooth_core::date::Date::of(now);
+        let minute = smooth_core::date::minutes(now) as u16;
+        let due = self.st.prayers.iter().find(|day| day.date == date).and_then(|day| day.times.iter().find(|(_, at)| *at == minute).map(|(prayer, _)| *prayer));
+        let Some(prayer) = due else { return };
+        if self.st.last_prayer_alert == Some((date, prayer)) {
+            return;
+        }
+        self.st.last_prayer_alert = Some((date, prayer));
+        self.say(tr("Prayer time"), &format!("{} · {}", tr(prayer.name()), self.st.clock(minute as i64)));
+    }
     /// Say something that somebody who has just left the desk should still find.
     fn say_long(&mut self, title: &str, body: &str, to: To) {
         self.say(title, body);
@@ -3494,6 +3535,9 @@ impl App {
         let now = self.st.cfg.clone();
         if was == now {
             return;
+        }
+        if was.prayer != now.prayer || was.weather.town != now.weather.town || was.status.shows(Symbol::Prayer) != now.status.shows(Symbol::Prayer) {
+            self.after(Tick::Prayer, 0);
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);

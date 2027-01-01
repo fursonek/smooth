@@ -122,8 +122,41 @@ choice!(
 );
 choice!(
     /// What the status island shows, unless it is hidden. The microphone and the camera only while they are in use.
-    Symbol { Clock, Weather, Network, Sound, Battery, Microphone, Camera }
+    Symbol { Clock, Weather, Network, Sound, Battery, Microphone, Camera, Prayer }
 );
+choice!(
+    /// How prayer times are calculated by AlAdhan.
+    PrayerMethod { MuslimWorldLeague, Karachi, Isna, Egyptian, UmmAlQura, Singapore, Turkey }
+);
+choice!(
+    /// How early the next prayer time appears on the status island.
+    PrayerWindow { Always, HalfHour, Hour }
+);
+
+impl PrayerMethod {
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::MuslimWorldLeague => 3,
+            Self::Karachi => 1,
+            Self::Isna => 2,
+            Self::Egyptian => 5,
+            Self::UmmAlQura => 4,
+            Self::Singapore => 11,
+            Self::Turkey => 13,
+        }
+    }
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MuslimWorldLeague => "Muslim World League",
+            Self::Karachi => "University of Islamic Sciences, Karachi",
+            Self::Isna => "ISNA",
+            Self::Egyptian => "Egyptian General Authority of Survey",
+            Self::UmmAlQura => "Umm Al-Qura University, Makkah",
+            Self::Singapore => "Singapore",
+            Self::Turkey => "Diyanet, Turkey",
+        }
+    }
+}
 choice!(
     /// When the battery has its percentage next to it.
     Percentage { Always, Low, Never }
@@ -324,6 +357,7 @@ pub struct Config {
     pub switcher: Switcher,
     pub quick: QuickCfg,
     pub status: Status,
+    pub prayer: PrayerCfg,
     pub pill: PillCfg,
     pub home: Home,
     pub weather: WeatherCfg,
@@ -858,6 +892,16 @@ pub struct Status {
     /// The pill names the new language when it changes.
     pub keyboard_pill: bool,
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrayerCfg {
+    pub method: PrayerMethod,
+    pub window: PrayerWindow,
+    pub notifications: bool,
+    /// Show a live countdown instead of the scheduled prayer time.
+    pub countdown: bool,
+}
 impl Status {
     /// With so much left a battery is low.
     pub const LOW: u8 = 20;
@@ -1214,6 +1258,11 @@ impl Default for Status {
         }
     }
 }
+impl Default for PrayerCfg {
+    fn default() -> Self {
+        Self { method: PrayerMethod::MuslimWorldLeague, window: PrayerWindow::HalfHour, notifications: true, countdown: true }
+    }
+}
 impl Default for PillCfg {
     fn default() -> Self {
         Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
@@ -1374,6 +1423,7 @@ impl Config {
             switcher: section(&t, "switcher"),
             quick: section(&t, "quick"),
             status: section(&t, "status"),
+            prayer: section(&t, "prayer"),
             pill: section(&t, "pill"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),

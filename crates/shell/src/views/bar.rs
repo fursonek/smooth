@@ -653,6 +653,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            if st.cfg.status.shows(Symbol::Prayer) {
+                let show_always = st.cfg.prayer.window == smooth_core::config::PrayerWindow::Always;
+                let before = match st.cfg.prayer.window {
+                    smooth_core::config::PrayerWindow::Always => 0,
+                    smooth_core::config::PrayerWindow::HalfHour => 30 * 60,
+                    smooth_core::config::PrayerWindow::Hour => 60 * 60,
+                };
+                if let Some((prayer, at)) = smooth_core::feeds::next_prayer(&st.prayers, st.now).filter(|(_, at)| show_always || *at - st.now <= before) {
+                    let (name, time) = (tr(prayer.name()).to_string(), st.bar_clock(at));
+                    let left = smooth_core::date::countdown(at - st.now);
+                    let shown = if st.cfg.prayer.countdown { &left } else { &time };
+                    chunk(f, tr("Prayer times"), format!("{name} {time} · {left}"), Some(format!("{name} · {time} · {left}")), Act::Toggle(What::Prayer), &mut |f| {
+                        f.text(&name, 12.5, 600, c.text);
+                        f.step(5.0);
+                        f.text(shown, 12.5, 400, c.dim);
+                    });
+                }
+            }
             if let Some(l) = st.keyboard.layout() {
                 chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
                     // As wide as the widest of them, so that the clock stays where it is.
