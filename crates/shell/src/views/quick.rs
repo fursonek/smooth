@@ -2,9 +2,11 @@
 use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::aids::{Aid, Switch};
 use smooth_core::config::{Theme, Tile};
 use smooth_core::i18n::{pair, tr};
 use smooth_core::{rect, Rect};
+use smooth_platform::aids;
 use smooth_platform::drives::Drive;
 use smooth_platform::net::{Bluetooth, Wifi};
 use smooth_platform::power::Mode;
@@ -231,6 +233,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
+        Quick::Aids => PAD * 2.0 + 48.0 + st.aids.0.len() as f32 * 48.0 + 46.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => {
@@ -268,6 +271,13 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             } else {
                 ui.out.body = Some((a, n as f32 * 48.0));
             }
+        }
+        Quick::Aids => {
+            let mut a = a;
+            head(ui, &mut a, tr("Accessibility"), None);
+            ui.button(a.cut_bottom(36.0), Some(g::SETTINGS), tr("Windows settings"), Kind::Normal, page(Tile::Accessibility));
+            a.cut_bottom(10.0);
+            ui.out.body = Some((a, ui.st.aids.0.len() as f32 * 48.0));
         }
         Quick::Sound => {
             let mut a = a;
@@ -438,7 +448,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         }
         Tile::Cast => (None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         Tile::Project => (None, Act::Url(smooth_platform::util::system("DisplaySwitch.exe"))),
-        Tile::Accessibility => (None, page(t)),
+        Tile::Accessibility => (None, Act::Open(What::Quick(Quick::Aids))),
         _ => return,
     };
     small(ui, r, t, glyph, name, on, act);
@@ -817,6 +827,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 line(ui, r, (Tile::Vpn, g::VPN), &v.name, (sub, c.dim), v.connected, None, act);
             }
         }
+        Quick::Aids => {
+            for s in &st.aids.0 {
+                aid(ui, a.cut_top(48.0).inset(0.0, 2.0), s);
+            }
+        }
         Quick::Sound => {
             // Windows also has spatial sound, and an output of its own for each app.
             part(ui, a.cut_top(28.0), tr("Play through"), "ms-settings:sound");
@@ -836,6 +851,45 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Main if st.mixer => sessions(ui, a),
         Quick::Main => small_tiles(ui, a),
+    }
+}
+
+fn aid(ui: &mut Ui, r: Rect, s: &Switch) {
+    let c = ui.c;
+    let (glyph, name) = match s.aid {
+        Aid::Magnifier => (g::ZOOM, tr("Magnifier")),
+        Aid::ColourFilters => (g::COLOUR, tr("Colour filters")),
+        Aid::Narrator => (g::SPEAKER, tr("Narrator")),
+        Aid::LiveCaptions => (g::CAPTIONS, tr("Live captions")),
+        Aid::StickyKeys => (g::SHIFT, tr("Sticky keys")),
+        Aid::Keyboard => (g::KEYBOARD, tr("On-screen keyboard")),
+    };
+    let page = Act::Url(aids::page(s.aid).into());
+    let sub = match () {
+        _ if s.failed => Some((tr("That did not work"), c.warn)),
+        _ if !s.ours => Some((tr("Windows settings"), c.dim)),
+        _ => None,
+    };
+    let mut q = r.inset(12.0, 0.0);
+    ui.p.icon(glyph, q.cut_left(20.0), 15.0, if s.on { c.accent } else { c.dim });
+    q.cut_left(12.0);
+    if s.ours {
+        ui.toggle(r, 12.0, 12.0, s.on, name, Act::Aid(s.aid, !s.on));
+        q.cut_right(50.0);
+    } else {
+        ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.faint);
+        ui.spot(r, name, 12.0, page.clone());
+        q.cut_right(8.0);
+    }
+    if let Some(spot) = ui.out.spots.last_mut() {
+        spot.alt = page;
+        spot.detail = sub.map_or(String::new(), |s| s.0.into());
+    }
+    if let Some((sub, col)) = sub {
+        ui.text(name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);
+        ui.text(sub, rect(q.x, q.y + 22.0, q.w, 16.0), 11.5, 400, col);
+    } else {
+        ui.text(name, q, 13.0, 600, c.text);
     }
 }
 
@@ -941,6 +995,26 @@ mod tests {
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);
         assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
+    }
+    #[test]
+    fn every_aid_has_a_switch_or_a_way_to_its_page() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, ctx, mut st) = (Easel::new(), screen(1080.0), state());
+        let one = |aid, ours| Switch { aid, on: aid == Aid::Magnifier, ours, busy: false, failed: false };
+        st.aids.found(Aid::ALL.into_iter().map(|a| one(a, a != Aid::ColourFilters)).collect());
+        let (w, h) = size(&st, ctx, Quick::Aids);
+        let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Quick::Aids));
+        let (area, whole) = out.body.unwrap();
+        assert_eq!(area.h, whole, "all of them fit");
+        let list = easel.draw(&st, ctx, (area.w, whole), |ui| body(ui, Quick::Aids));
+        assert_eq!(list.spots.len(), Aid::ALL.len());
+        for (s, aid) in list.spots.iter().zip(Aid::ALL) {
+            match &s.act {
+                Act::Aid(a, on) => assert!(*a == aid && *on != (aid == Aid::Magnifier) && s.role == Role::Toggle(!on)),
+                Act::Url(u) => assert!(aid == Aid::ColourFilters && u == aids::page(aid)),
+                _ => panic!("{aid:?} does nothing"),
+            }
+        }
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {

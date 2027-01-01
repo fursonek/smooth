@@ -563,6 +563,12 @@ impl App {
                 self.later(Tick::Night, 150);
                 self.dirty |= topic::POWER;
             }
+            Act::Aid(aid, on) => {
+                if !self.run.hands_off && self.st.aids.ask(aid, on) {
+                    jobs::switch_aid(&self.link, aid, on);
+                    self.dirty |= topic::POWER;
+                }
+            }
             Act::AllDark(on) => {
                 self.st.all_dark = on;
                 util::thread("dark mode", move || util::set_all_dark(on));

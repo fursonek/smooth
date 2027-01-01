@@ -73,7 +73,8 @@ permission, and a click opens that thread. Sessions of GitHub Copilot, in its ap
 under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
-(external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
+(external monitors too), power mode, colour picker, night light, switches for the magnifier, Narrator, live captions and other aids of
+Windows, and the icons other programs keep in the notification area.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
 hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
 While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.

@@ -1,6 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::ask::{self, Audience, Outcome, Who};
 use smooth_core::agents::{Agent, Maker};
+use smooth_core::aids::{Aid, Switch};
 use smooth_core::color::Color;
 use smooth_core::config::{Ai, Config, Tool};
 use smooth_core::date::{self, Date};
@@ -64,6 +65,9 @@ pub enum Msg {
     Xbox(bool),
     Keyboard(os::keyboard::Now),
     Desks(os::desks::Desks),
+    Aids(Vec<Switch>),
+    /// One that was switched, and whether it is on now.
+    Aid(Aid, bool),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
@@ -288,6 +292,14 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
 pub fn reads(link: &Link) {
     let link = link.clone();
     thread("reads", move || link.send(Msg::Reads(os::ocr::ready())));
+}
+pub fn aids(link: &Link) {
+    let link = link.clone();
+    thread("aids", move || link.send(Msg::Aids(os::aids::read())));
+}
+pub fn switch_aid(link: &Link, aid: Aid, on: bool) {
+    let link = link.clone();
+    thread("aid", move || link.send(Msg::Aid(aid, os::aids::switch(aid, on))));
 }
 pub fn words(link: &Link, path: String) {
     let link = link.clone();

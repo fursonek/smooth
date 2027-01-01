@@ -720,24 +720,30 @@ pub fn started(pid: u32) -> Option<SystemTime> {
         UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(t.checked_sub(EPOCH as u64 * 10_000_000)? * 100))
     }
 }
-/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
-/// has windows of its own.
-pub fn ancestry(pid: u32) -> Vec<u32> {
+/// Every process there is: the name of its file, its number, and that of the one that started it.
+pub fn processes(mut each: impl FnMut(String, u32, u32)) {
     use windows::Win32::System::Diagnostics::ToolHelp::*;
-    let mut all = std::collections::HashMap::new();
     unsafe {
         if let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
             let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             let mut more = Process32FirstW(s, &mut e).is_ok();
             while more {
-                if !text(&e.szExeFile).eq_ignore_ascii_case("explorer.exe") {
-                    all.insert(e.th32ProcessID, e.th32ParentProcessID);
-                }
+                each(text(&e.szExeFile), e.th32ProcessID, e.th32ParentProcessID);
                 more = Process32NextW(s, &mut e).is_ok();
             }
             let _ = CloseHandle(s);
         }
     }
+}
+/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
+/// has windows of its own.
+pub fn ancestry(pid: u32) -> Vec<u32> {
+    let mut all = std::collections::HashMap::new();
+    processes(|name, pid, parent| {
+        if !name.eq_ignore_ascii_case("explorer.exe") {
+            all.insert(pid, parent);
+        }
+    });
     // Numbers are used again, so this could go in circles: each is taken out.
     let (mut out, mut at) = (vec![], pid);
     while let Some(parent) = all.remove(&at) {

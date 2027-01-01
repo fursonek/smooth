@@ -208,6 +208,14 @@ one Windows runs from. It is read when a letter comes or goes and when the quick
 manager of Windows for the whole device with all its letters. A card in a reader is locked and dismounted instead, or the reader would be gone with it.
 Windows refuses while a file is open, and the pill passes that on.
 
+## Magnifier, Narrator and the like
+
+Most of the switches behind the accessibility tile stand for programs of Windows (`core/aids.rs`). They may reach every window, so Windows
+lets nobody close them from outside. They are started like any program and ended with their shortcut (`platform/aids.rs`), which is pressed
+only after a look whether the program still runs, because most of these shortcuts go back and forth. The colour filters have nothing but a
+shortcut, and it does nothing until it is allowed in the settings, so until then the row leads there. Which are on is read when quick
+settings open and after a click; nothing listens in between. Mono sound is missing, as we know of no way to switch it at once.
+
 ## Music in the pill
 
 Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)

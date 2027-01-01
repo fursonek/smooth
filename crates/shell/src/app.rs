@@ -1838,6 +1838,14 @@ impl App {
                 self.st.desks = d;
                 self.dirty |= topic::APPS;
             }
+            Msg::Aids(v) => {
+                st.aids.found(v);
+                self.dirty |= topic::POWER;
+            }
+            Msg::Aid(aid, on) => {
+                st.aids.answered(aid, on);
+                self.dirty |= topic::POWER;
+            }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Numbers(n) => {
@@ -3028,8 +3036,13 @@ impl App {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
                     }
+                    Quick::Aids => jobs::aids(&self.link),
                     Quick::Main => {
                         self.look_for_drives();
+                        if self.st.cfg.quick.tiles.contains(&Tile::Accessibility) {
+                            // So that they are there when somebody goes on to them.
+                            jobs::aids(&self.link);
+                        }
                         self.st.all_dark = util::all_dark();
                         // Until it is written down, our own change is the newer one.
                         if !self.waiting(Tick::Night) {

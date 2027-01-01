@@ -7,6 +7,7 @@ use crate::{layout, views};
 use smooth_compose::painter::Shared;
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::aids::{Aid, Switch};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
@@ -431,6 +432,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.vpns.clear();
             What::Quick(Quick::Vpn)
         }
+        "accessibility" => What::Quick(Quick::Aids),
         "sound" => What::Quick(Quick::Sound),
         "player-lyrics" => {
             sing(st);
@@ -1061,6 +1063,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4 };
+    // The filters are not ours to switch here, and one has not worked.
+    let aid = |aid| Switch { aid, on: aid == Aid::Magnifier, ours: aid != Aid::ColourFilters, busy: false, failed: aid == Aid::StickyKeys };
+    st.aids.found(Aid::ALL.map(aid).into());
     let vpn = |name: &str, connected| os::vpn::Vpn { name: name.into(), connected };
     st.net = os::net::Net {
         online: true,

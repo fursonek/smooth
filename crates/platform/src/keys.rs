@@ -488,7 +488,7 @@ pub fn shortcut(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> bool {
     }
     sent == all.len()
 }
-fn held(keys: &[VIRTUAL_KEY]) -> bool {
+pub(crate) fn held(keys: &[VIRTUAL_KEY]) -> bool {
     keys.iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 /// Press Ctrl+Esc for the user. False if Windows did not take it.

@@ -99,6 +99,10 @@ pub mod g {
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
+    pub const ZOOM: char = '\u{E71E}';
+    pub const COLOUR: char = '\u{E790}';
+    pub const CAPTIONS: char = '\u{E7F0}';
+    pub const SHIFT: char = '\u{E752}';
     pub const EDIT: char = '\u{E70F}';
     pub const QR: char = '\u{ED14}';
     pub const KEY: char = '\u{E8D7}';

@@ -115,6 +115,8 @@ is off until you switch it on, so Smooth looks as before, and the settings have 
 - A new page in the settings, "Quick settings", chooses the tiles and puts them in order.
 - New tiles, off until you want them: dark mode of Windows, airplane mode, hotspot, VPN, battery saver, and one that mutes all microphones.
 - The night light tile switches night light itself.
+- The accessibility tile opens a list of switches, as in Windows: magnifier, colour filters, Narrator, live captions, sticky keys, and also
+  the on-screen keyboard. Colour filters can be switched there once their shortcut is allowed in the settings of Windows.
 - A Wi-Fi network can be forgotten.
 - Percentages on the sliders for volume and brightness (off until you switch them on).
 - One brightness slider for all screens, for those who want it (off).

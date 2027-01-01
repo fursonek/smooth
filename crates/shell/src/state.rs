@@ -2,6 +2,7 @@
 use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::aids::{Aid, Aids};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
@@ -70,6 +71,8 @@ pub enum Quick {
     Vpn,
     Sound,
     Power,
+    /// Magnifier, Narrator and the like.
+    Aids,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -349,6 +352,8 @@ pub enum Act {
     /// Connect a VPN, or let it go.
     Vpn(String, bool),
     Night(bool),
+    /// Magnifier and the like: switch it on or off.
+    Aid(Aid, bool),
     /// Windows and the apps, not our own theme.
     AllDark(bool),
     /// Connect a paired device, or let it go.
@@ -741,6 +746,8 @@ pub struct State {
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     /// The virtual desktops, known while the bar has something to do with them.
     pub desks: os::desks::Desks,
+    /// Magnifier and the like, as they were when quick settings opened or when one was switched here.
+    pub aids: Aids,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
@@ -940,6 +947,7 @@ impl State {
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
+            aids: Default::default(),
             wallpapers: vec![],
             recent: vec![],
             timer: None,
