@@ -23,6 +23,10 @@
 @add_hours = 小时, 个小时, 时
 @add_minutes = 分, 分钟
 @add_seconds = 秒, 秒钟
+@add_short = 一 | 二 | 三 | 四 | 五 | 六 | 日
+@add_months = 1月, 一月 | 2月, 二月 | 3月, 三月 | 4月, 四月 | 5月, 五月 | 6月, 六月 | 7月, 七月 | 8月, 八月 | 9月, 九月 | 10月, 十月 | 11月, 十一月 | 12月, 十二月
+@add_at = 在, 于
+@add_joiners = 在, 于, 的
 @add_timer = 计时, 倒计时, 计时器, 定时
 window|windows = {} 个窗口
 agent waits for you|agents wait for you = {} 个智能体等待你处理
