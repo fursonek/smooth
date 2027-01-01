@@ -188,8 +188,8 @@ pub fn centred_room([left, middle, right]: [f32; 3], zone: Zone, span: f32, gap:
     }
 }
 
-/// Keep every title at its measured width when they all fit. Otherwise cap the long ones
-/// and only ask the middle row to step aside for the minimum it takes to read them.
+/// Short titles take only what they need; long ones share the rest. Only ask the middle
+/// row to step aside for the minimum it takes to read them.
 pub fn fit_titles(widths: &mut [f32], free: f32, room: f32) {
     if widths.iter().sum::<f32>() <= free.min(room) {
         return;
@@ -200,12 +200,6 @@ pub fn fit_titles(widths: &mut [f32], free: f32, room: f32) {
         return;
     }
     let mut room = free.max(least).min(room);
-    for w in widths.iter_mut() {
-        *w = w.min(130.0);
-    }
-    if widths.iter().sum::<f32>() <= room {
-        return;
-    }
     let mut sorted = widths.to_vec();
     sorted.sort_unstable_by(f32::total_cmp);
     for (i, w) in sorted.into_iter().enumerate() {
@@ -484,7 +478,7 @@ mod tests {
         };
         assert_eq!(fit(500.0), [200.0, 18.0, 0.0, 90.0, 30.0]);
         assert_eq!(fit(338.0), fit(500.0), "all titles fit exactly");
-        assert_eq!(fit(337.0), [130.0, 18.0, 0.0, 90.0, 30.0], "cap long titles only when they don't fit");
+        assert_eq!(fit(337.0), [199.0, 18.0, 0.0, 90.0, 30.0], "one pixel short");
         assert_eq!(fit(240.0), [102.0, 18.0, 0.0, 90.0, 30.0]);
         assert_eq!(fit(137.0), [44.0, 18.0, 0.0, 44.0, 30.0]);
         assert_eq!(fit(135.0), [0.0; 5]);
@@ -494,6 +488,15 @@ mod tests {
         let mut tight = [120.0, 18.0, 0.0, 90.0];
         fit_titles(&mut tight, 80.0, 200.0);
         assert_eq!(tight, [44.0, 18.0, 0.0, 44.0], "only borrow enough to read the long ones");
+    }
+    #[test]
+    fn long_titles_share_the_remainder_after_short_ones() {
+        let mut widths = [44.0, 51.0, 314.0, 396.0, 321.0];
+        fit_titles(&mut widths, 982.0, 982.0);
+        assert_eq!(widths, [44.0, 51.0, 295.0, 295.0, 295.0]);
+        let mut mixed = [500.0, 0.0, 270.0, 20.0, 300.0];
+        fit_titles(&mut mixed, 920.0, 1000.0);
+        assert_eq!(mixed, [330.0, 0.0, 270.0, 20.0, 300.0]);
     }
     #[test]
     fn neighbours_wait_for_the_pointer() {

@@ -1979,6 +1979,7 @@ impl App {
         let zero = util::zero_digit(smooth_core::i18n::language_code()).unwrap_or(smooth_core::i18n::zero());
         let week = std::mem::replace(&mut self.st.week, util::first_day());
         if self.gfx.shared.set_locale(smooth_core::i18n::tag(), zero) || week != self.st.week {
+            self.st.titles.get_mut().clear();
             self.dirty |= topic::ALL;
         }
     }
@@ -2060,6 +2061,7 @@ impl App {
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
+        self.st.titles.get_mut().clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
         for m in self.monitors() {
@@ -3500,6 +3502,7 @@ impl App {
         if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
+                self.st.titles.get_mut().clear();
             }
             self.look();
             if (was.look.glass, was.look.saving) != (now.look.glass, now.look.saving) {

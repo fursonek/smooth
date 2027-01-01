@@ -17,6 +17,8 @@ use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
 use smooth_platform::stats::{Disk, Gpu};
 use smooth_platform::tray::Pace;
+use std::borrow::Cow;
+use std::rc::Rc;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -1031,29 +1033,55 @@ pub fn show_titles(st: &State) -> bool {
     st.cfg.bar.titles && st.cfg.bar.several == Several::Apart && !st.cfg.bar.edge.upright()
 }
 
-/// Measure both weights so that changing the active window does not move its neighbours.
-pub fn titles(st: &State, sh: &Shared, tasks: &[Task], free: f32, room: f32) -> Vec<f32> {
-    if !show_titles(st) || room <= 0.0 {
-        return vec![];
+#[derive(Default)]
+pub struct TitleFit {
+    pub used: f32,
+    widths: Vec<f32>,
+}
+#[derive(Default)]
+pub struct Titles {
+    measured: Vec<(String, f32)>,
+    limits: (f32, f32),
+    fitted: Rc<TitleFit>,
+}
+impl Titles {
+    fn fit<'a>(&mut self, labels: impl ExactSizeIterator<Item = Cow<'a, str>>, free: f32, room: f32, measure: impl Fn(&str) -> f32) -> Rc<TitleFit> {
+        let mut changed = self.measured.len() != labels.len();
+        self.measured.resize_with(labels.len(), Default::default);
+        for ((old, width), label) in self.measured.iter_mut().zip(labels) {
+            if *old != label {
+                *width = if label.is_empty() { 0.0 } else { measure(&label) };
+                *old = label.into_owned();
+                changed = true;
+            }
+        }
+        // Layout knows the limits; painting knows the exact width layout chose, after rounding.
+        let used = self.fitted.used;
+        if changed || ((free, room) != self.limits && (free, room) != (used, used)) {
+            let mut widths: Vec<_> = self.measured.iter().map(|m| m.1).collect();
+            smooth_core::layout::fit_titles(&mut widths, free, room);
+            self.limits = (free, room);
+            self.fitted = Rc::new(TitleFit { used: widths.iter().sum(), widths });
+        }
+        self.fitted.clone()
     }
-    let width = |s: &str| {
+}
+
+/// Measure both weights so that changing the active window does not move its neighbours.
+pub fn titles(st: &State, sh: &Shared, monitor: isize, tasks: &[Task], free: f32, room: f32) -> Rc<TitleFit> {
+    let labels = tasks.iter().map(|t| match st.one(t) {
+        Some(w) => Cow::Borrowed(w.title.as_str()),
+        None if t.windows.is_empty() => Cow::Borrowed(""),
+        None => Cow::Owned(st.app_name(&t.id)),
+    });
+    st.titles.borrow_mut().entry(monitor).or_default().fit(labels, free, room, |s| {
         let w = sh.measure(s, TITLE_SIZE, 400, None).0.max(sh.measure(s, TITLE_SIZE, 600, None).0);
         if w > 0.0 {
             w.ceil() + TITLE_PAD
         } else {
             0.0
         }
-    };
-    let mut widths: Vec<_> = tasks
-        .iter()
-        .map(|t| match st.one(t) {
-            Some(w) => width(&w.title),
-            None if t.windows.is_empty() => 0.0,
-            None => width(&st.app_name(&t.id)),
-        })
-        .collect();
-    smooth_core::layout::fit_titles(&mut widths, free, room);
-    widths
+    })
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx, tasks: &[Task], room: f32) {
@@ -1076,11 +1104,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx, tasks: &[Task], room: f32) {
         });
     }
     let n = tasks.len().min(ctx.apps);
-    // Layout has already chosen the width of this island. Refit within it when painting.
     let available = room - app_icons(st, tasks.len(), n);
-    let widths = if n == tasks.len() { titles(st, f.sh, tasks, available, available) } else { vec![] };
+    let fit = (show_titles(st) && n == tasks.len() && available > 0.0).then(|| titles(st, f.sh, ctx.monitor, tasks, available, available));
     for (i, t) in tasks[..n].iter().enumerate() {
-        let title = widths.get(i).copied().unwrap_or_default();
+        let title = fit.as_ref().map_or(0.0, |fit| fit.widths[i]);
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
@@ -1836,6 +1863,34 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_titles_reuse_measurements_and_the_fit_when_painting() {
+        use super::*;
+        let mut titles = Titles::default();
+        let calls = std::cell::Cell::new(0);
+        let measure = |s: &str| {
+            calls.set(calls.get() + 1);
+            s.len() as f32 * 100.0
+        };
+        let labels = || ["long", "a", "longer", ""].into_iter().map(Cow::Borrowed);
+        let first = titles.fit(labels(), 651.0, 800.0, measure);
+        assert_eq!(first.widths, [275.0, 100.0, 275.0, 0.0]);
+        assert_eq!(first.used, 650.0);
+        for _ in 0..1000 {
+            assert!(Rc::ptr_eq(&first, &titles.fit(labels(), 651.0, 800.0, measure)));
+            // Painting knows only the sum of the widths after rounding.
+            assert!(Rc::ptr_eq(&first, &titles.fit(labels(), first.used, first.used, measure)));
+        }
+        assert_eq!(calls.get(), 3);
+        assert_eq!(titles.fit(labels(), 500.0, 500.0, measure).widths, [200.0, 100.0, 200.0, 0.0]);
+        assert_eq!(calls.get(), 3);
+        let changed = ["long", "ab", "longer", ""].into_iter().map(Cow::Borrowed);
+        assert_eq!(titles.fit(changed, 500.0, 500.0, measure).widths, [166.0, 166.0, 166.0, 0.0]);
+        assert_eq!(calls.get(), 4);
+        let reordered = ["", "ab", "long"].into_iter().map(Cow::Borrowed);
+        assert_eq!(titles.fit(reordered, 500.0, 500.0, measure).widths, [0.0, 200.0, 300.0]);
+    }
+
+    #[test]
     fn app_buttons_fit_their_titles_and_keep_their_places_when_focus_changes() {
         use super::*;
         use crate::ui::tests::{screen, Easel};
@@ -1848,10 +1903,12 @@ mod tests {
         for (hwnd, title) in [(1, "微信"), (2, long), (3, "i")] {
             st.wins.push(smooth_platform::wins::Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 0 });
         }
-        let buttons = |st: &State| {
-            let mut ctx = screen(1080.0);
+        let buttons = |st: &State, monitor, w| {
+            let mut ctx = Ctx { monitor, w, ..screen(1080.0) };
             let area = crate::layout::islands(st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Apps).unwrap().1;
+            let fit = st.titles.borrow()[&monitor].fitted.clone();
             let out = easel.draw(st, ctx, (area.w, area.h), |ui| draw(ui, Island::Apps));
+            assert!(Rc::ptr_eq(&fit, &st.titles.borrow()[&monitor].fitted));
             let cells: Vec<_> = out.spots.iter().filter(|s| s.drag.is_some()).map(|s| s.r).collect();
             assert_eq!(cells.len(), 4);
             assert!(cells.windows(2).all(|p| p[0].right() + 4.0 == p[1].x));
@@ -1859,15 +1916,19 @@ mod tests {
             cells
         };
         st.active = 1;
-        let cells = buttons(&st);
+        let cells = buttons(&st, 0, 1920.0);
         assert!(cells[3].w < cells[2].w && cells[2].w < cells[0].w && cells[0].w < cells[1].w, "{cells:?}");
         let [normal, active] = [400, 600].map(|weight| sh.measure(long, TITLE_SIZE, weight, None).0);
         assert_eq!(cells[1].w, SLOT + normal.max(active).ceil() + TITLE_PAD - 4.0);
         assert_eq!(cells[3].w, SLOT - 4.0);
+        let main = st.titles.borrow()[&0].fitted.clone();
+        let small = buttons(&st, 1, 800.0);
+        assert!(small[1].w < cells[1].w);
         st.active = 2;
-        assert_eq!(buttons(&st), cells);
+        assert_eq!(buttons(&st, 0, 1920.0), cells);
+        assert!(Rc::ptr_eq(&main, &st.titles.borrow()[&0].fitted));
         st.wins[1].title = "EZ".into();
-        assert!(buttons(&st)[1].w < cells[1].w);
+        assert!(buttons(&st, 0, 1920.0)[1].w < cells[1].w);
     }
 
     #[test]

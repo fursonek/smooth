@@ -46,15 +46,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         Island::Pill if edge.upright() => bar::pill_slot(st, sh),
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
+    // A panel that grows out of the pill brings it back while it is open.
+    let owner = grown.map(|(i, _)| i);
+    let no_pill = (st.pill_away(ctx.monitor) && owner != Some(Island::Pill)) || tells_beside(st, ctx.monitor);
+    let visible = order.iter().copied().filter(|i| *i != Island::Pill || !no_pill);
+    let mut items: Vec<_> = visible.map(|kind| Item { kind, w: if kind == Island::Apps { 0.0 } else { long(*ctx, kind) } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
-    // A panel that grows out of the pill brings it back while it is open.
-    if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
-        items.retain(|i| i.kind != Island::Pill);
-    }
     // The apps take what the others leave.
-    let owner = grown.map(|(i, _)| i);
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len();
     let least = bar::app_padding(st, n);
@@ -75,26 +74,21 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     let mut parts = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let icons = bar::app_icons(st, n, ctx.apps);
-    let on_bar = |i| bar.zone(i).filter(|_| order.contains(&i));
-    let apps = match on_bar(Island::Apps) {
+    let apps = match bar.zone(Island::Apps).filter(|_| order.contains(&Island::Apps)) {
         Some(zone) if bar::show_titles(st) && ctx.apps == n && owner != Some(Island::Apps) => {
-            // Count an open panel at its full width.
+            // Count only visible neighbours, including an open panel at its full width.
             let occupied = |i: &Item<Island>| match grown {
                 Some((k, (w, _))) if k == i.kind => i.w.max(w) + GAP,
                 _ => i.w + GAP,
             };
-            let mut others = parts.each_ref().map(|row| row.iter().filter(|i| i.kind != Island::Apps).map(occupied).sum::<f32>());
+            let others = parts.each_ref().map(|row| row.iter().filter(|i| i.kind != Island::Apps).map(occupied).sum::<f32>());
             let available = span - others.iter().sum::<f32>() - icons;
-            // Allow for ordinary changes of the pill (a song, the volume) without resizing
-            // the buttons. This is a preference only, never a reason to hide titles.
-            const PILL_ROOM: f32 = 320.0;
-            if let Some(z) = on_bar(Island::Pill) {
-                let used = items.iter().find(|i| i.kind == Island::Pill).map_or(0.0, occupied);
-                let spare = (PILL_ROOM + GAP - used).max(0.0);
-                others = std::array::from_fn(|k| others[k] + if Bar::ZONES[k] == z { spare } else { 0.0 });
-            }
             let free = centred_room(others, zone, span, GAP) - icons;
-            icons + bar::titles(st, sh, &tasks, free, available).iter().sum::<f32>()
+            if available > 0.0 {
+                icons + bar::titles(st, sh, ctx.monitor, &tasks, free, available).used
+            } else {
+                icons
+            }
         }
         _ => icons,
     };
@@ -662,24 +656,40 @@ mod tests {
         }
     }
     #[test]
-    fn titles_leave_the_pill_in_the_middle_and_do_not_jump_when_it_returns() {
+    fn titles_make_room_only_for_a_visible_pill() {
         let sh = shared();
         let (mut ctx, mut st) = screen(3072.0, 1728.0);
         spread(&mut st);
         (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
         st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=10).collect(), pinned: false }];
-        st.names.insert("a".into(), "A long title that needs all the available space".into());
+        st.names.insert("a".into(), "A long title that needs all the available space".repeat(2));
+        // Only the remainder of dividing whole pixels between ten windows may be unused.
+        let filled = |row: &[(Island, Rect)]| {
+            assert_eq!(row[0].0, Island::Apps);
+            assert!((GAP..GAP + 10.0).contains(&(row[1].1.x - row[0].1.right())), "{row:?}");
+        };
         st.cfg.pill.at_rest = AtRest::Nothing;
         let quiet = islands(&st, &sh, &mut ctx, None);
+        filled(&quiet);
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
         let volume = islands(&st, &sh, &mut ctx, None);
-        assert_eq!(quiet[0], volume[0]);
+        filled(&volume);
+        assert!(volume[0].1.w < quiet[0].1.w);
         assert_eq!(volume[1].0, Island::Pill);
         assert!((volume[1].1.cx() - ctx.w / 2.0).abs() <= 0.5);
-        // A screen without the pill needs no room for it at all.
+        st.volume_until = None;
+        assert_eq!(islands(&st, &sh, &mut ctx, None), quiet);
+        st.cfg.bar.put(Island::Pill, Some(Zone::Right));
+        assert_eq!(islands(&st, &sh, &mut ctx, None), quiet);
+        st.cfg.pill.at_rest = AtRest::Dot;
+        let dot = islands(&st, &sh, &mut ctx, None);
+        filled(&dot);
+        assert!(dot[0].1.w < quiet[0].1.w && dot[0].1.w > volume[0].1.w);
+        let panel = islands(&st, &sh, &mut ctx, Some((Island::Pill, (456.0, 700.0))));
+        filled(&panel);
+        assert!(panel[0].1.w < dot[0].1.w);
         st.cfg.bar.put(Island::Pill, None);
-        let free = islands(&st, &sh, &mut ctx, None);
-        assert_eq!(free[0].1.w, bar::app_icons(&st, 10, 10) + 10.0 * 130.0);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), quiet);
     }
     #[test]
     fn titles_give_way_to_icons_and_the_other_islands() {
