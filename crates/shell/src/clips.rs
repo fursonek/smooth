@@ -16,7 +16,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::secrets::looks_secret;
-use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
+use smooth_core::stash::{is_jpg, is_shot, Picture, Sort, Stash, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
@@ -70,7 +70,7 @@ pub fn sweep(stash: &Stash) {
         let Some(names) = names else { return };
         for p in smooth_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
             for f in std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()) {
-                if f.extension().is_some_and(|e| e == "png" || e == "tmp") {
+                if f.extension().is_some_and(|e| e == "png" || e == "jpg" || e == "tmp") {
                     let _ = std::fs::remove_file(f);
                 }
             }
@@ -124,6 +124,17 @@ impl App {
         }
         for c in all {
             self.keep_as(c.kind, c.picture);
+        }
+    }
+    /// Another picture was made of one in the list. It lies on top now, to be pasted or dragged away.
+    pub fn remade(&mut self, made: Option<Copied>) {
+        let Some(c) = made else { return self.say(tr("Windows could not read this picture"), "") };
+        self.keep_as(c.kind, c.picture);
+        // With the list open it can be seen.
+        if self.panel() != Some(&What::Clips) {
+            if let Some((name, about)) = self.st.stash.items.first().map(|i| (clips::title(i), clips::about(i))) {
+                self.say(&name, &about);
+            }
         }
     }
     /// A download is complete: offer it, to be opened or dragged away.
@@ -304,6 +315,11 @@ impl App {
             StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
             StashKind::Files(f) => {
                 Some(f.iter().inspect(|f| vault::lend(f)).filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files)
+            }
+            // On the clipboard a picture is always a PNG. Whoever made a JPG wants the file.
+            StashKind::Image(p) if is_jpg(p) => {
+                vault::lend(p);
+                std::path::Path::new(p).exists().then(|| clipboard::Clip::Files(vec![p.clone()]))
             }
             StashKind::Image(p) => vault::read(p).ok().map(clipboard::Clip::Png),
         };

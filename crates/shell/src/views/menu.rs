@@ -1,4 +1,5 @@
 //! Right-click menus.
+use crate::jobs::Remake;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -8,7 +9,7 @@ use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
 use smooth_core::start::Tile;
-use smooth_core::stash::StashKind;
+use smooth_core::stash::{is_jpg, StashKind};
 use smooth_core::{rect, Rect};
 use smooth_platform::stats::{may_end, Process};
 use smooth_platform::util;
@@ -363,6 +364,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
                     if st.reads == Some(true) {
                         v.push(i(g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())));
+                    }
+                    if let Some(size) = x.picture {
+                        v.push(None);
+                        v.extend((size.w.max(size.h) >= 64).then(|| i(g::PICTURE, tr("Make a copy half the size"), Act::Remake(*id, Remake::Half))));
+                        v.extend((!is_jpg(p)).then(|| i(g::PICTURE, tr("Make a JPG copy"), Act::Remake(*id, Remake::Jpg))));
                     }
                 }
                 _ => {}

@@ -468,6 +468,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);
             What::Settings(Page::Search)
         }
+        "menu-picture" => {
+            st.stash.push(StashKind::Image("Screenshot.png".into()), os::util::now(), Some(Picture { w: 1920, h: 1080, bytes: 900_000, shot: true }));
+            What::Menu(Menu::Stash(st.stash.items[0].id))
+        }
         "menu-system" => What::Menu(Menu::System),
         "menu-letters" => What::Menu(Menu::Letters),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),

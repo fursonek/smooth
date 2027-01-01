@@ -9,7 +9,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::removal::Remove;
-use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
+use smooth_core::stash::{is_jpg, is_shot, read_text, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -72,6 +72,8 @@ pub enum Msg {
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
+    /// A picture made of another one, if that worked.
+    Remade(Option<Copied>),
     Downloaded(os::downloads::Download),
     /// Can Windows read words in pictures?
     Reads(bool),
@@ -250,22 +252,24 @@ pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
 fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
+    let what = if shot { tr("Screenshot") } else { tr("Picture") };
+    keep_as(p, "png", || png.map_or_else(|| os::image::png(p), |b| Ok(b.to_vec())).ok(), &format!("{what} {}", date::stamp(os::util::local_now())), shot)
+}
+/// `file` makes the bytes of a file that ends in `kind`, when there is none yet.
+fn keep_as(p: &Pixels, kind: &str, file: impl FnOnce() -> Option<Vec<u8>>, name: &str, shot: bool) -> Option<Copied> {
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
     let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
     let own = dir.join(format!("{sum:016x}"));
     // Versions before 0.4 had no folders.
-    let old = own.with_extension("png");
-    let there = || std::fs::read_dir(&own).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "png"));
-    let path = Some(old).filter(|o| o.exists()).or_else(there).unwrap_or_else(|| {
-        let what = if shot { tr("Screenshot") } else { tr("Picture") };
-        own.join(format!("{what} {}.png", date::stamp(os::util::local_now())))
-    });
+    let old = own.with_extension(kind);
+    let there = || std::fs::read_dir(&own).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == kind));
+    let path = Some(old).filter(|o| o.exists()).or_else(there).unwrap_or_else(|| own.join(format!("{name}.{kind}")));
     let bytes = match os::vault::read(&path) {
         Ok(b) => b.len(),
         // Not there yet, or sealed with a key that is gone.
         Err(_) => {
-            let b = png.map_or_else(|| os::image::png(p), |b| Ok(b.to_vec())).ok()?;
+            let b = file()?;
             let n = b.len();
             smooth_core::store::write_atomic(&path, &os::vault::seal(b)).ok()?;
             n
@@ -277,6 +281,35 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
         kind: StashKind::Image(path.to_string_lossy().into_owned()),
     })
+}
+
+/// What can be made of a picture in the list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Remake {
+    Half,
+    Jpg,
+}
+/// Make another picture of this one, which stays as it is.
+pub fn remake(link: &Link, path: String, known: Picture, how: Remake) {
+    let link = link.clone();
+    thread("remake", move || {
+        let made = || {
+            let bytes = os::vault::read(&path).ok()?;
+            let p = os::image::decode(&bytes, if how == Remake::Half { (known.w.max(known.h) / 2).max(1) } else { 0 }).ok()?;
+            let old = Path::new(&path);
+            let jpg = how == Remake::Jpg || is_jpg(&path);
+            let name = made_name(&old.file_stem()?.to_string_lossy(), known, (how == Remake::Half).then_some((p.w, p.h)));
+            let file = || if jpg { os::image::jpg(&p) } else { os::image::png(&p) }.ok();
+            keep_as(&p, if jpg { "jpg" } else { "png" }, file, &name, known.shot)
+        };
+        link.send(Msg::Remade(made().map(|c| Copied { small: None, ..c })));
+    });
+}
+/// A smaller one says how large it is, so that both can lie in the same folder.
+fn made_name(old: &str, known: Picture, size: Option<(u32, u32)>) -> String {
+    let Some((w, h)) = size else { return old.into() };
+    let first = old.strip_suffix(&format!(" {}x{}", known.w, known.h)).unwrap_or(old);
+    format!("{first} {w}x{h}")
 }
 
 pub fn reads(link: &Link) {
@@ -851,6 +884,14 @@ pub fn load_settings(link: &Link) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_smaller_picture_is_named_after_the_large_one() {
+        let known = Picture { w: 1920, h: 1080, ..Default::default() };
+        assert_eq!(made_name("Picture 1", known, None), "Picture 1");
+        let half = made_name("Picture 1", known, Some((960, 540)));
+        assert_eq!(half, "Picture 1 960x540");
+        assert_eq!(made_name(&half, Picture { w: 960, h: 540, ..known }, Some((480, 270))), "Picture 1 480x270");
+    }
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {
         let base = std::env::temp_dir().join(format!("smooth-claude-test-{}", std::process::id()));

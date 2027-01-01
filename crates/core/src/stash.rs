@@ -30,7 +30,7 @@ impl ShotOffers {
 pub enum StashKind {
     Text(String),
     Files(Vec<String>),
-    /// A PNG in the stash folder.
+    /// A PNG in the stash folder, or a JPG made of one.
     Image(String),
     Code {
         code: String,
@@ -183,6 +183,11 @@ pub fn strays(dir: &Path, names: &HashSet<String>, lost: &Path, now: SystemTime)
     // Not through a link: what is behind it lies elsewhere.
     let all = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()));
     all.filter(|e| ours(&e.file_name().to_string_lossy().to_lowercase())).map(|e| e.path()).filter(|p| old(p)).collect()
+}
+
+/// Is it a picture of the kind that is small, but cannot be seen through?
+pub fn is_jpg(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("jpg"))
 }
 
 /// Lines read from a picture as one text. Between the signs of Chinese and Japanese the reader leaves spaces that nobody wrote.
@@ -500,6 +505,7 @@ mod tests {
         assert!(of(text("#7aa2f7")).color().is_some() && of(text("#7aa2f")).color().is_none() && of(text("#general")).color().is_none());
         assert_eq!(of(text("  one\r\n\ttwo  ")).line(), "one two");
         assert_eq!(of(StashKind::Files(vec!["a.txt".into(), "b.png".into()])).face(), Some("b.png"));
+        assert!(is_jpg("a/b.JPG") && !is_jpg("a/jpg") && !is_jpg("a.jpg/b.png"));
         assert!(is_picture(r"C:\a.b\c.PnG") && !is_picture(r"C:\a.png\c") && !is_picture("png"));
     }
     #[test]

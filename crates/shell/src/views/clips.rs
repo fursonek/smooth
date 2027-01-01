@@ -7,7 +7,7 @@ use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
 use smooth_core::i18n::{pair, plural, tr};
 use smooth_core::qr::Code;
-use smooth_core::stash::{Sort, StashItem, StashKind};
+use smooth_core::stash::{is_jpg, Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
@@ -240,7 +240,14 @@ pub fn title(i: &StashItem) -> String {
 /// A few words more.
 pub fn about(i: &StashItem) -> String {
     match &i.kind {
-        StashKind::Image(_) => i.picture.map_or(String::new(), |p| smooth_core::i18n::together(format!("{} × {}", p.w, p.h))),
+        StashKind::Image(f) => {
+            let size = i.picture.map_or(String::new(), |p| smooth_core::i18n::together(format!("{} × {}", p.w, p.h)));
+            if is_jpg(f) {
+                pair(&size, "JPG")
+            } else {
+                size
+            }
+        }
         StashKind::Code { from, .. } => tr("Code from {}").replace("{}", from),
         StashKind::Text(t) => match t.chars().filter(|c| !c.is_whitespace()).count() {
             n if n > 60 && i.link().is_none() => plural(n as u64, "character", "characters"),

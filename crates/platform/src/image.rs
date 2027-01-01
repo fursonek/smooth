@@ -143,20 +143,31 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
 }
 /// As a PNG file has it.
 pub fn png(p: &Pixels) -> Result<Vec<u8>> {
+    encoded(p, &GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA)
+}
+/// As a JPG file has it, at the quality Windows thinks right. What one can see through becomes white.
+pub fn jpg(p: &Pixels) -> Result<Vec<u8>> {
+    let mut on_white = p.clone();
+    for c in on_white.bgra.as_chunks_mut::<4>().0 {
+        let rest = 255 - c[3];
+        *c = [c[0].saturating_add(rest), c[1].saturating_add(rest), c[2].saturating_add(rest), 255];
+    }
+    encoded(&on_white, &GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR)
+}
+fn encoded(p: &Pixels, kind: &GUID, mut fmt: GUID) -> Result<Vec<u8>> {
     unsafe {
         let f = wic()?;
         let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
         let c = f.CreateFormatConverter()?;
-        c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        c.Initialize(&bmp, &fmt, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
         let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;
-        let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        let e = f.CreateEncoder(kind, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
         e.CreateNewFrame(&mut fr, std::ptr::null_mut())?;
         let fr = fr.ok_or(Error::from(E_FAIL))?;
         fr.Initialize(None)?;
         fr.SetSize(p.w, p.h)?;
-        let mut fmt = GUID_WICPixelFormat32bppBGRA;
         fr.SetPixelFormat(&mut fmt)?;
         fr.WriteSource(&c, std::ptr::null())?;
         fr.Commit()?;
@@ -329,6 +340,22 @@ mod tests {
         let mut shaped = square();
         shaped.bgra[3] = 0;
         assert_eq!(alpha(&round_off(shaped), 31, 0), 255);
+    }
+    #[test]
+    fn a_jpg_is_white_where_a_png_is_clear() {
+        std::thread::spawn(|| {
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+            let clear = Pixels { w: 16, h: 16, bgra: vec![0; 16 * 16 * 4] };
+            let b = jpg(&clear).unwrap();
+            assert!(b.starts_with(b"\xff\xd8\xff"));
+            let back = decode(&b, 0).unwrap();
+            assert!((back.w, back.h) == (16, 16) && back.bgra.iter().all(|v| *v > 250));
+            assert!(decode(&png(&clear).unwrap(), 0).unwrap() == clear);
+            let half = decode(&png(&Pixels { w: 200, h: 100, bgra: vec![255; 80_000] }).unwrap(), 100).unwrap();
+            assert_eq!((half.w, half.h), (100, 50));
+        })
+        .join()
+        .unwrap();
     }
     #[test]
     fn trimming_keeps_the_drawing() {
