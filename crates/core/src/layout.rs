@@ -1,7 +1,7 @@
 //! Where the islands go: side by side, a row in the middle of the screen and one at each end. On an upright bar a row is
 //! a column, and what is a width here is a height there.
 
-use crate::config::Edge;
+use crate::config::{Edge, Zone};
 use crate::{rect, Rect};
 
 /// A place as the bar sees it: where along the bar it begins and how long it is, how far from the edge of the screen it
@@ -175,9 +175,31 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     }
 }
 
-/// Fit the measured window titles into the space left by the icons. Short names keep their
-/// width; the others share what remains. Hide them all before a shortened one becomes unreadable.
-pub fn fit_titles(widths: &mut [f32], mut room: f32) {
+/// Room for the apps without moving the middle row off centre. `span` excludes the margins;
+/// each other island counts its width and one gap. With no middle row, the two ends can meet.
+pub fn centred_room([left, middle, right]: [f32; 3], zone: Zone, span: f32, gap: f32) -> f32 {
+    let room = span - left - middle - right;
+    let side = (span - middle - gap) / 2.0;
+    match zone {
+        Zone::Middle => room - (left - right).abs(),
+        _ if middle == 0.0 => room,
+        Zone::Left => (side - left).min(room),
+        Zone::Right => (side - right).min(room),
+    }
+}
+
+/// Keep every title at its measured width when they all fit. Otherwise cap the long ones
+/// and only ask the middle row to step aside for the minimum it takes to read them.
+pub fn fit_titles(widths: &mut [f32], free: f32, room: f32) {
+    if widths.iter().sum::<f32>() <= free.min(room) {
+        return;
+    }
+    let least = widths.iter().map(|w| w.min(44.0)).sum::<f32>();
+    if least > room {
+        widths.fill(0.0);
+        return;
+    }
+    let mut room = free.max(least).min(room);
     for w in widths.iter_mut() {
         *w = w.min(130.0);
     }
@@ -189,9 +211,8 @@ pub fn fit_titles(widths: &mut [f32], mut room: f32) {
     for (i, w) in sorted.into_iter().enumerate() {
         let share = (room / (widths.len() - i) as f32).floor();
         if w > share {
-            let limit = if share < 44.0 { 0.0 } else { share };
             for w in widths {
-                *w = w.min(limit);
+                *w = w.min(share);
             }
             break;
         }
@@ -445,19 +466,34 @@ mod tests {
         assert_eq!(fit_apps(3, 40.0, 10.0, 0.0), 0);
     }
     #[test]
+    fn space_for_apps_depends_on_their_row() {
+        let room = |parts, zone| centred_room(parts, zone, 1920.0 - 2.0 * 8.0, 8.0);
+        let parts = [100.0, 200.0, 300.0];
+        assert_eq!(room(parts, Zone::Left), 748.0);
+        assert_eq!(room(parts, Zone::Right), 548.0);
+        assert_eq!(room(parts, Zone::Middle), 1104.0);
+        assert_eq!(room([100.0, 0.0, 300.0], Zone::Left), 1504.0);
+        assert_eq!(room([100.0, 200.0, 1000.0], Zone::Left), 604.0);
+    }
+    #[test]
     fn short_titles_leave_room_for_long_ones() {
         let fit = |room| {
             let mut widths = [200.0, 18.0, 0.0, 90.0, 30.0];
-            fit_titles(&mut widths, room);
+            fit_titles(&mut widths, room, room);
             widths
         };
-        assert_eq!(fit(500.0), [130.0, 18.0, 0.0, 90.0, 30.0]);
+        assert_eq!(fit(500.0), [200.0, 18.0, 0.0, 90.0, 30.0]);
+        assert_eq!(fit(338.0), fit(500.0), "all titles fit exactly");
+        assert_eq!(fit(337.0), [130.0, 18.0, 0.0, 90.0, 30.0], "cap long titles only when they don't fit");
         assert_eq!(fit(240.0), [102.0, 18.0, 0.0, 90.0, 30.0]);
         assert_eq!(fit(137.0), [44.0, 18.0, 0.0, 44.0, 30.0]);
         assert_eq!(fit(135.0), [0.0; 5]);
         let mut short = [18.0, 31.0];
-        fit_titles(&mut short, 49.0);
+        fit_titles(&mut short, 49.0, 49.0);
         assert_eq!(short, [18.0, 31.0], "both fit in full");
+        let mut tight = [120.0, 18.0, 0.0, 90.0];
+        fit_titles(&mut tight, 80.0, 200.0);
+        assert_eq!(tight, [44.0, 18.0, 0.0, 44.0], "only borrow enough to read the long ones");
     }
     #[test]
     fn neighbours_wait_for_the_pointer() {

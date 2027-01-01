@@ -1021,9 +1021,19 @@ pub fn app_padding(st: &State, count: usize) -> f32 {
     2.0 * APP_PAD + (show_start(st, count) as u8 + st.cfg.bar.recycle_bin as u8) as f32 * SLOT
 }
 
+/// With overflow the last slot is the button for the rest.
+pub fn app_icons(st: &State, count: usize, shown: usize) -> f32 {
+    let slots = if shown < count { shown + 1 } else { count };
+    app_padding(st, count) + slots as f32 * SLOT
+}
+
+pub fn show_titles(st: &State) -> bool {
+    st.cfg.bar.titles && st.cfg.bar.several == Several::Apart && !st.cfg.bar.edge.upright()
+}
+
 /// Measure both weights so that changing the active window does not move its neighbours.
-fn titles(st: &State, sh: &Shared, tasks: &[Task], room: f32) -> Vec<f32> {
-    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge.upright() || room <= 0.0 {
+pub fn titles(st: &State, sh: &Shared, tasks: &[Task], free: f32, room: f32) -> Vec<f32> {
+    if !show_titles(st) || room <= 0.0 {
         return vec![];
     }
     let width = |s: &str| {
@@ -1042,15 +1052,8 @@ fn titles(st: &State, sh: &Shared, tasks: &[Task], room: f32) -> Vec<f32> {
             None => width(&st.app_name(&t.id)),
         })
         .collect();
-    smooth_core::layout::fit_titles(&mut widths, room);
+    smooth_core::layout::fit_titles(&mut widths, free, room);
     widths
-}
-
-/// Measure within the space the other islands left. When painting, the island itself gives the limit.
-pub fn app_width(st: &State, sh: &Shared, ctx: Ctx, tasks: &[Task], room: f32) -> f32 {
-    let mut f = Flow::new(None, sh, st, ctx, Island::Apps);
-    apps(&mut f, st, ctx, tasks, room);
-    f.x.ceil()
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx, tasks: &[Task], room: f32) {
@@ -1073,8 +1076,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx, tasks: &[Task], room: f32) {
         });
     }
     let n = tasks.len().min(ctx.apps);
-    let available = (ctx.w * 0.42).min(room - app_padding(st, tasks.len())) - tasks.len() as f32 * SLOT;
-    let widths = titles(st, f.sh, tasks, available);
+    // Layout has already chosen the width of this island. Refit within it when painting.
+    let available = room - app_icons(st, tasks.len(), n);
+    let widths = if n == tasks.len() { titles(st, f.sh, tasks, available, available) } else { vec![] };
     for (i, t) in tasks[..n].iter().enumerate() {
         let title = widths.get(i).copied().unwrap_or_default();
         f.add(SLOT + title, |ui, all| {
@@ -1840,7 +1844,8 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         (st.cfg.bar.several, st.cfg.bar.titles) = (Several::Apart, true);
         st.tasks = vec![Task { id: "one".into(), windows: vec![1, 2, 3], pinned: true }, Task { id: "pin".into(), pinned: true, ..Default::default() }];
-        for (hwnd, title) in [(1, "微信"), (2, "A very long window title that will have to be cut"), (3, "i")] {
+        let long = "A long window title that fits in full on this screen";
+        for (hwnd, title) in [(1, "微信"), (2, long), (3, "i")] {
             st.wins.push(smooth_platform::wins::Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 0 });
         }
         let buttons = |st: &State| {
@@ -1856,7 +1861,9 @@ mod tests {
         st.active = 1;
         let cells = buttons(&st);
         assert!(cells[3].w < cells[2].w && cells[2].w < cells[0].w && cells[0].w < cells[1].w, "{cells:?}");
-        assert_eq!((cells[1].w, cells[3].w), (SLOT + 130.0 - 4.0, SLOT - 4.0));
+        let [normal, active] = [400, 600].map(|weight| sh.measure(long, TITLE_SIZE, weight, None).0);
+        assert_eq!(cells[1].w, SLOT + normal.max(active).ceil() + TITLE_PAD - 4.0);
+        assert_eq!(cells[3].w, SLOT - 4.0);
         st.active = 2;
         assert_eq!(buttons(&st), cells);
         st.wins[1].title = "EZ".into();
