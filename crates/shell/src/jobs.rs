@@ -744,28 +744,32 @@ fn claude_app(f: Dated) -> Option<Plan> {
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
 }
+type CodexSeen = (Option<i64>, Vec<(PathBuf, u64, std::time::SystemTime)>);
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
+    static KEPT: Mutex<Option<(CodexSeen, Option<Plan>)>> = Mutex::new(None);
+    codex_in(&KEPT, &root, since)
+}
+fn codex_in(cache: &Mutex<Option<(CodexSeen, Option<Plan>)>>, root: &Path, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
     // Year, month, day: the newest folders are the last ones by name.
-    let newest = |p: &PathBuf| {
+    let newest = |p: &Path| {
         let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
         v.sort();
         v.reverse();
         v
     };
-    let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
-    let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
+    let days = newest(root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
+    let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| f.metadata().ok().and_then(|m| m.modified().ok().map(|at| (at, m.len(), f)))).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
     files.truncate(12);
-    // Nothing has to be read again while none of them has grown.
-    type Seen = (Option<i64>, Vec<(PathBuf, u64)>);
-    static KEPT: Mutex<Option<(Seen, Option<Plan>)>> = Mutex::new(None);
-    let seen = (since, files.iter().map(|(_, f)| (f.clone(), f.metadata().map_or(0, |m| m.len()))).collect());
-    let mut kept = KEPT.lock().unwrap();
+    // Re-read when any file's size or modification time changes, including same-size rewrites.
+    let seen = (since, files.iter().map(|(at, len, f)| (f.clone(), *len, *at)).collect());
+    let mut kept = cache.lock().unwrap();
     if let Some((_, plan)) = kept.as_ref().filter(|k| k.0 == seen) {
         return plan.clone();
     }
-    let plan = usage::newest_codex(&files, since, |f| {
+    let dated: Vec<_> = files.iter().filter_map(|(at, _, f)| Some((at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64, f.clone()))).collect();
+    let plan = usage::newest_codex(&dated, since, |f| {
         // The limits are repeated all the time, so the end of the file is enough.
         let mut f = std::fs::File::open(f).ok()?;
         let len = f.metadata().ok()?.len();
@@ -874,6 +878,23 @@ mod tests {
         let found = claude_app_file_in(Some(&local), Some(&roaming)).map(|(_, p)| p);
         assert_eq!(found, Some(expected));
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn codex_rereads_when_a_file_changes_without_growing() {
+        let base = std::env::temp_dir().join(format!("smooth-codex-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let day = base.join("2027").join("01").join("01");
+        std::fs::create_dir_all(&day).unwrap();
+        let file = day.join("rollout.jsonl");
+        let line = |used: u32| format!(r#"{{"payload":{{"type":"token_count","rate_limits":{{"primary":{{"used_percent":{used},"resets_at":700}}}}}}}}"#);
+        let cache = Mutex::new(None);
+        std::fs::write(&file, line(44)).unwrap();
+        assert_eq!(codex_in(&cache, &base, None).unwrap().windows[0].used, 44.0);
+        // Same byte length as before, newer modification time.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&file, line(92)).unwrap();
+        assert_eq!(codex_in(&cache, &base, None).unwrap().windows[0].used, 92.0);
         let _ = std::fs::remove_dir_all(&base);
     }
     #[test]
