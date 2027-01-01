@@ -301,8 +301,8 @@ fn day_number(say: Say, word: &str) -> Option<(u8, bool)> {
 fn valid(y: i32, m: u8, d: u8) -> Option<Date> {
     Some(Date::new(y, m, d)).filter(|x| d <= x.month_len())
 }
-fn iso_date(word: &str) -> Option<Date> {
-    if word.len() != 10 || word.as_bytes()[4] != b'-' || word.as_bytes()[7] != b'-' {
+pub(crate) fn iso_date(word: &str) -> Option<Date> {
+    if word.len() != 10 || word.as_bytes()[4] != b'-' || word.as_bytes()[7] != b'-' || word.bytes().filter(u8::is_ascii_digit).count() != 8 {
         return None;
     }
     Date::parse(word)

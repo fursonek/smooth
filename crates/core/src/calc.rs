@@ -1,11 +1,11 @@
 //! The calculator inside search: `2*(3+4)`, `sqrt(2)`, `15% of 80`.
 
-use crate::date::Date;
+use crate::quickadd::{iso_date, narrow};
 
 /// `comma`: the user writes decimals with one, so `1,500` is one and a half. Everybody else means fifteen hundred.
 /// `points`: and thousands with points. Where they are parted by spaces, as in Polish or French, `1.500` is one and a half too.
 pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
-    let s = crate::quickadd::narrow(src);
+    let s = narrow(src);
     let s = s.trim().trim_end_matches('=');
     // Names of functions and of mean the same with capitals.
     let s = s.to_lowercase();
@@ -20,7 +20,7 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
     }
     let whole: String = s.split_whitespace().collect();
     // A bare number is not a calculation, and neither is `2027-02-01`.
-    if whole == "e" || whole.parse::<f64>().is_ok() || whole.len() == 10 && Date::parse(&whole).is_some() || !spaced(&s) {
+    if whole == "e" || whole.parse::<f64>().is_ok() || iso_date(&whole).is_some() || !spaced(&s) {
         return None;
     }
     let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
@@ -234,6 +234,10 @@ mod tests {
     fn works() {
         let ok = |s: &str, v: &str| assert_eq!(eval(s, false, false).map(|v| show(v, false)).as_deref(), Some(v), "{s}");
         ok("2*(3+4)", "14");
+        ok("100-10-200", "-110");
+        ok("1-2-10+100", "89");
+        ok("2027-01-+1", "2025");
+        ok("1-02-03-04", "-8");
         ok("2+3*4-1", "13");
         ok("-2^2", "-4");
         ok("15% of 80", "12");
