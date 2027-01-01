@@ -2735,7 +2735,7 @@ impl App {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
-            if !near && !busy {
+            if !keep_revealed(near, busy, self.dropping) {
                 self.revealed = None;
             } else {
                 self.after(Tick::Look, 400);
@@ -3993,6 +3993,11 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
+/// Keep an auto-hidden bar visible while the pointer is near it, something on it is busy, or an item is being dragged over it.
+fn keep_revealed(near: bool, busy: bool, dropping: bool) -> bool {
+    near || busy || dropping
+}
+
 /// Whether the bar needs more or less room now, apart from what `take_over` and `start_over` see to.
 fn other_room(was: &Config, now: &Config) -> bool {
     was.bar.distance != now.bar.distance
@@ -4238,6 +4243,14 @@ mod tests {
         assert!(!step_aside_game(false, true, true, true, false));
         assert!(!step_aside_game(false, true, true, false, true));
     }
+    #[test]
+    fn revealed_bar_stays_up_while_dropping() {
+        assert!(!keep_revealed(false, false, false));
+        assert!(keep_revealed(true, false, false));
+        assert!(keep_revealed(false, true, false));
+        assert!(keep_revealed(false, false, true));
+    }
+
     #[test]
     fn windows_get_their_room_back_when_the_distance_is_reset() {
         let mut was = Config::default();
