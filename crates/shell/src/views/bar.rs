@@ -488,7 +488,9 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
     };
-    symbols(st).iter().filter_map(words).collect()
+    let mut out: Vec<String> = if st.cfg.alerts.do_not_disturb { vec![tr("Quiet").to_string()] } else { vec![] };
+    out.extend(symbols(st).iter().filter_map(words));
+    out
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
@@ -682,9 +684,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             let shown = symbols(st);
-            if !shown.is_empty() {
+            if !shown.is_empty() || st.cfg.alerts.do_not_disturb {
                 let words = status(st);
                 chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                    if st.cfg.alerts.do_not_disturb {
+                        // New notices wait quietly; the bell is the only sign of it on the bar.
+                        f.icon(g::BELL, 13.0, c.dim);
+                        if !shown.is_empty() {
+                            f.gap(8.0);
+                        }
+                    }
                     for (n, s) in shown.iter().enumerate() {
                         if n > 0 {
                             f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
@@ -1286,6 +1295,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
                 f.gap(9.0);
                 f.add(w.min(WORDS_W), |ui, r| ui.text(&words, r, 13.5, 600, c.text));
+                if st.cfg.alerts.do_not_disturb {
+                    f.gap(10.0);
+                    f.icon(g::BELL, 13.0, c.dim);
+                    f.gap(6.0);
+                    f.text(tr("Quiet"), 12.5, 400, c.dim);
+                }
                 f.gap(20.0);
             }
         },
@@ -2002,6 +2017,9 @@ mod tests {
         st.in_use.microphone = vec!["C:\\Recorder.exe".into()];
         assert_eq!((symbols(&st), opens_quick(&st)), (vec![Symbol::Microphone], false), "a program that listens does not do so for ever");
         assert_eq!(says(&st), "Recorder is listening");
+        st.cfg.alerts.do_not_disturb = true;
+        assert_eq!(says(&st), "Quiet · Recorder is listening", "do not disturb says so");
+        st.cfg.alerts.do_not_disturb = false;
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
