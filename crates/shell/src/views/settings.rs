@@ -37,6 +37,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
+        Page::Peripherals => (g::MOUSE, tr("Peripheral battery display")),
     }
 }
 
@@ -484,6 +485,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
+        Page::Peripherals => &["status.peripheral_battery", "status.peripheral_auto", "status.peripheral_shown", "status.peripheral_hidden"],
     }
 }
 /// What starts over with a page and what that is called. With About it is everything that is on a page.
@@ -520,6 +522,51 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
+        Page::Peripherals => peripherals(l),
+    }
+}
+
+fn peripherals(l: &mut List) {
+    use smooth_core::bluetooth::DeviceKind;
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.section(tr("Peripheral battery display"));
+    l.toggle(tr("Show peripheral battery"), tr("Read 2.4 GHz mice and keyboards directly without a background app"), cfg.status.peripheral_battery, |c| c.status.peripheral_battery ^= true);
+    l.toggle(tr("Bar battery rings"), tr("Draw small rings beside the clock for peripherals and Bluetooth devices"), cfg.status.devices, |c| c.status.devices ^= true);
+    l.toggle(tr("Show recognized peripherals automatically"), tr("Newly found devices are added without manual capture"), cfg.status.peripheral_auto, |c| c.status.peripheral_auto ^= true);
+    let label = if st.net.peripheral_scanning { tr("Scanning") } else { tr("Capture") };
+    l.button(tr("Capture new peripheral"), tr("Turn on or wake the new device over 2.4 GHz during the 30-second window"), label, Act::ScanPeripherals);
+    l.note(tr("Capture help"));
+    l.section(tr("Recognized peripherals"));
+    if st.net.peripherals.is_empty() {
+        l.note(tr("No peripheral recognized yet"));
+        return;
+    }
+    for row in &st.net.peripherals {
+        let key = format!("{:x}", row.container);
+        let on = smooth_core::bluetooth::peripheral_shown(&key, cfg.status.peripheral_battery, cfg.status.peripheral_auto, &cfg.status.peripheral_shown, &cfg.status.peripheral_hidden);
+        let kind_name = match row.kind {
+            DeviceKind::Mouse => tr("2.4 GHz mouse"),
+            DeviceKind::Keyboard => tr("2.4 GHz keyboard"),
+            _ => tr("Peripheral"),
+        };
+        let level = row.battery.map(percent).unwrap_or_else(|| tr("No reading yet").into());
+        let sub = format!("{kind_name} · {level}");
+        let act = Act::Set(Rc::new(move |c: &mut Config| {
+            if on {
+                c.status.peripheral_shown.retain(|k| *k != key);
+                if !c.status.peripheral_hidden.contains(&key) {
+                    c.status.peripheral_hidden.push(key.clone());
+                }
+            } else {
+                c.status.peripheral_hidden.retain(|k| *k != key);
+                if !c.status.peripheral_shown.contains(&key) {
+                    c.status.peripheral_shown.push(key.clone());
+                }
+            }
+            smooth_platform::hid_battery::wake();
+        }));
+        l.switch(&row.name, &sub, on, act);
     }
 }
 

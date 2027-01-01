@@ -146,10 +146,26 @@ pub enum Page {
     Feeds,
     Privacy,
     About,
+    Peripherals,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Peripherals,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -385,6 +401,7 @@ pub enum Act {
     /// The weather is to be that of where the computer is.
     Here,
     Set(Change),
+    ScanPeripherals,
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
     Install,

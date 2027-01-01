@@ -67,6 +67,10 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Recognized 2.4 GHz peripherals (for the Peripheral battery settings page), shown or hidden.
+    pub peripherals: Vec<Bluetooth>,
+    /// Whether the settings page is running a 30-second capture window.
+    pub peripheral_scanning: bool,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
     /// How many times something was switched on or off here. What was read before the last of them is out of date.
@@ -112,6 +116,22 @@ impl Net {
     }
 }
 
+fn merge_external(net: &mut Net, extra: &[Bluetooth], scanning: bool) {
+    let cfg = smooth_core::config::Config::load(&crate::util::data_dir().join("config.toml"));
+    let s = &cfg.status;
+    net.devices.retain(|d| (d.container & smooth_core::bluetooth::PERIPHERAL_MARK) == 0);
+    net.peripherals = extra.to_vec();
+    net.peripheral_scanning = scanning;
+    for b in extra {
+        let key = format!("{:x}", b.container);
+        if smooth_core::bluetooth::peripheral_shown(&key, s.peripheral_battery, s.peripheral_auto, &s.peripheral_shown, &s.peripheral_hidden)
+            && !net.devices.iter().any(|n| n.connected && n.name.eq_ignore_ascii_case(&b.name))
+        {
+            net.devices.push(b.clone());
+        }
+    }
+}
+
 /// While Windows joins a network, and for some seconds after that, it lists little more than that one, even when a scan
 /// has just ended. So a network only goes when it has been missing in a few scans, one every ten seconds.
 const KEEP: Duration = Duration::from_secs(30);
@@ -150,6 +170,8 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    /// Fresh 2.4 GHz battery readings collected by our HID worker (rows, scanning).
+    External(Vec<Bluetooth>, bool),
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -526,6 +548,31 @@ impl Attempts {
 pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
+    let hid_tx = tx.clone();
+    crate::util::thread("hid-battery", move || {
+        // Poll 2.4 GHz devices directly over USB HID; faster while a capture window is open.
+        let mut last: Vec<Bluetooth> = Vec::new();
+        let mut repoll = true;
+        loop {
+            let scanning = crate::hid_battery::capture_active();
+            if repoll || scanning {
+                last = crate::hid_battery::poll();
+            }
+            if hid_tx.send(Cmd::External(last.clone(), scanning)).is_err() {
+                break;
+            }
+            let interval = if scanning { 3_000 } else { 15_000 };
+            let mut waited = 0;
+            while waited < interval {
+                std::thread::sleep(Duration::from_millis(500));
+                waited += 500;
+                if crate::hid_battery::take_capture_wake() {
+                    repoll = crate::hid_battery::capture_active();
+                    break;
+                }
+            }
+        }
+    });
     crate::util::thread("network", move || {
         let send = own.clone();
         let _ = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| {
@@ -552,7 +599,13 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut last = None;
         let mut attempts = Attempts::default();
         let mut cmd = Cmd::Refresh;
+        let mut external: Vec<Bluetooth> = Vec::new();
+        let mut external_scan = false;
         loop {
+            if let Cmd::External(v, sc) = &cmd {
+                external = v.clone();
+                external_scan = *sc;
+            }
             let mut scan = matches!(cmd, Cmd::Scan);
             let mut devices = matches!(cmd, Cmd::Devices);
             net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
@@ -704,6 +757,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             } else if devices {
                 net.listed(paired());
             }
+            merge_external(&mut net, &external, external_scan);
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
                 post(net.clone());

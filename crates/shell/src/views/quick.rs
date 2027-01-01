@@ -605,6 +605,9 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
 /// What a click on a paired device does. Only headphones and speakers can be asked, and one that was asked is left alone
 /// until it has answered. Windows knows more about the others.
 fn device(st: &State, d: &Bluetooth) -> Option<Act> {
+    if d.container & smooth_core::bluetooth::PERIPHERAL_MARK != 0 {
+        return None;
+    }
     match st.net.asked(d) {
         Some(a) if !a.failed => None,
         _ if d.audio => Some(Act::Device(d.container, !d.connected)),

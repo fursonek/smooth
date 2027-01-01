@@ -854,6 +854,16 @@ pub struct Status {
     pub battery_percent: Percentage,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
+    /// 2.4 GHz / USB HID peripheral battery display.
+    #[serde(default = "default_true")]
+    pub peripheral_battery: bool,
+    /// Show recognized peripherals without manual capture.
+    #[serde(default = "default_true")]
+    pub peripheral_auto: bool,
+    #[serde(default)]
+    pub peripheral_shown: Vec<String>,
+    #[serde(default)]
+    pub peripheral_hidden: Vec<String>,
     pub keyboard: Shows,
     /// The pill names the new language when it changes.
     pub keyboard_pill: bool,
@@ -1199,6 +1209,9 @@ impl Default for QuickCfg {
         }
     }
 }
+fn default_true() -> bool {
+    true
+}
 impl Default for Status {
     fn default() -> Self {
         Self {
@@ -1209,6 +1222,10 @@ impl Default for Status {
             hidden: vec![],
             battery_percent: Percentage::Always,
             devices: false,
+            peripheral_battery: true,
+            peripheral_auto: true,
+            peripheral_shown: vec![],
+            peripheral_hidden: vec![],
             keyboard: Shows::Auto,
             keyboard_pill: true,
         }

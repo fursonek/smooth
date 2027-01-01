@@ -1638,7 +1638,7 @@ impl App {
                 }
                 if st.net != n {
                     st.net = n;
-                    self.dirty |= topic::NET;
+                    self.dirty |= topic::NET | topic::VIEW;
                 }
             }
             Msg::Screens(v) => {
