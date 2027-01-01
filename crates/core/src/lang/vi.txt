@@ -952,3 +952,6 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Recent searches = Tìm kiếm gần đây
+No recent searches = Không có tìm kiếm gần đây
+Remove from history = Xóa khỏi lịch sử

@@ -956,3 +956,6 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Recent searches = عمليات البحث الأخيرة
+No recent searches = لا توجد عمليات بحث أخيرة
+Remove from history = إزالة من السجل

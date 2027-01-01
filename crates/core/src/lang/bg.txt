@@ -954,3 +954,6 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Recent searches = Последни търсения
+No recent searches = Няма последни търсения
+Remove from history = Премахване от историята

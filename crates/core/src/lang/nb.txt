@@ -952,3 +952,6 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apper
+Recent searches = Nylige søk
+No recent searches = Ingen nylige søk
+Remove from history = Fjern fra loggen

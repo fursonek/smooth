@@ -951,3 +951,6 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Recent searches = Πρόσφατες αναζητήσεις
+No recent searches = Δεν υπάρχουν πρόσφατες αναζητήσεις
+Remove from history = Κατάργηση από το ιστορικό

@@ -388,7 +388,7 @@ impl App {
         if self.shown.menu.is_some() {
             slot == Slot::Menu
         } else {
-            self.st.start_folder.is_none() || slot == Slot::Sheet
+            !self.st.any_start_folder() || slot == Slot::Sheet
         }
     }
 
@@ -675,7 +675,7 @@ impl App {
             return self.close(true);
         }
         // Dismiss only the top layer. The click must not launch an app behind the folder.
-        if self.shown.menu.is_none() && self.st.start_folder.is_some() && !matches!(hit, Some((Slot::Sheet, _))) {
+        if self.shown.menu.is_none() && self.st.any_start_folder() && !matches!(hit, Some((Slot::Sheet, _))) {
             return self.show_folder(None);
         }
         let Some((slot, place)) = hit else {
@@ -742,6 +742,9 @@ impl App {
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
+                if *f == Field::Search && self.panel() == Some(&What::Start) && self.st.start_view != StartView::Search {
+                    self.set_start_view(StartView::Search);
+                }
                 self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
             }
@@ -1261,7 +1264,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start if self.st.start_folder.is_some() => None,
+            What::Start if self.st.any_start_folder() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
@@ -1411,9 +1414,19 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
-                self.later(Tick::Files, 120);
-                self.dirty |= topic::SEARCH;
+                let q = self.st.draft(f).to_string();
+                if q.trim().is_empty() {
+                    if self.st.start_view == StartView::Search {
+                        (self.st.results, self.st.selected) = (crate::search::history(&self.st), 0);
+                    } else {
+                        (self.st.results, self.st.selected) = (vec![], 0);
+                    }
+                } else {
+                    self.st.start_view = StartView::Search;
+                    (self.st.results, self.st.selected) = (crate::search::results(&self.st, &q), 0);
+                    self.later(Tick::Files, 120);
+                }
+                self.dirty |= topic::SEARCH | topic::VIEW;
             }
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
@@ -1444,11 +1457,11 @@ impl App {
         }
         let menu = self.shown.menu.is_some();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel() == Some(&What::Start) && (self.st.start_view == StartView::Search || !self.st.draft(Field::Search).trim().is_empty());
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
-            VK_ESCAPE if self.st.start_folder.is_some() => {
+            VK_ESCAPE if self.st.any_start_folder() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
                     return self.set_field(None);
@@ -1467,6 +1480,9 @@ impl App {
                         self.set_field(None);
                         self.forget_password();
                         self.dirty |= topic::VIEW;
+                    }
+                    _ if self.panel() == Some(&What::Start) && self.st.start_view == StartView::AllApps => {
+                        self.set_start_view(StartView::Pinned);
                     }
                     _ => self.close(true),
                 }
@@ -1806,7 +1822,18 @@ impl App {
                     self.open_menu(What::Menu(Menu::System), here, r.cx(), r.cy());
                 }
             }
-            Key::Search => toggle(self, What::Start, false),
+            Key::Search => {
+                if self.panel() == Some(&What::Start) && self.st.start_view == StartView::Search {
+                    self.close(true);
+                } else if self.panel() == Some(&What::Start) {
+                    self.set_start_view(StartView::Search);
+                } else {
+                    toggle(self, What::Start, false);
+                    if self.panel() == Some(&What::Start) {
+                        self.set_start_view(StartView::Search);
+                    }
+                }
+            }
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),

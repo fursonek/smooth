@@ -950,3 +950,6 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Recent searches = সাম্প্রতিক অনুসন্ধান
+No recent searches = কোনো সাম্প্রতিক অনুসন্ধান নেই
+Remove from history = ইতিহাস থেকে সরান

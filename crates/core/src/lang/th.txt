@@ -952,3 +952,6 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Recent searches = การค้นหาล่าสุด
+No recent searches = ไม่มีการค้นหาล่าสุด
+Remove from history = ลบออกจากประวัติ

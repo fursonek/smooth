@@ -1184,7 +1184,7 @@ impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
-        if matches!(what, What::Menu(_) | What::StartFolder(_)) {
+        if matches!(what, What::Menu(_) | What::StartFolder(_) | What::StartAppFolder(_)) {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;
@@ -1205,6 +1205,13 @@ impl Surface {
         let icon = views::start::tile_icon(self.page.place(at)?);
         self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * scale })
     }
+    pub fn app_folder_icon(&self, name: &str, scale: f32) -> Option<Shape> {
+        let body = self.page.body.as_ref()?;
+        let index = body.out.spots.iter().position(|s| matches!(&s.act, Act::AppFolder(f) if f == name))?;
+        let at = Place::Body(index);
+        let icon = views::start::tile_icon(self.page.place(at)?);
+        self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * scale })
+    }
     pub fn unfold(&self, cx: &Cx, icon: Option<Shape>) -> Result<()> {
         if self.glass.leaving() {
             // Reverse both fades and the shape spring without jumping back to the icon.
@@ -1214,6 +1221,7 @@ impl Surface {
         } else {
             if let Some(from) = icon.filter(|_| !cx.motion.reduced) {
                 self.glass.move_to(from, None)?;
+                self.glass.fade_rim(Duration::from_millis(55), cx.motion.content_in())?;
             }
             self.page.enter(cx.motion, self.glass.anchor())?;
         }
@@ -1226,7 +1234,12 @@ impl Surface {
         let Some(to) = icon else { return self.glass.fade_out(out) };
         self.page.leave(out)?;
         self.glass.move_to(to, motion.retreat())?;
-        self.glass.fade_out(self.glass.left(Instant::now()))
+        let total = self.glass.left(Instant::now());
+        if total.is_zero() {
+            return self.glass.fade_out(out);
+        }
+        // Keep the glass visible while it shrinks back toward the folder icon, then fade as it lands.
+        self.glass.fade_out_after(total.mul_f32(0.4), total.mul_f32(0.6))
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

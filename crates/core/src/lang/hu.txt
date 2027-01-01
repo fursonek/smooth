@@ -948,3 +948,6 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Recent searches = Legutóbbi keresések
+No recent searches = Nincsenek legutóbbi keresések
+Remove from history = Eltávolítás az előzményekből

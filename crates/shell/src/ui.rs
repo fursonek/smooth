@@ -459,7 +459,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        let q = (r.h / 2.0).min(14.0);
+        let q = if f == Field::Search { r.h / 2.0 } else { (r.h / 2.0).min(14.0) };
         self.plate(r, q, if on { self.c.raised } else { self.c.well });
         if on && self.c.edge.is_some() {
             self.chosen(r, q, 0.0);
@@ -469,7 +469,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
             a.cut_left(8.0);
         }
-        let s = self.spot(r, placeholder, 14.0, Act::Field(f));
+        let s = self.spot(r, placeholder, q, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
         // A plus adds what was typed, like Enter. An input method has to finish its word first.

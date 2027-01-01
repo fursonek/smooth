@@ -956,3 +956,6 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Recent searches = جستجوهای اخیر
+No recent searches = جستجوی اخیری وجود ندارد
+Remove from history = حذف از تاریخچه

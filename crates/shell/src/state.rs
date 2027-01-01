@@ -38,6 +38,7 @@ pub enum What {
     Calendar,
     Start,
     StartFolder(u32),
+    StartAppFolder(String),
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -203,6 +204,14 @@ pub enum Slide {
     Size,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StartView {
+    #[default]
+    Pinned,
+    AllApps,
+    Search,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Session {
     Lock,
@@ -316,6 +325,9 @@ pub enum Act {
     /// Look at what is selected in the list with all the room there is, or go back to the list.
     Peek,
     Sort(Sort),
+    StartView(StartView),
+    ClearSearchHistory,
+    ForgetSearchHistory(String),
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
@@ -749,7 +761,9 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    pub start_view: StartView,
     pub start_folder: Option<u32>,
+    pub start_app_folder: Option<String>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -946,7 +960,9 @@ impl State {
             drafts: Default::default(),
             field: None,
             results: vec![],
+            start_view: StartView::Pinned,
             start_folder: None,
+            start_app_folder: None,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],
@@ -1173,6 +1189,9 @@ impl State {
     }
     pub fn start_folder(&self) -> Option<&Folder> {
         self.cfg.bar.start_pins.as_ref()?.folder(self.start_folder?)
+    }
+    pub fn any_start_folder(&self) -> bool {
+        self.start_folder.is_some() || self.start_app_folder.is_some()
     }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {

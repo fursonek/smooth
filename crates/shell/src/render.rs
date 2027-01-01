@@ -274,9 +274,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "search" => {
+            st.start_view = StartView::Search;
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
             st.results = crate::search::results(st, "no");
+            What::Start
+        }
+        "search-history" => {
+            st.start_view = StartView::Search;
+            st.field = Some(Field::Search);
+            for (i, a) in st.apps.iter().take(4).enumerate() {
+                st.habits.learn(&a.name, &a.id, 100 + i as i64);
+            }
+            st.results = crate::search::history(st);
+            What::Start
+        }
+        "start-all" => {
+            st.start_view = StartView::AllApps;
             What::Start
         }
         "code" => What::Code,

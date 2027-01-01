@@ -951,3 +951,6 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Recent searches = Son aramalar
+No recent searches = Son arama yok
+Remove from history = Geçmişten kaldır

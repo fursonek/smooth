@@ -239,6 +239,25 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     sort(&mut v);
     v
 }
+/// Recent items opened from search, newest first.
+pub fn history(st: &State) -> Vec<Hit> {
+    let mut out = vec![];
+    for what in st.habits.recent(crate::views::start::ROWS) {
+        let mut hit = if let Some(a) = st.apps.iter().find(|a| a.id == what) {
+            app_hit(st, a, 0)
+        } else if let Some((name, _, url, glyph)) = PAGES.iter().find(|p| p.2 == what) {
+            let tool = !url.contains(':');
+            let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), (*url).to_string()) };
+            hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), 0)
+        } else {
+            continue;
+        };
+        hit.more.push((g::CLOSE, tr("Remove from history"), Act::ForgetSearchHistory(what.to_string())));
+        out.push(hit);
+    }
+    out
+}
+
 /// The name a result is remembered by when it is chosen: apps, tools and pages of the settings. What is typed to find
 /// anything else, the web above all, is nobody's business and is not written down.
 pub fn habit(h: &Hit) -> Option<&str> {

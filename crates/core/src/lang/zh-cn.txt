@@ -950,3 +950,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Recent searches = 最近搜索
+No recent searches = 暂无搜索历史
+Remove from history = 从历史记录中移除

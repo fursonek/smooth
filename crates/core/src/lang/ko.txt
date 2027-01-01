@@ -949,3 +949,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Recent searches = 최근 검색
+No recent searches = 최근 검색 기록 없음
+Remove from history = 기록에서 제거

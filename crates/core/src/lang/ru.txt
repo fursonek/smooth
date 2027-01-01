@@ -948,3 +948,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Recent searches = Недавние поиски
+No recent searches = Нет недавних поисков
+Remove from history = Удалить из истории

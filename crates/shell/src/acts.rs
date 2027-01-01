@@ -214,10 +214,14 @@ impl App {
             }
             Act::TakePins => jobs::start_pins(&self.link),
             Act::AppFolder(name) => {
-                if !self.st.open_folders.remove(&name) {
-                    self.st.open_folders.insert(name);
+                if self.st.cfg.search.apps_as == smooth_core::config::AppsAs::Grid {
+                    self.show_app_folder(Some(name));
+                } else {
+                    if !self.st.open_folders.remove(&name) {
+                        self.st.open_folders.insert(name);
+                    }
+                    self.dirty |= topic::VIEW;
                 }
-                self.dirty |= topic::VIEW;
             }
             Act::Letter(l) => self.go_to_letter(at.monitor, l, false),
             Act::Ungroup(id) => self.arrange(|p| p.ungroup(id)),
@@ -487,7 +491,32 @@ impl App {
                 }
                 self.events_changed();
             }
-            Act::Field(f) => self.set_field(Some(f)),
+            Act::Field(f) => {
+                self.set_field(Some(f));
+                if f == Field::Search && self.panel() == Some(&What::Start) && self.st.start_view != StartView::Search {
+                    self.set_start_view(StartView::Search);
+                }
+            }
+            Act::StartView(view) => self.set_start_view(view),
+            Act::ClearSearchHistory => {
+                self.st.habits.clear();
+                self.unsaved.habits = true;
+                self.after(Tick::Save, 500);
+                if self.st.start_view == StartView::Search && self.st.draft(Field::Search).trim().is_empty() {
+                    (self.st.results, self.st.selected) = (vec![], 0);
+                }
+                self.dirty |= topic::SEARCH;
+            }
+            Act::ForgetSearchHistory(what) => {
+                self.st.habits.forget(&what);
+                self.unsaved.habits = true;
+                self.after(Tick::Save, 500);
+                if self.st.start_view == StartView::Search && self.st.draft(Field::Search).trim().is_empty() {
+                    self.st.results = crate::search::history(&self.st);
+                    self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+                }
+                self.dirty |= topic::SEARCH;
+            }
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
@@ -960,10 +989,42 @@ impl App {
     pub fn chose(&mut self, h: &Hit) {
         if let Some(what) = crate::search::habit(h) {
             let typed = self.st.draft(Field::Search).to_string();
-            self.st.habits.learn(&typed, what, util::now());
+            if typed.trim().is_empty() {
+                self.st.habits.touch(what, util::now());
+            } else {
+                self.st.habits.learn(&typed, what, util::now());
+            }
             self.unsaved.habits = true;
             self.after(Tick::Save, 500);
         }
+    }
+    pub fn set_start_view(&mut self, view: StartView) {
+        self.st.start_view = view;
+        self.st.start_folder = None;
+        self.st.start_app_folder = None;
+        self.show_focus(None);
+        match view {
+            StartView::Search => {
+                let q = self.st.draft(Field::Search).to_string();
+                self.st.results = if q.trim().is_empty() { crate::search::history(&self.st) } else { crate::search::results(&self.st, &q) };
+                self.st.selected = 0;
+                self.set_field(Some(Field::Search));
+            }
+            StartView::Pinned | StartView::AllApps => {
+                self.st.drafts.insert(Field::Search, TextBox::default());
+                (self.st.results, self.st.selected) = (vec![], 0);
+                self.set_field(Some(Field::Search));
+                if let Some(m) = self.shown.panel.as_ref().map(|p| p.monitor) {
+                    if let Some(n) = self.screens.iter().position(|s| s.m.id == m) {
+                        let is_start = |s: &Slot| self.screens[n].surface(*s).is_some_and(|s| s.what == What::Start);
+                        if let Some(slot) = [Slot::Sheet, Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(is_start) {
+                            self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.jump(cx, &What::Start, 0.0));
+                        }
+                    }
+                }
+            }
+        }
+        self.dirty |= topic::VIEW | topic::SEARCH | topic::EDIT;
     }
     fn todos_changed(&mut self) {
         self.unsaved.todos = true;
@@ -989,6 +1050,16 @@ impl App {
         self.show_focus(None);
         self.set_field(id.is_none().then_some(Field::Search));
         self.st.start_folder = id;
+        self.st.start_app_folder = None;
+        self.shown.tip = None;
+        self.cancel(Tick::Tip);
+        self.dirty |= topic::VIEW;
+    }
+    pub fn show_app_folder(&mut self, name: Option<String>) {
+        self.show_focus(None);
+        self.set_field(name.is_none().then_some(Field::Search));
+        self.st.start_folder = None;
+        self.st.start_app_folder = name;
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.dirty |= topic::VIEW;

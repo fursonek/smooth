@@ -952,3 +952,6 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Recent searches = Recente zoekopdrachten
+No recent searches = Geen recente zoekopdrachten
+Remove from history = Verwijderen uit geschiedenis

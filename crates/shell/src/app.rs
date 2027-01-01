@@ -15,7 +15,7 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -2118,6 +2118,7 @@ impl App {
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
+        self.st.start_app_folder = None;
         self.cancel(Tick::StartGroup);
         self.st.tray_drag = None;
         self.gfx.recover();
@@ -2304,7 +2305,7 @@ impl App {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
             let search = &self.st.cfg.search;
-            jobs::apps(&self.link, search.folders && search.apps_as == AppsAs::List);
+            jobs::apps(&self.link, search.folders);
         }
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
@@ -2320,6 +2321,10 @@ impl App {
         }
         let q = self.st.draft(Field::Search).to_string();
         if q.trim().is_empty() {
+            if self.st.start_view == StartView::Search {
+                self.st.results = crate::search::history(&self.st);
+                self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+            }
             return;
         }
         self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
@@ -2677,6 +2682,7 @@ impl App {
         }
         if what != What::Start {
             self.st.start_folder = None;
+            self.st.start_app_folder = None;
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -2779,7 +2785,9 @@ impl App {
         }
         match w {
             What::Start => {
+                self.st.start_view = StartView::Pinned;
                 self.st.start_folder = None;
+                self.st.start_app_folder = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
@@ -2867,6 +2875,7 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.st.start_folder = None;
+        self.st.start_app_folder = None;
         self.forget_password();
         self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {

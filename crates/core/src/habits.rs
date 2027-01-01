@@ -73,6 +73,34 @@ impl Habits {
         }
         out
     }
+
+    /// Most recently chosen targets, newest first, each target once.
+    pub fn recent(&self, limit: usize) -> Vec<&str> {
+        let mut latest: HashMap<&str, i64> = HashMap::new();
+        for p in &self.picks {
+            latest.entry(p.what.as_str()).and_modify(|t| *t = (*t).max(p.last)).or_insert(p.last);
+        }
+        let mut list: Vec<(&str, i64)> = latest.into_iter().collect();
+        list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        list.into_iter().take(limit).map(|(w, _)| w).collect()
+    }
+
+    /// Bump the last-used timestamp for a target launched directly from search history.
+    pub fn touch(&mut self, what: &str, now: i64) {
+        if let Some(p) = self.picks.iter_mut().filter(|p| p.what == what).max_by_key(|p| p.last) {
+            p.last = now;
+        }
+    }
+
+    /// Remove a target from search history.
+    pub fn forget(&mut self, what: &str) {
+        self.picks.retain(|p| p.what != what);
+    }
+
+    /// Clear all search history.
+    pub fn clear(&mut self) {
+        self.picks.clear();
+    }
 }
 
 #[cfg(test)]

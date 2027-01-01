@@ -950,3 +950,6 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Recent searches = Pencarian terbaru
+No recent searches = Belum ada pencarian terbaru
+Remove from history = Hapus dari riwayat
