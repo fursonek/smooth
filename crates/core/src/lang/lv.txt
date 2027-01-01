@@ -704,6 +704,7 @@ Leave out keys and tokens = Izlaist atslēgas un pilnvaras
 Text that looks like an access key or a private key is not remembered = Teksts, kas izskatās pēc piekļuves pilnvaras vai privātās atslēgas, netiek atcerēts
 Forget copied things after = Aizmirst nokopēto pēc
 What you keep stays = Ko paturi, tas paliek
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Paturētā tekstā var būt tukšas vietas: {date}, {time}, {weekday} un {clipboard}, pēdējais kopētais teksts. Tās aizpilda ielīmējot.
 1 day = 1 dienas
 1 week = 1 nedēļas
 1 month = 1 mēneša

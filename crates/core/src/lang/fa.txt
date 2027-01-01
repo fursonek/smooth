@@ -708,6 +708,7 @@ Leave out keys and tokens = کنار گذاشتن کلیدها و توکن‌ه�
 Text that looks like an access key or a private key is not remembered = متنی که شبیه کلید دسترسی یا کلید خصوصی باشد به خاطر سپرده نمی‌شود
 Forget copied things after = فراموش کردن کپی‌ها پس از
 What you keep stays = آنچه نگه داشته‌اید می‌ماند
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = متنی که نگه می‌دارید می‌تواند جای خالی داشته باشد: {date}، {time}، {weekday} و {clipboard}، یعنی آخرین متنی که کپی کرده‌اید. هنگام چسباندن پر می‌شوند.
 1 day = 1 روز
 1 week = 1 هفته
 1 month = 1 ماه

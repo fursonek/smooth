@@ -708,6 +708,7 @@ Leave out keys and tokens = استبعاد المفاتيح والرموز
 Text that looks like an access key or a private key is not remembered = لا يُحفظ نص يشبه مفتاح وصول أو مفتاحًا خاصًا
 Forget copied things after = حذف المنسوخات بعد
 What you keep stays = تبقى العناصر التي تختار الاحتفاظ بها
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = يمكن أن يحتوي النص الذي تحتفظ به على فراغات: {date} و{time} و{weekday} و{clipboard}، أي آخر نص نسخته. تُملأ عند لصقه.
 1 day = يوم
 1 week = أسبوع
 1 month = شهر

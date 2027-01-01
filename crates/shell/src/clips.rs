@@ -12,10 +12,12 @@ use crate::views::{clips, topic};
 use crate::win;
 use smooth_compose::Bitmap;
 use smooth_core::config::Island;
+use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::secrets::looks_secret;
+use smooth_core::snippet::{filled, Blank};
 use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, vault, wins};
@@ -338,19 +340,41 @@ impl App {
             Err(e) => self.say(tr("Windows could not read this picture"), &e),
         }
     }
+    /// A text that is kept for good, with its blanks filled in. Anything else may have braces of its own.
+    fn filled(&self, id: u64) -> Option<String> {
+        let st = &self.st;
+        let item = st.stash.get(id).filter(|i| i.pinned)?;
+        let StashKind::Text(t) = &item.kind else { return None };
+        let now = util::local_now();
+        filled(t, |b| match b {
+            Blank::Date => util::short_date(Date::of(now)),
+            Blank::Time => st.clock(minutes(now)),
+            Blank::Weekday => smooth_core::i18n::weekday_alone(Date::of(now).weekday()).into(),
+            Blank::Clipboard => st.stash.last_text().unwrap_or_default().into(),
+        })
+    }
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
+        let filled = self.filled(id);
         let to = self.before();
         // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
+            if let Some(t) = filled {
+                if self.copy(&t) {
+                    self.close(true);
+                    self.say(tr("Copied"), "");
+                }
+                return;
+            }
             return self.copy_item(id);
         }
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        let what = filled.map_or(k, StashKind::Text);
+        self.pasting = Some(Pasting { what: Some(what), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is

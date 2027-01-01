@@ -698,6 +698,7 @@ Leave out keys and tokens = Ignora chiavi e token
 Text that looks like an access key or a private key is not remembered = Il testo che sembra una chiave di accesso o una chiave privata non viene salvato
 Forget copied things after = Dimentica ciò che è copiato dopo
 What you keep stays = Ciò che conservi resta
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Un testo che conservi può avere spazi da riempire: {date}, {time}, {weekday} e {clipboard}, l'ultimo testo copiato. Si riempiono quando lo incolli.
 1 day = 1 giorno
 1 week = 1 settimana
 1 month = 1 mese

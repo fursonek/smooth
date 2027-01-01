@@ -700,6 +700,7 @@ Leave out keys and tokens = Kulcsok és tokenek kihagyása
 Text that looks like an access key or a private key is not remembered = A hozzáférési vagy titkos kulcsnak látszó szöveget nem jegyzi meg
 Forget copied things after = Másolt elemek elfelejtése ennyi idő után
 What you keep stays = Amit megtartasz, az marad
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = A megtartott szövegben lehetnek üres helyek: {date}, {time}, {weekday} és {clipboard}, az utoljára másolt szöveg. Beillesztéskor töltődnek ki.
 1 day = 1 nap
 1 week = 1 hét
 1 month = 1 hónap

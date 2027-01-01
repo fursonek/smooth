@@ -702,6 +702,7 @@ Leave out keys and tokens = Utelämna nycklar och token
 Text that looks like an access key or a private key is not remembered = Text som ser ut som en åtkomstnyckel eller en privat nyckel sparas inte
 Forget copied things after = Glöm det kopierade efter
 What you keep stays = Det du behåller stannar kvar
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = En text du behåller kan ha luckor: {date}, {time}, {weekday} och {clipboard}, den senast kopierade texten. De fylls i när du klistrar in den.
 1 day = 1 dag
 1 week = 1 vecka
 1 month = 1 månad

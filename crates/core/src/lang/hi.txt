@@ -698,6 +698,7 @@ Leave out keys and tokens = कुंजियाँ और टोकन छो�
 Text that looks like an access key or a private key is not remembered = एक्सेस टोकन या निजी कुंजी जैसा दिखने वाला टेक्स्ट याद नहीं रखा जाता
 Forget copied things after = कॉपी की गई चीज़ें भूलें
 What you keep stays = आप जो रखते हैं, वह बना रहता है
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = रखे गए टेक्स्ट में खाली जगहें हो सकती हैं: {date}, {time}, {weekday} और {clipboard}, यानी आख़िरी कॉपी किया टेक्स्ट। पेस्ट करते समय वे भर जाती हैं।
 1 day = 1 दिन बाद
 1 week = 1 सप्ताह बाद
 1 month = 1 महीने बाद

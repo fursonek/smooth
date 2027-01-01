@@ -706,6 +706,7 @@ Leave out keys and tokens = Omitir claves y tokens
 Text that looks like an access key or a private key is not remembered = El texto que parece una clave de acceso o una clave privada no se guarda
 Forget copied things after = Olvidar lo copiado tras
 What you keep stays = Lo que anclas permanece
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Un texto que conservas puede tener huecos: {date}, {time}, {weekday} y {clipboard}, el último texto copiado. Se rellenan al pegarlo.
 1 day = 1 día
 1 week = 1 semana
 1 month = 1 mes

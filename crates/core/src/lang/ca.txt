@@ -706,6 +706,7 @@ Leave out keys and tokens = Exclou claus i testimonis d'accés
 Text that looks like an access key or a private key is not remembered = El text que sembla una clau d'accés o una clau privada no es recorda
 Forget copied things after = Oblida el que s'ha copiat després de
 What you keep stays = El que conserves es queda
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Un text que conserves pot tenir buits: {date}, {time}, {weekday} i {clipboard}, l'últim text copiat. S'omplen quan l'enganxes.
 1 day = 1 dia
 1 week = 1 setmana
 1 month = 1 mes

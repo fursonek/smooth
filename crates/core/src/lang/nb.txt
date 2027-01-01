@@ -703,6 +703,7 @@ Leave out keys and tokens = Utelat nøkler og tokener
 Text that looks like an access key or a private key is not remembered = Tekst som ser ut som en tilgangsnøkkel eller en privat nøkkel, huskes ikke
 Forget copied things after = Glem det kopierte etter
 What you keep stays = Det du beholder, blir
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = En tekst du beholder, kan ha tomme felt: {date}, {time}, {weekday} og {clipboard}, den sist kopierte teksten. De fylles ut når du limer den inn.
 1 day = 1 dag
 1 week = 1 uke
 1 month = 1 måned

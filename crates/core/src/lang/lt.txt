@@ -704,6 +704,7 @@ Leave out keys and tokens = Praleisti raktus ir prieigos raktus
 Text that looks like an access key or a private key is not remembered = Tekstas, panašus į prieigos raktą arba privatųjį raktą, neįsimenamas
 Forget copied things after = Pamiršti nukopijuotus po
 What you keep stays = Ką palikai, lieka
+A text you keep can have blanks: {date}, {time}, {weekday} and {clipboard}, the text you copied last. They are filled in when you paste it. = Pasiliktame tekste gali būti tuščių vietų: {date}, {time}, {weekday} ir {clipboard}, paskutinis nukopijuotas tekstas. Jos užpildomos įklijuojant.
 1 day = 1 dienos
 1 week = 1 savaitės
 1 month = 1 mėnesio
