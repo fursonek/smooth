@@ -773,6 +773,18 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::OnScreenKeyboard => {
+                self.close(false);
+                util::thread("keyboard", || {
+                    // The touch keyboard where there is one; the older on-screen keyboard otherwise.
+                    let tabtip = ["ProgramFiles", "ProgramFiles(x86)"]
+                        .iter()
+                        .filter_map(|v| std::env::var(v).ok())
+                        .map(|pf| format!(r"{pf}\Common Files\microsoft shared\ink\TabTip.exe"))
+                        .find(|p| std::path::Path::new(p).is_file());
+                    util::open(&tabtip.unwrap_or_else(|| util::system("osk.exe")));
+                });
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
