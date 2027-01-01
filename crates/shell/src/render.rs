@@ -190,6 +190,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.arrange(Layout::Windows);
             return Some(vec![]);
         }
+        "bar-microphone" | "bar-muted" => {
+            st.sound.quiet = Some(name == "bar-muted");
+            st.cfg.bar.put(Island::Microphone, Some(Default::default()));
+            return Some(vec![]);
+        }
         // The whole bar while nothing goes on and the pill is not there.
         "bar-quiet" => {
             quiet(st);
