@@ -31,6 +31,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
+        What::Keyboard => (296.0, (PAD * 2.0 + 36.0 + st.keyboard.layouts.len().max(1) as f32 * 46.0).min(max)),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let most = abreast(st, ctx);
@@ -78,6 +79,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Keyboard => return keyboard(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
@@ -284,6 +286,45 @@ const WEATHER: f32 = PAD * 2.0 + 64.0 + 8.0 + 46.0 + 10.0 + 92.0 + 10.0;
 const FORECAST: f32 = 27.0;
 fn forecast(st: &State, max: f32) -> usize {
     st.weather.as_ref().map_or(0, |w| w.days.len()).min(((max - WEATHER) / FORECAST) as usize)
+}
+
+fn keyboard(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut header = a.cut_top(28.0);
+    a.cut_top(8.0);
+    let gear = header.cut_right(30.0);
+    ui.icon_button(gear.center(30.0, 30.0), g::SETTINGS, tr("Language settings"), Act::Url("ms-settings:regionlanguage".into())).tip = Some(tr("Language settings").into());
+    ui.text(tr("Keyboard language"), header, 15.0, 600, c.text);
+
+    let active_id = st.keyboard_pick.unwrap_or(st.keyboard.id);
+    for l in st.ordered_layouts() {
+        let mut row = a.cut_top(46.0).inset(0.0, 3.0);
+        let active = l.id == active_id;
+        if active {
+            ui.chosen(row, 12.0, 0.16);
+        }
+        if st.keyboard_drag.is_some_and(|(dragged, target)| target == Some(l.id) && dragged != l.id) {
+            ui.p.fill(rect(row.x + 10.0, row.y - 2.0, row.w - 20.0, 2.5), 1.25, c.accent);
+        }
+        let s = ui.spot(row, &l.name, 12.0, Act::Keyboard(l.id));
+        s.role = Role::Radio(active);
+        s.drag = Some(format!("kb:{:#x}", l.id));
+        row.cut_left(8.0);
+        let icon_slot = row.cut_left(28.0);
+        if !l.icon_key.is_empty() {
+            ui.picture(&IconRef::File(l.icon_key.clone()), icon_slot.center(22.0, 22.0));
+        } else {
+            let badge = icon_slot.center(26.0, 22.0);
+            ui.p.fill(badge, 6.0, if active { c.accent.alpha(0.22) } else { c.card });
+            ui.center(&l.short, badge, 11.0, 600, if active { c.accent } else { c.dim });
+        }
+        row.cut_left(10.0);
+        let check_slot = row.cut_right(32.0);
+        if active {
+            ui.p.icon(g::CHECK, check_slot, 13.0, c.accent);
+        }
+        ui.text(&l.name, row, 13.5, if active { 600 } else { 400 }, c.text);
+    }
 }
 
 fn weather(ui: &mut Ui, mut a: Rect) {

@@ -654,11 +654,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             if let Some(l) = st.keyboard.layout() {
-                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
-                    // As wide as the widest of them, so that the clock stays where it is.
-                    let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                    f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
-                });
+                let from = f.x;
+                let side = if f.down { 5.0 } else { 6.0 };
+                let sign = st.keyboard.sign.unwrap_or(&l.short);
+                let w = f.wide(sign, 12.5, 600).max(18.0).ceil();
+                f.gap(side);
+                f.add(w, |ui, r| ui.center(sign, r, 12.5, 600, c.dim));
+                f.gap(side);
+                let r = f.since(from, 4.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, tr("Keyboard language"), 16.0, Act::Toggle(What::Keyboard));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = l.name.clone();
+                    s.tip = Some(l.name.clone());
+                }
             }
             let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
             if !rings.is_empty() {

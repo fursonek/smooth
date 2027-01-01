@@ -59,6 +59,8 @@ pub enum Grab {
     },
     /// A tray icon on the pointer. `State::tray_drag` knows more.
     Tray,
+    /// An input method row being dragged to reorder inside `What::Keyboard`.
+    Keyboard(usize),
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
     /// An island being moved, and how far from its middle it is held.
@@ -236,6 +238,17 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, at);
                     }
+                    (slot, Some(key)) if far > APP_DRAG && key.starts_with("kb:") => {
+                        if let Some(id) = key.strip_prefix("kb:0x").and_then(|s| isize::from_str_radix(s, 16).ok()) {
+                            let (slot, place) = (*slot, *place);
+                            self.hide_tip();
+                            self.feel(n, slot, place, None);
+                            self.point(n, None);
+                            self.grab = Grab::Keyboard(n);
+                            self.st.keyboard_drag = Some((id, None));
+                            self.dirty |= topic::KEYBOARD;
+                        }
+                    }
                     (slot, Some(key)) if far > APP_DRAG && *slot != Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked => {
                         let (slot, place) = (*slot, *place);
                         self.hide_tip();
@@ -291,6 +304,19 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
+            Grab::Keyboard(gn) => {
+                let gn = *gn;
+                if let Some((dragged, prev)) = self.st.keyboard_drag {
+                    let hit = self.screens[gn].hit(&self.st, x, y).and_then(|(s, p)| self.screens[gn].spot(s, p?)).and_then(|(sp, _)| match sp.act {
+                        Act::Keyboard(id) => Some(id),
+                        _ => None,
+                    });
+                    if hit != prev {
+                        self.st.keyboard_drag = Some((dragged, hit));
+                        self.dirty |= topic::KEYBOARD;
+                    }
+                }
+            }
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
                 self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
@@ -751,7 +777,7 @@ impl App {
                 }
                 self.feel(n, slot, place, Some((x, y)));
                 // Next to its icons the island of the tray is taken itself. What is below them is the edge of the screen and counts as the icon.
-                let beside = slot == Slot::Bar(Island::Tray) && r.contains(x, y) && !r.center(24.0, 24.0).contains(x, y);
+                let beside = slot == Slot::Bar(Island::Tray) && matches!(spot.act, Act::Tray(_)) && r.contains(x, y) && !r.center(24.0, 24.0).contains(x, y);
                 let drag = spot.drag.clone().filter(|_| !beside);
                 let pin = match &spot.act {
                     Act::StartTile(tile) => Some(tile.clone()),
@@ -788,7 +814,7 @@ impl App {
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         // A fast drag can arrive as a press and a release without an intervening move.
-        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Keyboard(_) | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -864,6 +890,20 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            Grab::Keyboard(_) => {
+                if let Some((dragged, Some(target))) = self.st.keyboard_drag.take() {
+                    if dragged != target {
+                        let mut keys: Vec<String> = self.st.ordered_layouts().into_iter().map(|l| format!("{:#x}", l.id)).collect();
+                        let dk = format!("{dragged:#x}");
+                        let tk = format!("{target:#x}");
+                        if let (Some(from), Some(to)) = (keys.iter().position(|k| *k == dk), keys.iter().position(|k| *k == tk)) {
+                            smooth_core::layout::move_item(&mut keys, from, to);
+                            self.set(|c| c.status.keyboard_order = keys);
+                        }
+                    }
+                    self.dirty |= topic::KEYBOARD;
+                }
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -904,6 +944,11 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
+            Grab::Keyboard(_) => {
+                if self.st.keyboard_drag.take().is_some() {
+                    self.dirty |= topic::KEYBOARD;
+                }
+            }
             Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
@@ -1135,7 +1180,7 @@ impl App {
             _ => {}
         }
         let island = self.screens[n].surface(slot).and_then(|s| if let What::Island(i) = s.what { Some(i) } else { None });
-        let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard))));
+        let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Toggle(What::Keyboard) | Act::Open(What::Menu(Menu::Keyboard))));
         if island == Some(Island::Desktops) || island.is_some() && !keyboard && self.st.cfg.bar.scrolling == Scrolling::Desktops {
             // Down is on to the next one, as in a list.
             let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
@@ -1787,6 +1832,57 @@ impl App {
         };
         match k {
             Key::Language => self.look_at_keyboard(),
+            Key::LanguageNext(back) => {
+                let ordered: Vec<isize> = self.st.ordered_layouts().into_iter().map(|l| l.id).collect();
+                let n = ordered.len();
+                if n < 2 {
+                    return;
+                }
+                let here = self.here();
+                let open = self.panel() == Some(&What::Keyboard);
+                let already_picking = self.st.keyboard_pick.is_some();
+                let target = if (open || already_picking) && self.before != 0 { self.before } else { wins::foreground() };
+                let cur_id = self.st.keyboard_pick.unwrap_or(self.st.keyboard.id);
+                let cur = ordered.iter().position(|id| *id == cur_id).unwrap_or(0);
+                let next = if back { (cur + n - 1) % n } else { (cur + 1) % n };
+                let next_id = ordered[next];
+                self.before = target;
+                self.st.keyboard_pick = Some(next_id);
+                self.dirty |= topic::KEYBOARD;
+                if !open {
+                    if already_picking {
+                        // Second Space tap while holding Win: open the switcher panel immediately.
+                        self.cancel(Tick::KeyboardPanel);
+                        self.open(What::Keyboard, Some(here), None);
+                        self.before = target;
+                    } else {
+                        // Short tap skips the panel; holding Win for 220ms opens it smoothly.
+                        self.after(Tick::KeyboardPanel, 220);
+                    }
+                }
+            }
+            Key::LanguageDone => {
+                self.cancel(Tick::KeyboardPanel);
+                let pick = self.st.keyboard_pick.take();
+                let target = if self.before != 0 { self.before } else { wins::foreground() };
+                let panel_was_open = self.panel() == Some(&What::Keyboard);
+                if panel_was_open {
+                    self.close(true);
+                    self.keyboard_suppress_pill = Some(Instant::now() + Duration::from_secs(1));
+                } else {
+                    self.keyboard_suppress_pill = None;
+                }
+                if let Some(id) = pick {
+                    self.st.keyboard.id = id;
+                    self.dirty |= topic::KEYBOARD;
+                    if !panel_was_open && self.st.cfg.status.keyboard_pill {
+                        self.st.hush();
+                        self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
+                        self.after(Tick::Pill, 1500);
+                    }
+                    self.type_with(target, id);
+                }
+            }
             Key::Win => toggle(self, What::Start, true),
             Key::System => {
                 let here = self.here();

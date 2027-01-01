@@ -144,7 +144,7 @@ pub fn room(st: &State, ctx: Ctx) -> f32 {
 /// The same island expands in place or anchors the floating widget.
 pub fn widget_owner(what: &What) -> Option<Island> {
     match what {
-        What::Weather | What::Calendar => Some(Island::Status),
+        What::Weather | What::Calendar | What::Keyboard => Some(Island::Status),
         // More apps belongs to the overflow button. Keep the app icons available.
         What::Widget(i) if *i != Island::Apps => Some(*i),
         _ => None,

@@ -479,6 +479,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-power" => What::Menu(Menu::Power),
         "menu-bar" => What::Menu(Menu::Bar),
         "menu-date" => What::Menu(Menu::Date),
+        "keyboard" => What::Keyboard,
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),
         "menu-adapter" => What::Menu(Menu::Adapter),

@@ -12,6 +12,8 @@ pub struct Layout {
     pub name: String,
     /// What the bar shows; see `label`.
     pub short: String,
+    /// Optional `ime:<file>,<index>` icon spec for TSF input methods.
+    pub icon_key: String,
 }
 
 /// Give each a short label. The language says it all until there are two of one language. Then their regions do, `US` and

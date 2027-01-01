@@ -145,7 +145,15 @@ impl App {
             }
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
-            Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
+            Act::Keyboard(id) => {
+                let target = if self.before != 0 { self.before } else { wins::foreground() };
+                self.st.keyboard_pick = None;
+                if self.panel() == Some(&What::Keyboard) {
+                    self.close(true);
+                    self.keyboard_suppress_pill = Some(Instant::now() + Duration::from_secs(1));
+                }
+                self.type_with(target, id);
+            }
 
             Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
                 let w = What::Windows(id);

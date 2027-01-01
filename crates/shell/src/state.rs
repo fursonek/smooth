@@ -49,6 +49,8 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// Input methods / keyboard layouts growing from the status island.
+    Keyboard,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -680,6 +682,10 @@ pub struct State {
     pub ejecting: Vec<u32>,
     /// What the keyboard types; without any layouts while nobody wants to know.
     pub keyboard: os::keyboard::Now,
+    /// Preview selection while holding Win+Space; committed when Win is released.
+    pub keyboard_pick: Option<isize>,
+    /// Active drag in the keyboard panel: `(dragged_id, target_id)`.
+    pub keyboard_drag: Option<(isize, Option<isize>)>,
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
@@ -897,6 +903,8 @@ impl State {
             ejecting: vec![],
             in_use: Default::default(),
             keyboard: Default::default(),
+            keyboard_pick: None,
+            keyboard_drag: None,
             keyboard_until: None,
             stats: Default::default(),
             cpu: Default::default(),
@@ -1227,6 +1235,18 @@ impl State {
         } else {
             id.to_string()
         }
+    }
+    /// Keyboard layouts / input methods in the user's preferred order.
+    pub fn ordered_layouts(&self) -> Vec<&smooth_core::keyboard::Layout> {
+        let order = &self.cfg.status.keyboard_order;
+        let mut all: Vec<&smooth_core::keyboard::Layout> = self.keyboard.layouts.iter().collect();
+        if !order.is_empty() {
+            all.sort_by_key(|l| {
+                let k = format!("{:#x}", l.id);
+                order.iter().position(|o| *o == k).unwrap_or(usize::MAX)
+            });
+        }
+        all
     }
     /// The pinned tray icons, as they would be if the one on the pointer were let go now.
     pub fn tray_pins(&self) -> Vec<usize> {

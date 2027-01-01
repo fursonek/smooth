@@ -35,6 +35,10 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
     }
+    if let Some(spec) = key.strip_prefix("ime:") {
+        let (file, idx) = spec.rsplit_once(',').and_then(|(f, n)| Some((f, n.parse::<i32>().ok()?))).unwrap_or((spec, 0));
+        return apps::extract_icon(file, idx, SIZE.load(Relaxed));
+    }
     if key.starts_with("tray:") || key.is_empty() {
         return None;
     }

@@ -39,6 +39,10 @@ pub enum Key {
     Mute,
     /// Keys that may have changed the language of the keyboard, or how its input method writes.
     Language,
+    /// Win+Space (with Shift when `true`): cycle keyboard layout and show the switcher popup.
+    LanguageNext(bool),
+    /// Win was released after Win+Space: close the layout switcher popup.
+    LanguageDone,
     /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
     Lock(bool, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
@@ -59,6 +63,8 @@ pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
+/// Take over Win+Space when the keyboard indicator is shown and multiple layouts are installed.
+pub static WIN_SPACE: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Lock`.
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
@@ -103,6 +109,8 @@ struct Machine {
     alt_left: bool,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
+    /// Win+Space was used during this Win hold; releasing Win finishes the switch.
+    lang_switch: bool,
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
@@ -125,6 +133,7 @@ impl Default for Machine {
             alt_kept: false,
             alt_left: false,
             hidden: false,
+            lang_switch: false,
             down: [false; 256],
             eaten: [false; 256],
         }
@@ -146,6 +155,7 @@ struct On {
     clips: bool,
     search: bool,
     notes: bool,
+    win_space: bool,
     switching: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
@@ -241,7 +251,7 @@ impl Machine {
                 if down {
                     if !was && !self.win {
                         let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-                        (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
+                        (self.win, self.win_async, self.used, self.with, self.kept, self.lang_switch, self.win_at) = (true, false, false, with, false, false, now);
                         self.hidden = on.deaf && !on.their_start && (on.win || on.win_only);
                     }
                     if self.hidden {
@@ -251,15 +261,20 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
+                    let lang_done = std::mem::take(&mut self.lang_switch);
                     // Still holding an Alt that came after Win, even one whose press passed for a repeat above.
                     self.used |= self.held_alt && !self.with;
                     // In a game Ctrl or Shift is often held for the game itself.
                     if active && !self.used && (self.kept || !on.their_start && (on.win_only || on.win && !self.with)) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
-                        if !self.kept && !self.with {
+                        if lang_done {
+                            out.key = Some(Key::LanguageDone);
+                        } else if !self.kept && !self.with {
                             out.key = Some(Key::Win);
                         }
+                    } else if lang_done {
+                        out.key = Some(Key::LanguageDone);
                     }
                 }
                 return out;
@@ -344,6 +359,7 @@ impl Machine {
             }
             if !self.alt && !ctrl {
                 let k = match vk {
+                    0x20 if on.win_space => Some(Key::LanguageNext(self.shift)),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
@@ -357,6 +373,9 @@ impl Machine {
                 };
                 if let Some(k) = k {
                     self.kept = true;
+                    if matches!(k, Key::LanguageNext(_)) {
+                        self.lang_switch = true;
+                    }
                     // At once: under load the release of Win may get to Windows without us.
                     return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
                 }
@@ -517,6 +536,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     clips: CLIPS.load(Relaxed),
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    win_space: WIN_SPACE.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
@@ -626,7 +646,7 @@ pub fn stop() {
 mod tests {
     use super::*;
     const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, win_space: false, switching: false, above_tab: false, deaf: false, locked: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -1274,5 +1294,15 @@ mod tests {
             }
         }
         assert_eq!(type_keys(Order::NoRemap, &chord(&[LWIN])), (vec![Key::Win], 0));
+    }
+    #[test]
+    fn win_space_cycles_language_and_finishes_on_win_release() {
+        let on = On { win_space: true, ..ALL };
+        let mut m = Machine::default();
+        let v = run(&mut m, &on, &[(LWIN, true), (VK_SPACE.0, true), (VK_SPACE.0, false), (VK_SPACE.0, true), (VK_SPACE.0, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::LanguageNext(false)) });
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(v[3], Verdict { swallow: true, mask: true, key: Some(Key::LanguageNext(false)) });
+        assert_eq!(v[5], Verdict { swallow: false, mask: true, key: Some(Key::LanguageDone) });
     }
 }

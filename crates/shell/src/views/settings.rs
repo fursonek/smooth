@@ -401,6 +401,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.devices",
             "status.keyboard",
             "status.keyboard_pill",
+            "status.keyboard_order",
             "pill.at_rest",
             "pill.brightness",
             "pill.changes",

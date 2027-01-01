@@ -431,6 +431,10 @@ fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
         p
     }
 }
+/// Extract a single icon by file path and index (used for TSF input method icons).
+pub fn extract_icon(path: &str, index: i32, px: i32) -> Option<Pixels> {
+    in_file(&HSTRING::from(path), index, px).map(image::trim)
+}
 fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
     unsafe {
         let mut h = HICON::default();
