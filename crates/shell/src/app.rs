@@ -1887,14 +1887,13 @@ impl App {
                 let was = views::bar::meters(st);
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
-                st.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
                 }
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
                 }
-                st.stats = s;
+                st.measured(s);
                 if let Some(t) = top {
                     st.top = t;
                 }

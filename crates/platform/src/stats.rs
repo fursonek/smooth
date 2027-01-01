@@ -51,6 +51,8 @@ pub struct Stats {
     pub adapter: String,
     /// The one that stands for all comes first.
     pub gpus: Vec<Gpu>,
+    /// Whether anybody asked for them. If not, there being none says nothing.
+    pub gpus_asked: bool,
 }
 /// What is wanted besides the load of the processor, the memory and the traffic.
 #[derive(Clone, Debug, Default)]
@@ -153,7 +155,7 @@ impl Sampler {
             vec![]
         };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, adapter, gpus }
+        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, adapter, gpus, gpus_asked: ask.gpu }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {

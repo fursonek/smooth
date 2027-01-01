@@ -977,6 +977,16 @@ impl State {
             settings_at: (0.0, 0.0),
         }
     }
+    /// A new reading. An island of the graphics card that had no room for a moment comes back with what it showed, and its
+    /// curve goes on from there.
+    pub fn measured(&mut self, mut s: os::stats::Stats) {
+        if s.gpus_asked {
+            self.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
+        } else {
+            s.gpus = std::mem::take(&mut self.stats.gpus);
+        }
+        self.stats = s;
+    }
     /// Whether things move, or are where they belong at once.
     pub fn moves(&self) -> bool {
         match self.cfg.look.animations {
@@ -1798,6 +1808,25 @@ pub mod tests {
         assert_eq!(st.pill(0), Pill::Media);
         st.track = None;
         assert!(matches!(st.pill(0), Pill::Next(..)));
+    }
+    #[test]
+    fn a_graphics_card_nobody_looks_at_keeps_its_last_reading() {
+        use os::stats::{Gpu, Stats};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let seen = |load| Stats { gpus: vec![Gpu { id: 1, load, ..Default::default() }], gpus_asked: true, ..Default::default() };
+        st.measured(seen(0.2));
+        st.measured(seen(0.4));
+        // Twice: the reading is not kept once and then lost. The time nobody looked is not in the curve.
+        for _ in 0..2 {
+            st.measured(Stats { cpu: 0.5, ..Default::default() });
+            assert_eq!((st.stats.cpu, st.stats.gpus.len()), (0.5, 1));
+            assert_eq!(st.gpu.of(1), &[0.2, 0.4]);
+        }
+        st.measured(seen(0.6));
+        assert_eq!(st.gpu.of(1), &[0.2, 0.4, 0.6]);
+        // Looked for and not found: it was taken out.
+        st.measured(Stats { gpus_asked: true, ..Default::default() });
+        assert!(st.stats.gpus.is_empty() && st.gpu.of(1).is_empty());
     }
     #[test]
     fn silent_music_gives_way_to_what_was_chosen() {
