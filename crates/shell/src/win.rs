@@ -724,6 +724,10 @@ pub fn keyboard(h: isize, on: bool) -> Result<bool> {
 pub fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
 }
+/// Ctrl for a shortcut. AltGr is Ctrl and Alt together, and types.
+pub fn ctrl() -> bool {
+    held(VK_CONTROL) && !held(VK_MENU)
+}
 unsafe fn ime_string(c: HIMC, kind: IME_COMPOSITION_STRING) -> Option<String> {
     unsafe {
         let bytes = ImmGetCompositionStringW(c, kind, None, 0);
@@ -801,6 +805,19 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn altgr_types_and_makes_no_shortcut() {
+        let with = |keys: &[VIRTUAL_KEY]| {
+            let mut state = [0u8; 256];
+            keys.iter().for_each(|k| state[k.0 as usize] = 0x80);
+            // Only what this thread knows of the keyboard.
+            unsafe { SetKeyboardState(&state).unwrap() };
+            ctrl()
+        };
+        assert!(with(&[VK_CONTROL, VK_LCONTROL]));
+        assert!(!with(&[VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU]), "AltGr+A is an ą on a Polish keyboard");
+        assert!(!with(&[VK_MENU, VK_LMENU]) && !with(&[]));
+    }
     #[test]
     fn a_window_goes_to_its_icon() {
         let icon = [-640, 50, -610, 80];
