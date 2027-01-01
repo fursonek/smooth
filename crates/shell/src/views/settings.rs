@@ -457,7 +457,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.start_size",
             "search.pinned",
             "search.recent",
-            "search.places",
+            "search.buttons",
             "search.all_apps",
             "search.apps_as",
             "search.folders",
@@ -1035,14 +1035,23 @@ fn quick(l: &mut List) {
 fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
     let name = super::quick::tile(t).1;
     let detail = if t == Tile::DarkMode { tr("Of Windows and the apps") } else { "" };
+    movable(l, (name, detail), places, Rc::new(move |c| c.quick.toggle(t)), |back| Rc::new(move |c| c.quick.step(t, back)));
+}
+fn shortcut(l: &mut List, s: Shortcut, places: Option<(bool, bool)>) {
+    let name = super::start::shortcut(s).1;
+    let detail = if s == Shortcut::Smooth { smooth_core::APP } else { "" };
+    movable(l, (name, detail), places, Rc::new(move |c| c.search.toggle(s)), |back| Rc::new(move |c| c.search.step(s, back)));
+}
+/// Something that can be shown, and changes places with its neighbours then.
+fn movable(l: &mut List, (name, detail): (&str, &str), places: Option<(bool, bool)>, toggle: Change, step: impl Fn(bool) -> Change) {
     let Some(r) = l.card(name, detail, 120.0) else { return };
-    l.ui.toggle(r, ROW_PAD, ROW_RADIUS, places.is_some(), name, Act::Set(Rc::new(move |c| c.quick.toggle(t))));
+    l.ui.toggle(r, ROW_PAD, ROW_RADIUS, places.is_some(), name, Act::Set(toggle));
     let Some((before, after)) = places else { return };
     let mut a = rect(r.right() - ROW_PAD - 122.0, r.cy() - 16.0, 68.0, 32.0);
     for (there, back, glyph, label) in [(before, true, g::UP, tr("Move up")), (after, false, g::DOWN, tr("Move down"))] {
         let b = a.cut_left(34.0).center(32.0, 32.0);
         if there {
-            l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.quick.step(t, back)))).detail = name.into();
+            l.ui.icon_button(b, glyph, label, Act::Set(step(back))).detail = name.into();
         }
     }
 }
@@ -1088,7 +1097,6 @@ fn search(l: &mut List) {
         l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
     }
     l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
-    l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
     if cfg.search.all_apps {
         l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
@@ -1099,6 +1107,14 @@ fn search(l: &mut List) {
             let k = id.clone();
             l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
         }
+    }
+    l.section(tr("Buttons at the bottom"));
+    let shown = &cfg.search.buttons;
+    for (i, s) in shown.iter().enumerate() {
+        shortcut(l, *s, Some((i > 0, i + 1 < shown.len())));
+    }
+    for s in Shortcut::ALL.iter().filter(|s| !shown.contains(s)) {
+        shortcut(l, *s, None);
     }
     l.section(tr("Good to know"));
     l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
