@@ -426,6 +426,14 @@ impl App {
                 }
                 self.todos_changed();
             }
+            Act::TodoEdit(i) => {
+                let Some(text) = self.st.todos.get(i).map(|t| TextBox::new(&t.text)) else { return };
+                self.show_focus(None);
+                self.set_field(None);
+                self.st.todo_open = Some(i);
+                self.st.drafts.insert(Field::TodoText, text);
+                self.set_field(Some(Field::TodoText));
+            }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
                     self.st.toast = None;
@@ -1016,7 +1024,7 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
-            Field::FolderName => self.set_field(None),
+            Field::FolderName | Field::TodoText => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -1107,6 +1115,12 @@ impl App {
                     self.arrange(|p| p.rename(id, &t));
                 }
             }
+            Field::TodoText => {
+                let open = self.st.todo_open.take();
+                if open.and_then(|i| self.st.todos.get_mut(i)).is_some_and(|todo| todo.reword(&t)) {
+                    self.todos_changed();
+                }
+            }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
             Field::Engine => {
@@ -1141,6 +1155,10 @@ impl App {
 
     /// To-dos ticked off before today have done their duty.
     pub fn tidy(&mut self) {
+        if self.st.field == Some(Field::TodoText) {
+            // The others may move up.
+            self.set_field(None);
+        }
         let today = self.st.today();
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;

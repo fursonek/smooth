@@ -259,6 +259,17 @@ pub struct Todo {
     pub done: bool,
     pub day: Date,
 }
+impl Todo {
+    /// Say it in other words. Without any it stays as it was. Returns whether something changed.
+    pub fn reword(&mut self, text: &str) -> bool {
+        let text = text.trim();
+        let other = !text.is_empty() && text != self.text;
+        if other {
+            self.text = text.into();
+        }
+        other
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OwnEvent {
@@ -589,5 +600,13 @@ mod tests {
         let explicit_all_day = OwnEvent { title: "Trip".into(), start: d.at(0), all_day: Some(true) };
         assert!(!explicit_midnight.is_all_day());
         assert!(explicit_all_day.is_all_day());
+    }
+    #[test]
+    fn a_todo_can_be_said_in_other_words_but_not_in_none() {
+        let mut t = Todo { text: "Send teh invoice".into(), done: false, day: Date::new(2026, 5, 14) };
+        assert!(t.reword(" Send the invoice "));
+        assert_eq!(t.text, "Send the invoice");
+        assert!(!t.reword("Send the invoice") && !t.reword("  "));
+        assert_eq!(t.text, "Send the invoice");
     }
 }
