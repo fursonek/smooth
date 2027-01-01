@@ -266,6 +266,8 @@ goes, and a screenshot that nobody took flies back into the pill.
    one, programs that change the keyboard layout stop working. A property on each window says what was done and what it was like before.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
+   Whoever ends everything called `smooth.exe` ends the guard, too. So a `cmd.exe` waits for the guard and starts another one, up to four times, if it
+   did not get to its end. The new one puts the taskbar back, or goes on waiting if the main process is still there.
    If Explorer is down at that moment, the guard keeps trying for ten minutes. After a crash it starts Smooth again, but not when it
    crashed within a minute, and not after the third crash in a row with less than an hour between them. Then the taskbar stays with Windows.
 3. If both die, the next start (or `smooth --restore`) finds the file.

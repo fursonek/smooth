@@ -2,7 +2,7 @@
 //! Windows taskbar comes back.
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
@@ -31,8 +31,32 @@ pub fn start() {
 }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it.
+///
+/// Whoever ends everything called Smooth ends the guard as well. So the command line of Windows, which has another name,
+/// waits for it, and starts another one if it did not get to its end.
 pub fn detach(pid: u32) {
-    spawn("--watch", pid, crashes());
+    let crashes = crashes();
+    let Ok(exe) = std::env::current_exe() else { return };
+    let kept = Command::new(util::system("cmd.exe"))
+        .raw_arg(keep(pid))
+        .env(GUARD, &exe)
+        .env(CRASHES, crashes.to_string())
+        // It gives up if it has nowhere to write to.
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0)
+        .spawn();
+    // Where the command line is not allowed, one guard alone is still better than none.
+    if kept.is_err() {
+        spawn("--watch", pid, crashes);
+    }
+}
+/// Where the command line finds the program. In a variable that is filled in late, no character of the path means anything to it.
+const GUARD: &str = "SMOOTH_GUARD";
+/// Start the guard until one gets to its end, but not for ever: the program may be gone.
+fn keep(pid: u32) -> String {
+    format!(r#"/d /v:on /s /c "@for /l %i in (1,1,5) do @(start "" /b /wait "!{GUARD}!" --watch {pid} & if !errorlevel! equ 0 exit)""#)
 }
 
 /// Come back after a crash, but not in circles, and not when somebody ended it on purpose. Says how many crashes in a row
@@ -56,6 +80,7 @@ pub fn give_back() {
 /// The guard itself.
 pub fn watch(pid: u32) {
     let before = crashes();
+    std::env::remove_var(GUARD);
     // It may have ended before we could look. Then nobody knows how, but the taskbar is still to be put back.
     let end = unsafe {
         OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|p| {
