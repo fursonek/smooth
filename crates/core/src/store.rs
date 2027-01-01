@@ -278,16 +278,39 @@ impl OwnEvent {
 pub struct ScreenTime {
     /// Day → app → seconds.
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
+    /// The apps by when they were in front, the last one first.
+    #[serde(default)]
+    pub last: Vec<String>,
 }
 
 impl ScreenTime {
     pub fn add(&mut self, day: Date, app: &str, secs: i64) {
         *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
+        if self.last.first().map(String::as_str) != Some(app) {
+            self.last.retain(|a| a != app);
+            self.last.insert(0, app.to_string());
+            self.last.truncate(Self::LAST);
+        }
         let oldest = day.add(-60).key();
         self.days.retain(|k, _| *k >= oldest);
     }
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
+    }
+    /// So many of them are kept in order.
+    const LAST: usize = 40;
+    /// The apps that were in front last, each of them once. Where the order is not known, as before it was kept, by day.
+    pub fn in_order(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for a in self.last.iter().map(String::as_str).chain(self.lately()) {
+            if out.len() == Self::LAST {
+                break;
+            }
+            if !out.iter().any(|o| o == a) {
+                out.push(a.into());
+            }
+        }
+        out
     }
     /// All apps, those of the last day first, and of each day the most used.
     pub fn lately(&self) -> impl Iterator<Item = &str> {
@@ -565,6 +588,22 @@ mod tests {
         let mut bytes = utf16(&"[\"keep\"]".encode_utf16().collect::<Vec<_>>());
         bytes.push(0xff);
         blocked_backup("utf16", &bytes, &["keep".into()]);
+    }
+    #[test]
+    fn apps_come_in_the_order_they_were_used() {
+        let day = Date { y: 2026, m: 12, d: 30 };
+        // From a version that did not keep the order.
+        let mut s: ScreenTime = serde_json::from_str(r#"{"days":{"2026-12-28":{"old":9,"game":5},"2026-12-29":{"mail":3,"game":70}}}"#).unwrap();
+        assert_eq!(s.in_order(), ["game", "mail", "old"]);
+        for a in ["notes", "mail", "mail", "browser", "notes"] {
+            s.add(day, a, 5);
+        }
+        assert_eq!(s.last, ["notes", "browser", "mail"]);
+        assert_eq!(s.in_order(), ["notes", "browser", "mail", "game", "old"]);
+        let again: ScreenTime = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again.in_order(), s.in_order());
+        (0..100).for_each(|i| s.add(day, &i.to_string(), 1));
+        assert_eq!((s.last.len(), s.in_order().len(), s.last[0].as_str()), (40, 40, "99"));
     }
     #[test]
     fn screen_time() {

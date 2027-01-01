@@ -743,6 +743,8 @@ pub struct State {
     pub desks: os::desks::Desks,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// The apps by when they were used, as it was when Start opened.
+    pub lately: Vec<String>,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -942,6 +944,7 @@ impl State {
             desks: Default::default(),
             wallpapers: vec![],
             recent: vec![],
+            lately: vec![],
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
