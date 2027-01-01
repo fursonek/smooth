@@ -887,6 +887,8 @@ impl Status {
     }
 }
 
+choice!(Cover { Thumbnail, Fade, Background });
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PillCfg {
@@ -898,6 +900,8 @@ pub struct PillCfg {
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
     pub music: bool,
+    pub cover: Cover,
+    pub cover_softness: f32,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
     /// Keys for the music while it is pointed at.
@@ -1222,7 +1226,20 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            cover: Cover::Thumbnail,
+            cover_softness: 62.0,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {
@@ -1398,6 +1415,9 @@ impl Config {
         if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
             c.general.week = if monday { Week::Monday } else { Week::Sunday };
         }
+        if t.get("pill").filter(|p| p.get("cover").is_none()).and_then(|p| p.get("cover_fade")?.as_bool()) == Some(true) {
+            c.pill.cover = Cover::Fade;
+        }
         c.repair();
         c
     }
@@ -1426,8 +1446,8 @@ impl Config {
             pins.repair();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        for part in [&mut self.look.shadows, &mut self.look.corners] {
-            *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
+        for (part, fallback) in [(&mut self.look.shadows, 100.0), (&mut self.look.corners, 100.0), (&mut self.pill.cover_softness, 62.0)] {
+            *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { fallback };
         }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();

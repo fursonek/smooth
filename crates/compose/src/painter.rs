@@ -643,22 +643,35 @@ impl<'a> Painter<'a> {
         *b.gpu.borrow_mut() = Some((gen, made.clone()));
         Some(made)
     }
-    /// The image covering `a` (cropped, never stretched), with rounded corners.
-    pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+    fn image_brush(&self, b: &Bitmap, a: Rect, opacity: f32) -> Option<ID2D1BitmapBrush1> {
         if !self.sees(a) {
-            return;
+            return None;
         }
-        let Some(img) = self.upload(b) else { return };
+        let img = self.upload(b)?;
         let a = self.at(a);
         let k = (a.w / b.w as f32).max(a.h / b.h as f32);
         let (w, h) = (b.w as f32 * k, b.h as f32 * k);
         let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - w / 2.0, M32: a.cy() - h / 2.0 };
+        let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+        let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
+        unsafe { self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)).ok() }
+    }
+    /// The image covering `a` (cropped, never stretched), with rounded corners.
+    pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        let Some(br) = self.image_brush(b, a, opacity) else { return };
+        unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(self.at(a)), radiusX: radius, radiusY: radius }, &br) }
+    }
+    pub fn image_fade(&self, b: &Bitmap, a: Rect, radius: f32, softness: f32) {
+        let Some(br) = self.image_brush(b, a, 1.0) else { return };
+        let stops = [(0.0, Color::WHITE), (1.0 - softness, Color::WHITE), (1.0, Color::WHITE.alpha(0.0))];
+        let Some(mask) = self.gradient(&stops, (self.at_x(a.x), a.y), (self.at_x(a.right()), a.y)) else { return };
+        let Ok(mask) = mask.cast::<ID2D1Brush>() else { return };
+        // Put the trailing corners beyond the fade so they don't cut into the artwork.
+        let shape = self.at(rect(a.x, a.y, a.w + radius, a.h));
+        let rr = D2D1_ROUNDED_RECT { rect: r(shape), radiusX: radius, radiusY: radius };
         unsafe {
-            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
-            let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
-            if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
-                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
-            }
+            let Ok(geo) = self.gfx.factory.CreateRoundedRectangleGeometry(&rr) else { return };
+            self.dc.FillGeometry(&geo, &br, Some(&mask));
         }
     }
     /// The whole image inside `a`, keeping its shape.

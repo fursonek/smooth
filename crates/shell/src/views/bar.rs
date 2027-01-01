@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, Cover, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -1318,24 +1318,41 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            if st.cfg.pill.progress && t.duration > 0.0 {
+            let cfg = &st.cfg.pill;
+            match (cfg.cover, &st.cover) {
+                (Cover::Background, Some(k)) if c.edge.is_none() => {
+                    f.add(16.0, |ui, _| {
+                        let a = ui.p.area();
+                        let radius = super::radius(st, &What::Island(Island::Pill), (a.w, a.h));
+                        ui.p.image(&k.1, a, radius, 1.0);
+                        ui.p.fill(a, radius, if c.dark { Color::BLACK.alpha(0.65) } else { Color::WHITE.alpha(0.6) });
+                    });
+                }
+                (Cover::Fade, Some(k)) => {
+                    f.add(COVER, |ui, r| ui.p.image_fade(&k.1, r, super::radius(st, &What::Island(Island::Pill), (r.w, r.h)), cfg.cover_softness / 100.0));
+                }
+                _ => {
+                    f.gap(8.0);
+                    f.add(30.0, |ui, r| {
+                        let r = r.center(30.0, 30.0);
+                        match &st.cover {
+                            Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                            None => ui.picture(&IconRef::App(t.app.clone()), r),
+                        }
+                    });
+                    f.gap(10.0);
+                }
+            }
+            if cfg.progress && t.duration > 0.0 {
                 f.add(0.0, |ui, _| {
                     // Along the straight part of the edge.
                     let a = ui.p.area();
-                    let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
+                    let start = if cfg.cover == Cover::Fade && st.cover.is_some() { COVER } else { a.h / 2.0 };
+                    let line = rect(start, a.h - 4.5, a.w - a.h / 2.0 - start, 2.0);
                     ui.p.fill(line, 1.0, c.track);
                     ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, music_color(st));
                 });
             }
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
-            });
-            f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
@@ -1350,7 +1367,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
+            let room = keys.width - f.x;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
                 f.add(left, |ui, r| song(ui, st, t, r));
