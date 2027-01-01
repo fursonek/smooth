@@ -56,7 +56,7 @@ pub fn draw(ui: &mut Ui) {
     let w = ui.p.measure(&n, 11.5, 400) + 4.0;
     ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
     // With something typed, the space belongs to the search.
-    let space = (!st.peek && st.draft(Field::Clips).is_empty()).then(|| (tr("Space"), tr("Enlarge")));
+    let space = (!st.peek && st.query(Field::Clips).is_empty()).then(|| (tr("Space"), tr("Enlarge")));
     for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy"))].into_iter().chain(space).chain([
         ("Ctrl + P", tr("Keep")),
         ("Del", tr("Delete")),
@@ -74,8 +74,9 @@ pub fn draw(ui: &mut Ui) {
     }
 
     if st.clips.is_empty() {
-        if !st.draft(Field::Clips).trim().is_empty() {
-            return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Clips));
+        let q = st.query(Field::Clips);
+        if !q.trim().is_empty() {
+            return ui.empty(a, g::SEARCH, tr("Nothing found"), &q);
         }
         if !st.cfg.feeds.clipboard {
             ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));

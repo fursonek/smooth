@@ -91,7 +91,7 @@ pub fn body(ui: &mut Ui, p: Page) {
 
 /// Whether something is looked for, instead of a page being shown.
 pub fn finding(st: &State) -> bool {
-    !st.draft(Field::Find).trim().is_empty()
+    !st.query(Field::Find).trim().is_empty()
 }
 /// The rows of a page, or those of all pages that have to do with what is looked for. Returns the height that is left.
 fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> f32 {
@@ -143,7 +143,8 @@ impl List<'_, '_, '_> {
         let Some(f) = &mut self.find else { return true };
         // Those who read about a setting in English find it in every language.
         let texts = [title, sub, f.section].map(|t| [t, english(t).unwrap_or("")]).concat();
-        if !mentions(self.ui.st.draft(Field::Find), &texts) {
+        let q = self.ui.st.query(Field::Find);
+        if !mentions(&q, &texts) {
             return false;
         }
         if let Some(p) = f.page.take() {

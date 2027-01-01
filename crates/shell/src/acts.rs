@@ -959,7 +959,7 @@ impl App {
     /// Remember what was picked for what was typed.
     pub fn chose(&mut self, h: &Hit) {
         if let Some(what) = crate::search::habit(h) {
-            let typed = self.st.draft(Field::Search).to_string();
+            let typed = self.st.query(Field::Search).into_owned();
             self.st.habits.learn(&typed, what, util::now());
             self.unsaved.habits = true;
             self.after(Tick::Save, 500);

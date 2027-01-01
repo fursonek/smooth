@@ -1272,15 +1272,20 @@ impl App {
         self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
     }
     fn cancel_ime(&mut self) {
+        let mut cleared = None;
         if let Some(f) = self.st.field {
             if let Some(t) = self.st.drafts.get_mut(&f) {
                 if t.preedit.take().is_some() {
                     self.dirty |= topic::EDIT;
+                    cleared = Some(f);
                 }
             }
         }
         if let Some((n, _)) = self.front() {
             win::cancel_ime(self.screens[n].input);
+        }
+        if let Some(f) = cleared.filter(|f| live_field(*f)) {
+            self.edited(f);
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
@@ -1363,12 +1368,20 @@ impl App {
         self.show_focus(None);
         match ime {
             win::Ime::Preedit(s, cursor) => {
-                self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
+                let t = self.st.drafts.entry(f).or_default();
+                let before = live_field(f).then(|| t.display_text());
+                t.set_preedit(&s, cursor);
+                let changed = before.is_some_and(|b| b != t.display_text());
                 self.dirty |= topic::EDIT;
+                if changed {
+                    self.edited(f);
+                }
             }
             win::Ime::Commit(s) => {
-                let changed = !s.is_empty();
-                self.st.drafts.entry(f).or_default().commit_preedit(&s);
+                let t = self.st.drafts.entry(f).or_default();
+                let had_preedit = t.composing();
+                let changed = !s.is_empty() || (had_preedit && live_field(f));
+                t.commit_preedit(&s);
                 self.dirty |= topic::EDIT;
                 if changed {
                     self.edited(f);
@@ -1378,6 +1391,9 @@ impl App {
                 if let Some(t) = self.st.drafts.get_mut(&f) {
                     if t.preedit.take().is_some() {
                         self.dirty |= topic::EDIT;
+                        if live_field(f) {
+                            self.edited(f);
+                        }
                     }
                 }
             }
@@ -1411,7 +1427,8 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                let q = self.st.query(f).into_owned();
+                (self.st.results, self.st.selected) = (crate::search::results(&self.st, &q), 0);
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -1444,7 +1461,7 @@ impl App {
         }
         let menu = self.shown.menu.is_some();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel() == Some(&What::Start) && !self.st.query(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
@@ -1458,7 +1475,7 @@ impl App {
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.query(f).is_empty() && live_field(f) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1964,7 +1981,7 @@ impl App {
         }
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
-        let filter = !self.st.draft(Field::Filter).is_empty();
+        let filter = !self.st.query(Field::Filter).is_empty();
         match self.ahead(k) {
             VK_ESCAPE => return self.end_switch(true),
             VK_LEFT => return self.choose(-1),
@@ -2012,7 +2029,7 @@ impl App {
     }
     fn filter_switcher(&mut self) {
         use smooth_core::search::{other_layout, score, score_exact};
-        let q = self.st.draft(Field::Filter).trim().to_string();
+        let q = self.st.query(Field::Filter).trim().to_string();
         let other = other_layout(&q);
         let st = &self.st;
         let fits = |h: &isize| {
@@ -2353,6 +2370,11 @@ fn turned(k: VIRTUAL_KEY) -> VIRTUAL_KEY {
 }
 fn at_end(t: &TextBox) -> bool {
     t.anchor == t.caret && t.caret == t.len()
+}
+
+/// Fields whose results update live as the user types, including during IME composition.
+fn live_field(f: Field) -> bool {
+    matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find)
 }
 
 /// The result and the button that opens it have the same action, but different roles.
