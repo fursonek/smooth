@@ -14,7 +14,7 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
         (true, true) => ungroup(&s, '.', ','),
         (true, false) => s,
     };
-    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" de ", "*").replace(" von ", "*").replace(" di ", "*").replace(" z ", "*");
     if !s.chars().any(|c| c.is_ascii_digit() || c == 'e') && !s.contains("pi") {
         return None;
     }
@@ -281,6 +281,9 @@ mod tests {
         ok("Sqrt(16)", "4");
         ok("PI-pi", "0");
         ok("15% OF 80", "12");
+        ok("15% de 80", "12");
+        ok("15% von 80", "12");
+        ok("15% di 80", "12");
         for bad in ["7 11", "2026 12", "10 000", "2 3*4", "4*2 3", "1.5 000+1", "1000 000+1"] {
             assert_eq!(eval(bad, false, false), None, "{bad}");
         }
