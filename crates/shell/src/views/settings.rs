@@ -245,6 +245,20 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    /// A button row whose card carries a faint danger border and whose button is in the danger
+    /// colour: for what cannot be undone.
+    fn danger_button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
+        let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
+        if let Some(r) = self.card(title, sub, w) {
+            let c = self.ui.c;
+            self.ui.p.stroke(r, ROW_RADIUS, 1.0, c.bad.alpha(0.45));
+            let b = rect(r.right() - ROW_PAD - w, r.cy() - 16.0, w, 32.0);
+            self.ui.p.fill(b, 14.0, c.bad.alpha(0.10));
+            self.ui.p.stroke(b, 14.0, 1.0, c.bad.alpha(0.5));
+            self.ui.center(label, b, 13.0, 600, c.bad);
+            self.ui.spot(b, label, 14.0, act).detail = [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+        }
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -263,6 +277,20 @@ impl List<'_, '_, '_> {
         let r = self.a.cut_top(h + 12.0);
         if !self.dry {
             self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, self.ui.c.dim);
+        }
+    }
+    /// A muted line in the middle, for the foot of a page.
+    fn centered_note(&mut self, s: &str) {
+        if self.find.is_some() {
+            return;
+        }
+        self.a.cut_top(20.0);
+        let w = self.a.w - 8.0;
+        let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
+        let r = self.a.cut_top(h);
+        if !self.dry {
+            let style = smooth_compose::TextStyle { size: 12.5, weight: 400, align: smooth_compose::Align::Center, color: self.ui.c.dim, wrap: true };
+            self.ui.p.text(s, rect(r.x + 4.0, r.y, w, h), style);
         }
     }
 }
@@ -501,8 +529,16 @@ fn rows(l: &mut List, p: Page) {
     let cfg = &l.ui.st.cfg;
     // While something is looked for this is done for every page, and then only what is found is worth the time.
     if l.find.is_some() || cfg.reset(&keys) != *cfg {
-        l.a.cut_top(8.0);
-        l.button(what, tr("What you pinned, hid or named stays"), tr("Reset"), Act::Open(What::Menu(Menu::Reset(p))));
+        if p == Page::About {
+            l.section(tr("Danger Zone"));
+            l.danger_button(what, tr("What you pinned, hid or named stays"), tr("Reset"), Act::Open(What::Menu(Menu::Reset(p))));
+        } else {
+            l.a.cut_top(8.0);
+            l.button(what, tr("What you pinned, hid or named stays"), tr("Reset"), Act::Open(What::Menu(Menu::Reset(p))));
+        }
+    }
+    if p == Page::About {
+        l.centered_note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     }
 }
 fn page_rows(l: &mut List, p: Page) {
@@ -1371,24 +1407,106 @@ fn privacy(l: &mut List) {
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
 }
 
+/// What came of looking for a new version, under the version on the About page: empty until the first look.
+pub fn about_status(st: &State) -> String {
+    let u = &st.update;
+    match (&u.stage, u.newer()) {
+        (Stage::Fetching(_) | Stage::Ready, _) => tr("Fetching the new version").into(),
+        (_, Some(r)) => tr("Smooth {} is here").replace("{}", &r.version.to_string()),
+        (Stage::Looking, _) => tr("Looking for a new version…").into(),
+        (Stage::Failed(e), _) => e.clone(),
+        (Stage::Rest, None) if u.looked.is_some() => {
+            let last = u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
+            format!("{} · {}", tr("This is the newest version"), last)
+        }
+        (Stage::Rest, None) => String::new(),
+    }
+}
+
 fn about(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(smooth_core::APP);
     let u = &st.update;
     let title = format!("{} {}", tr("Version"), Version::own());
-    let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
-    match (&u.stage, u.newer()) {
-        (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-        (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-        (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-        (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-        (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-        (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+    let status = about_status(st);
+    // In the hero its button: while fetching or looking there is nothing to press.
+    let (label, act, busy): (&'static str, Act, bool) = match (&u.stage, u.newer()) {
+        (Stage::Fetching(_) | Stage::Ready, _) | (Stage::Looking, _) => (tr("Check for updates"), Act::None, true),
+        (_, Some(_)) => (tr("See what is new"), Act::Open(What::Update), false),
+        _ => (tr("Check for updates"), Act::LookForUpdate, false),
+    };
+    if l.find.is_none() {
+        hero(l, &title, &status, label, act, busy);
+    } else {
+        // While something is looked for, the version is a row like the others.
+        l.section(smooth_core::APP);
+        if busy {
+            let _ = l.row(&title, &status, 0.0);
+        } else {
+            l.button(&title, &status, label, act);
+        }
     }
     l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
-    l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
+}
+
+/// The middle of the page, in the open: the mark, the name, the version with what came of looking
+/// for a new one, and the button for looking again.
+fn hero(l: &mut List, title: &str, status: &str, label: &str, act: Act, busy: bool) {
+    let (st, c) = (l.ui.st, l.ui.c);
+    let mut a = l.a;
+    let dry = l.dry;
+    let logo = a.cut_top(64.0).center(64.0, 64.0);
+    if !dry {
+        mark(l.ui, logo);
+    }
+    a.cut_top(16.0);
+    if !dry {
+        l.ui.center(smooth_core::APP, a.cut_top(34.0), 26.0, 600, c.text);
+    } else {
+        a.cut_top(34.0);
+    }
+    a.cut_top(2.0);
+    if !dry {
+        l.ui.center(title, a.cut_top(24.0), 15.0, 600, c.text);
+    } else {
+        a.cut_top(24.0);
+    }
+    // Until something has been looked for there is no line to show: the button sits right under
+    // the version. When one appears it unfolds over a third of a second, easing out.
+    let p = if status.is_empty() {
+        0.0
+    } else {
+        match st.about_since.filter(|_| st.moves()) {
+            Some(t) => {
+                let t = (t.elapsed().as_secs_f32() / 0.3).min(1.0);
+                1.0 - (1.0 - t).powi(3)
+            }
+            None => 1.0,
+        }
+    };
+    if status.is_empty() {
+        a.cut_top(10.0);
+    } else {
+        a.cut_top(10.0 - 8.0 * p);
+        let line = a.cut_top(20.0 * p);
+        if !dry && p > 0.01 {
+            let col = if matches!(st.update.stage, Stage::Failed(_)) { c.warn } else { c.dim };
+            l.ui.center(status, line, 13.0, 400, col.alpha(col.a * p));
+        }
+        a.cut_top(10.0 * p);
+    }
+    let w = l.ui.p.measure(label, 13.0, 600) + 32.0;
+    let b = a.cut_top(34.0).center(w, 34.0);
+    if !dry {
+        let s = l.ui.button(b, None, label, if busy { Kind::Quiet } else { Kind::Normal }, if busy { Act::None } else { act });
+        if busy {
+            s.glow = None;
+        }
+        s.detail = title.into();
+    }
+    a.cut_top(24.0);
+    l.a = a;
 }
 
 /// Limits from anywhere, in the format of `usage::own`.

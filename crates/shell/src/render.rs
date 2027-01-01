@@ -468,6 +468,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);
             What::Settings(Page::Search)
         }
+        "settings-about-checked" => {
+            st.update.looked = Some(smooth_platform::util::now());
+            What::Settings(Page::About)
+        }
         "menu-system" => What::Menu(Menu::System),
         "menu-letters" => What::Menu(Menu::Letters),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),

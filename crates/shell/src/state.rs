@@ -796,6 +796,9 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// The update status the About page last showed, and when it changed: it unfolds on screen.
+    pub about_text: String,
+    pub about_since: Option<Instant>,
 }
 
 /// A screen, as the settings list it.
@@ -975,6 +978,8 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            about_text: String::new(),
+            about_since: None,
         }
     }
     /// Whether things move, or are where they belong at once.
