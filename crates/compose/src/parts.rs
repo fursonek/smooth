@@ -353,7 +353,7 @@ impl Caret {
     }
 }
 
-/// How far the pointer reaches: icons near it grow. One per bar.
+/// Lies between the pointer and the middle of the icon under it: that one grows, and those beside it a little. One per bar.
 pub struct Lens {
     pub props: CompositionPropertySet,
 }
@@ -361,6 +361,7 @@ impl Lens {
     pub fn new(gfx: &Gfx) -> Result<Lens> {
         let props = gfx.compositor.CreatePropertySet()?;
         props.InsertScalar(h!("x"), 0.0)?;
+        props.InsertScalar(h!("p"), 0.0)?;
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
@@ -369,15 +370,20 @@ impl Lens {
     pub fn attach(&self, v: &Visual, reach: f32, max: f32, down: bool) -> Result<()> {
         let c = v.Compositor()?;
         let d = if down { 'Y' } else { 'X' };
-        let near = format!("Max(0, 1 - Abs(this.Target.Offset.{d} + this.Target.Size.{d} / 2 - l.x) / r)");
+        let near = format!("Max(0, 1 - Abs(this.Target.Offset.{d} + this.Target.Size.{d} / 2 - (l.x + l.p) / 2) / r)");
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
         e.SetScalarParameter(h!("m"), max - 1.0)?;
         v.StartAnimation(h!("Scale"), &e)
     }
-    pub fn follow(&self, x: f32) -> Result<()> {
-        self.props.InsertScalar(h!("x"), x)
+    /// The pointer is there.
+    pub fn follow(&self, p: f32) -> Result<()> {
+        self.props.InsertScalar(h!("p"), p)
+    }
+    /// The middle of the icon under it is there now. The way to that one is smooth, as the pointer does not jump either.
+    pub fn choose(&self, x: f32, on: Option<Spring>) -> Result<()> {
+        go(&self.props, h!("x"), None, x, on, Duration::ZERO)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
     pub fn strength(&self, k: f32, time: Duration) -> Result<()> {

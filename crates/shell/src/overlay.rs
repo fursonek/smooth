@@ -18,6 +18,7 @@ use smooth_motion::Motion;
 use smooth_platform::taskbar::{strip_rect, Strip};
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -238,6 +239,8 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
+    /// The middle of the app that is large, as the pointer is over it.
+    large: Cell<Option<f32>>,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
@@ -331,6 +334,7 @@ impl Overlay {
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge.inward(-1.0))?,
             wall: None,
             lens: Lens::new(gfx)?,
+            large: Cell::new(None),
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             thumbs_for: vec![],
@@ -1177,16 +1181,20 @@ impl Overlay {
         self.island(Island::Pill).unwrap_or_else(|| self.edge.place((self.ctx.w, self.ctx.h), nothing))
     }
 
-    /// The pointer is over the apps, there on the screen in units of the interface, or no longer.
-    pub fn magnify(&self, at: Option<(f32, f32)>, motion: Motion) {
-        if let Some(at) = at {
-            self.lens_to(at);
+    /// The pointer is over one of the apps, there on the screen in units of the interface, or no longer.
+    pub fn magnify(&self, at: Option<(Place, (f32, f32))>, motion: Motion) {
+        let apps = self.surface(Slot::Bar(Island::Apps));
+        let now = at.zip(apps).and_then(|((p, (x, y)), s)| {
+            let _ = self.lens.follow(self.edge.turn((x - s.rect.x, y - s.rect.y)).0 * self.scale);
+            Some(self.edge.turn(s.page.icon(p)?.center_point()).0 * self.scale)
+        });
+        let was = self.large.replace(now);
+        if let Some(x) = now.filter(|_| now != was) {
+            let _ = self.lens.choose(x, motion.follow().filter(|_| was.is_some()));
         }
-        let _ = self.lens.strength(at.is_some() as u8 as f32, motion.popover());
-    }
-    pub fn lens_to(&self, (x, y): (f32, f32)) {
-        let r = self.island(Island::Apps).unwrap_or_default();
-        let _ = self.lens.follow(self.edge.turn((x - r.x, y - r.y)).0 * self.scale);
+        if now.is_some() != was.is_some() {
+            let _ = self.lens.strength(now.is_some() as u8 as f32, motion.popover());
+        }
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {

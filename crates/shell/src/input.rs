@@ -396,6 +396,11 @@ impl App {
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
+        // In the gap between two apps the last one stays as it is.
+        let hit = match (hit, self.hover) {
+            (Some((w, s @ Slot::Bar(Island::Apps), None)), Some(h)) if (w, s) == (h.0, h.1) && self.is_island(n, s) => Some(h),
+            _ => hit,
+        };
         self.pointer = at.map(|(x, y)| (win, x, y));
         let edge = hit.zip(at).filter(|((_, s, _), (x, y))| self.screens[n].edge(*s, *x, *y).is_some()).map(|(h, _)| (h.0, h.1));
         if edge != self.edge {
@@ -406,12 +411,11 @@ impl App {
             }
             self.edge = edge;
         }
-        let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         self.point_at_tray(n, hit, at);
+        if let (Some((_, Slot::Bar(Island::Apps), Some(p))), Some(at)) = (hit, at) {
+            self.screens[n].magnify(Some((p, at)), self.motion);
+        }
         if hit == self.hover {
-            if let (true, Some(at)) = (over_apps, at) {
-                self.screens[n].lens_to(at);
-            }
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
@@ -432,9 +436,6 @@ impl App {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(i, true, self.motion);
-            }
-            if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at, self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -1748,6 +1749,9 @@ impl App {
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
                 if hit == over {
                     if let Some((_, slot, place)) = over {
+                        if let (Slot::Bar(Island::Apps), Some(p)) = (slot, place) {
+                            self.screens[n].magnify(Some((p, (x, y))), self.motion);
+                        }
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
                     }
                 } else {

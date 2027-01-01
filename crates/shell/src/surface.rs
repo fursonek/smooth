@@ -799,7 +799,8 @@ impl Page {
                         let ground = edge.anchor();
                         holder.SetCenterPoint(Vector3 { X: r.w * ground.0, Y: r.h * ground.1, Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
+                            // Of the icons beside the one under the pointer it only just reaches the middle.
+                            cx.lens.attach(&holder.cast()?, 70.0 * k, cx.st.cfg.bar.grows(), edge.upright())?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -960,6 +961,11 @@ impl Page {
             Place::Chrome(i) => self.out.spots.get(i),
             Place::Body(i) | Place::Day(i) => self.part(p)?.out.spots.get(i),
         }
+    }
+    /// The picture on a spot, or all of it if it has none.
+    pub fn icon(&self, p: Place) -> Option<Rect> {
+        let s = self.spot(p)?;
+        Some(s.pic.as_ref().and_then(|key| self.sprites.get(key)).map_or(s.r, |l| l.sprite.r))
     }
     /// Where a spot is on the page, scrolling included.
     pub fn place(&self, p: Place) -> Option<Rect> {
