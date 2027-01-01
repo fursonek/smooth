@@ -1207,7 +1207,10 @@ pub struct Surface {
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
-        let glass = Glass::new(cx.gfx, overlay)?;
+        Self::panel(cx, style, overlay, what, r, anchor, false)
+    }
+    pub fn panel(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32), frosted: bool) -> Result<Surface> {
+        let glass = Glass::panel(cx.gfx, overlay, frosted)?;
         if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }

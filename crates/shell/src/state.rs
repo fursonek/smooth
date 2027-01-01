@@ -698,6 +698,8 @@ pub struct State {
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
+    /// Keep late list updates from stretching Home during its reveal.
+    pub home_list_height: Option<f32>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -910,6 +912,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             unfolded: None,
+            home_list_height: None,
             toast: None,
             code: None,
             shot: None,

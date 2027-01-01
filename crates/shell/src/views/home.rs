@@ -90,13 +90,13 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
     let most = SHORT + room - p.height(st, weeks);
     // A longer list leaves the bar free, and a little air above the panel.
-    let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
+    let roomy = st.home_list_height.unwrap_or_else(|| needs(st)).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
     p.list = p.list.map(|_| most.min(LIST).max(roomy).max(SHORT));
     p
 }
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
 /// another one is chosen. What was copied is always a lot, and has a window of its own.
-fn needs(st: &State) -> f32 {
+pub fn needs(st: &State) -> f32 {
     tabs(st).into_iter().map(|t| if t == Tab::Stash { 0.0 } else { rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 } }).fold(0.0, f32::max)
 }
 /// Whether the whole month leaves no room for the lists.
@@ -797,6 +797,17 @@ mod tests {
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let buttons: Vec<_> = out.spots.iter().filter(|s| s.label == tr("Set a timer") && s.role != Role::Field).map(|s| &s.act).collect();
         assert!(matches!(buttons[..], [Act::Submit(Field::Timer)]), "{} buttons", buttons.len());
+    }
+    #[test]
+    fn late_notifications_scroll_without_resizing_an_open_home() {
+        let mut st = state();
+        let ctx = screen(1080.);
+        st.home_list_height = Some(needs(&st));
+        let before = size(&st, ctx);
+        st.notes = notes(40);
+        assert_eq!(size(&st, ctx), before);
+        st.home_list_height = Some(needs(&st));
+        assert!(size(&st, ctx).1 > before.1);
     }
     #[test]
     fn the_list_grows_with_what_waits_in_it() {

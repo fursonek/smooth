@@ -3018,6 +3018,7 @@ impl App {
                 }
                 self.st.day = self.st.today();
                 self.st.unfolded = None;
+                self.st.home_list_height = (self.st.cfg.look.frosted_panels && self.st.cfg.bar.floats() && *w == What::Home).then(|| views::home::needs(&self.st));
                 self.st.now = util::local_now();
             }
             What::Quick(q) => {

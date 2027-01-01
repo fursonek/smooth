@@ -351,6 +351,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Look => &[
             "look.theme",
             "look.glass",
+            "look.frosted_panels",
+            "look.reveal_from_bottom",
             "look.tint",
             "look.shadows",
             "look.corners",
@@ -580,6 +582,12 @@ fn look(l: &mut List) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
+            if cfg.look.glass != Glass::Solid && cfg.bar.floats() {
+                l.toggle(&format!("{} · {}", tr("Glass"), tr("Floating panels")), "", cfg.look.frosted_panels, |c| c.look.frosted_panels ^= true);
+                if cfg.look.frosted_panels && cfg.look.animations != Animations::Off {
+                    l.pick(tr("Motion"), tr("Floating panels"), picks!(cfg.look.reveal_from_bottom, look.reveal_from_bottom; tr("Top") => false, tr("Bottom") => true));
+                }
+            }
             if cfg.look.glass == Glass::Live && st.saving() {
                 l.note(tr("Power is being saved, so the glass is made from the wallpaper for now."));
             }

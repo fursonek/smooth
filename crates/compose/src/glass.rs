@@ -40,6 +40,7 @@ pub enum Backdrop {
 
 pub struct GlassStyle {
     pub backdrop: Backdrop,
+    pub from_bottom: bool,
     /// None at all, if nobody wants one.
     shadow: Option<CompositionNineGridBrush>,
     shadow_reach: f32,
@@ -65,7 +66,7 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { backdrop, from_bottom: false, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
 }
 
@@ -96,6 +97,9 @@ pub struct Shape {
     pub radius: f32,
 }
 
+mod reveal;
+use reveal::Frost;
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -112,6 +116,7 @@ pub struct Glass {
     pub above: ContainerVisual,
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
+    frost_panel: Option<Box<Frost>>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
     bare: Cell<bool>,
@@ -125,6 +130,10 @@ const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
+        Self::panel(gfx, overlay, false)
+    }
+
+    pub fn panel(gfx: &Rc<Gfx>, overlay: (f32, f32), frosted: bool) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
         for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
@@ -173,7 +182,8 @@ impl Glass {
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
 
-        let kids = root.Children()?;
+        let frost_panel = frosted.then(|| Frost::new(c, &root)).transpose()?;
+        let kids = frost_panel.as_ref().map_or(&root, |f| &f.scene).Children()?;
         kids.InsertAtTop(&shadow)?;
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
@@ -192,6 +202,7 @@ impl Glass {
             above,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
+            frost_panel,
             visible: Cell::new(false),
             pressed: Cell::new(false),
             bare: Cell::new(false),
@@ -219,6 +230,11 @@ impl Glass {
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        self.finish_reveal()?;
+        let frosted = self.frost_panel.is_some() && !matches!(s.backdrop, Backdrop::Solid);
+        if let Some(f) = &self.frost_panel {
+            f.reset(matches!(s.backdrop, Backdrop::Live), s.from_bottom);
+        }
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
@@ -260,13 +276,23 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        let (mut top, mut base) = p.tint;
+        if frosted {
+            if p.dark {
+                top = top.alpha(top.a + 0.48 * (1. - top.a));
+                base = base.alpha(base.a + 0.43 * (1. - base.a));
+            }
+            // Concentrate reflected light at the lip, away from text.
+            let lip = top.mix(Color::WHITE, if p.dark { 0.12 } else { 0.38 }).alpha(top.a);
+            tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0., ui_color(lip))?)?;
+        }
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(if frosted { 0.08 } else { 0. }, ui_color(top))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1., ui_color(base))?)?;
         self.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        rim.SetEndPoint(Vector2 { X: if frosted { 0.45 } else { 0. }, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
@@ -315,6 +341,9 @@ impl Glass {
 
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        if self.frost_panel.is_some() && self.target() != s {
+            self.finish_reveal()?;
+        }
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
@@ -362,6 +391,7 @@ impl Glass {
         self.visible.get()
     }
     pub fn show(&self) -> Result<()> {
+        self.finish_reveal()?;
         self.visible.set(true);
         self.fade_until.set(None);
         self.root.SetIsVisible(true)?;
@@ -369,6 +399,7 @@ impl Glass {
         scale(&self.root, None, 1.0, None, Duration::ZERO)
     }
     pub fn hide(&self) -> Result<()> {
+        self.finish_reveal()?;
         self.visible.set(false);
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
@@ -455,9 +486,13 @@ impl Glass {
     }
     /// Finish a `pop_out`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
+        let reveal = self.reveal_end();
+        if reveal.is_some_and(|end| now >= end) {
+            self.finish_reveal()?;
+        }
         match self.fade_until.get() {
             Some(t) if now >= t => self.hide().map(|_| None),
-            other => Ok(other),
+            other => Ok(other.into_iter().chain(reveal.filter(|end| *end > now)).min()),
         }
     }
 }

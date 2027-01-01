@@ -193,6 +193,9 @@ impl Motion {
     pub fn content_out(&self) -> Duration {
         self.time(80.0)
     }
+    pub fn reveal(&self, opening: bool) -> Duration {
+        self.time(if opening { 380.0 } else { 296.0 })
+    }
     pub fn popover(&self) -> Duration {
         self.time(140.0)
     }
