@@ -58,6 +58,13 @@ impl Date {
     pub fn week_start(&self, first: usize) -> Self {
         self.add(-(((self.weekday() + 7 - first) % 7) as i64))
     }
+    /// The number of its week in the year, when weeks begin with that weekday. The first week is the one with January 1, but
+    /// where they begin on Monday the one with most of its days in the new year, as in ISO 8601.
+    pub fn week_number(&self, first: usize) -> i64 {
+        // The year of this day of the week is the one the week belongs to.
+        let of = self.week_start(first).add(if first == 0 { 3 } else { 6 });
+        (of.days() - Self::new(of.y, 1, 1).days()) / 7 + 1
+    }
     pub fn at(&self, minutes: i64) -> i64 {
         self.days() * DAY + minutes * 60
     }
@@ -184,6 +191,15 @@ mod tests {
         assert_eq!([24, 25, 26].map(|d| Date::new(2026, 12, d).week_start(5).d), [19, 19, 26]);
         assert_eq!(Date::new(2026, 1, 31).add_months(1), Date::new(2026, 2, 28));
         assert_eq!(Date::new(2026, 1, 15).add_months(-1), Date::new(2025, 12, 15));
+    }
+    #[test]
+    fn weeks_are_counted_as_the_week_begins() {
+        let n = |y, m, d, first| Date::new(y, m, d).week_number(first);
+        // From Monday: the last days of a year may be in the first week of the next, and the first ones in the last of the year before.
+        assert_eq!([n(2024, 12, 29, 0), n(2024, 12, 30, 0), n(2026, 1, 1, 0), n(2026, 12, 31, 0), n(2027, 1, 3, 0), n(2027, 1, 4, 0)], [52, 1, 1, 53, 53, 1]);
+        // From Sunday or Saturday the first week has January 1.
+        assert_eq!([n(2026, 12, 26, 6), n(2026, 12, 27, 6), n(2027, 1, 2, 6), n(2027, 1, 3, 6)], [52, 1, 1, 2]);
+        assert_eq!([n(2026, 12, 25, 5), n(2026, 12, 26, 5), n(2027, 1, 1, 5), n(2027, 1, 2, 5)], [52, 1, 1, 2]);
     }
     #[test]
     fn a_night_shift_ends_the_next_day() {

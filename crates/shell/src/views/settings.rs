@@ -339,6 +339,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.size",
             "general.clock",
             "general.week",
+            "general.week_numbers",
             "general.calendar",
             "general.second_calendar",
             "general.replace_taskbar",
@@ -537,6 +538,9 @@ fn general(l: &mut List) {
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
     let [monday, saturday, sunday] = [0, 5, 6].map(|w| capital(weekday_alone(w)));
     l.pick(tr("First day of the week"), "", picks!(cfg.general.week, general.week; tr("Automatic") => Week::Auto, &monday => Week::Monday, &saturday => Week::Saturday, &sunday => Week::Sunday));
+    if cfg.general.calendar == Calendar::Gregorian {
+        l.toggle(tr("Week numbers"), tr("Beside the days of the month"), cfg.general.week_numbers, |c| c.general.week_numbers ^= true);
+    }
     let widest = Calendar::ALL.iter().map(|of| l.ui.p.measure(calendar_name(*of), 13.0, 600)).fold(0.0, f32::max);
     l.select(tr("Calendar"), "", calendar_name(cfg.general.calendar), widest, Menu::Calendar);
     // The one in use already is no second one.

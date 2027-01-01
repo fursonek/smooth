@@ -422,6 +422,8 @@ pub struct General {
     pub search_key: bool,
     pub clock: Clock,
     pub week: Week,
+    /// The number of each week beside the days of the month.
+    pub week_numbers: bool,
     /// What months, days and years are counted by.
     pub calendar: Calendar,
     /// Another one, whose days stand below those of the month.
@@ -1099,6 +1101,7 @@ impl Default for General {
             search_key: true,
             clock: Clock::Auto,
             week: Week::Auto,
+            week_numbers: false,
             calendar: Calendar::Gregorian,
             second_calendar: Calendar::Off,
             welcomed: false,
