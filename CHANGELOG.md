@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### Fixed
+
+- Over a game or a program that runs as administrator, Win opens Start and the bar again after you went from Start to another panel,
+  such as the quick settings. Until now every further press only closed the Start menu of Windows.
+
 ## 0.7.1
 
 ### Fixed
