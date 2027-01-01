@@ -313,6 +313,8 @@ pub enum Act {
     StashClear,
     /// Copy the words in a picture.
     Words(String),
+    /// Make another picture of this one.
+    Remake(u64, crate::jobs::Remake),
     /// Look at what is selected in the list with all the room there is, or go back to the list.
     Peek,
     Sort(Sort),

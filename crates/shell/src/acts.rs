@@ -375,6 +375,11 @@ impl App {
                 self.close(true);
                 jobs::words(&self.link, path);
             }
+            Act::Remake(id, how) => {
+                if let Some((StashKind::Image(p), Some(known))) = self.st.stash.get(id).map(|i| (&i.kind, i.picture)) {
+                    jobs::remake(&self.link, p.clone(), known, how);
+                }
+            }
             Act::Peek => self.peek(),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
