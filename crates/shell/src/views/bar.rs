@@ -1506,11 +1506,13 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
-            hint(f, g::KEYBOARD, &l.name, "", wide);
+            // A change of width would replace the moving text layer before the old name could fade.
+            let width = st.keyboard.layouts.iter().map(|l| f.wide(&l.name, 13.5, 600)).fold(0.0, f32::max);
+            hint(f, g::KEYBOARD, &l.name, "", wide, Some(width));
         }
         Pill::Hint => {
             let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
-            hint(f, *glyph, what, how, wide);
+            hint(f, *glyph, what, how, wide, None);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
@@ -1638,7 +1640,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.0)),
         Pill::Keyboard => {
             let l = st.keyboard.layout().map_or("", |l| &l.short);
-            f.add(PILL_H, |ui, r| ui.center(l, r, 14.0, 600, c.text));
+            f.add(PILL_H, |ui, r| language(ui, r, l, 14.0, Align::Center));
         }
         Pill::Hint => sign(f, st.hint.as_ref().map_or(g::BELL, |h| h.glyph)),
         Pill::Shot => sign(f, g::CAMERA),
@@ -1664,20 +1666,30 @@ fn lines(f: &mut Flow, time: &str, date: &str) {
 }
 
 /// What has changed, in the middle of the pill.
-fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
+fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32, language_width: Option<f32>) {
     let c = f.c;
-    let w = f.wide(what, 13.5, 600).min(230.0).ceil() + 1.0;
+    let w = language_width.unwrap_or_else(|| f.wide(what, 13.5, 600)).min(230.0).ceil() + 1.0;
     let more = if how.is_empty() { 0.0 } else { 9.0 + f.wide(how, 12.5, 400).ceil() };
     let side = ((wide - 63.0 - w - more) / 2.0).max(0.0);
     f.gap(16.0 + side);
     f.icon(glyph, 16.0, c.dim);
     f.gap(11.0);
-    f.add(w, |ui, r| ui.text(what, r, 13.5, 600, c.text));
+    f.add(w, |ui, r| {
+        if language_width.is_some() {
+            language(ui, r, what, 13.5, Align::Left);
+        } else {
+            ui.text(what, r, 13.5, 600, c.text);
+        }
+    });
     if more > 0.0 {
         f.gap(8.0);
         f.text(how, 12.5, 400, c.dim);
     }
     f.gap(18.0 + side);
+}
+fn language(ui: &mut Ui, r: Rect, name: &str, size: f32, align: Align) {
+    ui.out.verse = Some((r.center(r.w, 24.0), name.into(), Ui::style(size, 600, ui.c.text, align)));
+    ui.out.verse_down = true;
 }
 /// A line that shows how much, and the number.
 fn level(f: &mut Flow, v: f32, wide: f32) {

@@ -713,8 +713,9 @@ impl Page {
                 // Another theme writes the same words anew.
                 let now = format!("{t}\n{:?}", s.color);
                 if let Some(v) = self.verse.as_mut().filter(|v| v.1 != now) {
-                    let (on, time) = cx.motion.verse();
-                    v.2.show(cx.gfx, k, &t, s, cx.st.rtl, on, time)?;
+                    let down = self.out.verse_down;
+                    let (on, time) = if down { (cx.motion.feedback(), cx.motion.popover()) } else { cx.motion.verse() };
+                    v.2.show(cx.gfx, k, &t, s, cx.st.rtl, down, on, time)?;
                     v.1 = now;
                 }
             }

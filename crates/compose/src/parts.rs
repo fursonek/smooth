@@ -252,7 +252,7 @@ impl Marquee {
     }
 }
 
-/// One line of text that gives way to the next: the old one rises and fades while the new one comes up into its place.
+/// One line of text that gives way to the next: the old one slides and fades while the new one takes its place.
 pub struct Verse {
     pub visual: ContainerVisual,
     line: Option<Layer>,
@@ -270,7 +270,7 @@ impl Verse {
     }
     /// `on` and `time` are the way it moves and fades; without a spring the text is simply replaced. `rtl`: as `Painter::mirror`.
     #[allow(clippy::too_many_arguments)]
-    pub fn show(&mut self, gfx: &Rc<Gfx>, scale: f32, text: &str, style: TextStyle, rtl: bool, on: Option<Spring>, time: Duration) -> Result<()> {
+    pub fn show(&mut self, gfx: &Rc<Gfx>, scale: f32, text: &str, style: TextStyle, rtl: bool, down: bool, on: Option<Spring>, time: Duration) -> Result<()> {
         let size = self.visual.Size()?;
         let kids = self.visual.Children()?;
         let new = gfx.layer()?;
@@ -281,11 +281,11 @@ impl Verse {
         if let Some(old) = self.gone.take() {
             kids.Remove(&old.visual)?;
         }
-        let far = (size.Y * 0.7).round();
+        let far = (size.Y * if down { 0.7 } else { -0.7 }).round();
         let moves = on.filter(|_| self.line.is_some());
         if let Some(old) = self.line.take() {
             if moves.is_some() {
-                go(&old.visual, h!("Offset.Y"), None, -far, moves, Duration::ZERO)?;
+                go(&old.visual, h!("Offset.Y"), None, far, moves, Duration::ZERO)?;
                 fade(&old.visual, None, 0.0, time, Duration::ZERO)?;
                 self.gone = Some(old);
             } else {
@@ -294,7 +294,7 @@ impl Verse {
         }
         kids.InsertAtTop(&new.visual)?;
         if moves.is_some() {
-            go(&new.visual, h!("Offset.Y"), Some(far), 0.0, moves, Duration::ZERO)?;
+            go(&new.visual, h!("Offset.Y"), Some(-far), 0.0, moves, Duration::ZERO)?;
             fade(&new.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
         }
         self.line = Some(new);
