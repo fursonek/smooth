@@ -27,7 +27,7 @@ fn tray(st: &State) -> Vec<usize> {
 }
 /// All that can be pinned, and last those that are hidden.
 fn every_tray(st: &State) -> Vec<usize> {
-    let hidden = |i: &usize| st.tray[*i].available() && st.cfg.bar.tray_hidden.contains(&st.tray[*i].pin_key);
+    let hidden = |i: &usize| st.tray[*i].available() && st.cfg.bar.tray_hidden.iter().any(|k| st.tray[*i].matches_pin(k));
     st.tray_icons().into_iter().chain((0..st.tray.len()).filter(hidden)).collect()
 }
 

@@ -1234,7 +1234,7 @@ impl State {
         if let Some(d) = self.tray_drag.as_ref().filter(|d| d.to != TrayDrop::Keep) {
             d.pins(bar.to_mut());
         }
-        let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key).collect::<Vec<_>>();
+        let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].matches_pin(key)).collect::<Vec<_>>();
         bar.tray_pins.iter().flat_map(of).collect()
     }
     /// The names of the graphics cards. Two of the same model cannot be told apart.
@@ -1247,7 +1247,7 @@ impl State {
     /// All tray icons somebody wants to see, in their order for the panels.
     pub fn tray_icons(&self) -> Vec<usize> {
         let bar = &self.cfg.bar;
-        let mut all: Vec<usize> = (0..self.tray.len()).filter(|i| self.tray[*i].available() && !bar.tray_hidden.contains(&self.tray[*i].pin_key)).collect();
+        let mut all: Vec<usize> = (0..self.tray.len()).filter(|i| self.tray[*i].available() && !bar.tray_hidden.iter().any(|k| self.tray[*i].matches_pin(k))).collect();
         all.sort_by_key(|i| bar.tray_order.iter().position(|k| *k == self.tray[*i].pin_key).unwrap_or(usize::MAX));
         if let Some(TrayDrag { key, to: TrayDrop::Among(there), .. }) = &self.tray_drag {
             let at = |k: &String| all.iter().position(|i| self.tray[*i].pin_key == *k);

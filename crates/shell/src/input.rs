@@ -333,7 +333,7 @@ impl App {
     }
     /// Icons have come or gone: the one on the pointer may be among them, and a panel without any has nothing to show.
     pub fn check_tray(&mut self) {
-        if self.st.tray_drag.as_ref().is_some_and(|d| !self.st.tray.iter().any(|t| t.available() && t.pin_key == d.key)) {
+        if self.st.tray_drag.as_ref().is_some_and(|d| !self.st.tray.iter().any(|t| t.available() && t.matches_pin(&d.key))) {
             win::capture(None);
             self.let_go();
         }
