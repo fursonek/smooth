@@ -1538,6 +1538,15 @@ impl App {
             VK_LEFT | VK_RIGHT if self.nudge(if k == VK_LEFT { -0.05 } else { 0.05 }) => {}
             VK_LEFT => self.go(-1.0, 0.0),
             VK_RIGHT => self.go(1.0, 0.0),
+            // The field of Start is at the top. The other way to the power button leads through all apps.
+            VK_UP if !menu && self.focus.is_none() && self.st.field == Some(Field::Search) => {
+                if let Some((n, slot)) = self.front() {
+                    let p = self.screens[n].surface(slot).and_then(|s| power_button(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
+                    if let Some(p) = p {
+                        self.focus_on(n, slot, p);
+                    }
+                }
+            }
             VK_UP => self.go(0.0, -1.0),
             VK_DOWN => self.go(0.0, 1.0),
             _ => {}
@@ -2437,6 +2446,10 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
+fn power_button<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
+    spots.find_map(|(p, a)| matches!(a, Act::Open(What::Menu(Menu::Power))).then_some(p))
+}
+
 /// What a key for a panel does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
@@ -2536,6 +2549,22 @@ mod tests {
         assert_eq!(first_tray(controls.into_iter()), None);
         let icons = [(Place::Chrome(1), &Act::Tray(3)), (Place::Chrome(2), &Act::Tray(6))];
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
+    }
+
+    #[test]
+    fn start_has_its_power_button_while_nothing_is_typed() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, mut st, ctx) = (Easel::new(), state(), screen(1080.0));
+        let found = |st: &State| {
+            let out = easel.draw(st, ctx, crate::views::start::size(st, ctx), crate::views::start::draw);
+            let p = power_button(out.spots.iter().enumerate().map(|(i, s)| (Place::Chrome(i), &s.act)))?;
+            let Place::Chrome(i) = p else { return None };
+            Some(out.spots[i].label.clone())
+        };
+        assert_eq!(found(&st).as_deref(), Some("Power"));
+        // Here the arrows go through the results.
+        st.drafts.insert(Field::Search, TextBox::new("notes"));
+        assert_eq!(found(&st), None);
     }
 
     #[test]
