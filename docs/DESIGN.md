@@ -530,9 +530,9 @@ question itself has changed the file. Then the icon of the app is shown instead 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
-New ones show in the pill or on a card in a corner. The card lies below whatever is open, and login codes stay in the pill. Whether others see the
-screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens that show the same, and programs that
-take the picture through it. Those that take it from the graphics card go unnoticed.
+New ones show in the pill or on a card in a corner or at the top in the middle. The card lies below whatever is open, and login codes stay in the
+pill. Whether others see the screen is only asked when there is something to tell (`platform/privacy.rs`): Windows knows about presentations, screens
+that show the same, and programs that take the picture through it. Those that take it from the graphics card go unnoticed.
 
 All banners of Windows share one window. To hide them, it is moved below the screens each time it shows (`platform/wins.rs`). Windows gives it a new
 place for the next one, so there is nothing to undo, however Smooth ends. A banner with something to answer keeps its place, and so does one that no
