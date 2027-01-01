@@ -15,6 +15,7 @@ use smooth_core::removal::Remove;
 use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::tasks::{show_desktop, Desktop};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
@@ -106,8 +107,25 @@ impl App {
     }
     pub fn show_desktop(&mut self) {
         self.close(false);
+        // Another program in place of Explorer has no taskbar of Explorer's to ask.
         if !taskbar::toggle_desktop() {
-            self.say(tr("Show desktop"), tr("That did not work"));
+            self.clear_desktop();
+        }
+    }
+    /// What Explorer does on "Show desktop", by hand.
+    fn clear_desktop(&mut self) {
+        let here = |h: isize| wins::exists(h) && !wins::elsewhere(h);
+        let open: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).filter(|h| here(*h) && !wins::minimized(*h)).collect();
+        self.away.retain(|h| here(*h) && wins::minimized(*h));
+        match show_desktop(&mut self.away, &open) {
+            Desktop::Clear(all) => all.into_iter().for_each(wins::minimize),
+            Desktop::Back(all) => {
+                let front = all.last().copied();
+                all.into_iter().for_each(wins::restore);
+                if let Some(h) = front {
+                    wins::front(h);
+                }
+            }
         }
     }
     /// Does something with the virtual desktops, or says that Windows did not take it.

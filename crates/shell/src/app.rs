@@ -423,6 +423,8 @@ pub struct App {
     /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
     /// are on another virtual desktop.
     pub recent: Vec<isize>,
+    /// The windows "Show desktop" put away itself, front to back.
+    pub away: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -615,6 +617,7 @@ impl App {
             switch_all: vec![],
             activation: None,
             recent: vec![],
+            away: vec![],
             pasting: None,
             flight: None,
             shots: Default::default(),

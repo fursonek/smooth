@@ -16,6 +16,24 @@ pub struct Task {
     pub pinned: bool,
 }
 
+/// What "Show desktop" does where Explorer has no taskbar that could do it.
+#[derive(Debug, PartialEq)]
+pub enum Desktop {
+    /// Minimize these, front to back.
+    Clear(Vec<isize>),
+    /// Bring these back, the one that was in front last.
+    Back(Vec<isize>),
+}
+/// `open` are the windows in sight, front to back. `away` are those put away before that are still away; it is updated.
+pub fn show_desktop(away: &mut Vec<isize>, open: &[isize]) -> Desktop {
+    if open.is_empty() {
+        return Desktop::Back(std::mem::take(away).into_iter().rev().collect());
+    }
+    away.retain(|h| !open.contains(h));
+    away.splice(0..0, open.iter().copied());
+    Desktop::Clear(open.to_vec())
+}
+
 /// `order` is the user's arrangement and survives between calls; new apps go to its end.
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
@@ -440,6 +458,18 @@ pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn show_desktop_brings_back_what_it_put_away() {
+        let mut away = vec![];
+        assert_eq!(show_desktop(&mut away, &[1, 2]), Desktop::Clear(vec![1, 2]));
+        assert_eq!(show_desktop(&mut away, &[]), Desktop::Back(vec![2, 1]));
+        assert_eq!(show_desktop(&mut away, &[]), Desktop::Back(vec![]));
+        // One opened meanwhile goes in front of those already away.
+        show_desktop(&mut away, &[1, 2]);
+        assert_eq!(show_desktop(&mut away, &[3]), Desktop::Clear(vec![3]));
+        assert_eq!(show_desktop(&mut away, &[]), Desktop::Back(vec![2, 1, 3]));
+    }
 
     #[test]
     fn alt_tab_goes_back_to_a_window_that_is_out_of_sight() {

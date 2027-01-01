@@ -647,6 +647,14 @@ pub fn minimize(h: isize) {
         }
     }
 }
+/// Bring back a minimized window, maximized if it was.
+pub fn restore(h: isize) {
+    unsafe {
+        if !ShowWindowAsync(hwnd(h), SW_RESTORE).as_bool() {
+            let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        }
+    }
+}
 /// Win+Up and Win+Down, for a window that has the buttons for it.
 pub fn resize(h: isize, up: bool) {
     unsafe {
