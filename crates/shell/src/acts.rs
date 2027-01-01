@@ -794,7 +794,7 @@ impl App {
         self.turn_to(id, &w);
     }
     /// The same for some windows, front to back, and the picture they share.
-    fn turn_to(&mut self, id: &str, w: &[isize]) {
+    pub(super) fn turn_to(&mut self, id: &str, w: &[isize]) {
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
         match front.filter(|_| !away) {

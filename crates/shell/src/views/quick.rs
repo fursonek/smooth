@@ -304,6 +304,7 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
     let s = ui.spot(r, &pair(title, sub), 17.0, act);
     s.role = role;
     s.alt = page(t);
+    s.tile = Some(t);
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
     ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
@@ -312,7 +313,7 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
     if let Some(m) = more {
         let b = a.cut_right(22.0);
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &pair(title, tr("more")), 17.0, m);
+        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &pair(title, tr("more")), 17.0, m).tile = Some(t);
     }
     ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
@@ -335,6 +336,7 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
     ui.center(short, name, size, 400, if lit { c.on_accent } else { c.dim });
     let s = ui.spot(r, label, 15.0, act);
     s.alt = page(t);
+    s.tile = Some(t);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
@@ -348,7 +350,36 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
+/// Paint a Quick Settings tile on its own layer (used for the lifted ghost and gliding neighbors).
+pub fn paint_tile(ui: &mut Ui, r: Rect, t: Tile) {
+    if t.wide() {
+        paint_wide(ui, r, t);
+    } else {
+        paint_small(ui, r, t);
+    }
+}
+
+fn tile_placeholder(ui: &mut Ui, r: Rect, t: Tile, dragged: Tile) {
+    let rad = if t.wide() { 17.0 } else { 15.0 };
+    if t == dragged {
+        ui.p.fill(r, rad, ui.c.track.alpha(0.45));
+        ui.p.stroke(r, rad, 1.5, ui.c.accent.alpha(0.65));
+    }
+    // Keep the hit target so dragging onto this slot continues to work while its layer glides.
+    let s = ui.spot(r, tile(t).1, rad, Act::None);
+    s.glow = None;
+    s.tile = Some(t);
+}
+
 fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
+    ui.out.quick_tiles.push((t, r));
+    if let Some(d) = ui.st.quick_drag.filter(|d| d.wide() == t.wide()) {
+        return tile_placeholder(ui, r, t, d);
+    }
+    paint_wide(ui, r, t);
+}
+
+fn paint_wide(ui: &mut Ui, r: Rect, t: Tile) {
     let st = ui.st;
     let n = &st.net;
     let open = |q: Quick| Act::Open(What::Quick(q));
@@ -401,6 +432,14 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
 }
 
 fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
+    ui.out.quick_tiles.push((t, r));
+    if let Some(d) = ui.st.quick_drag.filter(|d| d.wide() == t.wide()) {
+        return tile_placeholder(ui, r, t, d);
+    }
+    paint_small(ui, r, t);
+}
+
+fn paint_small(ui: &mut Ui, r: Rect, t: Tile) {
     let (st, dark) = (ui.st, ui.c.dark);
     let (mut glyph, mut name) = tile(t);
     let (on, act) = match t {
@@ -982,5 +1021,16 @@ mod tests {
         let (area, whole) = out.body.unwrap();
         let list = easel.draw(&st, ctx, (area.w, whole), |ui| body(ui, Quick::Main));
         assert!(area.h < whole && list.spots.last().unwrap().r.bottom() == whole);
+    }
+    #[test]
+    fn quick_settings_tiles_are_draggable() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        st.cfg.quick.tiles = vec![Tile::Network, Tile::Bluetooth, Tile::Sound, Tile::Power, Tile::Quiet, Tile::Focus];
+        let ctx = screen(1080.0);
+        let out = Easel::new().draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        for t in [Tile::Network, Tile::Bluetooth, Tile::Sound, Tile::Power, Tile::Quiet, Tile::Focus] {
+            assert!(out.spots.iter().any(|s| s.tile == Some(t)), "missing drag target for {t:?}");
+        }
     }
 }

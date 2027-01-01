@@ -15,6 +15,14 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Win+Ctrl+1…9: switch to the last active window of that app.
+    AppLast(usize),
+    /// Win+Alt+1…9: open the menu (jump list) of that app.
+    AppMenu(usize),
+    /// Win+T / Win+Shift+T: cycle through apps on the bar.
+    CycleApps(bool),
+    /// Win+Alt+D: open the clock and calendar.
+    Calendar,
     Quick,
     /// Win+X: the tools of the system.
     System,
@@ -338,9 +346,28 @@ impl Machine {
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
-                self.kept = true;
-                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
+            if !self.alt && ctrl && !self.shift && on.win {
+                let k = match vk {
+                    0x56 => Some(Key::Sound),
+                    0x31..=0x39 => Some(Key::AppLast(vk as usize - 0x31)),
+                    _ => None,
+                };
+                if let Some(k) = k {
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+                }
+            }
+            if self.alt && !ctrl && !self.shift && on.win {
+                let k = match vk {
+                    0x44 => Some(Key::Calendar),
+                    0x31..=0x39 => Some(Key::AppMenu(vk as usize - 0x31)),
+                    _ => None,
+                };
+                if let Some(k) = k {
+                    self.kept = true;
+                    self.alt_kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
+                }
             }
             if !self.alt && !ctrl {
                 let k = match vk {
@@ -349,6 +376,7 @@ impl Machine {
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
+                    0x54 => Some(Key::CycleApps(self.shift)),
                     0x58 if !self.shift => Some(Key::System),
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
@@ -400,7 +428,7 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     if shift {
         matches!(v, VK_S | VK_LEFT | VK_RIGHT)
     } else {
-        matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
+        matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_TAB | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
     }
 }
 
@@ -772,6 +800,21 @@ mod tests {
         assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::App(2, false)) });
         assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
         assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+    }
+    #[test]
+    fn extra_taskbar_shortcuts() {
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LCONTROL.0, true), (0x32, true), (0x32, false), (VK_LCONTROL.0, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::AppLast(1)) });
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LMENU.0, true), (0x34, true), (0x34, false), (VK_LMENU.0, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::AppMenu(3)) });
+        assert!(v[4].mask, "Alt release is masked after Win+Alt+number");
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LMENU.0, true), (0x44, true), (0x44, false), (VK_LMENU.0, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::Calendar) });
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x54, true), (0x54, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::CycleApps(false)) });
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (0x54, true), (0x54, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::CycleApps(true)) });
+        assert_eq!(run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (0x54, true)])[1], Verdict::default());
     }
     #[test]
     fn win_x_opens_one_menu_and_no_start() {

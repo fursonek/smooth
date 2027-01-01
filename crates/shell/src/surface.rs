@@ -88,6 +88,25 @@ impl Drop for DragIcon {
     }
 }
 
+/// A Quick Settings tile lifted onto its own compositor layer so it tracks the pointer smoothly.
+pub struct QuickGhost {
+    host: ContainerVisual,
+    layer: Layer,
+    grip: (f32, f32),
+}
+
+impl QuickGhost {
+    pub fn move_to(&self, x: f32, y: f32, scale: f32) {
+        let _ = self.layer.visual.SetOffset(Vector3 { X: ((x - self.grip.0) * scale).round(), Y: ((y - self.grip.1) * scale).round(), Z: 0.0 });
+    }
+}
+
+impl Drop for QuickGhost {
+    fn drop(&mut self) {
+        let _ = self.host.Children().and_then(|c| c.Remove(&self.layer.visual));
+    }
+}
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
     clip: ContainerVisual,
@@ -471,6 +490,8 @@ pub struct Page {
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
     sprites: HashMap<String, Live>,
+    /// Live layers for Quick Settings tiles gliding to new slots during a drag.
+    quick_layers: HashMap<smooth_core::config::Tile, (Layer, Rect)>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
@@ -507,6 +528,7 @@ impl Page {
             marquee: None,
             verse: None,
             sprites: HashMap::new(),
+            quick_layers: HashMap::new(),
             gone: vec![],
             turned: false,
             held: None,
@@ -604,6 +626,7 @@ impl Page {
         self.out = out;
         self.parts(cx, soft)?;
         self.sprites(cx)?;
+        self.moving_quick_tiles(cx)?;
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
         self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
@@ -920,12 +943,67 @@ impl Page {
         Ok(())
     }
 
+    fn moving_quick_tiles(&mut self, cx: &Cx) -> Result<()> {
+        let kids = self.above.Children()?;
+        let mut old = std::mem::take(&mut self.quick_layers);
+        if let Some(dragged) = cx.st.quick_drag {
+            for &(t, cell) in &self.out.quick_tiles {
+                if t == dragged || t.wide() != dragged.wide() {
+                    continue;
+                }
+                let r = px(cell, cx.scale);
+                let previous = old.remove(&t);
+                let fresh = previous.is_none();
+                let (layer, prev) = match previous {
+                    Some(l) => l,
+                    None => {
+                        let l = cx.gfx.layer()?;
+                        kids.InsertAtBottom(&l.visual)?;
+                        glide(&l.visual, r.x, r.y, None)?;
+                        (l, r)
+                    }
+                };
+                if fresh || layer.stale() || prev.w != r.w || prev.h != r.h {
+                    layer.paint(cell.w, cell.h, cx.scale, |p| {
+                        let mut ui = Ui::new(p, cx.st, cx.ctx);
+                        let area = ui.p.area();
+                        views::quick::paint_tile(&mut ui, area, t);
+                    })?;
+                }
+                if prev != r {
+                    glide(&layer.visual, r.x, r.y, cx.motion.follow())?;
+                }
+                self.quick_layers.insert(t, (layer, r));
+            }
+        }
+        for (layer, _) in old.into_values() {
+            kids.Remove(&layer.visual)?;
+        }
+        Ok(())
+    }
+
     pub fn drag_icon(&self, cx: &Cx, tile: &smooth_core::start::Tile) -> Result<DragIcon> {
         let layer = cx.gfx.layer()?;
         layer.paint(DRAG_SIZE, DRAG_SIZE, cx.scale, |p| views::start::drag_icon(&Ui::new(p, cx.st, cx.ctx), tile))?;
         layer.visual.SetOpacity(0.85)?;
         self.above.Children()?.InsertAtTop(&layer.visual)?;
         Ok(DragIcon { host: self.above.clone(), layer })
+    }
+
+    pub fn quick_ghost(&self, cx: &Cx, tile: smooth_core::config::Tile, r: Rect, grip: (f32, f32)) -> Result<QuickGhost> {
+        let layer = cx.gfx.layer()?;
+        layer.paint(r.w, r.h, cx.scale, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            let area = ui.p.area();
+            views::quick::paint_tile(&mut ui, area, tile);
+        })?;
+        let pr = px(r, cx.scale);
+        layer.visual.SetCenterPoint(Vector3 { X: pr.w / 2.0, Y: pr.h / 2.0, Z: 0.0 })?;
+        layer.visual.SetOpacity(0.94)?;
+        glide(&layer.visual, pr.x, pr.y, None)?;
+        scale(&layer.visual, Some(1.0), 1.05, cx.motion.bounce(), Duration::ZERO)?;
+        self.above.Children()?.InsertAtTop(&layer.visual)?;
+        Ok(QuickGhost { host: self.above.clone(), layer, grip })
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
