@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, Hide};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -180,9 +180,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
+            let screen = st.key(ctx.monitor).to_owned();
+            let hides = st.hide_on(ctx.monitor) != Hide::Never;
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                i(if hides { g::CHECK } else { NONE }, tr("Hide by itself"), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.toggle_hide(&screen)))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),

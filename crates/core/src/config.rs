@@ -616,6 +616,15 @@ impl Bar {
     pub fn hide_on(&self, screen: &str) -> Hide {
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
     }
+    /// Let the bar of a screen hide by itself, or keep it there. A screen with a choice of its own changes only that one.
+    pub fn toggle_hide(&mut self, screen: &str) {
+        let to = if self.hide_on(screen) == Hide::Never { Hide::Always } else { Hide::Never };
+        if self.screens.get(screen).is_some_and(|s| s.hide.is_some()) {
+            self.on_screen(screen, |s| s.hide = Some(to));
+        } else {
+            self.hide = to;
+        }
+    }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
         self.screens.get(screen).is_none_or(|s| !s.without.contains(&i))
@@ -1840,6 +1849,21 @@ mod tests {
         }
         custom.put(Disk, Some(Zone::Left));
         assert_eq!(custom.layout(), None);
+    }
+    #[test]
+    fn the_bar_hides_where_it_was_told_to() {
+        let mut b = Bar::default();
+        b.toggle_hide("desk");
+        assert_eq!((b.hide, b.screens.len()), (Hide::Always, 0));
+        b.hide = Hide::Covered;
+        b.toggle_hide("desk");
+        assert_eq!(b.hide, Hide::Never, "either way of hiding is switched off");
+        // One screen goes its own way, and the others stay as they are.
+        b.on_screen("tv", |s| s.hide = Some(Hide::Always));
+        b.toggle_hide("tv");
+        assert_eq!((b.hide, b.hide_on("tv")), (Hide::Never, Hide::Never));
+        b.toggle_hide("tv");
+        assert_eq!((b.hide, b.hide_on("tv"), b.hide_on("desk")), (Hide::Never, Hide::Always, Hide::Never));
     }
     #[test]
     fn a_bar_on_some_screens() {
