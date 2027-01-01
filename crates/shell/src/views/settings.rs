@@ -371,6 +371,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.apps_on",
             "bar.floating_panels",
             "bar.hide",
+            "bar.hide_delay_ms",
+            "bar.reveal_delay_ms",
             "bar.edge_glow",
             "bar.line",
             "bar.on_alert",
@@ -647,6 +649,12 @@ fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
     let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
     l.pick(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items.map(|(name, h)| (name, now == h, set(h))));
 }
+fn bar_delays(l: &mut List, screen: Option<&str>) {
+    let bar = &l.ui.st.cfg.bar;
+    let (hide, reveal) = bar.delays_on(screen.unwrap_or_default());
+    l.amount(tr("Hide delay"), &format!("{hide} ms"), hide as f32 / Bar::HIDE_DELAY_MAX as f32, Slide::HideDelay(screen.map(str::to_owned)));
+    l.amount(tr("Show delay at the edge"), &format!("{reveal} ms"), reveal as f32 / Bar::REVEAL_DELAY_MAX as f32, Slide::RevealDelay(screen.map(str::to_owned)));
+}
 fn hiding_note(l: &mut List, now: Hide) {
     match now {
         Hide::Never => {}
@@ -667,6 +675,9 @@ fn bar(l: &mut List) {
                 Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.hide = (h != all).then_some(h)))
             });
             hiding_note(l, now);
+            if now != Hide::Never {
+                bar_delays(l, Some(&key));
+            }
         }
         return;
     }
@@ -688,6 +699,7 @@ fn bar(l: &mut List) {
     }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+        bar_delays(l, None);
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);

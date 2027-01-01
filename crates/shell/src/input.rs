@@ -143,6 +143,12 @@ impl App {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping {
                     if let Some(n) = self.index(h) {
+                        let id = self.screens[n].m.id;
+                        self.cancel(Tick::Reveal(id));
+                        if self.revealed == Some(id) && self.st.delays_on(id).0 != 0 {
+                            // Give the pointer time to cross the narrow margin outside the input window.
+                            self.after(Tick::Look, 30);
+                        }
                         self.point(n, None);
                     }
                 }
@@ -168,18 +174,28 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        let id = self.screens[n].m.id;
+        if self.screens[n].side == Side::Here {
+            if self.waiting(Tick::Hide(id)) {
+                self.aside();
+            }
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
-        if !self.at_edge(&self.screens[n]) {
+        let reveal = Tick::Reveal(id);
+        if self.covered.contains(&id) || !self.at_edge(&self.screens[n]) {
+            self.cancel(reveal);
+            return;
+        }
+        if self.waiting(reveal) {
             return;
         }
         if self.st.cfg.bar.edge_glow {
             let at = self.screens[n].along(self.last);
             self.screens[n].touched(self.motion, at);
         }
-        self.after(Tick::Reveal, 30);
+        let (_, delay) = self.st.delays_on(id);
+        self.after(reveal, delay.into());
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -950,6 +966,24 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::HideDelay(screen) => self.set(|c| {
+                let ms = (v * 100.0).round() as u32 * (Bar::HIDE_DELAY_MAX / 100);
+                if let Some(key) = screen {
+                    let all = c.bar.hide_delay_ms;
+                    c.bar.on_screen(key, |s| s.hide_delay_ms = (ms != all).then_some(ms));
+                } else {
+                    c.bar.hide_delay_ms = ms;
+                }
+            }),
+            Slide::RevealDelay(screen) => self.set(|c| {
+                let ms = (v * 100.0).round() as u32 * (Bar::REVEAL_DELAY_MAX / 100);
+                if let Some(key) = screen {
+                    let all = c.bar.reveal_delay_ms;
+                    c.bar.on_screen(key, |s| s.reveal_delay_ms = (ms != all).then_some(ms));
+                } else {
+                    c.bar.reveal_delay_ms = ms;
+                }
+            }),
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {
@@ -2271,6 +2305,7 @@ impl App {
                 self.cancel(Tick::Unhover);
             }
             None => {
+                self.cancel(Tick::Reveal(self.screens[n].m.id));
                 self.point(n, None);
                 self.dropping = false;
                 self.after(Tick::Unhover, 350)
