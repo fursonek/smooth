@@ -3225,7 +3225,7 @@ impl App {
         match e {
             tray::Event::Icons(mut v) => {
                 // Without words of its own, an icon goes by the name of its program.
-                for i in v.iter_mut().filter(|i| i.available() && i.tip.trim().is_empty()) {
+                for i in v.iter_mut().filter(|i| i.listed() && i.tip.trim().is_empty()) {
                     i.tip = self.st.app_name(&self.app_behind(i));
                 }
                 let blank = |i: &tray::Icon| i.image.as_ref().is_some_and(|p| p.bgra.iter().all(|b| *b == 0));

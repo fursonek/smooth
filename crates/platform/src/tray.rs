@@ -33,6 +33,13 @@ pub struct Icon {
 }
 
 impl Icon {
+    /// Icons shown in the background area and the pin chooser. Hiding by the program
+    /// does not remove a background app from where users look for it.
+    pub fn listed(&self) -> bool {
+        !self.of_windows() && self.image.is_some()
+    }
+
+    /// Icons that may stand on the pinned bar.
     pub fn available(&self) -> bool {
         !self.hidden && !self.of_windows() && self.image.is_some()
     }
@@ -188,9 +195,117 @@ const ADD: u32 = 0;
 const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
+const MAX_ICONS: usize = 256;
+
+/// Last picture and metadata of icons that were removed, in case the same icon comes back
+/// without them (some programs, such as WeChat, delete and re-add their icon around window changes).
+#[derive(Default)]
+struct RetiredCache {
+    entries: Vec<Retired>,
+}
+struct Retired {
+    pin_key: String,
+    image: Option<std::sync::Arc<Pixels>>,
+    tip: String,
+    callback: u32,
+    version: u32,
+}
+const RETIRED_MAX: usize = 64;
+impl RetiredCache {
+    fn remember(&mut self, icon: &Icon) {
+        if icon.image.is_none() && icon.tip.is_empty() && icon.callback == 0 && icon.version == 0 {
+            return;
+        }
+        self.entries.retain(|e| e.pin_key != icon.pin_key);
+        if self.entries.len() >= RETIRED_MAX {
+            self.entries.remove(0);
+        }
+        self.entries.push(Retired { pin_key: icon.pin_key.clone(), image: icon.image.clone(), tip: icon.tip.clone(), callback: icon.callback, version: icon.version });
+    }
+
+    /// Fill only empty fields; live values always win.
+    fn restore(&self, icon: &mut Icon) -> bool {
+        let Some(old) = self.entries.iter().rev().find(|e| e.pin_key == icon.pin_key) else { return false };
+        let mut changed = false;
+        if icon.image.is_none() && old.image.is_some() {
+            icon.image = old.image.clone();
+            changed = true;
+        }
+        if icon.tip.is_empty() && !old.tip.is_empty() {
+            icon.tip = old.tip.clone();
+            changed = true;
+        }
+        if icon.callback == 0 && old.callback != 0 {
+            icon.callback = old.callback;
+            changed = true;
+        }
+        if icon.version == 0 && old.version != 0 {
+            icon.version = old.version;
+            changed = true;
+        }
+        changed
+    }
+}
+
+/// `NIM_SETVERSION` can arrive before `NIM_ADD`. Keep it so the icon still speaks version 4.
+#[derive(Default)]
+struct PendingVersions {
+    entries: Vec<PendingVersion>,
+}
+struct PendingVersion {
+    guid: u128,
+    hwnd: isize,
+    uid: u32,
+    version: u32,
+}
+const PENDING_VERSIONS_MAX: usize = 64;
+impl PendingVersions {
+    fn remember(&mut self, r: &Request) {
+        let guid = r.named();
+        let same = |e: &PendingVersion| {
+            if guid != 0 {
+                e.guid == guid
+            } else {
+                e.guid == 0 && e.hwnd == r.hwnd && e.uid == r.uid
+            }
+        };
+        if let Some(e) = self.entries.iter_mut().find(|e| same(e)) {
+            e.version = r.version;
+            return;
+        }
+        if self.entries.len() >= PENDING_VERSIONS_MAX {
+            self.entries.remove(0);
+        }
+        self.entries.push(PendingVersion { guid, hwnd: r.hwnd, uid: r.uid, version: r.version });
+    }
+
+    fn take(&mut self, icon: &Icon) -> Option<u32> {
+        let at = self.entries.iter().position(|e| if e.guid != 0 { e.guid == icon.guid } else { icon.guid == 0 && e.hwnd == icon.hwnd && e.uid == icon.uid })?;
+        Some(self.entries.remove(at).version)
+    }
+}
+
+#[derive(Default)]
+struct IconLedger {
+    retired: RetiredCache,
+    versions: PendingVersions,
+}
+
+/// An icon still without a picture after its request; ask its window outside the host borrow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FallbackIcon {
+    pin_key: String,
+    hwnd: isize,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Applied {
+    changed: bool,
+    fallback: Option<FallbackIcon>,
+}
 
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon)) -> Option<bool> {
+fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, ledger: &mut IconLedger, removed: impl FnOnce(Icon)) -> Option<Applied> {
     let guid = r.named();
     // A program may have an icon named by GUID and one by number, with the same number in both. Only when a change fits none
     // of them is it for the one whose GUID was left out this time.
@@ -198,17 +313,31 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same));
     match r.what {
         DELETE => at.map(|i| {
-            removed(list.remove(i));
-            true
+            let old = list.remove(i);
+            ledger.retired.remember(&old);
+            removed(old);
+            Applied { changed: true, fallback: None }
         }),
-        SETVERSION => at.map(|i| {
-            // Clicks are sent from a copy of the list, which has to learn it too.
-            std::mem::replace(&mut list[i].version, r.version) != r.version
-        }),
+        SETVERSION => match at {
+            Some(i) => {
+                let _ = ledger.versions.take(&list[i]);
+                // Clicks are sent from a copy of the list, which has to learn it too.
+                let changed = std::mem::replace(&mut list[i].version, r.version) != r.version;
+                Some(Applied { changed, fallback: None })
+            }
+            None => {
+                ledger.versions.remember(r);
+                None
+            }
+        },
         ADD | MODIFY => {
             if r.what == MODIFY && at.is_none() {
                 return None;
             }
+            if at.is_none() && list.len() >= MAX_ICONS {
+                return None;
+            }
+            let created = at.is_none();
             let i = at.unwrap_or_else(|| {
                 list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, guid != 0), ..Default::default() });
                 list.len() - 1
@@ -230,26 +359,35 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 // No picture is one half of blinking. The icon keeps its place until the other half comes.
                 if let (0, Some(p)) = (r.hicon, &mut o.image) {
                     std::sync::Arc::make_mut(p).bgra.fill(0);
-                } else if let Some(p) = image(r.hicon) {
-                    if o.image.as_deref() != Some(&p) {
-                        o.image = Some(p.into());
+                } else if r.hicon != 0 {
+                    if let Some(p) = image(r.hicon) {
+                        if o.image.as_deref() != Some(&p) {
+                            o.image = Some(p.into());
+                        }
                     }
                 }
             }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
                 o.hidden = r.state & NIS_HIDDEN.0 != 0;
             }
-            Some(before != list[i] || at.is_none())
+            ledger.retired.restore(o);
+            if o.version == 0 {
+                if let Some(v) = ledger.versions.take(o) {
+                    o.version = v;
+                }
+            }
+            let fallback = (o.image.is_none() && r.flags & NIF_ICON.0 != 0 && o.hwnd != 0).then(|| FallbackIcon { pin_key: o.pin_key.clone(), hwnd: o.hwnd });
+            Some(Applied { changed: before != list[i] || created, fallback })
         }
-        _ => Some(false),
+        _ => Some(Applied::default()),
     }
 }
 
 /// A program that was running before us sent its icon to Explorer, and may from then on only change it. Such a change can say
 /// all there is to know, and then the icon is taken over.
-fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> bool {
+fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, ledger: &mut IconLedger) -> Option<Applied> {
     let all = NIF_MESSAGE.0 | NIF_ICON.0;
-    r.hwnd != 0 && r.flags & all == all && apply(list, &Request { what: ADD, ..r.clone() }, image, drop) == Some(true)
+    (r.hwnd != 0 && r.flags & all == all).then(|| apply(list, &Request { what: ADD, ..r.clone() }, image, ledger, drop)).flatten()
 }
 
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
@@ -308,10 +446,30 @@ impl Restart {
 }
 
 /// While Explorer's window is in front, icons go there and never reach us. Afterwards the programs without an
-/// icon here are asked again. Those that have one are left alone: they would take it away and add it again.
+/// icon here are asked again. Only icons with a picture count as present: a blank placeholder must not silence the ask.
 fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
-    let known: Vec<u32> = icons.iter().map(|i| pid(i.hwnd)).chain([std::process::id()]).collect();
+    let known: Vec<u32> = icons.iter().filter(|i| i.listed()).map(|i| pid(i.hwnd)).chain([std::process::id()]).collect();
     windows.into_iter().filter(|w| !known.contains(&pid(*w))).collect()
+}
+
+/// After Smooth regained precedence from Explorer, ask missing owners and refresh known callbacks once.
+fn reask_after_raise(pending: Vec<isize>, missing: impl IntoIterator<Item = isize>, known: impl IntoIterator<Item = isize>, ours: u32, explorer: u32, pid: impl Fn(isize) -> u32) -> Vec<isize> {
+    let mut out = pending;
+    let mut push = |w: isize| {
+        if !out.contains(&w) {
+            out.push(w);
+        }
+    };
+    for w in missing {
+        push(w);
+    }
+    for w in known {
+        let p = pid(w);
+        if p != 0 && p != ours && p != explorer {
+            push(w);
+        }
+    }
+    out
 }
 
 /// How often each window was asked for its icon. Most programs never had one, so there has to be an end to it. What is new
@@ -368,6 +526,7 @@ fn put_progress(all: &mut HashMap<isize, Progress>, window: isize, m: u32, l: is
 
 struct Host {
     icons: Vec<Icon>,
+    ledger: IconLedger,
     badges: Badges,
     progress: HashMap<isize, Progress>,
     post: Post<Event>,
@@ -679,13 +838,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut ok = through;
                 let mut events = vec![];
                 let mut ask = vec![];
+                let mut fallback = None;
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
                     let image = |i| image::from_hicon(HICON(i as _));
-                    match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
-                        Some(changed) => {
+                    let result = {
+                        let Host { icons, ledger, restart, .. } = &mut *host;
+                        apply(icons, &r, image, ledger, |i| restart.remember(&i, window_pid))
+                    };
+                    match result {
+                        Some(a) => {
                             ok = LRESULT(1);
-                            if changed {
+                            fallback = a.fallback;
+                            if a.changed {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                         }
@@ -693,8 +858,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         // may add it in the proper way, with all we cannot learn from a change.
                         None if r.what == MODIFY && through.0 != 0 => {
                             ok = LRESULT(0);
-                            if adopt(&mut host.icons, &r, image) {
-                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                            let adopted = {
+                                let Host { icons, ledger, .. } = &mut *host;
+                                adopt(icons, &r, image, ledger)
+                            };
+                            if let Some(a) = adopted {
+                                fallback = a.fallback;
+                                if a.changed {
+                                    events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                                }
                             }
                             if host.asked.again(r.hwnd) {
                                 ask.push(r.hwnd);
@@ -709,6 +881,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         events.push((host.post.clone(), Event::Balloon { hwnd, title: r.title.clone(), body: r.info.clone(), icon }));
                     }
                 });
+                if let Some(fb) = fallback {
+                    if let Some(p) = crate::wins::icon(fb.hwnd) {
+                        let found = HOST.with_borrow_mut(|host| {
+                            let host = host.as_mut()?;
+                            let icon = host.icons.iter_mut().find(|i| i.pin_key == fb.pin_key && i.image.is_none())?;
+                            icon.image = Some(std::sync::Arc::new(p));
+                            Some((host.post.clone(), host.icons.clone()))
+                        });
+                        if let Some((p, icons)) = found {
+                            p(Event::Icons(icons));
+                        }
+                    }
+                }
                 for (p, e) in events {
                     p(e);
                 }
@@ -762,8 +947,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     if back {
-                        let more = host.asked.missing(owners(), &host.icons, window_pid);
-                        ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
+                        let missing = host.asked.missing(owners(), &host.icons, window_pid);
+                        ask = reask_after_raise(std::mem::take(&mut ask), missing, host.icons.iter().filter(|i| i.listed()).map(|i| i.hwnd), std::process::id(), window_pid(bar), window_pid);
                     }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
@@ -799,7 +984,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host { icons: vec![], ledger: IconLedger::default(), badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1013,10 +1198,17 @@ mod tests {
         }
         b
     }
+    fn changed(o: Option<Applied>) -> Option<bool> {
+        o.map(|a| a.changed)
+    }
+    fn go_apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, ledger: &mut IconLedger, removed: impl FnOnce(Icon)) -> Option<bool> {
+        changed(apply(list, r, image, ledger, removed))
+    }
     #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let mut ledger = IconLedger::default();
+        let mut go = |l: &mut Vec<Icon>, b: Vec<u8>| changed(apply(l, &parse(&b).unwrap(), |_| None, &mut ledger, drop));
         assert_eq!(go(&mut l, wire(MODIFY, 7, 5, "x")), None, "changing an unknown icon fails");
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
@@ -1032,13 +1224,14 @@ mod tests {
     #[test]
     fn a_change_that_says_everything_brings_the_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, flags| adopt(l, &parse(&wire(MODIFY, 7, flags, "x")).unwrap(), |_| None);
+        let mut ledger = IconLedger::default();
+        let mut go = |l: &mut Vec<Icon>, flags| adopt(l, &parse(&wire(MODIFY, 7, flags, "x")).unwrap(), |_| None, &mut ledger).is_some_and(|a| a.changed);
         assert!(!go(&mut l, NIF_TIP.0 | NIF_MESSAGE.0), "no picture");
         assert!(!go(&mut l, NIF_TIP.0 | NIF_ICON.0), "nobody to tell about clicks");
         assert!(l.is_empty());
         assert!(go(&mut l, 7));
         assert_eq!((l[0].uid, l[0].callback, l[0].tip.as_str()), (7, 1234, "x"));
-        assert_eq!(apply(&mut l, &parse(&wire(ADD, 7, 7, "x")).unwrap(), |_| None, drop), Some(false), "added properly later, it stays one icon");
+        assert_eq!(go_apply(&mut l, &parse(&wire(ADD, 7, 7, "x")).unwrap(), |_| None, &mut ledger, drop), Some(false), "added properly later, it stays one icon");
     }
     #[test]
     fn a_click_is_told_in_the_way_that_was_asked_for() {
@@ -1059,7 +1252,8 @@ mod tests {
             b
         };
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let mut ledger = IconLedger::default();
+        let mut go = |l: &mut Vec<Icon>, b: Vec<u8>| changed(apply(l, &parse(&b).unwrap(), |_| None, &mut ledger, drop));
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
         let key = l[0].pin_key.clone();
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
@@ -1071,9 +1265,10 @@ mod tests {
     #[test]
     fn an_icon_by_number_leaves_the_one_by_guid_alone() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, what: u32, guid: u128, tip: &str| {
+        let mut ledger = IconLedger::default();
+        let mut go = |l: &mut Vec<Icon>, what: u32, guid: u128, tip: &str| {
             let flags = NIF_TIP.0 | if guid != 0 { NIF_GUID.0 } else { 0 };
-            apply(l, &Request { guid, ..parse(&wire(what, 7, flags, tip)).unwrap() }, |_| None, drop)
+            changed(apply(l, &Request { guid, ..parse(&wire(what, 7, flags, tip)).unwrap() }, |_| None, &mut ledger, drop))
         };
         go(&mut l, ADD, 5, "Named");
         go(&mut l, MODIFY, 0, "Renamed");
@@ -1093,7 +1288,8 @@ mod tests {
         delete.hwnd = 0;
         delete.guid = 123;
         // The old bar is gone, but we haven't had a timer tick yet.
-        assert_eq!(apply(&mut list, &delete, |_| None, |i| restart.remember(&i, owner)), Some(true));
+        let mut ledger = IconLedger::default();
+        assert_eq!(go_apply(&mut list, &delete, |_| None, &mut ledger, |i| restart.remember(&i, owner)), Some(true));
         assert!(list.is_empty());
         assert_eq!(restart.removed.len(), 1);
         assert!(restart.tick(0, true, &list, owner).is_empty());
@@ -1113,8 +1309,14 @@ mod tests {
             3 | 4 => 8,
             _ => std::process::id(),
         };
-        let icon = Icon { hwnd: 2, ..Default::default() };
-        assert_eq!(without_icon(1..=5, &[icon], owner), [3, 4]);
+        let img = std::sync::Arc::new(Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+        let icon = Icon { hwnd: 2, image: Some(img.clone()), ..Default::default() };
+        assert_eq!(without_icon(1..=5, std::slice::from_ref(&icon), owner), [3, 4]);
+        // A hidden but listable icon still counts; a blank placeholder must not silence the ask.
+        let hidden = Icon { hwnd: 2, hidden: true, image: Some(img), ..Default::default() };
+        assert_eq!(without_icon(1..=5, &[hidden], owner), [3, 4]);
+        let blank = Icon { hwnd: 2, ..Default::default() };
+        assert_eq!(without_icon(1..=5, &[blank], owner), [1, 2, 3, 4]);
         assert_eq!(without_icon(1..=5, &[], owner), [1, 2, 3, 4]);
     }
     #[test]
@@ -1166,9 +1368,10 @@ mod tests {
     #[test]
     fn a_blinking_icon_keeps_its_place() {
         let mut l = vec![];
+        let mut ledger = IconLedger::default();
         let mut go = |what, hicon| {
             let r = Request { hicon, ..parse(&wire(what, 7, NIF_ICON.0, "")).unwrap() };
-            apply(&mut l, &r, |i| (i != 0).then(|| Pixels { w: 1, h: 1, bgra: vec![255; 4] }), drop);
+            apply(&mut l, &r, |i| (i != 0).then(|| Pixels { w: 1, h: 1, bgra: vec![255; 4] }), &mut ledger, drop);
             (l[0].available(), l[0].image.as_ref().map(|p| p.bgra[0]))
         };
         assert_eq!(go(ADD, 0), (false, None));
@@ -1266,5 +1469,88 @@ mod tests {
         msg.shared = 0x1234;
         msg.data.size = 48;
         assert!(!appbar_needs_remarshal(64, &msg));
+    }
+    #[test]
+    fn raising_after_explorer_reasks_known_callbacks_without_duplicates() {
+        let own = 100;
+        let explorer = 200;
+        let pid = |h: isize| match h {
+            42 | 43 => 7,
+            50 => 8,
+            60 => own,
+            70 => explorer,
+            _ => 0,
+        };
+        let ask = reask_after_raise(vec![43, 10], [10, 50], [42, 42, 43, 60, 70, 99], own, explorer, pid);
+        assert_eq!(ask, [43, 10, 50, 42], "known callbacks are added once, own/explorer/unknown skipped");
+    }
+    #[test]
+    fn listed_ignores_hidden_but_available_does_not() {
+        let img = std::sync::Arc::new(Pixels { w: 1, h: 1, bgra: vec![1, 2, 3, 255] });
+        let mut icon = Icon { hwnd: 10, uid: 1, image: Some(img), ..Default::default() };
+        assert!(icon.listed() && icon.available());
+        icon.hidden = true;
+        assert!(icon.listed(), "background area still lists a program-hidden icon");
+        assert!(!icon.available(), "pinned bar respects app hidden");
+        icon.image = None;
+        assert!(!icon.listed() && !icon.available());
+    }
+    #[test]
+    fn deleted_icon_readded_without_picture_restores_last_image() {
+        let img = Pixels { w: 1, h: 1, bgra: vec![9, 8, 7, 255] };
+        let mut list = vec![];
+        let mut ledger = IconLedger::default();
+        let req = |what: u32, flags: u32, hicon: u32| {
+            let mut b = wire(what, 7, flags, "WeChat");
+            let mut put = |at: usize, v: u32| b[8 + at..][..4].copy_from_slice(&v.to_le_bytes());
+            put(4, 0x100);
+            put(20, hicon);
+            parse(&b).unwrap()
+        };
+        let add = req(ADD, NIF_MESSAGE.0 | NIF_ICON.0 | NIF_TIP.0, 7);
+        assert_eq!(go_apply(&mut list, &add, |_| Some(img.clone()), &mut ledger, drop), Some(true));
+        assert!(list[0].listed() && list[0].image.is_some());
+        let del = req(DELETE, 0, 0);
+        assert_eq!(go_apply(&mut list, &del, |_| None, &mut ledger, drop), Some(true));
+        assert!(list.is_empty());
+        let again = req(ADD, NIF_MESSAGE.0 | NIF_TIP.0, 0);
+        assert_eq!(go_apply(&mut list, &again, |_| None, &mut ledger, drop), Some(true));
+        assert!(list[0].listed() && list[0].image.is_some());
+        assert_eq!(list[0].tip, "WeChat");
+        assert_eq!(go_apply(&mut list, &del, |_| None, &mut ledger, drop), Some(true));
+        let blank = req(ADD, NIF_MESSAGE.0 | NIF_ICON.0 | NIF_TIP.0, 0);
+        assert_eq!(go_apply(&mut list, &blank, |_| None, &mut ledger, drop), Some(true));
+        assert!(list[0].listed() && list[0].image.is_some());
+    }
+    #[test]
+    fn setversion_before_add_is_replayed() {
+        let mut list = vec![];
+        let mut ledger = IconLedger::default();
+        let mut sv = wire(SETVERSION, 3, 0, "");
+        let mut put = |at: usize, v: u32| sv[8 + at..][..4].copy_from_slice(&v.to_le_bytes());
+        put(4, 0x300);
+        put(800, 4);
+        let sv = parse(&sv).unwrap();
+        assert_eq!(go_apply(&mut list, &sv, |_| None, &mut ledger, drop), None);
+        let mut add = wire(ADD, 3, NIF_TIP.0, "Chat");
+        let mut put = |at: usize, v: u32| add[8 + at..][..4].copy_from_slice(&v.to_le_bytes());
+        put(4, 0x300);
+        let add = parse(&add).unwrap();
+        assert_eq!(go_apply(&mut list, &add, |_| None, &mut ledger, drop), Some(true));
+        assert_eq!(list[0].version, 4);
+    }
+    #[test]
+    fn tray_icon_list_is_bounded() {
+        let mut list = vec![];
+        let mut ledger = IconLedger::default();
+        for uid in 0..300u32 {
+            let r = parse(&wire(ADD, uid, 0, "")).unwrap();
+            let got = apply(&mut list, &r, |_| None, &mut ledger, |_| {});
+            assert_eq!(got.is_some(), uid < 256);
+        }
+        assert_eq!(list.len(), 256);
+        let modify = parse(&wire(MODIFY, 0, NIF_TIP.0, "updated")).unwrap();
+        assert_eq!(go_apply(&mut list, &modify, |_| None, &mut ledger, |_| {}), Some(true));
+        assert_eq!(list[0].tip, "updated");
     }
 }

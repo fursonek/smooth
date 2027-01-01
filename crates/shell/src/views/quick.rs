@@ -27,7 +27,7 @@ fn tray(st: &State) -> Vec<usize> {
 }
 /// All that can be pinned, and last those that are hidden.
 fn every_tray(st: &State) -> Vec<usize> {
-    let hidden = |i: &usize| st.tray[*i].available() && st.cfg.bar.tray_hidden.contains(&st.tray[*i].pin_key);
+    let hidden = |i: &usize| st.tray[*i].listed() && st.cfg.bar.tray_hidden.contains(&st.tray[*i].pin_key);
     st.tray_icons().into_iter().chain((0..st.tray.len()).filter(hidden)).collect()
 }
 
@@ -93,6 +93,27 @@ pub fn tray_panel(ui: &mut Ui) {
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     let all = || st.screens.first().filter(|_| st.cfg.quick.all_screens);
     st.screens.iter().find(|s| s.monitor == ctx.monitor).or_else(all)
+}
+
+#[test]
+fn background_tray_lists_hidden_icons_and_skips_blank_ones() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    let img = smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![1, 2, 3, 255] };
+    let mut hidden = smooth_platform::tray::Icon::default();
+    hidden.hwnd = 1;
+    hidden.pin_key = "app:a:1".into();
+    hidden.image = Some(img.clone().into());
+    hidden.hidden = true;
+    let mut visible = smooth_platform::tray::Icon::default();
+    visible.hwnd = 2;
+    visible.pin_key = "app:b:2".into();
+    visible.image = Some(img.into());
+    let mut blank = smooth_platform::tray::Icon::default();
+    blank.hwnd = 3;
+    blank.pin_key = "app:c:3".into();
+    st.tray.extend([hidden, visible, blank]);
+    assert_eq!(tray(&st), vec![0, 1]);
 }
 
 #[test]
