@@ -1190,9 +1190,10 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
-/// How wide a key of the music is, and what is before the title.
+/// How wide a key of the music is, what is before the title, and the least of a title beside the keys.
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
+const TITLE: f32 = 40.0;
 
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
@@ -1349,18 +1350,15 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.gap(16.0);
                 return;
             };
-            // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
-            let left = room - 3.0 * KEY - 14.0;
-            let step = if left >= 84.0 {
-                f.add(left, |ui, r| song(ui, st, t, r));
-                f.gap(6.0);
-                KEY
-            } else {
-                let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
-                f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
-                step
-            };
+            // The keys take the place of the wave, and what else they need from the title. They end at the same place with every
+            // song, so that nobody has to look for them. A title with too little room for it is left out.
+            let left = (keys.width - COVER - 3.0 * KEY - 14.0).max(0.0);
+            f.add(left, |ui, r| {
+                if left >= TITLE {
+                    song(ui, st, t, r);
+                }
+            });
+            f.gap(6.0);
             let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
             let mut all = [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)];
             if st.rtl {
@@ -1368,7 +1366,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 all.reverse();
             }
             for (can, glyph, label, cmd) in all {
-                f.add(step, |ui, r| {
+                f.add(KEY, |ui, r| {
                     let r = r.center(30.0, 30.0);
                     if can {
                         ui.icon_button(r, glyph, label, Act::Media(cmd));
@@ -1962,6 +1960,25 @@ mod tests {
             let told = size(&st, &sh, ctx, Island::Pill);
             st.cfg.bar.edge = Edge::Bottom;
             assert_eq!(told, size(&st, &sh, ctx, Island::Pill));
+        }
+    }
+
+    #[test]
+    fn the_keys_of_the_music_end_at_the_same_place_with_every_song() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, ctx) = (Easel::new(), screen(1080.0));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = state();
+        for title in ["Lights", "Northern Lights", "Lights over the Harbour", "Northern Lights over the Old Harbour"] {
+            st.track = Some(smooth_platform::media::Track { title: title.into(), ..crate::state::tests::track("player", true) });
+            st.keys = None;
+            let width = pill_width(&st, &sh, ctx);
+            st.keys = Some(Keys { monitor: 0, width, hold: false });
+            assert_eq!(pill_width(&st, &sh, ctx), width, "{title}");
+            let out = easel.draw(&st, ctx, (width, PILL_H), |ui| draw(ui, Island::Pill));
+            let keys: Vec<f32> = out.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).map(|s| width - s.r.right()).collect();
+            assert_eq!(keys, [68.0, 38.0, 8.0], "{title}");
         }
     }
 
