@@ -500,6 +500,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "tip" => What::Tip("Visual Studio Code".into()),
         "tip-status" => What::Tip(views::bar::status(st).join(" · ")),
+        "dock-conflict" => {
+            st.dock_processes = ["Dock_64.exe", "MyDock.exe"].map(String::from).into();
+            What::DockConflict
+        }
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),

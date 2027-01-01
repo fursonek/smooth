@@ -98,7 +98,12 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let mut how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens, dock: false };
+    if !how.hands_off && dock_running() {
+        // Only a dialog, beside the taskbar: nothing is taken over, and it ends with the dialog.
+        how.trial = true;
+        how.dock = true;
+    }
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
@@ -119,6 +124,14 @@ fn run(trial: bool) {
         install::failed(&e);
         std::process::exit(1);
     }
+}
+
+/// MyDockFinder and Smooth both want the edge of the screen — the taskbar's place and the work
+/// area — which makes full-screen apps flicker. Whether it is running is all that is asked here;
+/// it is never touched.
+fn dock_running() -> bool {
+    let procs = util::processes();
+    smooth_core::dock::primary_running(procs.iter().map(|(_, name)| name.as_str()))
 }
 
 /// Ends what cannot go on, without going back up the stack: the code for that would be a third of the program.

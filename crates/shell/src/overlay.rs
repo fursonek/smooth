@@ -97,6 +97,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
     let s = views::size(st, sh, ctx, &p.what);
     match &p.what {
         What::Settings(_) => layout::aside(ctx, s, st.settings_at).0,
+        What::DockConflict => layout::aside(ctx, s, st.dock_at).0,
         What::Switcher if st.cfg.switcher.place == SwitcherAt::Bar => {
             let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
             let middle = Seat { at: edge.turn(screen).0 / 2.0, ..Default::default() };
@@ -119,7 +120,7 @@ fn centred(st: &State, w: &What) -> bool {
     *w == What::Start && st.cfg.search.start_at == StartAt::Middle
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::DockConflict | What::Switcher)
 }
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
@@ -484,11 +485,12 @@ impl Overlay {
 
     /// The bar is one piece now. What is full screen has nothing of the kind next to it.
     fn whole(&self, st: &State) -> bool {
-        let wanted = match st.cfg.bar.backing {
-            Backing::Off => false,
-            Backing::Filled => self.filled,
-            Backing::Always => !self.kept_off,
-        };
+        let wanted = !st.dock_conflict
+            && match st.cfg.bar.backing {
+                Backing::Off => false,
+                Backing::Filled => self.filled,
+                Backing::Always => !self.kept_off,
+            };
         wanted && self.side == Side::Here
     }
     /// All that is kept free for the bar, in pixels: exactly as deep as `reserve` has it, or a line of the desktop would show.
@@ -504,7 +506,7 @@ impl Overlay {
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
     fn feel(&self, st: &State) -> Result<()> {
-        let live = matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here;
+        let live = matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here && !st.dock_conflict;
         if live {
             let (all, off) = (self.whole_screen(), (layout::strip(st) + REACH - 2.0) * self.scale);
             let r = self.edge.place(all, Seat { at: self.edge.turn(all).0 / 2.0, off, ..Default::default() });
@@ -588,6 +590,10 @@ impl Overlay {
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let edge = self.edge;
         let mut places = arrange(st, &sh, &mut self.ctx, panel.as_ref(), grown);
+        // With MyDockFinder running there is no bar at all, only the dialog that says so.
+        if st.dock_conflict {
+            places.clear();
+        }
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
             if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == *what).map(|s| s.rect.x) {
@@ -845,7 +851,7 @@ impl Overlay {
 
     /// Take the settings along with the pointer, without a spring. Returns how far from the middle they are now.
     pub fn move_settings(&mut self, st: &State, motion: Motion, by: (f32, f32)) -> (f32, f32) {
-        let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_))) else { return by };
+        let Some(s) = self.sheet.as_mut().filter(|s| matches!(s.what, What::Settings(_) | What::DockConflict)) else { return by };
         let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
         if r != s.rect {
             let what = s.what.clone();

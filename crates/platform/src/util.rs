@@ -559,22 +559,34 @@ pub fn started(pid: u32) -> Option<SystemTime> {
         UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(t.checked_sub(EPOCH as u64 * 10_000_000)? * 100))
     }
 }
-/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
-/// has windows of its own.
-pub fn ancestry(pid: u32) -> Vec<u32> {
+/// Every process there is: its number, the one that started it, and the name of its file.
+fn snapshot() -> Vec<(u32, u32, String)> {
     use windows::Win32::System::Diagnostics::ToolHelp::*;
-    let mut all = std::collections::HashMap::new();
+    let mut out = Vec::new();
     unsafe {
         if let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
             let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
             let mut more = Process32FirstW(s, &mut e).is_ok();
             while more {
-                if !text(&e.szExeFile).eq_ignore_ascii_case("explorer.exe") {
-                    all.insert(e.th32ProcessID, e.th32ParentProcessID);
-                }
+                out.push((e.th32ProcessID, e.th32ParentProcessID, text(&e.szExeFile)));
                 more = Process32NextW(s, &mut e).is_ok();
             }
             let _ = CloseHandle(s);
+        }
+    }
+    out
+}
+/// Every process there is: its number and the name of its file.
+pub fn processes() -> Vec<(u32, String)> {
+    snapshot().into_iter().map(|(pid, _, name)| (pid, name)).collect()
+}
+/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
+/// has windows of its own.
+pub fn ancestry(pid: u32) -> Vec<u32> {
+    let mut all = std::collections::HashMap::new();
+    for (child, parent, name) in snapshot() {
+        if !name.eq_ignore_ascii_case("explorer.exe") {
+            all.insert(child, parent);
         }
     }
     // Numbers are used again, so this could go in circles: each is taken out.
@@ -776,5 +788,12 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn every_running_program_is_in_the_snapshot() {
+        let all = super::processes();
+        assert!(all.iter().any(|(pid, _)| *pid == std::process::id()), "this test itself is running");
+        assert!(all.iter().all(|(_, name)| !name.is_empty()));
+        assert!(super::ancestry(std::process::id()).contains(&std::process::id()));
     }
 }

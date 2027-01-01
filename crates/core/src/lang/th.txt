@@ -952,3 +952,7 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+MyDockFinder is running = MyDockFinder กำลังทำงาน
+Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again. = Smooth ขัดแย้งกับ MyDockFinder โปรดปิด MyDockFinder แล้วเริ่ม Smooth อีกครั้ง
+OK = ตกลง
+Detected processes: {} = โปรเซสที่ตรวจพบ: {}

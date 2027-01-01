@@ -949,3 +949,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+MyDockFinder is running = MyDockFinder가 실행 중입니다
+Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again. = Smooth는 MyDockFinder와 충돌합니다. MyDockFinder를 닫고 Smooth를 다시 시작하세요.
+OK = 확인
+Detected processes: {} = 감지된 프로세스: {}

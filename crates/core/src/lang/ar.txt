@@ -956,3 +956,7 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+MyDockFinder is running = MyDockFinder قيد التشغيل
+Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again. = يتعارض Smooth مع MyDockFinder. يُرجى إغلاق MyDockFinder وبدء Smooth مرة أخرى.
+OK = موافق
+Detected processes: {} = العمليات المكتشفة: {}

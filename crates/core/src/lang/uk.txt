@@ -952,3 +952,7 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+MyDockFinder is running = MyDockFinder запущено
+Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again. = Smooth конфліктує з MyDockFinder. Будь ласка, закрийте MyDockFinder і знову запустіть Smooth.
+OK = OK
+Detected processes: {} = Виявлені процеси: {}

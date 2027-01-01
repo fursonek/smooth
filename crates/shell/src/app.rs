@@ -126,6 +126,8 @@ pub enum Tick {
     Reread,
     /// Is there a new version?
     Update,
+    /// Is MyDockFinder running yet?
+    Dock,
     /// What an update has left behind can go.
     Clean,
     Save,
@@ -256,6 +258,8 @@ pub struct Run {
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
+    /// Only the dialog about MyDockFinder: beside the taskbar, and gone with it.
+    pub dock: bool,
 }
 
 pub struct App {
@@ -567,6 +571,10 @@ impl App {
             pins_were: vec![],
             quit: false,
         };
+        a.st.dock_conflict = run.dock;
+        if run.dock {
+            a.st.dock_processes = smooth_core::dock::detected(&util::processes());
+        }
         a.tidy();
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
@@ -600,10 +608,15 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        if !run.dock && !run.hands_off {
+            a.after(Tick::Dock, 2000);
+        }
         a.look_at_keyboard();
         a.look_for_drives();
         a.arrived();
-        if !a.st.cfg.general.welcomed && !run.hands_off {
+        if run.dock {
+            a.open(What::DockConflict, None, None);
+        } else if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
         Ok(a)
@@ -1125,6 +1138,13 @@ impl App {
                         crate::update::look(&self.link);
                     }
                     self.after(Tick::Update, LOOK);
+                }
+            }
+            Tick::Dock => {
+                if self.run.dock || self.panel() == Some(&What::DockConflict) {
+                    // Already told: never again.
+                } else if !self.dock_found() {
+                    self.after(Tick::Dock, 2000);
                 }
             }
             Tick::Clean if self.st.update.busy() => {}
@@ -2671,6 +2691,10 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        // The dialog about MyDockFinder is the only thing there is until it ends the program.
+        if matches!(self.panel(), Some(What::DockConflict)) {
+            return;
+        }
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -2749,6 +2773,9 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        if matches!(self.panel(), Some(What::DockConflict)) {
+            return;
+        }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2849,6 +2876,10 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        // The dialog about MyDockFinder ends with the program, not with a click beside it.
+        if matches!(self.panel(), Some(What::DockConflict)) {
+            return;
+        }
         self.end_peek();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -3380,6 +3411,32 @@ impl App {
             t.to = To::Update;
             t.until += Duration::from_secs(6);
         }
+    }
+    /// MyDockFinder appeared while Smooth was running. Take everything back — the bar, the strip
+    /// it reserves, the keys, the taskbar of Windows — and only then show the dialog it already
+    /// shows at startup. It is never touched. Whether it was found.
+    fn dock_found(&mut self) -> bool {
+        let procs = util::processes();
+        let names = smooth_core::dock::detected(&procs);
+        if !smooth_core::dock::primary_running(names.iter().map(String::as_str)) {
+            return false;
+        }
+        let was_trial = self.run.trial;
+        self.run.trial = true;
+        self.run.dock = true;
+        self.st.dock_conflict = true;
+        self.st.dock_processes = names;
+        self.take_keys();
+        tray::stop();
+        self.reserve();
+        if !was_trial {
+            taskbar::give_back(Duration::from_secs(2));
+            self.rooms.clone().follow_soon();
+        }
+        wins::let_banner();
+        self.open(What::DockConflict, None, None);
+        self.dirty |= topic::ALL;
+        true
     }
     pub fn look_for_update(&mut self) {
         if !self.st.update.busy() {

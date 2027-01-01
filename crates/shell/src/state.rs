@@ -59,6 +59,8 @@ pub enum What {
     Note,
     Settings(Page),
     Welcome(u8),
+    /// Before the first start: MyDockFinder is running, and Smooth stays out of its way.
+    DockConflict,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -793,6 +795,12 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// Only the dialog about MyDockFinder is shown: no bar, no islands.
+    pub dock_conflict: bool,
+    /// The running MyDockFinder programs the dialog names.
+    pub dock_processes: Vec<String>,
+    /// How far that dialog was moved from the middle of the screen.
+    pub dock_at: (f32, f32),
 }
 
 /// A screen, as the settings list it.
@@ -972,6 +980,9 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            dock_conflict: false,
+            dock_processes: vec![],
+            dock_at: (0.0, 0.0),
         }
     }
     /// Whether things move, or are where they belong at once.

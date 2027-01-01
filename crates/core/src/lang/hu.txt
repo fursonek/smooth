@@ -948,3 +948,7 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+MyDockFinder is running = A MyDockFinder fut
+Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again. = A Smooth ütközik a MyDockFinderrel. Kérjük, zárja be a MyDockFindert, és indítsa el újra a Smoothot.
+OK = OK
+Detected processes: {} = Észlelt folyamatok: {}

@@ -950,3 +950,7 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+MyDockFinder is running = MyDockFinder চলছে
+Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again. = Smooth MyDockFinder-এর সঙ্গে সংঘর্ষ করছে। অনুগ্রহ করে MyDockFinder বন্ধ করে আবার Smooth শুরু করুন।
+OK = ঠিক আছে
+Detected processes: {} = সনাক্ত করা প্রসেস: {}

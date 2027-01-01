@@ -549,6 +549,7 @@ pub fn end(pid: u32) -> bool {
         r
     }
 }
+
 pub fn elevated(pid: u32) -> bool {
     use windows::Win32::Security::*;
     unsafe {

@@ -86,6 +86,36 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
     ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
     a.cut_top(18.0);
 }
+/// Before the first start, when MyDockFinder is running: one panel, and out.
+pub const CONFLICT: (f32, f32) = (460.0, 330.0);
+
+pub fn conflict(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let all = ui.p.area();
+    ui.icon_button(rect(all.right() - 42.0, all.y + 10.0, 32.0, 32.0), g::CLOSE, tr("Close"), Act::Quit);
+    let mut a = all.inset(34.0, 30.0);
+    let foot = a.cut_bottom(38.0);
+    let icon = a.cut_top(52.0).center(52.0, 52.0);
+    ui.p.icon(g::INFO, icon, 44.0, c.accent);
+    a.cut_top(18.0);
+    ui.center(tr("MyDockFinder is running"), a.cut_top(30.0), 20.0, 600, c.text);
+    a.cut_top(10.0);
+    let wrapped = |ui: &Ui, at: Rect, text: &str, size: f32, col: smooth_core::color::Color| {
+        let style = smooth_compose::TextStyle { size, weight: 400, align: smooth_compose::Align::Center, color: col, wrap: true };
+        ui.p.text(text, rect(at.x, at.y, at.w, 90.0), style);
+        ui.p.shared().measure(text, size, 400, Some(at.w)).1
+    };
+    let h = wrapped(ui, a, tr("Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again."), 13.5, c.dim);
+    a.cut_top(h);
+    if !st.dock_processes.is_empty() {
+        a.cut_top(12.0);
+        let names = tr("Detected processes: {}").replace("{}", &st.dock_processes.join(", "));
+        let h = wrapped(ui, a, &names, 12.5, c.faint);
+        a.cut_top(h);
+    }
+    ui.button(foot.center(150.0, 38.0), None, tr("OK"), Kind::Normal, Act::Quit);
+}
+
 /// The mark of the app: four drops around a point.
 pub fn mark(ui: &Ui, r: Rect) {
     let c = ui.c;

@@ -952,3 +952,7 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apper
+MyDockFinder is running = MyDockFinder kjører
+Smooth conflicts with MyDockFinder. Please close MyDockFinder and start Smooth again. = Smooth er i konflikt med MyDockFinder. Lukk MyDockFinder og start Smooth igjen.
+OK = OK
+Detected processes: {} = Registrerte prosesser: {}
