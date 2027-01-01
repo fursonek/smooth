@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_sign, device_color, device_glyph, net_glyph, percent, volume_glyph};
 use super::details;
 use crate::state::*;
 use crate::ui::*;
@@ -541,7 +541,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         let text = smooth_core::i18n::percent(b.percent) + &left;
         let mut now = foot.cut_left(30.0 + ui.p.measure(&text, 12.5, 400) + 2.0);
         ui.spot(rect(now.x - 10.0, now.y, now.w + 20.0, now.h), &(tr("Battery").to_string() + comma() + &text), now.h / 2.0, Act::Open(What::Quick(Quick::Battery)));
-        ui.p.icon(battery_glyph(b), now.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
+        battery_sign(ui, b, now.cut_left(24.0), 18.0);
         now.cut_left(6.0);
         ui.text(&text, now, 12.5, 400, c.dim);
         foot.cut_left(14.0);

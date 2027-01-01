@@ -475,6 +475,17 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::Notice(i) => {
+                let told = self.st.take_notice(i);
+                self.dirty |= topic::NOTES;
+                if let Some(n) = told {
+                    self.open(n.to, Some(at.monitor), None);
+                }
+            }
+            Act::NoticeDismiss(i) => {
+                self.st.take_notice(i);
+                self.dirty |= topic::NOTES;
+            }
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
                 self.st.unfolded = Some(from).filter(|f| self.st.unfolded.as_ref() != Some(f));

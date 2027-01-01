@@ -5,11 +5,12 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
+use smooth_core::layout::Seat;
 use smooth_core::stash::StashKind;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -20,6 +21,8 @@ use smooth_platform::tray::Pace;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// By how much an island grows to tell something.
+pub const NOTICE: f32 = 52.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
@@ -110,7 +113,26 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let mut f = Flow::new(None, sh, st, ctx, i);
     island(&mut f, st, ctx, i);
-    f.size()
+    let (w, h) = f.size();
+    match told(st, i, ctx.monitor) {
+        Some(n) if f.down => (w + notice_width(sh, n), h.max(NOTICE)),
+        Some(n) => (w.max(notice_width(sh, n)), h + NOTICE),
+        None => (w, h),
+    }
+}
+/// What an island tells now. Beside an upright bar that waits while something else needs the place.
+fn told(st: &State, i: Island, monitor: isize) -> Option<&Notice> {
+    let free = !st.cfg.bar.edge.upright() || st.no_place.get() != Some(monitor);
+    st.notice(i).filter(|_| free && i != Island::Pill)
+}
+/// How far the row reaches with everything that is being told. What is told beside an upright bar lies over the windows.
+pub fn reach(st: &State, monitor: isize) -> f32 {
+    if st.cfg.bar.edge.upright() {
+        return PILL_H;
+    }
+    let tells = st.islands_on(monitor).any(|i| told(st, i, monitor).is_some());
+    // An island ends as far above the edge of the pill as it is lower than that.
+    pill_height(st, monitor).max(if tells { (PILL_H + H) / 2.0 + NOTICE } else { 0.0 })
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
@@ -131,6 +153,30 @@ pub fn pill_height(st: &State, monitor: isize) -> f32 {
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
+    let (st, ctx, size) = (ui.st, ui.ctx, ui.p.size);
+    if told(st, i, ctx.monitor).is_none() {
+        return usual(ui, i, 0.0);
+    }
+    let edge = edge(st);
+    let (len, deep) = edge.turn(size);
+    let part = |off, deep| edge.place(size, Seat { at: 0.0, len, off, deep });
+    let (here, more) = (part(0.0, H), part(H, deep - H));
+    // It stays where it was: at the edge of the screen, and in the middle if the island is longer now.
+    let mut f = Flow::new(None, ui.p.shared(), st, ctx, i);
+    island(&mut f, st, ctx, i);
+    let from = ((len - f.x.ceil()).max(0.0) / 2.0 * ui.p.scale).round() / ui.p.scale;
+    let mut out = Out::default();
+    ui.p.inner(here, |p| {
+        let mut ui = Ui::new(p, st, ctx);
+        usual(&mut ui, i, from);
+        out = ui.out;
+    });
+    out.shift(here.x, here.y);
+    out.body = Some((more, more.h));
+    ui.out = out;
+}
+/// What an island always shows, beginning there along the bar.
+fn usual(ui: &mut Ui, i: Island, from: f32) {
     let (st, ctx) = (ui.st, ui.ctx);
     let (sh, upright) = (ui.p.shared(), st.cfg.bar.edge.upright());
     if let Some(whole) = whole(st, i, ctx.monitor) {
@@ -158,13 +204,44 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     let whole = ui.out.spots.len();
-    island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+    let mut f = Flow::new(Some(ui), sh, st, ctx, i);
+    f.x = from;
+    island(&mut f, st, ctx, i);
     // The highlights inside are as round as the island around them. Those in the pill stay: some of its buttons have a shape of their own.
     if i != Island::Pill {
         for s in &mut ui.out.spots[whole..] {
             s.glow = s.glow.map(|r| r * st.cfg.look.corners / 100.0);
         }
     }
+}
+
+/// The sign of what is told, and its colour.
+fn emblem(s: Subject, c: &Palette) -> (char, Color) {
+    match s {
+        Subject::Charger => (g::BOLT, slow(c)),
+    }
+}
+/// Room for the words of a notice, which are cut off if they are very long.
+fn notice_width(sh: &Shared, n: &Notice) -> f32 {
+    let w = sh.measure(&n.title, 13.5, 600, None).0.max(sh.measure(&n.text, 12.5, 400, None).0);
+    w.clamp(150.0, 330.0).ceil() + 2.0 + 105.0
+}
+/// What an island tells.
+pub fn notice(ui: &mut Ui, i: Island) {
+    let (st, c, mut a) = (ui.st, ui.c, ui.p.area());
+    let Some(n) = st.notice(i) else { return };
+    ui.spot(a.inset(6.0, 5.0), &format!("{}. {}", n.title, n.text), 18.0, Act::Notice(i));
+    a.cut_left(13.0);
+    let (glyph, col) = emblem(n.about, &c);
+    let tile = a.cut_left(34.0).center(34.0, 34.0);
+    ui.plate(tile, 11.0, col.alpha(0.2));
+    ui.p.icon(glyph, tile, 17.0, col);
+    a.cut_left(12.0);
+    a.cut_right(10.0);
+    ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoticeDismiss(i));
+    a.cut_right(8.0);
+    ui.text(&n.title, rect(a.x, a.cy() - 19.0, a.w, 20.0), 13.5, 600, c.text);
+    ui.text(&n.text, rect(a.x, a.cy() + 1.0, a.w, 18.0), 12.5, 400, c.dim);
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -514,6 +591,27 @@ fn edge(st: &State) -> Edge {
         e => e,
     }
 }
+/// The colour of what a slow charger brings.
+fn slow(c: &Palette) -> Color {
+    match c.dark {
+        _ if c.edge.is_some() => c.warn,
+        true => rgb(0xfac80a),
+        false => rgb(0xe0a000),
+    }
+}
+/// The battery. While its charger is slow, it flashes.
+pub fn battery_sign(ui: &mut Ui, b: &smooth_platform::power::Battery, r: Rect, size: f32) {
+    let (st, c, glyph) = (ui.st, ui.c, battery_glyph(b));
+    let col = match st.drip.slow && b.plugged {
+        true if st.moves() && !st.saving() => {
+            ui.out.flash = Some(Flash { r, glyph, size, col: slow(&c) });
+            c.dim
+        }
+        true => slow(&c),
+        false => battery_color(b, &c, c.text),
+    };
+    ui.p.icon(glyph, r, size, col);
+}
 /// The middle of a slot, so long along the bar and so deep.
 fn cell(slot: Rect, edge: Edge, long: f32, deep: f32) -> Rect {
     let (w, h) = edge.turn((long, deep));
@@ -697,7 +795,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                f.add(19.0, |ui, r| battery_sign(ui, b, r, 17.0));
                                 let low = b.percent <= Status::LOW && !b.plugged;
                                 let number = match st.cfg.status.battery_percent {
                                     Percentage::Always => true,
@@ -2011,6 +2109,53 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn a_battery_flashes_while_its_charger_is_slow() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        let b = |plugged| smooth_platform::power::Battery { percent: 40, charging: plugged, plugged, saver: false, minutes: None };
+        let flash = |st: &State, plugged| easel.draw(st, crate::ui::tests::screen(1080.0), (40.0, H), |ui| battery_sign(ui, &b(plugged), rect(8.0, 0.0, 19.0, H), 17.0)).flash;
+        assert_eq!(flash(&st, true), None);
+        st.drip.slow = true;
+        let sign = flash(&st, true).unwrap();
+        assert_eq!((sign.r, sign.glyph), (rect(8.0, 0.0, 19.0, H), g::CHARGING[4]));
+        st.rtl = true;
+        assert_eq!(flash(&st, true).unwrap().r, sign.r.mirror(40.0));
+        assert_eq!(flash(&st, false), None, "it is not plugged in any more");
+        st.saver = 1;
+        assert_eq!(flash(&st, true), None, "nothing keeps moving while Windows saves energy");
+        (st.saver, st.look.animations) = (0, false);
+        assert_eq!(flash(&st, true), None);
+    }
+    #[test]
+    fn what_an_island_tells_is_on_the_side_away_from_the_edge() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        for (edge, rtl) in Edge::ALL.iter().flat_map(|e| [(*e, false), (*e, true)]) {
+            (st.cfg.bar.edge, st.rtl) = (edge, rtl);
+            let seen = |st: &State| {
+                let size = size(st, &sh, ctx, Island::Status);
+                let out = easel.draw(st, ctx, size, |ui| draw(ui, Island::Status));
+                let signs: Vec<_> = out.spots.iter().map(|s| (s.label.clone(), edge.seat(size, s.r))).map(|(l, s)| (l, s.off.round(), s.len.round())).collect();
+                (edge.turn(size), signs, out.body.map(|b| edge.seat(size, b.0).off.round()))
+            };
+            let quiet = seen(&st);
+            assert_eq!((quiet.0 .1, quiet.2), (H, None));
+            st.tell(Island::Status, Subject::Charger, "Slow charger", "", What::Home, std::time::Duration::from_secs(60));
+            let told = seen(&st);
+            assert!(told.0 .0 >= quiet.0 .0 && told.0 .1 >= H + NOTICE, "{edge:?} {rtl}: {told:?}");
+            assert_eq!((&told.1, told.2), (&quiet.1, Some(H)), "{edge:?} {rtl}: what it always shows stays where it was");
+            // A panel that is open beside an upright bar comes first.
+            st.no_place.set(Some(ctx.monitor));
+            assert_eq!(seen(&st) == quiet, edge.upright(), "{edge:?}");
+            st.no_place.set(None);
+            st.take_notice(Island::Status);
+        }
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

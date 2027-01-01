@@ -453,6 +453,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Quick(Quick::Battery)
         }
+        "battery-slow" | "battery-slow-island" | "battery-slow-top" | "battery-slow-still" | "battery-slow-home" => {
+            let b = st.battery.as_mut()?;
+            (b.charging, b.plugged, b.minutes) = (true, true, None);
+            let percent = b.percent;
+            st.look.animations = name != "battery-slow-still";
+            // Told once it has been like this for a while.
+            for ago in [120, 0] {
+                st.drip.look(true, true, percent, Some(2400), Instant::now() - Duration::from_secs(ago));
+            }
+            if name == "battery-slow-home" {
+                return Some(vec![What::Quick(Quick::Main)]);
+            }
+            let text = tr("The battery gets only {}").replace("{}", &amount(2400, 1, "W"));
+            st.tell(Island::Status, Subject::Charger, tr("Slow charger"), &text, What::Quick(Quick::Battery), Duration::from_secs(60));
+            match name {
+                "battery-slow-island" => What::Island(Island::Status),
+                "battery-slow-top" => {
+                    st.cfg.bar.edge = Edge::Top;
+                    What::Island(Island::Status)
+                }
+                _ => return Some(vec![]),
+            }
+        }
         "battery-used" => {
             st.charge.cells[0].flow = Some(-6400);
             st.charge.ports[0] = Default::default();
@@ -827,6 +850,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
                 p.fill(rect(r.x + i as f32 * 5.6, r.cy() - h / 2.0, 3.4, h), 1.7, c);
             }
+        }
+        if let Some(f) = out.flash {
+            p.icon(f.glyph, f.r, f.size, f.col);
         }
         for (r, t, s) in out.marquee.iter().chain(&out.verse) {
             p.mirror(st.rtl);

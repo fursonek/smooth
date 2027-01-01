@@ -99,6 +99,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let deep = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill && !edge.upright() => bar::pill_height(st, ctx.monitor),
+            _ if st.notice(p.kind).is_some() => edge.turn(bar::size(st, sh, *ctx, p.kind)).1,
             _ => rest,
         };
         // Panels grow away from the edge.
@@ -136,8 +137,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
-    let pill = if st.cfg.bar.edge.upright() { bar::PILL_H } else { bar::pill_height(st, monitor) };
-    st.cfg.bar.distance + pill + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+    st.cfg.bar.distance + bar::reach(st, monitor) + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
@@ -265,6 +265,7 @@ pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Subject;
     use smooth_compose::Gfx;
     use smooth_core::config::DiskShows;
     use smooth_platform::power::Battery;
@@ -423,11 +424,35 @@ mod tests {
         }
     }
     #[test]
+    fn an_island_that_tells_something_grows_away_from_the_edge() {
+        let sh = shared();
+        for edge in Edge::ALL.iter().copied() {
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            st.cfg.bar.edge = edge;
+            let before = islands(&st, &sh, &mut ctx, None);
+            st.tell(Island::Status, Subject::Charger, "Slow charger", "", What::Home, std::time::Duration::from_secs(60));
+            for ((i, was), (_, is)) in before.iter().zip(islands(&st, &sh, &mut ctx, None)) {
+                let (was, is) = (edge.seat((ctx.w, ctx.h), *was), edge.seat((ctx.w, ctx.h), is));
+                assert_eq!((is.len >= was.len, is.off), (true, was.off), "{edge:?} {i:?}");
+                // Beside an upright bar the whole line has to fit, over the windows.
+                let more = is.deep - was.deep;
+                assert!(if *i != Island::Status { more == 0.0 } else { more == bar::NOTICE || edge.upright() && more > bar::NOTICE }, "{edge:?} {i:?}: {more}");
+            }
+        }
+    }
+    #[test]
     fn popovers_clear_the_bar_on_every_edge() {
         let sh = shared();
-        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0), (540.0, 960.0)] {
+        for (w, h, tells) in [(1920.0, 1080.0, false), (1366.0, 768.0, false), (800.0, 600.0, false), (540.0, 960.0, false), (1920.0, 1080.0, true), (1366.0, 768.0, true)] {
             let (mut ctx, mut st) = screen(w, h);
+            if tells {
+                st.tell(Island::Status, Subject::Charger, "Slow charger", "", What::Home, std::time::Duration::from_secs(60));
+            }
             for (edge, distance) in Edge::ALL.iter().flat_map(|e| [(*e, 0.0), (*e, 8.0), (*e, 24.0)]) {
+                // Beside an upright bar it tells things over the windows, so a panel may be there.
+                if tells && edge.upright() {
+                    continue;
+                }
                 (st.cfg.bar.edge, st.cfg.bar.distance) = (edge, distance);
                 let row = islands(&st, &sh, &mut ctx, None);
                 for (_, from) in &row {

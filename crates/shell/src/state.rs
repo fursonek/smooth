@@ -328,6 +328,8 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    Notice(Island),
+    NoticeDismiss(Island),
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
@@ -486,11 +488,30 @@ pub enum To {
     Thread(String),
     /// A file that was downloaded.
     File(String),
-    Update,
+    Panel(What),
     /// A timer that is over; whether it was one to focus.
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+}
+
+/// What a notice is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    Charger,
+}
+/// Something an island tells for a few seconds, next to what it always shows.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub island: Island,
+    pub about: Subject,
+    pub title: String,
+    pub text: String,
+    /// Where a click leads.
+    pub to: What,
+    /// Counts up, so that none is taken for another.
+    pub id: u32,
+    pub until: Instant,
 }
 
 /// What is known about new versions.
@@ -670,6 +691,7 @@ pub struct State {
     pub battery: Option<os::power::Battery>,
     /// what batteries and chargers tell, once somebody has looked
     pub charge: smooth_core::charge::Charge,
+    pub drip: smooth_core::charge::Drip,
     /// page that led to the one about the battery
     pub back: Quick,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
@@ -704,6 +726,9 @@ pub struct State {
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
     pub toast: Option<Toast>,
+    /// What islands tell, one thing each at most.
+    pub notices: Vec<Notice>,
+    noticed: u32,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -895,6 +920,7 @@ impl State {
             net: Default::default(),
             battery: None,
             charge: Default::default(),
+            drip: Default::default(),
             back: Quick::Main,
             saver: 0,
             can_hibernate: false,
@@ -918,6 +944,8 @@ impl State {
             notes_denied: false,
             unfolded: None,
             toast: None,
+            notices: vec![],
+            noticed: 0,
             code: None,
             shot: None,
             volume_until: None,
@@ -1518,6 +1546,21 @@ impl State {
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
+    /// What an island is telling.
+    pub fn notice(&self, i: Island) -> Option<&Notice> {
+        self.notices.iter().find(|n| n.island == i)
+    }
+    /// Let an island tell something for so long, in place of what it has told until now.
+    pub fn tell(&mut self, island: Island, about: Subject, title: &str, text: &str, to: What, time: Duration) {
+        self.take_notice(island);
+        self.noticed += 1;
+        self.notices.push(Notice { island, about, title: title.into(), text: text.into(), to, id: self.noticed, until: Instant::now() + time });
+    }
+    /// Take away what an island is telling.
+    pub fn take_notice(&mut self, i: Island) -> Option<Notice> {
+        let n = self.notices.iter().position(|n| n.island == i)?;
+        Some(self.notices.remove(n))
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -1530,6 +1573,18 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn an_island_tells_one_thing_at_a_time() {
+        let mut st = with(vec![]);
+        let (a, b) = (Island::Status, Island::Github);
+        for (i, title) in [(a, "one"), (b, "other"), (a, "two")] {
+            st.tell(i, Subject::Charger, title, "", What::Home, Duration::from_secs(9));
+        }
+        let told = |st: &State, i| st.notice(i).map(|n| (n.title.clone(), n.id));
+        assert_eq!((told(&st, a), told(&st, b)), (Some(("two".into(), 3)), Some(("other".into(), 2))));
+        assert_eq!(st.take_notice(a).map(|n| n.title), Some("two".into()));
+        assert!(st.notice(a).is_none() && st.take_notice(a).is_none() && st.notice(b).is_some());
     }
     #[test]
     fn movement_and_saving_follow_windows_unless_told_otherwise() {

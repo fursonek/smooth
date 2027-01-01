@@ -247,6 +247,7 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    pub flash: Option<Flash>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
@@ -257,7 +258,22 @@ pub struct Out {
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }
+/// A sign that flashes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flash {
+    pub r: Rect,
+    pub glyph: char,
+    pub size: f32,
+    pub col: Color,
+}
 impl Out {
+    /// What is on a part of the page has its place on the whole.
+    pub fn shift(&mut self, dx: f32, dy: f32) {
+        let more = self.sprites.iter_mut().map(|s| &mut s.r).chain(self.wave.as_mut().map(|w| &mut w.0)).chain(self.flash.as_mut().map(|f| &mut f.r)).chain(self.marquee.as_mut().map(|m| &mut m.0));
+        for r in self.spots.iter_mut().map(|s| &mut s.r).chain(more) {
+            *r = r.offset(dx, dy);
+        }
+    }
     /// The same on a page of width `w` that is laid out from right to left.
     fn mirror(&mut self, w: f32) {
         let flip = |r: &mut Rect| *r = r.mirror(w);
@@ -268,6 +284,7 @@ impl Out {
         self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
+        self.flash.iter_mut().for_each(|f| flip(&mut f.r));
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
     }
 }

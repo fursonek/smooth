@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{about, floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -13,6 +13,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
+use smooth_core::charge::Drip;
 use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
@@ -957,7 +958,8 @@ impl App {
             st.shot.map(|s| s.until),
             st.gives_way(),
         ];
-        if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
+        let notices = st.notices.iter().map(|n| n.until);
+        if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).chain(notices).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
@@ -997,6 +999,9 @@ impl App {
                     }
                 }
                 self.power();
+                if self.minds_charger() {
+                    let _ = self.to.charge.send(());
+                }
                 self.look_at_keyboard();
                 self.screen_time();
                 self.expire_clips();
@@ -1054,6 +1059,7 @@ impl App {
                     s.surface(slot).is_some_and(|f| matches!(f.what, What::Island(Island::Pill) | What::Note)).then_some((s.m.id, slot))
                 });
                 expire_toast(&mut self.st, hovered, now);
+                self.st.notices.retain(|n| n.until > now);
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
                     if self.soft && self.panel() == Some(&What::Code) {
@@ -1827,10 +1833,12 @@ impl App {
                 }
             }
             Msg::Charge(c) => {
+                let flow = c.flow();
                 if st.charge != c {
                     st.charge = c;
                     self.dirty |= topic::POWER;
                 }
+                self.drip(flow);
             }
             Msg::InUse(v) => {
                 st.in_use = v;
@@ -2853,11 +2861,35 @@ impl App {
         if b != before {
             self.st.battery = b;
             self.dirty |= topic::POWER;
-            if matches!(self.panel(), Some(What::Quick(_))) {
+            if b.is_none_or(|b| !b.plugged) {
+                self.st.drip = Drip::default();
+            }
+            if matches!(self.panel(), Some(What::Quick(_))) || self.minds_charger() {
                 let _ = self.to.charge.send(());
             }
         }
         power_source_changed(before, b)
+    }
+    /// Whether to look now and then how much reaches the battery. Windows does not tell.
+    fn minds_charger(&self) -> bool {
+        self.st.cfg.alerts.charger && self.visible && self.st.battery.is_some_and(|b| Drip::matters(b.plugged, b.percent))
+    }
+    /// So much reaches the battery.
+    fn drip(&mut self, flow: Option<i32>) {
+        let st = &mut self.st;
+        let Some(b) = st.battery.filter(|_| st.cfg.alerts.charger) else { return };
+        let was = st.drip.slow;
+        let news = st.drip.look(b.plugged, b.charging, b.percent, flow, Instant::now());
+        if st.drip.slow != was {
+            self.dirty |= topic::POWER;
+        }
+        if let Some(mw) = flow.filter(|_| news) {
+            let text = match u32::try_from(mw) {
+                Ok(mw) => tr("The battery gets only {}").replace("{}", &crate::ui::amount(mw, 1, "W")),
+                Err(_) => tr("The battery is draining although it is plugged in").to_string(),
+            };
+            self.say_on(Island::Status, Subject::Charger, tr("Slow charger"), &text, What::Quick(Quick::Battery));
+        }
     }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
@@ -2935,6 +2967,7 @@ impl App {
         if let Some(What::Quick(q @ (Quick::Main | Quick::Power))) = self.panel() {
             self.st.back = *q;
         }
+        self.st.notices.retain(|n| about(&what) != Some(n.island));
         let was = std::mem::take(&mut self.soft);
         self.theirs.replaced(self.shown.panel.as_ref().map(|p| &p.what), &what);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
@@ -3393,6 +3426,23 @@ impl App {
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
+    /// Let an island say it, or the pill if that one cannot be seen or is what the open panel is about.
+    fn say_on(&mut self, island: Island, subject: Subject, title: &str, text: &str, to: What) {
+        if self.quiet() {
+            return;
+        }
+        let there = self.screens.iter().any(|s| s.side == Side::Here && s.island(island).is_some());
+        if !there || self.panel().and_then(about) == Some(island) {
+            self.say(title, text);
+            if let Some(t) = &mut self.st.toast {
+                t.to = To::Panel(to);
+            }
+            return;
+        }
+        self.st.tell(island, subject, title, text, to, Duration::from_secs(self.st.cfg.alerts.seconds as u64));
+        crate::uia::announce(self, &format!("{title}. {text}"));
+        self.dirty |= topic::NOTES;
+    }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
         matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray)))
@@ -3637,7 +3687,7 @@ impl App {
     fn say_update(&mut self, title: &str, body: &str) {
         self.say(title, body);
         if let Some(t) = &mut self.st.toast {
-            t.to = To::Update;
+            t.to = To::Panel(What::Update);
             t.until += Duration::from_secs(6);
         }
     }
@@ -3765,6 +3815,10 @@ impl App {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);
+        }
+        if !now.alerts.charger {
+            self.st.drip = Drip::default();
+            self.dirty |= topic::POWER;
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
