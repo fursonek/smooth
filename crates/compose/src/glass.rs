@@ -45,12 +45,17 @@ pub struct GlassStyle {
     shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
+    /// Blur of glass that lies on other glass; it does not follow the shadow's reach.
+    pub frost: f32,
 }
 
 impl GlassStyle {
-    /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `way`: where it falls, `(0, 1)` is down.
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
+    /// `round`: 1 for a shadow of round corners, 0 for one of square ones. `spread`: how far the shadow reaches.
+    /// `way`: where it falls, `(0, 1)` is down.
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round, spread): (f32, f32, f32), way: (f32, f32)) -> Result<GlassStyle> {
+        let spread = if spread.is_finite() { spread.clamp(0.5, 2.0) } else { 1.0 };
+        let strength = if strength.is_finite() { strength.clamp(0.0, 1.0) } else { 1.0 };
+        let (reach, corner) = ((34.0 * scale * spread).round().max(1.0), (22.0 * scale * round).round().max(0.0));
         let make = || -> Result<CompositionNineGridBrush> {
             let inset = reach + corner;
             let n = (inset * 2.0) as u32 + 2;
@@ -64,23 +69,131 @@ impl GlassStyle {
             Ok(nine)
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
-        let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        let drop = (reach * 0.10).round();
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop), frost: 34.0 * scale * 0.6 })
     }
 }
 
+fn gaussian_kernel(sigma: f32) -> Vec<f32> {
+    let r = (sigma * 3.0).ceil() as usize;
+    let mut k = Vec::with_capacity(r + 1);
+    let inv = -0.5 / (sigma * sigma);
+    let mut sum = 0.0f32;
+    for i in 0..=r {
+        let w = ((i * i) as f32 * inv).exp();
+        k.push(w);
+        sum += if i == 0 { w } else { 2.0 * w };
+    }
+    for w in &mut k {
+        *w /= sum;
+    }
+    k
+}
+
+/// Separable 2D Gaussian blur of a 4-way symmetric `m × m` mask (only its top `m/2` rows are stored).
+/// Returns the top-left `(m/2) × (m/2)` quadrant; the other three quadrants are mirror images.
+fn blur_symmetric(mask: &[f32], m: usize, sigma: f32) -> Vec<f32> {
+    let half = m / 2;
+    let k = gaussian_kernel(sigma);
+    let r = k.len() - 1;
+    let mut tmp = vec![0.0f32; half * m];
+    for y in 0..half {
+        let row = y * m;
+        for x in 0..half {
+            let mut acc = mask[row + x] * k[0];
+            for d in 1..=r {
+                let l = if x >= d { mask[row + x - d] } else { 0.0 };
+                let ri = if x + d < m { mask[row + x + d] } else { 0.0 };
+                acc += (l + ri) * k[d];
+            }
+            tmp[row + x] = acc;
+            tmp[row + (m - 1 - x)] = acc;
+        }
+    }
+    let mut quad = vec![0.0f32; half * half];
+    for y in 0..half {
+        for x in 0..half {
+            let mut acc = tmp[y * m + x] * k[0];
+            for d in 1..=r {
+                let t = if y >= d { tmp[(y - d) * m + x] } else { 0.0 };
+                let b = if y + d < m {
+                    let sy = y + d;
+                    let sy = if sy < half { sy } else { m - 1 - sy };
+                    tmp[sy * m + x]
+                } else {
+                    0.0
+                };
+                acc += (t + b) * k[d];
+            }
+            quad[y * half + x] = acc;
+        }
+    }
+    quad
+}
+
 fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
-    let half = n as f32 / 2.0;
-    let edge = half - reach;
-    let mut out = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
+    let reach_u = reach.round().max(1.0) as usize;
+    let corner_u = corner.round().max(0.0) as usize;
+    let inset = reach_u + corner_u;
+    let n_u = n as usize;
+    debug_assert_eq!(n_u, inset * 2 + 2);
+
+    let sigma_soft = (reach * 0.30).max(1.0);
+    let sigma_tight = (reach * 0.085).max(1.0);
+    let dy_u = (reach * 0.09).round() as usize;
+
+    // Extra margin keeps the vertical shift in bounds; `pad` keeps opposite corners isolated.
+    let margin = reach_u + dy_u;
+    let pad = (sigma_soft * 1.6).ceil() as usize;
+    let half = margin + corner_u + pad + 1;
+    let m = half * 2;
+    let c = half as f32;
+    let hs = (half - margin) as f32;
+
+    let mut mask = vec![0.0f32; half * m];
+    for y in 0..half {
+        let py = (y as f32 + 0.5 - c).abs();
+        let qy = py - hs + corner;
+        let row = y * m;
+        for x in 0..half {
+            let px = (x as f32 + 0.5 - c).abs();
+            let qx = px - hs + corner;
             let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
+            let v = (0.5 - d).clamp(0.0, 1.0);
+            mask[row + x] = v;
+            mask[row + (m - 1 - x)] = v;
+        }
+    }
+
+    let soft_q = blur_symmetric(&mask, m, sigma_soft);
+    let tight_q = blur_symmetric(&mask, m, sigma_tight);
+
+    let sample = |q: &[f32], x: isize, y: isize| -> f32 {
+        if x < 0 || y < 0 || x >= m as isize || y >= m as isize {
+            return 0.0;
+        }
+        let sx = if (x as usize) < half { x as usize } else { m - 1 - x as usize };
+        let sy = if (y as usize) < half { y as usize } else { m - 1 - y as usize };
+        q[sy * half + sx]
+    };
+    let shift = margin - reach_u;
+    let map = |o: usize| -> isize {
+        if o <= inset {
+            (o + shift) as isize
+        } else {
+            (m - 1 - (n_u - 1 - o + shift)) as isize
+        }
+    };
+
+    let mut out = Vec::with_capacity(n_u * n_u * 4);
+    for oy in 0..n_u {
+        let my = map(oy);
+        let my_soft = my - dy_u as isize;
+        for ox in 0..n_u {
+            let mx = map(ox);
+            // Soft ambient elevation shadow (slightly shifted downward) + centered contact shadow.
+            let soft = sample(&soft_q, mx, my_soft) * 0.54;
+            let tight = sample(&tight_q, mx, my) * 0.18;
             let a = ((soft + tight) * strength).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
@@ -240,7 +353,7 @@ impl Glass {
             let live = matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.frost))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }

@@ -781,10 +781,12 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+    let spread = st.cfg.look.shadow_size.clamp(0.5, 2.0);
     let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
-    for i in (1..=14).rev().filter(|_| shadow > 0.0) {
+    let rings = (14.0 * spread).round().clamp(4.0, 28.0) as i32;
+    for i in (1..=rings).rev().filter(|_| shadow > 0.0) {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
+        p.fill(rect(r.x - g, r.y - g + 5.0 * spread, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);

@@ -353,6 +353,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.glass",
             "look.tint",
             "look.shadows",
+            "look.shadow_size",
             "look.corners",
             "look.border",
             "look.accent",
@@ -591,6 +592,7 @@ fn look(l: &mut List) {
             l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
         }
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
+        l.amount(tr("Shadow size"), &percent((cfg.look.shadow_size * 100.0).round() as u32), (cfg.look.shadow_size - 0.5) / 1.5, Slide::ShadowSize);
     }
     l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
     if own {
