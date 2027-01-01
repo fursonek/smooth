@@ -476,6 +476,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Where those were that somebody has taken off, so that they can come back there.
+    pub taken_off: BTreeMap<Island, Spot>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -561,6 +563,14 @@ pub struct Bar {
     pub tray_arrow: bool,
 }
 
+/// The place of an island: its row, and those before it there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spot {
+    pub row: Zone,
+    pub after: Vec<Island>,
+}
+
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -644,18 +654,37 @@ impl Bar {
     pub fn zone(&self, i: Island) -> Option<Zone> {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
     }
-    /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
-    /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
+    /// Show an island in that row, or take it off the bar. One that was there before goes back to its place. A new one joins on
+    /// the side of the middle, so that whatever is in the corner stays there. Only the button for the desktop belongs into the
+    /// corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
-        if self.zone(i) == to {
+        let was = self.zone(i);
+        if was == to {
             return;
+        }
+        let back = self.taken_off.remove(&i);
+        if let (Some(row), None) = (was, to) {
+            let after = self.row(row).iter().copied().take_while(|x| *x != i).collect();
+            self.taken_off.insert(i, Spot { row, after });
         }
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
         let Some(z) = to else { return };
         let row = self.row_mut(z);
-        row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        let at = match back.filter(|b| b.row == z) {
+            Some(b) => row.iter().rposition(|x| b.after.contains(x)).map_or(0, |n| n + 1),
+            None if z == Zone::Right && i != Island::ShowDesktop => 0,
+            None => row.len(),
+        };
+        row.insert(at, i);
+    }
+    /// Switch an island on or off without a word about the row. One that has never been there goes where the layout has the others.
+    pub fn show(&mut self, i: Island, on: bool) {
+        if self.zone(i).is_some() != on {
+            let new = if self.layout() == Some(Layout::Windows) { Zone::Right } else { Zone::Middle };
+            self.put(i, on.then(|| self.taken_off.get(&i).map_or(new, |s| s.row)));
+        }
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
@@ -692,11 +721,13 @@ impl Bar {
             }
             Layout::Windows => ([Apps].into_iter().filter(is).collect(), [Pill].into_iter().filter(is).collect(), widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
         };
+        self.taken_off.clear();
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        self.taken_off.clear();
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -749,6 +780,7 @@ impl Bar {
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
             self.row_mut(z).retain(|i| seen.insert(*i));
         }
+        self.taken_off.retain(|i, _| !seen.contains(i));
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
@@ -1140,6 +1172,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            taken_off: BTreeMap::new(),
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1759,6 +1792,46 @@ mod tests {
         assert_eq!(c.order, [Pill, Disk, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
+    }
+    #[test]
+    fn an_island_comes_back_to_where_it_was() {
+        use Island::*;
+        let mut b = Bar::default();
+        b.put(ShowDesktop, Some(Zone::Right));
+        b.arrange(Layout::Windows);
+        let all = b.clone();
+        assert_eq!(b.right, [Disk, Memory, Cpu, Ai, Status, ShowDesktop]);
+        b.show(Ai, false);
+        assert_eq!((b.zone(Ai), &b.right[..]), (None, &[Disk, Memory, Cpu, Status, ShowDesktop][..]));
+        // Also after the next start.
+        let kept = Config { bar: b, ..Default::default() };
+        let mut b = Config::parse(&toml::to_string_pretty(&kept).unwrap()).bar;
+        assert_eq!(b, kept.bar);
+        b.show(Ai, true);
+        b.show(Ai, true);
+        assert_eq!(b, all, "and nothing is left of it");
+        // Its neighbours have changed meanwhile.
+        b.show(Ai, false);
+        b.put(Cpu, None);
+        b.move_to(Memory, Zone::Right, None);
+        b.put(Github, Some(Zone::Right));
+        b.show(Ai, true);
+        assert_eq!(b.right, [Github, Memory, Disk, Ai, Status, ShowDesktop]);
+        b.put(Cpu, Some(Zone::Right));
+        assert_eq!(b.right, [Github, Memory, Disk, Cpu, Ai, Status, ShowDesktop]);
+        // Whoever names another row means that one.
+        b.put(Ai, None);
+        b.put(Ai, Some(Zone::Left));
+        assert_eq!((&b.left[..], b.taken_off.len()), (&[Apps, Ai][..], 0));
+        // Another layout has other places.
+        b.put(Ai, None);
+        b.arrange(Layout::Middle);
+        b.show(Ai, true);
+        assert_eq!(b.order.last(), Some(&Ai));
+        b.put(Ai, None);
+        b.arrange(Layout::Windows);
+        b.show(Ai, true);
+        assert_eq!(b.right[0], Ai);
     }
     #[test]
     fn the_button_for_the_desktop_keeps_its_corner() {
