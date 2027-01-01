@@ -18,6 +18,7 @@ const WATCH: i64 = 1800;
 pub enum Who {
     Claude,
     Codex,
+    Antigravity,
 }
 /// How the last question went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,7 +52,7 @@ struct Memory {
     outcome: Outcome,
     plan: Option<Plan>,
 }
-static MEMORY: [Mutex<Memory>; 2] = [const { Mutex::new(Memory::NEW) }; 2];
+static MEMORY: [Mutex<Memory>; 3] = [const { Mutex::new(Memory::NEW) }; 3];
 
 impl Memory {
     const NEW: Memory = Memory { at: None, outcome: Outcome::None, plan: None };
@@ -104,6 +105,7 @@ pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
     let answer = match who {
         Who::Claude => find_claude().and_then(|exe| claude(&exe, &util::data_dir(), PATIENCE)),
         Who::Codex => find_codex().ok_or(Outcome::Missing).and_then(|exe| codex(&exe, &util::data_dir(), PATIENCE)),
+        Who::Antigravity => find_antigravity().ok_or(Outcome::Missing).and_then(|exe| antigravity(&exe, &util::data_dir(), PATIENCE)),
     };
     MEMORY[who as usize].lock().unwrap().heard(answer);
     true
@@ -146,6 +148,19 @@ fn codex(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
         }
     });
     done.ok().and(answer).ok_or(Outcome::Silent)
+}
+/// Antigravity CLI returns quota usage directly via `agy usage --json` without spending any turns.
+fn antigravity(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
+    let mut all = String::new();
+    let done = talk(exe, &["usage", "--json"], dir, time, None, |line| {
+        all += line;
+        all.push('\n');
+        Next::Listen
+    });
+    match (usage::antigravity_report(&all, util::now()), done) {
+        (Report::Nothing, Err(_) | Ok(false)) => Err(Outcome::Silent),
+        (r, _) => Ok(r),
+    }
 }
 
 /// The newest Claude Code on this computer.
@@ -215,6 +230,13 @@ fn find_codex() -> Option<PathBuf> {
         below(root, 8, &mut all);
     }
     all.into_iter().filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).max().map(|x| x.1)
+}
+fn find_antigravity() -> Option<PathBuf> {
+    let mut all = vec![];
+    all.extend(var("USERPROFILE").map(|h| h.join(r".gemini\bin\agy.exe")));
+    all.extend(commands().into_iter().map(|d| d.join("agy.exe")));
+    all.extend(var("LOCALAPPDATA").into_iter().flat_map(|l| [l.join(r"Programs\Antigravity\bin\agy.exe"), l.join(r"Programs\antigravity\resources\app\bin\agy.exe")]));
+    all.into_iter().find(|p| p.is_file())
 }
 fn below(dir: PathBuf, deep: u32, found: &mut Vec<PathBuf>) {
     for p in list(dir) {

@@ -954,3 +954,7 @@ km/h = km/h
 20 s = 20 s
 Auto = Auto
 Every app = Vse aplikacije
+Icon fill = Icon fill
+Wk = Wk
+Mo = Mo
+Antigravity CLI (agy) was not found on this computer = Antigravity CLI (agy) was not found on this computer

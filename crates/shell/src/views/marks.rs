@@ -6,7 +6,7 @@ use smooth_core::color::Color;
 use smooth_core::Rect;
 
 /// Words in the name of a service, and its outlines: `x y x y;x y`.
-const MARKS: [(&str, &str); 9] = [
+const MARKS: [(&str, &str); 10] = [
     (
         "claude|anthropic",
         "47 160 94 133 95 131 94 130 11 126 5 125 0 118 1 114 5 111 95 118 96 116 93 114 44 81 24 67 20 62 18 52 25 45 36 46 93 89 94 88 94 87 79 60 58 25 55 11 63 1 67 0 77 1 81 5 \
@@ -42,6 +42,10 @@ const MARKS: [(&str, &str); 9] = [
          137 106 141 109 149 114 156 115 166 115 175 114 181 112 185 109 188 106 190 101 192 96 192 84 192 76 190 67 187 63 183 59 178 56 172 53 163 51 152 50 140 51 133 54 129 60 \
          128 69;112 81 112 69 112 64 110 58 108 56 105 53 96 50 83 50 73 52 65 54 59 57 55 61 51 65 49 70 48 76 48 84 48 96 50 101 52 106 55 109 59 112 65 114 74 115 84 115 91 114 \
          99 109 103 106 108 98 110 92",
+    ),
+    (
+        "antigravity|agy",
+        "120 16 128 18 136 28 216 210 218 220 210 226 176 226 168 220 150 176 136 144 126 128 120 124 114 128 104 144 90 176 72 220 64 226 30 226 22 220 24 210 104 28 112 18",
     ),
     ("opencode", "220 240 20 240 20 0 220 0;170 48 70 48 70 192 170 192"),
     (
@@ -91,6 +95,12 @@ pub fn draw(p: &Painter, maker: &str, r: Rect, col: Color) {
         None => p.text(&maker.chars().next().unwrap_or('?').to_uppercase().collect::<String>(), r, Ui::style(r.h, 600, col, smooth_compose::Align::Center)),
     }
 }
+/// Monochrome line-art stroke of a known service mark.
+pub fn draw_stroke(p: &Painter, maker: &str, r: Rect, width: f32, col: Color) -> bool {
+    let Some(m) = known(maker) else { return false };
+    p.contours_stroke(&outlines(m, r.h), r, width, col);
+    true
+}
 
 #[cfg(test)]
 mod tests {
@@ -107,7 +117,7 @@ mod tests {
     }
     #[test]
     fn services_are_known_by_their_names() {
-        assert!(["Claude", "OpenAI API", "GitHub Copilot", "Mistral Vibe", "DeepSeek"].iter().all(|m| known(m).is_some()));
+        assert!(["Claude", "OpenAI API", "Antigravity", "GitHub Copilot", "Mistral Vibe", "DeepSeek"].iter().all(|m| known(m).is_some()));
         assert!(known("Budget").is_none() && known("").is_none());
     }
 }

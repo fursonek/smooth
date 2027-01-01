@@ -579,8 +579,8 @@ pub struct Found {
     /// GitHub Copilot has been used on this PC, and OpenCode.
     pub copilot: bool,
     pub opencode: bool,
-    /// What came of asking Claude Code and Codex.
-    pub asked: [Outcome; 2],
+    /// What came of asking Claude Code, Codex and Antigravity.
+    pub asked: [Outcome; 3],
 }
 
 pub fn agents(link: &Link, by: Maker) {
@@ -600,7 +600,11 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     thread("limits", move || {
         let Some((all, found)) = read_limits(&cfg) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
-        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
+        let asks = [
+            (Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")),
+            (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex")),
+            (Who::Antigravity, cfg.antigravity, seen("antigravity")),
+        ];
         // Nobody waits for the answers.
         link.send(Msg::Limits(all, found));
         let mut new = false;
@@ -641,6 +645,9 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
             all.extend(asked.filter(|_| cfg.ask_codex));
         }
     }
+    if cfg.antigravity {
+        all.extend(ask::known(Who::Antigravity).0);
+    }
     let files = os::agents::limits(cfg.t3);
     let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
     // It reads all accounts together, so one that stayed behind was removed there.
@@ -655,7 +662,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
-        asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
+        asked: [Who::Claude, Who::Codex, Who::Antigravity].map(|w| ask::known(w).1),
     };
     all.extend(t3);
     all.extend(orca.into_iter().flatten());

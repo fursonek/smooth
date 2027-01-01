@@ -955,3 +955,7 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Icon fill = Icon fill
+Wk = Wk
+Mo = Mo
+Antigravity CLI (agy) was not found on this computer = Antigravity CLI (agy) was not found on this computer

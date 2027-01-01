@@ -7,7 +7,7 @@ use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
-use smooth_core::date::{countdown, minutes, Date};
+use smooth_core::date::{countdown, minutes, Date, DAY};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
 use smooth_core::stash::StashKind;
@@ -16,6 +16,7 @@ use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
 use smooth_platform::stats::{Disk, Gpu};
 use smooth_platform::tray::Pace;
+use std::sync::OnceLock;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -626,6 +627,234 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
 }
 
+fn codex_package_dir(st: &State) -> Option<std::path::PathBuf> {
+    if let Some(a) = st.apps.iter().find(|a| a.id.to_ascii_lowercase().starts_with("openai.codex_") && !a.place.is_empty()) {
+        return Some(std::path::PathBuf::from(&a.place));
+    }
+    let from_exe = |exe: &str| {
+        let low = exe.to_ascii_lowercase();
+        (low.contains("openai.codex_") && low.ends_with(r"\codex.exe")).then_some(())?;
+        Some(std::path::Path::new(exe).parent()?.parent()?.parent()?.to_path_buf())
+    };
+    st.wins.iter().find_map(|w| from_exe(&w.exe)).or_else(|| st.top.iter().find_map(|p| from_exe(&p.exe)))
+}
+
+fn codex_asset(st: &State) -> Option<String> {
+    let pkg = codex_package_dir(st)?;
+    let candidates = if st.pal.dark {
+        [
+            r"assets\Square44x44Logo.targetsize-64_altform-unplated.png",
+            r"assets\Square44x44Logo.targetsize-48_altform-unplated.png",
+            r"app\resources\codex.exe",
+        ]
+    } else {
+        [
+            r"assets\Square44x44Logo.targetsize-64_altform-lightunplated.png",
+            r"assets\Square44x44Logo.targetsize-48_altform-lightunplated.png",
+            r"app\resources\codex.exe",
+        ]
+    };
+    candidates.into_iter().map(|r| pkg.join(r)).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+}
+
+fn antigravity_exe() -> Option<&'static str> {
+    static EXE: OnceLock<Option<String>> = OnceLock::new();
+    EXE.get_or_init(|| {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| std::path::PathBuf::from(d).join(r"Programs\antigravity\Antigravity.exe"))
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .as_deref()
+}
+
+/// Resolves the native desktop app/icon key for an AI service, avoiding lookalikes such as `Codex++`.
+pub fn service_app(st: &State, maker: &str) -> Option<String> {
+    if maker.eq_ignore_ascii_case("Codex") {
+        if let Some(path) = codex_asset(st) {
+            return Some(path);
+        }
+        return st
+            .wins
+            .iter()
+            .find(|w| w.exe.to_ascii_lowercase().ends_with(r"\codex.exe"))
+            .map(|w| w.exe.clone())
+            .or_else(|| st.top.iter().find(|p| p.exe.to_ascii_lowercase().ends_with(r"\codex.exe")).map(|p| p.exe.clone()))
+            .or_else(|| st.apps.iter().find(|a| a.id.to_ascii_lowercase().starts_with("openai.codex_") || a.name.eq_ignore_ascii_case("Codex")).map(|a| a.id.clone()));
+    }
+    if maker.eq_ignore_ascii_case("Antigravity") {
+        return st
+            .apps
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("Antigravity") || a.id.eq_ignore_ascii_case("electron.app.Antigravity"))
+            .map(|a| a.id.clone())
+            .or_else(|| st.wins.iter().find(|w| w.exe.to_ascii_lowercase().ends_with(r"\antigravity.exe")).map(|w| w.exe.clone()))
+            .or_else(|| antigravity_exe().map(str::to_owned));
+    }
+    st.apps
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(maker))
+        .or_else(|| st.apps.iter().find(|a| a.name.starts_with(maker) && !a.name.contains("++")))
+        .map(|a| a.id.clone())
+}
+
+fn ai_tag(w: &Window) -> &'static str {
+    if w.length > 0 && w.length <= 6 * 3600 {
+        "5h"
+    } else if w.length <= 14 * DAY {
+        tr("Wk")
+    } else {
+        tr("Mo")
+    }
+}
+
+fn draw_filled_app_icon(ui: &mut Ui, st: &State, box_r: Rect, maker: &str, rem: Option<f32>) {
+    let c = &ui.c;
+    let rem = rem.unwrap_or(1.0).clamp(0.0, 1.0);
+    let used = 1.0 - rem;
+    let ink = if c.dark { Color::WHITE } else { smooth_core::color::rgb(0x16181d) };
+    let mist = if used > 0.92 {
+        c.bad
+    } else if used > 0.8 {
+        c.warn
+    } else {
+        ink
+    };
+    let q = (box_r.h * 0.28).min(8.0);
+    let icon_r = box_r.inset(2.0, 2.0);
+    let key = service_app(st, maker);
+    let bmp = key.as_deref().and_then(|k| st.app_icon(k));
+    let is_codex = maker.eq_ignore_ascii_case("Codex");
+
+    ui.p.fill(box_r, q, mist.alpha(if c.dark { 0.045 } else { 0.035 }));
+
+    if !is_codex {
+        if let Some(b) = &bmp {
+            ui.p.image_fit(b, icon_r, 0.14);
+        }
+        let line_r = icon_r.inset(1.5, 1.5);
+        if !super::marks::draw_stroke(ui.p, maker, line_r, 1.35, ink.alpha(0.18)) && bmp.is_none() {
+            super::marks::draw(ui.p, maker, line_r, ink.alpha(0.18));
+        }
+    } else if let Some(b) = &bmp {
+        ui.p.image_fit(b, icon_r, 0.18);
+    } else {
+        super::marks::draw_stroke(ui.p, maker, icon_r.inset(1.5, 1.5), 1.35, ink.alpha(0.18));
+    }
+
+    let fill_h = (box_r.h * rem).round();
+    if fill_h >= 1.0 {
+        ui.p.clip(rect(box_r.x, box_r.bottom() - fill_h, box_r.w, fill_h));
+        let top_mist = mist.alpha(if c.dark { 0.095 } else { 0.065 });
+        let bot_mist = mist.alpha(if c.dark { 0.035 } else { 0.025 });
+        ui.p.fill_gradient(box_r, q, &[(0.0, top_mist), (1.0, bot_mist)], false);
+        if !is_codex {
+            if let Some(b) = &bmp {
+                ui.p.image_fit(b, icon_r, 0.24);
+            }
+            let line_r = icon_r.inset(1.5, 1.5);
+            if !super::marks::draw_stroke(ui.p, maker, line_r, 1.55, ink.alpha(0.95)) && bmp.is_none() {
+                super::marks::draw(ui.p, maker, line_r, ink.alpha(0.95));
+            }
+        } else if let Some(b) = &bmp {
+            ui.p.image_fit(b, icon_r, 0.96);
+        } else {
+            super::marks::draw_stroke(ui.p, maker, icon_r.inset(1.5, 1.5), 1.55, ink.alpha(0.95));
+        }
+        ui.p.unclip();
+    }
+
+    if fill_h >= 3.0 && fill_h <= box_r.h - 3.0 {
+        let level_y = box_r.bottom() - fill_h - 0.5;
+        let line_r = rect(box_r.x + 2.5, level_y, box_r.w - 5.0, 0.9);
+        ui.p.fill_gradient(line_r, 0.45, &[(0.0, ink.alpha(0.0)), (0.5, ink.alpha(0.32)), (1.0, ink.alpha(0.0))], true);
+    }
+}
+
+fn ai_icons_capsule(f: &mut Flow, st: &State, all: &[(&Plan, Vec<Window>)]) {
+    let (c, cfg) = (f.c, &st.cfg.ai);
+    for (i, (p, windows)) in all.iter().filter(|(p, w)| !w.is_empty() || p.balance.is_some()).enumerate() {
+        let rem = (!windows.is_empty()).then(|| windows.iter().map(|w| (1.0 - w.used / 100.0).clamp(0.0, 1.0)).fold(1.0f32, f32::min));
+        let val_color = |w: &Window, primary: bool| {
+            let v = w.used / 100.0;
+            if v > 0.8 { load_color(&c, v) } else if primary { c.text } else { c.dim }
+        };
+
+        if f.down {
+            if i > 0 {
+                f.add(1.0, |ui, r| ui.p.fill(rect(r.x + 8.0, r.y, r.w - 16.0, 1.0), 0.5, c.line));
+                f.gap(4.0);
+            }
+            let maker = p.maker.clone();
+            f.add(26.0, |ui, r| {
+                let box_r = r.center(26.0, 26.0);
+                draw_filled_app_icon(ui, st, box_r, &maker, rem);
+            });
+            f.gap(2.0);
+            for (wi, w) in windows.iter().take(2).enumerate() {
+                let txt = format!("{} {}", ai_tag(w), percent(cfg.shown(w.used / 100.0)));
+                f.text(&txt, 9.0, if wi == 0 { 650 } else { 550 }, val_color(w, wi == 0));
+            }
+            if windows.is_empty() {
+                if let Some(b) = &p.balance {
+                    f.text(&b.text(), 9.5, 600, if b.amount > 0.0 { c.text } else { c.bad });
+                }
+            }
+            continue;
+        }
+
+        if i > 0 {
+            f.gap(7.0);
+            f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 10.0, 1.0, 20.0), 0.5, c.line));
+            f.gap(7.0);
+        }
+
+        let maker = p.maker.clone();
+        f.add(26.0, |ui, r| {
+            let box_r = r.center(26.0, 26.0);
+            draw_filled_app_icon(ui, st, box_r, &maker, rem);
+        });
+        f.step(6.0);
+
+        match windows.as_slice() {
+            [w0, w1, ..] => {
+                let t0 = ai_tag(w0);
+                let t1 = ai_tag(w1);
+                let v0 = percent(cfg.shown(w0.used / 100.0));
+                let v1 = percent(cfg.shown(w1.used / 100.0));
+                let tag_w = f.wide(t0, 9.5, 550).max(f.wide(t1, 9.5, 550)).ceil() + 4.0;
+                let val_w = f.wide(&percent(1.0), 11.5, 650).max(f.wide(&v0, 11.5, 650)).max(f.wide(&v1, 11.5, 650)).ceil() + 1.0;
+                let col0 = val_color(w0, true);
+                let col1 = val_color(w1, false);
+                f.add(tag_w + val_w, |ui, r| {
+                    let top = rect(r.x, r.cy() - 13.0, r.w, 12.5);
+                    let bot = rect(r.x, r.cy() + 0.5, r.w, 12.5);
+                    ui.text(t0, rect(top.x, top.y + 0.5, tag_w, top.h), 9.5, 550, c.faint);
+                    ui.right(&v0, rect(top.x + tag_w, top.y, val_w, top.h), 11.5, 650, col0);
+                    ui.text(t1, rect(bot.x, bot.y + 0.5, tag_w, bot.h), 9.5, 550, c.faint);
+                    ui.right(&v1, rect(bot.x + tag_w, bot.y, val_w, bot.h), 11.5, 600, col1);
+                });
+            }
+            [w0] => {
+                let t0 = ai_tag(w0);
+                let v0 = percent(cfg.shown(w0.used / 100.0));
+                let tag_w = f.wide(t0, 9.5, 550).ceil() + 4.0;
+                let val_w = f.wide(&percent(1.0), 12.5, 650).max(f.wide(&v0, 12.5, 650)).ceil() + 1.0;
+                let col0 = val_color(w0, true);
+                f.add(tag_w + val_w, |ui, r| {
+                    ui.text(t0, rect(r.x, r.cy() - 6.0, tag_w, 13.0), 9.5, 550, c.faint);
+                    ui.right(&v0, rect(r.x + tag_w, r.cy() - 8.0, val_w, 16.0), 12.5, 650, col0);
+                });
+            }
+            [] => {
+                if let Some(b) = &p.balance {
+                    f.text(&b.text(), 12.5, 600, if b.amount > 0.0 { c.text } else { c.bad });
+                }
+            }
+        }
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -861,7 +1090,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(7.0);
                     f.text(tr("AI limits"), 12.5, 400, c.dim);
                 }
-            }
+            } else if cfg.detail == Detail::Icons {
+                let pairs: Vec<_> = all.iter().filter_map(|(p, w)| p.map(|p| (p, w.clone()))).collect();
+                if !pairs.is_empty() {
+                    ai_icons_capsule(f, st, &pairs);
+                }
+            } else {
             let edge = (f.h - size) / 2.0;
             for (i, (p, windows)) in all.iter().enumerate() {
                 let ringed = !windows.is_empty();
@@ -897,6 +1131,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
                 f.x += edge;
                 return;
+            }
             }
         }
         // The week is a line below the number.
@@ -2054,5 +2289,54 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn ai_icons_capsule_skips_codex_plus_plus_and_fits_both_bars() {
+        use super::*;
+        use smooth_core::config::{Detail, Edge};
+        use smooth_core::date::DAY;
+        use smooth_core::usage::{Plan, Window};
+        let mut st = State::new(Default::default(), plain());
+        st.apps.push(smooth_platform::apps::App {
+            id: r"D:\Codex++\codex-plus-plus.exe".into(),
+            name: "Codex++".into(),
+            ..Default::default()
+        });
+        assert!(!service_app(&st, "Codex").is_some_and(|k| k.contains("codex-plus-plus")));
+        st.apps.push(smooth_platform::apps::App {
+            id: "OpenAI.Codex_2p2nqsd0c76g0!App".into(),
+            name: "ChatGPT".into(),
+            place: r"C:\Apps\OpenAI.Codex".into(),
+            ..Default::default()
+        });
+        assert_eq!(codex_package_dir(&st).as_deref(), Some(std::path::Path::new(r"C:\Apps\OpenAI.Codex")));
+
+        st.cfg.ai.detail = Detail::Icons;
+        st.cfg.ai.both = true;
+        st.accounts = vec![
+            Plan {
+                id: "codex".into(),
+                name: "Codex".into(),
+                maker: "Codex".into(),
+                windows: vec![Window { used: 8.0, length: 5 * 3600, ..Default::default() }, Window { used: 30.0, length: 7 * DAY, ..Default::default() }],
+                ..Default::default()
+            },
+            Plan {
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
+                maker: "Antigravity".into(),
+                windows: vec![Window { used: 46.0, length: 5 * 3600, ..Default::default() }, Window { used: 47.0, length: 7 * DAY, ..Default::default() }],
+                ..Default::default()
+            },
+        ];
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let horiz = size(&st, &sh, ctx, Island::Ai);
+        assert_eq!(horiz.1, H);
+        assert!(horiz.0 < 230.0, "compact two-account capsule width: {}", horiz.0);
+        st.cfg.bar.edge = Edge::Left;
+        let upright = size(&st, &sh, ctx, Island::Ai);
+        assert_eq!(upright.0, H);
     }
 }

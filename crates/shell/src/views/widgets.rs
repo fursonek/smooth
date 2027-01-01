@@ -453,10 +453,10 @@ fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(maker)));
+    let app = super::bar::service_app(st, maker);
     let icon = h.cut_left(22.0);
     match app {
-        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
+        Some(id) => ui.picture(&IconRef::App(id), icon),
         None if super::marks::known(maker).is_some() => super::marks::draw(ui.p, maker, icon.center(18.0, 18.0), ui.c.text),
         None => letter(ui.p, &ui.c, maker, icon),
     }

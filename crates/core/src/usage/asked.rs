@@ -94,6 +94,52 @@ pub fn codex_report(answer: &Value, seen: i64) -> Report {
     report("codex", "Codex", windows.into_iter().flatten().collect(), seen)
 }
 
+/// The answer of `agy usage --json` from Antigravity CLI.
+pub fn antigravity_report(json: &str, seen: i64) -> Report {
+    let parsed = serde_json::from_str::<Value>(json.trim())
+        .ok()
+        .into_iter()
+        .chain(json.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()))
+        .find(|v| v.pointer("/command/data/groups").is_some() || v.get("groups").is_some() || v.get("num_turns").is_some());
+    let Some(v) = parsed else { return Report::Nothing };
+    if v.get("num_turns").and_then(Value::as_f64).is_some_and(|n| n > 0.0) {
+        return Report::Spent;
+    }
+    let Some(groups) = v.pointer("/command/data/groups").or_else(|| v.get("groups")).and_then(Value::as_array) else {
+        return Report::Nothing;
+    };
+    let single = groups.len() <= 1;
+    let mut indexed = vec![];
+    for (gi, g) in groups.iter().enumerate() {
+        let gname = g.get("name").and_then(Value::as_str).unwrap_or_default();
+        let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
+        for b in buckets {
+            let used = match num(b, &["remaining_fraction", "remainingFraction"]) {
+                Some(rem) => ((1.0 - rem) * 100.0).clamp(0.0, 100.0) as f32,
+                None => match percentage(b, &["used_percent", "usedPercent"]) {
+                    Some(u) => u.clamp(0.0, 100.0),
+                    None => continue,
+                },
+            };
+            let win_kind = b.get("window").and_then(Value::as_str).unwrap_or_default();
+            let bid = b.get("id").and_then(Value::as_str).unwrap_or_default();
+            let length = match win_kind {
+                "5h" | "five_hour" | "session" => 5 * 3600,
+                "weekly" | "7d" => 7 * DAY,
+                "monthly" | "30d" => MONTH,
+                _ if bid.contains("5h") => 5 * 3600,
+                _ if bid.contains("week") => 7 * DAY,
+                _ => 0,
+            };
+            let resets_at = b.get("reset_time").or_else(|| b.get("resetTime")).and_then(moment).unwrap_or(0);
+            let label = if single || gi == 0 { String::new() } else { gname.to_owned() };
+            indexed.push((gi, length, Window { label, used, resets_at, length, worth: None }));
+        }
+    }
+    indexed.sort_by_key(|(gi, len, _)| (*gi, *len));
+    report("antigravity", "Antigravity", indexed.into_iter().map(|(_, _, w)| w).collect(), seen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::merge;
@@ -175,5 +221,14 @@ mod tests {
         assert_eq!(of(r#"{"unit":"usd","used":"12.50","limit":"unlimited","remainingPercent":100}"#), Report::Nothing);
         let Report::Limits(p) = of(r#"{"used":"1","limit":"0"}"#) else { panic!() };
         assert_eq!(p.windows[0].used, 100.0, "none at all is none left");
+    }
+    #[test]
+    fn reads_what_antigravity_reports() {
+        let json = r#"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.52,"reset_time":"1970-01-03T00:00:00Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"1970-01-01T05:00:00Z"}]}]}}}"#;
+        let Report::Limits(p) = antigravity_report(json, 12) else { panic!() };
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 12));
+        assert_eq!(p.windows, [win(25.0, 5 * 3600, 5 * 3600), win(48.0, 2 * DAY, 7 * DAY)]);
+        assert_eq!(antigravity_report(&json.replace("\"num_turns\":0", "\"num_turns\":1"), 0), Report::Spent);
+        assert_eq!(antigravity_report("not json", 0), Report::Nothing);
     }
 }

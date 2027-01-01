@@ -80,8 +80,8 @@ choice!(
     Count { Left, Used }
 );
 choice!(
-    /// How much of the AI limits the bar shows: only rings, one inside the other or side by side, or also numbers, with symbols or names.
-    Detail { Rings, Apart, Numbers, Marks, Names }
+    /// How much of the AI limits the bar shows: only rings, one inside the other or side by side, or also numbers, with symbols, names, or icon fill.
+    Detail { Rings, Apart, Numbers, Marks, Names, Icons }
 );
 choice!(
     /// Which news of the agents in a program the pill tells: none, only when one cannot go on alone, or also when one is done.
@@ -1064,6 +1064,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Ask Antigravity (`agy usage --json`) for quota usage.
+    pub antigravity: bool,
     /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
     pub ask_claude: bool,
     pub ask_codex: bool,
@@ -1320,6 +1322,7 @@ impl Default for Ai {
             t3: true,
             claude: true,
             codex: true,
+            antigravity: false,
             ask_claude: false,
             ask_codex: false,
             orca: false,
@@ -1945,7 +1948,7 @@ mod tests {
     #[test]
     fn no_program_is_asked_unless_somebody_wants_it() {
         let ai = |s: &str| Config::parse(s).ai;
-        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
+        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").antigravity && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex && ai("[ai]\nantigravity = true\n").antigravity);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

@@ -951,3 +951,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Icon fill = 图标填充
+Wk = 周
+Mo = 月
+Antigravity CLI (agy) was not found on this computer = 未在此电脑上找到 Antigravity CLI（agy.exe）

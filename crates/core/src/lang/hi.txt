@@ -948,3 +948,7 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Icon fill = Icon fill
+Wk = Wk
+Mo = Mo
+Antigravity CLI (agy) was not found on this computer = Antigravity CLI (agy) was not found on this computer

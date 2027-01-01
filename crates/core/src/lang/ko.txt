@@ -950,3 +950,7 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Icon fill = Icon fill
+Wk = Wk
+Mo = Mo
+Antigravity CLI (agy) was not found on this computer = Antigravity CLI (agy) was not found on this computer
