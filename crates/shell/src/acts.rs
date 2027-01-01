@@ -100,8 +100,14 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        if at.slot == Slot::Menu {
+            if let Act::Open(What::Menu(m)) = a {
+                self.open_submenu(What::Menu(m), at.monitor, at.from.inset(-7.0, 0.0));
+                return;
+            }
+        }
         // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        let chosen = matches!(at.slot, Slot::Menu | Slot::Submenu);
         if chosen {
             self.close_menu();
         }

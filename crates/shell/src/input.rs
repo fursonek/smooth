@@ -386,7 +386,7 @@ impl App {
 
     fn modal_allows(&self, slot: Slot) -> bool {
         if self.shown.menu.is_some() {
-            slot == Slot::Menu
+            matches!(slot, Slot::Menu | Slot::Submenu)
         } else {
             self.st.start_folder.is_none() || slot == Slot::Sheet
         }
@@ -438,6 +438,17 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        if self.shown.menu.is_some() {
+            if let Some((_, Slot::Menu, Some(place))) = hit {
+                if let Some((s, r)) = self.screens[n].spot(Slot::Menu, place).map(|(s, r)| (s.clone(), r)) {
+                    if let Act::Open(What::Menu(m)) = s.act {
+                        self.open_submenu(What::Menu(m), self.screens[n].m.id, r.inset(-7.0, 0.0));
+                    } else {
+                        self.close_submenu();
+                    }
+                }
+            }
+        }
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if self.panel() == Some(&What::Switcher) && self.switch_cursor.is_none() {
@@ -646,7 +657,7 @@ impl App {
         self.end_peek();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
-        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu, _)))) {
+        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu | Slot::Submenu, _)))) {
             let open = match &menu.what {
                 What::Menu(Menu::App(id)) => Some(id.as_str()),
                 _ => None,
@@ -1447,6 +1458,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
+            VK_LEFT | VK_RIGHT | VK_ESCAPE | VK_RETURN | VK_SPACE if menu && !letters && self.submenu_key(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
@@ -1588,10 +1600,42 @@ impl App {
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+        let p = self.shown.submenu.as_ref().or(self.shown.menu.as_ref()).or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+        let slot = [Slot::Submenu, Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
+    }
+    /// Open or close a cascading submenu with arrow keys, Escape, or Enter/Space.
+    fn submenu_key(&mut self, k: VIRTUAL_KEY) -> bool {
+        if self.shown.submenu.is_some() && (k == self.ahead(VK_LEFT) || k == VK_ESCAPE) {
+            let sub = self.shown.submenu.as_ref().map(|s| s.what.clone());
+            self.close_submenu();
+            self.refresh(topic::VIEW);
+            if let Some(n) = self.shown.menu.as_ref().and_then(|m| self.screens.iter().position(|s| s.m.id == m.monitor)) {
+                if let Some(s) = self.screens[n].surface(Slot::Menu) {
+                    let parent = s.page.order().into_iter().find(|p| {
+                        s.page.spot(*p).is_some_and(|spot| matches!(&spot.act, Act::Open(w) if sub.as_ref() == Some(w)))
+                    });
+                    if let Some(p) = parent {
+                        self.focus_on(n, Slot::Menu, p);
+                    }
+                }
+            }
+            return true;
+        }
+        if k == self.ahead(VK_RIGHT) || matches!(k, VK_RETURN | VK_SPACE) {
+            let Some((w, Slot::Menu, p)) = self.focus else { return false };
+            let Some(n) = self.index(w) else { return false };
+            let Some((Act::Open(What::Menu(m)), r)) = self.screens[n].spot(Slot::Menu, p).map(|(s, r)| (s.act.clone(), r)) else { return false };
+            self.key_used = true;
+            self.open_submenu(What::Menu(m), self.screens[n].m.id, r.inset(-7.0, 0.0));
+            self.refresh(topic::VIEW);
+            if let Some(first) = self.screens[n].surface(Slot::Submenu).and_then(|s| s.page.order().into_iter().next()) {
+                self.focus_on(n, Slot::Submenu, first);
+            }
+            return true;
+        }
+        false
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {

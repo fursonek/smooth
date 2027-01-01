@@ -714,7 +714,7 @@ impl App {
         }
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    pub(crate) fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
@@ -2918,8 +2918,27 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
-        if self.shown.menu.take().is_some() {
+        let was = self.shown.menu.take().is_some() | self.shown.submenu.take().is_some();
+        if was {
             self.show_focus(None);
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn open_submenu(&mut self, what: What, monitor: isize, row: Rect) {
+        if self.shown.submenu.as_ref().is_some_and(|s| s.what == what && s.monitor == monitor && s.from == row) {
+            return;
+        }
+        if what == What::Menu(Menu::Power) {
+            self.st.can_hibernate = util::session::can_hibernate();
+        }
+        self.shown.submenu = Some(Panel { what, monitor, from: row });
+        self.dirty |= topic::VIEW;
+    }
+    pub fn close_submenu(&mut self) {
+        if self.shown.submenu.take().is_some() {
+            if self.focus.is_some_and(|f| f.1 == Slot::Submenu) {
+                self.show_focus(None);
+            }
             self.dirty |= topic::VIEW;
         }
     }
@@ -2956,6 +2975,7 @@ impl App {
             _ => {}
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.shown.submenu = None;
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
