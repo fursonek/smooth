@@ -369,6 +369,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.all_screens",
             "bar.screens",
             "bar.apps_on",
+            "bar.open_here",
             "bar.floating_panels",
             "bar.hide",
             "bar.edge_glow",
@@ -680,6 +681,7 @@ fn bar(l: &mut List) {
             tr("On the bar of each screen"),
             picks!(cfg.bar.apps_on, bar.apps_on; tr("Every app") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
         );
+        l.toggle(tr("New window on this screen"), tr("A click opens one when an app is only open on other screens"), cfg.bar.open_here, |c| c.bar.open_here ^= true);
     }
     hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
     if cfg.bar.hide == Hide::Never {

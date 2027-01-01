@@ -483,6 +483,9 @@ pub struct Bar {
     pub screens: BTreeMap<String, OnScreen>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
+    /// A click on an app that has windows on other screens only opens a new one on this screen, as the taskbar of Windows
+    /// does. Without it the click leads to the window over there.
+    pub open_here: bool,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -1144,6 +1147,7 @@ impl Default for Bar {
             all_screens: true,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
+            open_here: false,
             floating_panels: false,
             hide: Hide::Never,
             edge_glow: true,

@@ -246,6 +246,22 @@ struct Passing {
     known: Vec<isize>,
 }
 
+/// A new window that is to be on the screen where it was asked for.
+struct Coming {
+    app: String,
+    monitor: isize,
+    /// The windows that were there before.
+    known: Vec<isize>,
+    since: Instant,
+}
+impl Coming {
+    fn is(&self, w: &wins::Win, st: &State) -> bool {
+        !self.known.contains(&w.hwnd) && st.owner.get(&w.hwnd) == Some(&self.app)
+    }
+}
+/// An app that takes longer has most likely opened none.
+const COMING: Duration = Duration::from_secs(10);
+
 /// Replace the pictures of the screens. Returns whether any of them changed.
 fn replace_pictures(have: &mut HashMap<isize, Rc<Bitmap>>, new: Vec<(isize, os::image::Pixels)>) -> bool {
     let same = new.len() == have.len() && new.iter().all(|(id, p)| have.get(id).is_some_and(|b| (b.w, b.h) == (p.w, p.h) && b.bgra == p.bgra));
@@ -380,6 +396,7 @@ pub struct App {
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
+    coming: Option<Coming>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
@@ -588,6 +605,7 @@ impl App {
             before: 0,
             took_from_game: None,
             passing: None,
+            coming: None,
             active: false,
             tray_menu: None,
             covered: vec![],
@@ -1619,6 +1637,21 @@ impl App {
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
         wins::let_forward();
     }
+    /// The next new window of this app belongs on that screen.
+    pub fn bring_here(&mut self, id: &str, monitor: isize) {
+        let known = self.st.wins.iter().map(|w| w.hwnd).collect();
+        self.coming = Some(Coming { app: id.into(), monitor, known, since: Instant::now() });
+    }
+    /// Has it come? Then over with it, if the app has put it elsewhere.
+    fn bring_over(&mut self) {
+        let Some(c) = self.coming.take_if(|c| c.since.elapsed() > COMING || self.st.wins.iter().any(|w| c.is(w, &self.st))) else { return };
+        let (Some(w), Some(s)) = (self.st.wins.iter().find(|w| c.is(w, &self.st)), self.screens.iter().find(|s| s.m.id == c.monitor)) else { return };
+        if c.since.elapsed() <= COMING && w.monitor != c.monitor {
+            if let Some(to) = wins::landing(w.hwnd, s.m.x + s.m.w / 2, s.m.y + s.m.h / 2) {
+                wins::move_to(w.hwnd, &to);
+            }
+        }
+    }
     /// This is the window that was started, or one that wants to come forward and may not.
     fn pass_to(&mut self, h: isize) -> bool {
         let Some(p) = self.passing.take() else { return false };
@@ -2647,6 +2680,7 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.bring_over();
         if retried {
             self.schedule_icon_retry();
         }

@@ -472,6 +472,28 @@ fn ask(shell: &IShellDispatch2, target: &str, args: &str, dir: &str) -> Result<(
         shell.ShellExecute(&BSTR::from(target), &args, &dir, &verb, &VARIANT::from(SW_SHOWNORMAL.0))
     }
 }
+/// The same, with a hint on which screen its window should be, as the taskbar of Windows gives it. Many do not listen.
+pub fn run_on(target: &str, args: &str, monitor: isize) -> bool {
+    // The desktop, which opens it then, takes no such hint.
+    if crate::wins::raised() {
+        return run(target, args, false);
+    }
+    let dir = Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let (target, args, dir) = (HSTRING::from(target), HSTRING::from(args), HSTRING::from(dir));
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // The thread that asks may end right after.
+        fMask: SEE_MASK_HMONITOR | SEE_MASK_NOASYNC,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(target.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    i.Anonymous.hMonitor = HANDLE(monitor as _);
+    unsafe { ShellExecuteExW(&mut i).is_ok() }
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }

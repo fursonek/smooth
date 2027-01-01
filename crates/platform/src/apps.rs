@@ -663,6 +663,15 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", admin)
 }
 
+/// Another window of an app that is running, on this screen if the app listens.
+pub fn launch_on(id: &str, monitor: isize) -> bool {
+    if crate::wins::raised() {
+        return launch(id, false);
+    }
+    let target = if id.contains(":\\") { id.to_string() } else { format!("shell:AppsFolder\\{id}") };
+    crate::util::run_on(&target, "", monitor) || id == EXPLORER && launch(id, false)
+}
+
 /// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
 pub fn opens_files(id: &str) -> bool {
     !id.starts_with("steam:") && id != EXPLORER

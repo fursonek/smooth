@@ -1301,6 +1301,12 @@ impl State {
             own
         }
     }
+    /// Whether a click on this app opens another window on that screen, because all it has are on others. A game of Steam
+    /// has only one.
+    pub fn opens_here(&self, id: &str, monitor: isize) -> bool {
+        let all = self.windows_on(id, monitor);
+        self.cfg.bar.open_here && self.bars.len() > 1 && !id.starts_with("steam:") && !all.is_empty() && !all.iter().any(|w| self.belongs(w, monitor))
+    }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
@@ -1613,6 +1619,26 @@ pub mod tests {
         st.opened = vec![11, 10];
         assert_eq!(shown(&st, 1), "pin0 a1 a1 b1 c1");
         assert_eq!(st.tasks_on(1).iter().filter_map(|t| st.one(t)).map(|w| w.hwnd).collect::<Vec<_>>(), [11, 10, 12, 13]);
+    }
+    #[test]
+    fn a_click_opens_a_window_where_the_app_has_none() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        (st.main, st.bars) = (1, vec![1, 2]);
+        for (hwnd, id, monitor) in [(10, "both", 1), (11, "both", 2), (12, "there", 2), (13, "no bar", 3), (14, "steam:1", 2)] {
+            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
+            st.owner.insert(hwnd, id.into());
+        }
+        let here = |st: &State, m| ["both", "there", "no bar", "steam:1", "closed"].into_iter().filter(|id| st.opens_here(id, m)).collect::<Vec<_>>().join(" ");
+        assert_eq!((here(&st, 1), here(&st, 2)), Default::default(), "only for those who want it");
+        st.cfg.bar.open_here = true;
+        for on in [AppsOn::Everywhere, AppsOn::MainAndOwn, AppsOn::Own] {
+            st.cfg.bar.apps_on = on;
+            // A window on a screen without a bar counts as being on the main one.
+            assert_eq!((here(&st, 1), here(&st, 2)), ("there".into(), "no bar".into()));
+        }
+        // A single bar stands for all screens.
+        st.bars = vec![1];
+        assert_eq!(here(&st, 1), "");
     }
     #[test]
     fn screens_are_told_apart() {
