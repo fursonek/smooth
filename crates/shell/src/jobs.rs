@@ -102,7 +102,7 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     /// The last files of the app whose menu was opened.
-    Documents(u64, Vec<String>),
+    Documents(u64, Vec<smooth_core::jumps::Jump>, Vec<String>),
     Files(String, Vec<os::files::Hit>),
     Weather(u64, Option<Weather>),
     Towns(u64, Vec<Town>),
@@ -406,9 +406,13 @@ pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
 }
-pub fn documents(link: &Link, id: String) {
+/// What was pinned to an app, and if wanted what was opened with it.
+pub fn documents(link: &Link, id: String, recent: bool) {
     let (link, turn) = (link.clone(), DOCUMENTS.next());
-    thread("documents", move || link.send(Msg::Documents(turn, os::jumps::recent(&id))));
+    thread("documents", move || {
+        let pinned = os::jumps::pinned(&id);
+        link.send(Msg::Documents(turn, pinned, if recent { os::jumps::recent(&id) } else { vec![] }))
+    });
 }
 /// Without this one, and with the next in its place.
 pub fn forget_recent(link: &Link, path: String) {

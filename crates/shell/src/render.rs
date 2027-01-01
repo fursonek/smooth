@@ -448,6 +448,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-pinned" => {
+            use smooth_core::jumps::{below, documents, Group};
+            let path = |n: &str| format!(r"C:\Notes\{n}.txt");
+            let pinned = documents(["Shopping", "Harbour plans"].map(path).to_vec());
+            let files = ["Letter", "Harbour plans", "Garden", "Recipes", "Books", "Ideas", "Trip"].map(path).to_vec();
+            let recent = documents(below(&pinned, files));
+            st.jumps = vec![Group { title: tr("Pinned").into(), jumps: pinned }, Group { title: tr("Recent").into(), jumps: recent }];
+            What::Menu(Menu::App("Notes".into()))
+        }
         "menu-recent" => {
             let files = [r"C:\Work\Garden.txt", r"C:\One\Letter.txt", r"C:\Two\Letter.txt"].map(String::from).to_vec();
             st.jumps = vec![smooth_core::jumps::Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }];
