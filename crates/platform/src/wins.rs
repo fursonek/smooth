@@ -523,9 +523,53 @@ fn beside(all: &[crate::util::Monitor], from: isize, right: bool) -> Option<&cra
     let at = all.iter().position(|m| m.id == from)?;
     (all.len() > 1).then(|| all[(at + if right { 1 } else { all.len() - 1 }) % all.len()])
 }
+#[derive(Clone, Copy)]
+struct Core<'a> {
+    hwnd: isize,
+    aumid: &'a str,
+    glom: isize,
+    title: &'a str,
+}
+
+/// Pick the one cloaked `CoreWindow` that belongs to a minimised frame, or `None` if ambiguous.
+fn pick_core(frame: &Core<'_>, candidates: &[Core<'_>]) -> Option<isize> {
+    if frame.aumid.is_empty() {
+        return None;
+    }
+    let same: Vec<_> = candidates.iter().filter(|c| c.aumid.eq_ignore_ascii_case(frame.aumid)).collect();
+    let pool: Vec<_> = if frame.glom != 0 && same.iter().any(|c| c.glom != 0) { same.into_iter().filter(|c| c.glom == frame.glom).collect() } else { same };
+    if pool.len() == 1 {
+        return Some(pool[0].hwnd);
+    }
+    let by_title: Vec<_> = pool.into_iter().filter(|c| !frame.title.is_empty() && c.title == frame.title).collect();
+    (by_title.len() == 1).then(|| by_title[0].hwnd)
+}
+
+/// While a Store app is out of sight, Windows detaches its `CoreWindow` and the empty frame can ignore `SC_CLOSE`.
+fn detached_core(w: HWND) -> Option<HWND> {
+    if (unsafe { !IsIconic(w).as_bool() } && !cloaked(w)) || class(w) != "ApplicationFrameWindow" || unsafe { FindWindowExW(Some(w), None, w!("Windows.UI.Core.CoreWindow"), None).is_ok() } {
+        return None;
+    }
+    let aumid = window_aumid(w)?;
+    let glom = unsafe { GetPropW(w, w!("LastSetGlomIdForReconstitution")).0 as isize };
+    let name = title(id(w));
+    let cores: Vec<_> = all()
+        .into_iter()
+        .filter(|&c| class(c) == "Windows.UI.Core.CoreWindow" && cloak(c) & DWM_CLOAKED_SHELL != 0)
+        .filter_map(|c| Some((c, process_aumid(pid(c))?, unsafe { GetPropW(c, w!("LightweightProperty_LastSetGlomIdForReconstitution")).0 as isize }, title(id(c)))))
+        .collect();
+    let refs: Vec<_> = cores.iter().map(|(c, a, g, t)| Core { hwnd: id(*c), aumid: a, glom: *g, title: t }).collect();
+    pick_core(&Core { hwnd: 0, aumid: &aumid, glom, title: &name }, &refs).map(hwnd)
+}
+
 pub fn close(h: isize) {
+    let w = hwnd(h);
+    let core = detached_core(w);
     unsafe {
-        let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+        let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+        if let Some(core) = core {
+            let _ = PostMessageW(Some(core), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
     }
 }
 pub fn hung(h: isize) -> bool {
@@ -1178,5 +1222,23 @@ mod tests {
         assert!(!is_shell_overlay("CabinetWClass", r"C:\Windows\explorer.exe"));
         assert!(!is_shell_overlay("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
         assert!(!is_shell_overlay("GLFW30", r"C:\Program Files\Java\bin\javaw.exe"));
+    }
+    #[test]
+    fn detached_core_matches_unique_uwp_window_and_refuses_ambiguity() {
+        let store = Core { hwnd: 10, aumid: "Microsoft.WindowsStore_8wekyb3d8bbwe!App", glom: 1, title: "Microsoft Store" };
+        let settings = Core { hwnd: 20, aumid: "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", glom: 1, title: "Settings" };
+        let calc1 = Core { hwnd: 31, aumid: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", glom: 1, title: "Calculator" };
+        let calc2 = Core { hwnd: 32, aumid: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", glom: 2, title: "Calculator" };
+
+        assert_eq!(pick_core(&Core { hwnd: 0, aumid: "microsoft.windowsstore_8wekyb3d8bbwe!app", glom: 1, title: "Microsoft Store" }, &[settings, store]), Some(10));
+        assert_eq!(pick_core(&Core { hwnd: 0, aumid: calc2.aumid, glom: 2, title: "Calculator" }, &[calc1, calc2]), Some(32));
+        assert_eq!(pick_core(&Core { hwnd: 0, aumid: calc2.aumid, glom: 3, title: "Calculator" }, &[calc1, calc2]), None);
+
+        let doc1 = Core { hwnd: 41, aumid: "App!Id", glom: 0, title: "One" };
+        let doc2 = Core { hwnd: 42, aumid: "App!Id", glom: 0, title: "Two" };
+        let dup = Core { hwnd: 43, aumid: "App!Id", glom: 0, title: "One" };
+        assert_eq!(pick_core(&Core { hwnd: 0, aumid: "App!Id", glom: 0, title: "Two" }, &[doc1, doc2]), Some(42));
+        assert_eq!(pick_core(&Core { hwnd: 0, aumid: "App!Id", glom: 0, title: "One" }, &[doc1, dup]), None);
+        assert_eq!(pick_core(&Core { hwnd: 0, aumid: "", glom: 1, title: "Microsoft Store" }, &[store]), None);
     }
 }
