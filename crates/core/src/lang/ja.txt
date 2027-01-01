@@ -59,6 +59,7 @@ Disconnecting… = 切断中…
 Disconnect = 切断
 Forget = 削除
 Forget this network? = 削除しますか？
+Forget this device? = 削除しますか？
 Not connected = 未接続
 Airplane mode = 機内モード
 free = 空き

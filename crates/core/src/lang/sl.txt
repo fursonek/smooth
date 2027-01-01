@@ -62,6 +62,7 @@ Disconnecting… = Prekinjanje povezave…
 Disconnect = Prekini povezavo
 Forget = Pozabi
 Forget this network? = Želiš pozabiti to omrežje?
+Forget this device? = Želiš pozabiti to napravo?
 Not connected = Ni povezave
 Airplane mode = Letalski način
 free = prosto

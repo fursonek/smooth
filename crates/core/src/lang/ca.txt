@@ -64,6 +64,7 @@ Disconnecting… = S'està desconnectant…
 Disconnect = Desconnecta
 Forget = Oblida
 Forget this network? = Vols oblidar aquesta xarxa?
+Forget this device? = Vols oblidar aquest dispositiu?
 Not connected = Sense connexió
 Airplane mode = Mode d'avió
 free = lliure

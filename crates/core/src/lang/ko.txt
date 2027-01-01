@@ -58,6 +58,7 @@ Disconnecting… = 연결 끊는 중…
 Disconnect = 연결 끊기
 Forget = 삭제
 Forget this network? = 네트워크를 삭제할까요?
+Forget this device? = 장치를 삭제할까요?
 Not connected = 연결되지 않음
 Airplane mode = 비행기 모드
 free = 여유

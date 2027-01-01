@@ -63,6 +63,7 @@ Disconnecting… = Đang ngắt kết nối…
 Disconnect = Ngắt kết nối
 Forget = Quên
 Forget this network? = Quên mạng này?
+Forget this device? = Quên thiết bị này?
 Not connected = Chưa kết nối
 Airplane mode = Chế độ máy bay
 free = còn trống

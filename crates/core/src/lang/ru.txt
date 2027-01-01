@@ -61,6 +61,7 @@ Disconnecting… = Отключение…
 Disconnect = Отключиться
 Forget = Забыть
 Forget this network? = Забыть эту сеть?
+Forget this device? = Забыть это устройство?
 Not connected = Нет подключения
 Airplane mode = Режим полёта
 free = свободно

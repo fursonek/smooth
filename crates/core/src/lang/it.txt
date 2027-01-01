@@ -60,6 +60,7 @@ Disconnecting… = Disconnessione…
 Disconnect = Disconnetti
 Forget = Dimentica
 Forget this network? = Dimenticare questa rete?
+Forget this device? = Dimenticare questo dispositivo?
 Not connected = Non connesso
 Airplane mode = Modalità aereo
 free = liberi

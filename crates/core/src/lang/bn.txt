@@ -59,6 +59,7 @@ Disconnecting… = ডিসকানেক্ট হচ্ছে…
 Disconnect = ডিসকানেক্ট করো
 Forget = ভুলে যাও
 Forget this network? = এই নেটওয়ার্ক ভুলে যাবে?
+Forget this device? = এই ডিভাইস ভুলে যাবে?
 Not connected = কানেক্ট করা নেই
 Airplane mode = এয়ারপ্লেন মোড
 free = খালি

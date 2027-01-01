@@ -60,6 +60,7 @@ Disconnecting… = Kopplar från…
 Disconnect = Koppla från
 Forget = Glöm
 Forget this network? = Glömma nätverket?
+Forget this device? = Glömma enheten?
 Not connected = Inte ansluten
 Airplane mode = Flygplansläge
 free = ledigt

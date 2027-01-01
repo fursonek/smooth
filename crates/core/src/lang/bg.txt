@@ -63,6 +63,7 @@ Disconnecting… = Прекъсване…
 Disconnect = Прекъсване
 Forget = Забравяне
 Forget this network? = Забравяне на мрежата?
+Forget this device? = Забравяне на устройството?
 Not connected = Няма връзка
 Airplane mode = В самолет
 free = свободно

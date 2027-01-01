@@ -61,6 +61,7 @@ Disconnecting… = Katkaistaan…
 Disconnect = Katkaise yhteys
 Forget = Unohda
 Forget this network? = Unohdetaanko verkko?
+Forget this device? = Unohdetaanko laite?
 Not connected = Ei yhdistetty
 Airplane mode = Lentotila
 free = vapaana

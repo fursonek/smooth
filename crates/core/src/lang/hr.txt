@@ -63,6 +63,7 @@ Disconnecting… = Prekidanje veze…
 Disconnect = Prekini vezu
 Forget = Zaboravi
 Forget this network? = Zaboraviti ovu mrežu?
+Forget this device? = Zaboraviti ovaj uređaj?
 Not connected = Nema veze
 Airplane mode = Zrakoplovni način
 free = slobodno

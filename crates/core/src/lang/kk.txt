@@ -61,6 +61,7 @@ Disconnecting… = Ажыратылуда…
 Disconnect = Ажырату
 Forget = Ұмыту
 Forget this network? = Бұл желі ұмытылсын ба?
+Forget this device? = Бұл құрылғы ұмытылсын ба?
 Not connected = Қосылмаған
 Airplane mode = Ұшақ режимі
 free = бос

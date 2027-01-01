@@ -60,6 +60,7 @@ Disconnecting… = Afbryder…
 Disconnect = Afbryd
 Forget = Glem
 Forget this network? = Glem dette netværk?
+Forget this device? = Glem denne enhed?
 Not connected = Ikke forbundet
 Airplane mode = Flytilstand
 free = ledig

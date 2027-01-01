@@ -613,6 +613,15 @@ impl App {
                 self.dirty |= topic::VIEW;
                 let _ = self.to.net.send(net::Cmd::Forget(ssid));
             }
+            Act::AskUnpair(ids) => {
+                self.st.unpair_ask = ids;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Unpair(ids) => {
+                self.st.unpair_ask = None;
+                self.dirty |= topic::VIEW;
+                let _ = self.to.net.send(net::Cmd::Unpair(ids));
+            }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));

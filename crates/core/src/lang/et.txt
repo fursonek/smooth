@@ -60,6 +60,7 @@ Disconnecting… = Ühenduse katkestamine…
 Disconnect = Katkesta ühendus
 Forget = Unusta
 Forget this network? = Kas unustada see võrk?
+Forget this device? = Kas unustada see seade?
 Not connected = Pole ühendatud
 Airplane mode = Lennukirežiim
 free = vaba

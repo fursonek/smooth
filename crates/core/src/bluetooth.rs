@@ -22,11 +22,14 @@ pub struct Bluetooth {
     pub container: u128,
     /// Whether it can be asked to connect. Whatever makes no sound decides that for itself.
     pub audio: bool,
+    /// What Windows calls each way it is paired. All of them have to go to forget it.
+    pub ids: Vec<String>,
 }
 
 /// One way a device is paired. Many are there twice, once for each sort of Bluetooth.
 #[derive(Clone, Debug, Default)]
 pub struct Paired {
+    pub id: String,
     pub name: String,
     pub connected: bool,
     pub low_energy: bool,
@@ -102,6 +105,7 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
         i += 1;
     }
     for (d, ways) in &mut all {
+        d.ids = ways.iter().map(|p| p.id.clone()).collect();
         let numbers = || ways.iter().map(|p| p.container).filter(|n| *n != 0);
         let ends: Vec<_> = sound.iter().filter(|e| numbers().any(|n| n == e.0)).collect();
         d.container = ends.first().map(|e| e.0).or(numbers().next()).unwrap_or(0);
@@ -154,7 +158,7 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
 mod tests {
     use super::*;
     fn paired(name: &str, container: u128, low_energy: bool, connected: bool) -> Paired {
-        Paired { name: name.into(), container, low_energy, connected, kind: DeviceKind::Other }
+        Paired { id: format!("{name}/{container}/{low_energy}"), name: name.into(), container, low_energy, connected, kind: DeviceKind::Other }
     }
     fn level(name: &str, container: u128, percent: u8) -> Level {
         Level { name: name.into(), container, percent }
@@ -180,6 +184,11 @@ mod tests {
         assert_eq!(v, [("Buds".into(), true, None), ("Pen".into(), true, None)]);
         let two = found(vec![paired("Pad", 1, false, true), paired("Pad", 2, false, true)], &[level("Pad", 2, 40), level("Pad", 1, 90)]);
         assert_eq!(two, [("Pad".into(), true, Some(90)), ("Pad".into(), true, Some(40))], "two of the same model");
+    }
+    #[test]
+    fn every_way_a_device_is_paired_is_kept() {
+        let v = devices(vec![paired("Buds", 7, false, false), paired("Pen", 0, false, false), paired("Buds", 7, true, false)], &[], &[]);
+        assert_eq!(v.iter().map(|d| d.ids.clone()).collect::<Vec<_>>(), [vec!["Buds/7/false", "Buds/7/true"], vec!["Pen/0/false"]]);
     }
     #[test]
     fn two_devices_with_the_same_name_keep_their_own_pairings() {

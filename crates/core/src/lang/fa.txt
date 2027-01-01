@@ -65,6 +65,7 @@ Disconnecting… = در حال قطع اتصال…
 Disconnect = قطع اتصال
 Forget = فراموش کن
 Forget this network? = این شبکه فراموش شود؟
+Forget this device? = این دستگاه فراموش شود؟
 Not connected = متصل نیست
 Airplane mode = حالت هواپیما
 free = آزاد
