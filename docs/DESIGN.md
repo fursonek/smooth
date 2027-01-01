@@ -141,6 +141,10 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+The menu of Win+X takes a moment to have the keyboard, and who knows its letters does not wait. So from the moment the hook reports Win+X, it
+keeps the keys that the menu understands and hands them to the shell, until the shell says that the menu is there (`keys::menu_settled`) or half
+a second has passed. Keys with Ctrl, Alt or Win go where they always go. What was kept is dropped if no such menu is open.
+
 The key above Tab is known by its place, because what it types depends on the keyboard. With Alt it goes through the windows of the app in
 front, but only when that is switched on: Japanese input methods and some editors use this shortcut.
 
