@@ -950,3 +950,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Test notification = 테스트 알림
+Shows a sample using your current settings = 현재 설정으로 샘플을 표시합니다
+Show = 표시

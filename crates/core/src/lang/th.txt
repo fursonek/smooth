@@ -953,3 +953,6 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Test notification = การแจ้งเตือนทดสอบ
+Shows a sample using your current settings = แสดงตัวอย่างโดยใช้การตั้งค่าปัจจุบันของคุณ
+Show = แสดง

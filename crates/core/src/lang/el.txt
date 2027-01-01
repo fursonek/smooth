@@ -952,3 +952,6 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Test notification = Δοκιμαστική ειδοποίηση
+Shows a sample using your current settings = Εμφανίζει ένα δείγμα με τις τρέχουσες ρυθμίσεις σας
+Show = Εμφάνιση

@@ -951,3 +951,6 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Test notification = পরীক্ষার বিজ্ঞপ্তি
+Shows a sample using your current settings = আপনার বর্তমান সেটিংস ব্যবহার করে একটি নমুনা দেখায়
+Show = দেখাও

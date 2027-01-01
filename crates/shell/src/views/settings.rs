@@ -245,6 +245,15 @@ impl List<'_, '_, '_> {
                 [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         }
     }
+    /// The same button, quiet and without a highlight: what it would do is switched off.
+    fn button_off(&mut self, title: &str, sub: &str, label: &str) {
+        let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
+        if let Some(q) = self.row(title, sub, w) {
+            let s = self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Quiet, Act::None);
+            s.glow = None;
+            s.detail = [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+        }
+    }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
         let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
@@ -1118,6 +1127,11 @@ fn alerts(l: &mut List) {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
     }
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+    if cfg.alerts.in_pill {
+        l.button(tr("Test notification"), tr("Shows a sample using your current settings"), tr("Show"), Act::TestNotification);
+    } else {
+        l.button_off(tr("Test notification"), tr("Shows a sample using your current settings"), tr("Show"));
+    }
     l.toggle(tr("Over full screen"), tr("New ones and login codes also show over a video or a game"), cfg.alerts.over_full, |c| c.alerts.over_full ^= true);
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);

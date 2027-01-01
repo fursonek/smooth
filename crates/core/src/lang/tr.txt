@@ -952,3 +952,6 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Test notification = Test bildirimi
+Shows a sample using your current settings = Geçerli ayarlarınızı kullanarak bir örnek gösterir
+Show = Göster

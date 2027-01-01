@@ -486,6 +486,8 @@ impl App {
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
+            // `say` only fills the place a new one would take: nothing is kept, and quiet does not stop it.
+            Act::TestNotification => self.say(tr("Test notification"), tr("Shows a sample using your current settings")),
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
                     if self.copy_code(&c.digits) {

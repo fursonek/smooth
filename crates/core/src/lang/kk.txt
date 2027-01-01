@@ -953,3 +953,6 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Test notification = Тесттік хабарландыру
+Shows a sample using your current settings = Ағымдағы параметрлеріңізбен үлгі көрсетеді
+Show = Көрсету

@@ -331,6 +331,8 @@ pub enum Act {
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
     NotesClear,
+    /// Show a sample notification with the settings as they are.
+    TestNotification,
     CopyCode,
     Day(Date),
     Forecast(usize),

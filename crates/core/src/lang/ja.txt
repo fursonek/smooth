@@ -951,3 +951,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Test notification = テスト通知
+Shows a sample using your current settings = 現在の設定でサンプルを表示します
+Show = 表示

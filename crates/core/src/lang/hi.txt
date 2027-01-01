@@ -948,3 +948,6 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Test notification = परीक्षण सूचना
+Shows a sample using your current settings = आपकी वर्तमान सेटिंग्स के साथ एक नमूना दिखाता है
+Show = दिखाएँ

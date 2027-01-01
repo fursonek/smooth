@@ -951,3 +951,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Test notification = 测试通知
+Shows a sample using your current settings = 使用当前设置显示示例
+Show = 显示

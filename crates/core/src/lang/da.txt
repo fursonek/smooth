@@ -952,3 +952,6 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apps
+Test notification = Testnotifikation
+Shows a sample using your current settings = Viser et eksempel med dine aktuelle indstillinger
+Show = Vis

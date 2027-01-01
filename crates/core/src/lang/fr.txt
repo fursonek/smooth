@@ -954,3 +954,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Test notification = Notification de test
+Shows a sample using your current settings = Affiche un exemple avec vos réglages actuels
+Show = Afficher

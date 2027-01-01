@@ -953,3 +953,6 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Test notification = Тестове сповіщення
+Shows a sample using your current settings = Показує приклад із поточними налаштуваннями
+Show = Показати

@@ -957,3 +957,6 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Test notification = اعلان آزمایشی
+Shows a sample using your current settings = نمونه‌ای با تنظیمات فعلی شما نشان می‌دهد
+Show = نمایش
