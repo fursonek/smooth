@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 mod asked;
+mod dsh;
 mod money;
 mod orca;
 mod saved;
 pub use asked::{claude_report, codex_report, Report};
+pub use dsh::{dsh_balance, dsh_token};
 pub use money::Money;
 pub use orca::orca;
 

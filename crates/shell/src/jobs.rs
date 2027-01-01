@@ -576,6 +576,8 @@ pub struct Found {
     pub claude: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
+    /// Wallets read from the signed-in DeepSeek Harness account.
+    pub dsh: usize,
     /// GitHub Copilot has been used on this PC, and OpenCode.
     pub copilot: bool,
     pub opencode: bool,
@@ -642,6 +644,13 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         }
     }
     let files = os::agents::limits(cfg.t3);
+    let dsh = if cfg.dsh {
+        let plans = dsh_limits();
+        all.extend(plans.clone());
+        plans.len()
+    } else {
+        0
+    };
     let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
     // It reads all accounts together, so one that stayed behind was removed there.
     let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
@@ -653,6 +662,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         orca: orca.as_ref().map(Vec::len),
         claude,
         own: vec![],
+        dsh,
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
         asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
@@ -669,6 +679,21 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     }
     // A slow custom source may have kept this worker alive across an account switch.
     (since() == codex_since).then(|| (usage::in_order(usage::merge(all)), found))
+}
+/// The Harness wallet is asked for at most every 15 seconds. With the AI island visible the shell asks
+/// again every 30 seconds, so a balance that changes while tokens are being spent follows within half
+/// a minute. The returned plans carry the time of the reading, so an older cached one still ages visibly.
+fn dsh_limits() -> Vec<Plan> {
+    static KEPT: Mutex<Option<(Instant, Vec<Plan>)>> = Mutex::new(None);
+    if let Some((at, plans)) = KEPT.lock().unwrap().as_ref() {
+        if at.elapsed() < Duration::from_secs(15) {
+            return plans.clone();
+        }
+    }
+    let Some(reply) = os::dsh::balance() else { return vec![] };
+    let plans = usage::dsh_balance(&reply, os::util::now());
+    *KEPT.lock().unwrap() = Some((Instant::now(), plans.clone()));
+    plans
 }
 /// Tells when a file with limits of one's own changes, for as long as the answer is kept. Others may be written all the time next to it.
 pub fn watch_source(link: &Link, path: &str) -> Option<os::files::Watch> {

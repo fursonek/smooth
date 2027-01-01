@@ -29,7 +29,12 @@ pub fn get(url: &str) -> Result<String> {
 }
 /// The same for what may be longer.
 pub fn get_up_to(url: &str, limit: usize) -> Result<String> {
-    fetch(url, limit, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+    fetch_with_headers(url, limit, None, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+/// A GET with headers ready to send, such as an account's own credential. Callers keep them out of errors and logs.
+pub fn get_with_headers(url: &str, headers: &[(&str, &str)]) -> Result<String> {
+    let headers: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    fetch_with_headers(url, LIMIT, Some(&headers), |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
@@ -40,7 +45,10 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    fetch_with_headers(url, limit, None, so_far)
+}
+fn fetch_with_headers(url: &str, limit: usize, headers: Option<&str>, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -63,7 +71,14 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let headers: Option<Vec<u16>> = headers.map(|h| h.encode_utf16().collect());
+        if headers.is_some() {
+            // An authenticated request must never carry its headers to wherever a redirect points.
+            let never: u32 = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            let policy = std::slice::from_raw_parts((&never as *const u32).cast::<u8>(), size_of::<u32>());
+            WinHttpSetOption(Some(r.0 as *const c_void), WINHTTP_OPTION_REDIRECT_POLICY, Some(policy))?;
+        }
+        WinHttpSendRequest(r.0, headers.as_deref(), None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
