@@ -1246,12 +1246,9 @@ impl State {
             id.to_string()
         }
     }
-    /// The pinned tray icons, as they would be if the one on the pointer were let go now.
+    /// The pinned tray icons in their current order (kept stationary while dragging; only the drop line moves).
     pub fn tray_pins(&self) -> Vec<usize> {
-        let mut bar = std::borrow::Cow::Borrowed(&self.cfg.bar);
-        if let Some(d) = self.tray_drag.as_ref().filter(|d| d.to != TrayDrop::Keep) {
-            d.pins(bar.to_mut());
-        }
+        let bar = &self.cfg.bar;
         let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key).collect::<Vec<_>>();
         bar.tray_pins.iter().flat_map(of).collect()
     }
@@ -1267,12 +1264,6 @@ impl State {
         let bar = &self.cfg.bar;
         let mut all: Vec<usize> = (0..self.tray.len()).filter(|i| self.tray[*i].available() && !bar.tray_hidden.contains(&self.tray[*i].pin_key)).collect();
         all.sort_by_key(|i| bar.tray_order.iter().position(|k| *k == self.tray[*i].pin_key).unwrap_or(usize::MAX));
-        if let Some(TrayDrag { key, to: TrayDrop::Among(there), .. }) = &self.tray_drag {
-            let at = |k: &String| all.iter().position(|i| self.tray[*i].pin_key == *k);
-            if let (Some(from), Some(to)) = (at(key), at(there)) {
-                smooth_core::layout::move_item(&mut all, from, to);
-            }
-        }
         all
     }
     /// The apps of one screen.

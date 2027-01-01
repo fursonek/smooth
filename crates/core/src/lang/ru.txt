@@ -953,3 +953,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Keep tray icons in the status island = Значки трея внутри острова состояния
+Shows the arrow and pinned icons inside the status island like Windows = Показывать стрелку и закреплённые значки внутри острова состояния, как в Windows

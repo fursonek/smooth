@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Keep tray icons in the status island = 將匣示圖示併入狀態膠囊
+Shows the arrow and pinned icons inside the status island like Windows = 像 Windows 一樣將展開箭頭與釘選圖示放在狀態膠囊內

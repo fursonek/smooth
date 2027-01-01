@@ -951,3 +951,5 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Keep tray icons in the status island = Keep tray icons in the status island
+Shows the arrow and pinned icons inside the status island like Windows = Shows the arrow and pinned icons inside the status island like Windows

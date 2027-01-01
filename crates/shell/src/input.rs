@@ -244,7 +244,7 @@ impl App {
                         self.feel(n, slot, place, None);
                         self.point(n, None);
                         self.grab = Grab::Tray;
-                        self.st.tray_drag = Some(TrayDrag { key, pinned: slot == Slot::Bar(Island::Tray), to: TrayDrop::Keep });
+                        self.st.tray_drag = Some(TrayDrag { key, pinned: matches!(slot, Slot::Bar(Island::Tray | Island::Status)), to: TrayDrop::Keep });
                         self.dirty |= topic::TRAY;
                         self.drag_tray();
                     }
@@ -311,9 +311,8 @@ impl App {
                 let _ = s.hold(self.motion, &b, (24.0, 24.0), self.last, 0.0);
             }
         }
-        // The one that has made room is under the pointer now, and is not asked to go back.
-        let mine = matches!(&to, TrayDrop::Among(k) if *k == d.key);
-        if let Some(d) = self.st.tray_drag.as_mut().filter(|d| d.to != to && !mine) {
+        let to = if matches!(&to, TrayDrop::Among(k) if *k == d.key) { TrayDrop::Keep } else { to };
+        if let Some(d) = self.st.tray_drag.as_mut().filter(|d| d.to != to) {
             d.to = to;
             self.dirty |= topic::TRAY;
         }
@@ -323,12 +322,15 @@ impl App {
             s.let_go(self.motion, true);
         }
         self.dirty |= topic::TRAY;
-        let row: Vec<String> = self.st.tray_icons().into_iter().map(|i| self.st.tray[i].pin_key.clone()).collect();
+        let mut row: Vec<String> = self.st.tray_icons().into_iter().map(|i| self.st.tray[i].pin_key.clone()).collect();
         let Some(d) = self.st.tray_drag.take().filter(|_| !keep) else { return };
         self.set(|c| {
             d.pins(&mut c.bar);
-            if matches!(d.to, TrayDrop::Among(_)) {
-                c.bar.tray_order = smooth_core::layout::reorder(&c.bar.tray_order, &row);
+            if let TrayDrop::Among(there) = &d.to {
+                if let (Some(from), Some(to)) = (row.iter().position(|k| *k == d.key), row.iter().position(|k| *k == *there)) {
+                    smooth_core::layout::move_item(&mut row, from, to);
+                    c.bar.tray_order = smooth_core::layout::reorder(&c.bar.tray_order, &row);
+                }
             }
         });
     }
@@ -753,7 +755,7 @@ impl App {
                 }
                 self.feel(n, slot, place, Some((x, y)));
                 // Next to its icons the island of the tray is taken itself. What is below them is the edge of the screen and counts as the icon.
-                let beside = slot == Slot::Bar(Island::Tray) && r.contains(x, y) && !r.center(24.0, 24.0).contains(x, y);
+                let beside = matches!(slot, Slot::Bar(Island::Tray | Island::Status)) && r.contains(x, y) && !r.center(24.0, 24.0).contains(x, y);
                 let drag = spot.drag.clone().filter(|_| !beside);
                 let pin = match &spot.act {
                     Act::StartTile(tile) => Some(tile.clone()),

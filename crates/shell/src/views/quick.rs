@@ -50,11 +50,18 @@ pub(super) fn toggle_hidden(key: String) -> Act {
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let (tip, key) = (tray_label(ui.st, i), ui.st.tray[i].pin_key.clone());
-    if ui.st.tray_drag.as_ref().is_some_and(|d| d.key == key) {
-        // It hangs on the pointer, and this is where it would go.
-        ui.p.fill(q.center(26.0, 26.0), 9.0, ui.c.track);
-    } else {
-        ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    // Keep all icons stationary during drag; only draw a vertical insertion line at the target slot.
+    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    if let Some(d) = &ui.st.tray_drag {
+        let insert_here = d.key != key
+            && match &d.to {
+                smooth_core::config::TrayDrop::Among(target) => target == &key,
+                smooth_core::config::TrayDrop::Pin(Some(before)) => before == &key,
+                _ => false,
+            };
+        if insert_here {
+            ui.p.fill(rect(q.x, q.cy() - 10.0, 2.5, 20.0), 1.25, ui.c.accent);
+        }
     }
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
@@ -68,18 +75,14 @@ fn tray_rows(ui: &mut Ui, a: &mut Rect, icons: &[usize], cols: usize) {
         }
     }
 }
-/// How many of `n` stand next to each other behind the arrow: one row, or a block that is wider than high with as few gaps as can be.
+/// Fixed 5 icons per row behind the overflow arrow (matching Windows 11), shrinking only when fewer than 5 exist.
 fn across(n: usize) -> usize {
-    if n <= 5 {
-        return n.max(1);
-    }
-    (3..=6usize).filter(|c| (2..*c).contains(&n.div_ceil(*c))).min_by_key(|c| (n.next_multiple_of(*c) - n, n.div_ceil(*c))).unwrap_or(6)
+    n.clamp(1, 5)
 }
 #[test]
 fn icons_behind_the_arrow_take_no_more_room_than_they_need() {
     let shape = |n: usize| (across(n), n.div_ceil(across(n)));
-    assert_eq!([0, 1, 5, 6, 7, 11, 16, 20, 40].map(shape), [(1, 0), (1, 1), (5, 1), (3, 2), (4, 2), (6, 2), (6, 3), (5, 4), (6, 7)]);
-    assert!((6..25).all(|n| n % across(n) != 1), "none is alone in the last row");
+    assert_eq!([0, 1, 4, 5, 6, 11, 16, 20, 40].map(shape), [(1, 0), (1, 1), (4, 1), (5, 1), (5, 2), (5, 3), (5, 4), (5, 4), (5, 8)]);
 }
 pub fn tray_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = super::bar::other_tray(st, ctx).len().max(1);

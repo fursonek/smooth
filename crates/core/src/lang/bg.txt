@@ -955,3 +955,5 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Keep tray icons in the status island = Keep tray icons in the status island
+Shows the arrow and pinned icons inside the status island like Windows = Shows the arrow and pinned icons inside the status island like Windows

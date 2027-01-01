@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Keep tray icons in the status island = Ikony zasobnika w wyspie stanu
+Shows the arrow and pinned icons inside the status island like Windows = Pokazuje strzałkę i przypięte ikony wewnątrz wyspy stanu jak w Windows

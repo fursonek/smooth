@@ -65,7 +65,10 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some()
+        && (st.cfg.bar.floats()
+            || *w == What::Start && st.cfg.search.start_at != StartAt::Pill
+            || *w == What::Widget(Island::Tray) && st.cfg.bar.tray_in_status)
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -1140,7 +1143,8 @@ impl Overlay {
         if others.is_empty() {
             return if pinned { TrayDrop::Keep } else { TrayDrop::Pin(None) };
         }
-        let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
+        let tray_slot = if st.cfg.bar.tray_in_status { Slot::Bar(Island::Status) } else { Slot::Bar(Island::Tray) };
+        let Some(tray) = self.surface(tray_slot).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
         // The gap for the one on the pointer does not count.
         let along = |p: (f32, f32)| self.edge.turn(p).0 * if layout::mirrored(st) { -1.0 } else { 1.0 };
         let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, along(p.r.offset(tray.rect.x, tray.rect.y).center_point())))).filter(|p| p.0 != key);

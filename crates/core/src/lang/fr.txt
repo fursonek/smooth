@@ -954,3 +954,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Keep tray icons in the status island = Regrouper les icônes de notification dans l’îlot d’état
+Shows the arrow and pinned icons inside the status island like Windows = Affiche la flèche et les icônes épinglées dans l’îlot d’état comme sous Windows

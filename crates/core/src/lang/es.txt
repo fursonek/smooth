@@ -955,3 +955,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Automático
+Keep tray icons in the status island = Mantener los iconos de la bandeja en la isla de estado
+Shows the arrow and pinned icons inside the status island like Windows = Muestra la flecha y los iconos anclados dentro de la isla de estado como en Windows

@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Keep tray icons in the status island = 트레이 아이콘을 상태 섬에 통합
+Shows the arrow and pinned icons inside the status island like Windows = Windows처럼 화살표와 고정된 아이콘을 상태 섬 안에 표시합니다

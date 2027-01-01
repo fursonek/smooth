@@ -952,3 +952,5 @@ km/h = km/h
 10 s = 10 sn
 20 s = 20 sn
 Auto = Otomatik
+Keep tray icons in the status island = Keep tray icons in the status island
+Shows the arrow and pinned icons inside the status island like Windows = Shows the arrow and pinned icons inside the status island like Windows

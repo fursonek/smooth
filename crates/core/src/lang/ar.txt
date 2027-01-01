@@ -957,3 +957,5 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Keep tray icons in the status island = Keep tray icons in the status island
+Shows the arrow and pinned icons inside the status island like Windows = Shows the arrow and pinned icons inside the status island like Windows

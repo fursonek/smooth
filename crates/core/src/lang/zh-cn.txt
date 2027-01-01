@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Keep tray icons in the status island = 将托盘图标并入状态胶囊
+Shows the arrow and pinned icons inside the status island like Windows = 像 Windows 一样将展开箭头和固定托盘图标放在状态胶囊内
