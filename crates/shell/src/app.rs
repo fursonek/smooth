@@ -2031,6 +2031,7 @@ impl App {
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
+            Msg::Speed(reply) => self.speed_reply(reply),
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {

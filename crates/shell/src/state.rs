@@ -356,6 +356,8 @@ pub enum Act {
     Connect(String, bool),
     /// Shows what can be done with the network in use, or hides it.
     Network(String),
+    TestSpeed,
+    CancelSpeed,
     Disconnect,
     /// Shows the password that is being typed, or hides it again.
     ShowPassword,
@@ -686,6 +688,7 @@ pub struct State {
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
+    pub speed_test: crate::speed_test::SpeedTest,
     pub cpu: VecDeque<f32>,
     /// The load of the graphics card that is shown.
     pub gpu: smooth_core::gpu::Past,
@@ -902,6 +905,7 @@ impl State {
             keyboard: Default::default(),
             keyboard_until: None,
             stats: Default::default(),
+            speed_test: Default::default(),
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),

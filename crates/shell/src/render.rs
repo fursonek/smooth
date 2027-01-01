@@ -280,6 +280,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "network-result" => {
+            st.speed_test.finished = Some(st.now - (os::util::to_local(st.now) - st.now));
+            st.speed_test.values = os::web::speed::Measurements { latency: Some(24.0), jitter: Some(1.5), download: Some(128.5), upload: Some(36.7), fraction: 1.0, ..Default::default() };
+            What::Widget(Island::Network)
+        }
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
             match name {

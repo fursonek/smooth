@@ -199,6 +199,8 @@ impl App {
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
+            Act::TestSpeed => self.start_speed_test(),
+            Act::CancelSpeed => self.cancel_speed_test(),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::Jump(exe, args) => {

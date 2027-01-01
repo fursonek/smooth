@@ -1,4 +1,5 @@
 //! Fetching documents, and new versions of the program.
+pub mod speed;
 use std::ffi::c_void;
 use windows::core::*;
 use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_INVALIDARG};

@@ -14,6 +14,7 @@ mod overlay;
 mod pick;
 mod render;
 mod search;
+mod speed_test;
 mod start;
 mod state;
 mod surface;
