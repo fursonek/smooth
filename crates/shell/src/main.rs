@@ -34,7 +34,9 @@ const HELP: &str = "smooth [option]
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
-  --install     copy to your programs, with a shortcut
+  --install [folder]
+                  copy to your programs (or folder), with a shortcut, starting with Windows
+                  SMOOTH_HOME sets the data folder (portable mode)
   --uninstall   remove that copy
   --version";
 
@@ -75,7 +77,7 @@ fn main() {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
-        "--install" => end(install::install()),
+        "--install" => end(install::install_at((!arg(1).is_empty()).then_some(arg(1)))),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
