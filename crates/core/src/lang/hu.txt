@@ -662,6 +662,7 @@ Lyrics = Dalszöveg
 Title and artist of what plays go to lrclib.net = A lejátszott dal címe és előadója az lrclib.net oldalra kerül
 No lyrics for this song = Ehhez a dalhoz nincs szöveg
 They come from lrclib.net = Az lrclib.net oldalról származnak
+The player does not say how long the song is = A lejátszó nem közli a dal hosszát
 All shortcuts = Minden gyorsbillentyű
 Open or switch to an app on the bar = Alkalmazás megnyitása a sávról vagy átváltás rá
 New window of that app = Az alkalmazás új ablaka

@@ -664,6 +664,7 @@ Lyrics = Låttext
 Title and artist of what plays go to lrclib.net = Titel och artist för det som spelas skickas till lrclib.net
 No lyrics for this song = Ingen låttext för den här låten
 They come from lrclib.net = Den kommer från lrclib.net
+The player does not say how long the song is = Spelaren anger inte hur lång låten är
 All shortcuts = Alla kortkommandon
 Open or switch to an app on the bar = Öppna eller växla till en app på fältet
 New window of that app = Nytt fönster för appen

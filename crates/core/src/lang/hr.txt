@@ -667,6 +667,7 @@ Lyrics = Tekst pjesme
 Title and artist of what plays go to lrclib.net = Naslov i izvođač onoga što svira šalju se na lrclib.net
 No lyrics for this song = Za ovu pjesmu nema teksta
 They come from lrclib.net = Dolazi s lrclib.net
+The player does not say how long the song is = Reproduktor ne navodi koliko pjesma traje
 All shortcuts = Svi prečaci
 Open or switch to an app on the bar = Otvori aplikaciju na traci ili prijeđi na nju
 New window of that app = Novi prozor te aplikacije

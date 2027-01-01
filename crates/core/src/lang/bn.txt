@@ -663,6 +663,7 @@ Lyrics = গানের কথা
 Title and artist of what plays go to lrclib.net = যে গান চলছে তার নাম ও শিল্পী lrclib.net-এ যায়
 No lyrics for this song = এই গানের কথা পাওয়া যায়নি
 They come from lrclib.net = এগুলো lrclib.net থেকে আসে
+The player does not say how long the song is = গানটি কত লম্বা, প্লেয়ার তা জানায় না
 All shortcuts = সব শর্টকাট
 Open or switch to an app on the bar = বারের অ্যাপ খোলো বা তাতে যাও
 New window of that app = ওই অ্যাপের নতুন উইন্ডো

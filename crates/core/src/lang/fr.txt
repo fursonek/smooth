@@ -667,6 +667,7 @@ Lyrics = Paroles
 Title and artist of what plays go to lrclib.net = Le titre et l’artiste en cours de lecture sont envoyés à lrclib.net
 No lyrics for this song = Pas de paroles pour ce morceau
 They come from lrclib.net = Elles viennent de lrclib.net
+The player does not say how long the song is = Le lecteur n’indique pas la durée du morceau
 All shortcuts = Tous les raccourcis
 Open or switch to an app on the bar = Ouvrir une application de la barre ou y basculer
 New window of that app = Nouvelle fenêtre de cette application

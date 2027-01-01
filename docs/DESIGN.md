@@ -214,7 +214,8 @@ Pointing at the music brings its keys, 140 ms later, so that a pointer passing b
 until the pointer leaves, also when the next song has another title. Otherwise the keys and the neighbours would run away from the pointer.
 
 The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then lrclib.net is asked once for each song, a little after it has begun,
-and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
+and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. So nobody is asked
+while the player does not tell how long the song is, and the panel says why there are no words. A timer waits for the next
 line, and only while it can be seen. All lines share one width in the pill.
 
 ## Handing on the keyboard

@@ -663,6 +663,7 @@ Lyrics = Lirik
 Title and artist of what plays go to lrclib.net = Judul dan artis lagu yang diputar dikirim ke lrclib.net
 No lyrics for this song = Tidak ada lirik untuk lagu ini
 They come from lrclib.net = Liriknya dari lrclib.net
+The player does not say how long the song is = Pemutar tidak memberi tahu durasi lagu
 All shortcuts = Semua pintasan
 Open or switch to an app on the bar = Buka atau beralih ke aplikasi di bilah
 New window of that app = Jendela baru dari aplikasi itu

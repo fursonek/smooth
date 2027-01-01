@@ -664,6 +664,7 @@ Lyrics = 歌詞
 Title and artist of what plays go to lrclib.net = 再生中の曲名とアーティスト名が lrclib.net に送信されます
 No lyrics for this song = この曲の歌詞はありません
 They come from lrclib.net = 歌詞は lrclib.net から取得します
+The player does not say how long the song is = プレーヤーが曲の長さを通知していません
 All shortcuts = ショートカット一覧
 Open or switch to an app on the bar = バーのアプリを開く・切り替える
 New window of that app = そのアプリの新しいウィンドウ

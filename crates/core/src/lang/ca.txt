@@ -668,6 +668,7 @@ Lyrics = Lletra
 Title and artist of what plays go to lrclib.net = El títol i l'artista del que sona s'envien a lrclib.net
 No lyrics for this song = No hi ha lletra per a aquesta cançó
 They come from lrclib.net = Ve de lrclib.net
+The player does not say how long the song is = El reproductor no diu quant dura la cançó
 All shortcuts = Totes les dreceres
 Open or switch to an app on the bar = Obre una aplicació de la barra o canvia-hi
 New window of that app = Finestra nova d'aquesta aplicació

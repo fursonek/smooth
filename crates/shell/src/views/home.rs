@@ -126,7 +126,8 @@ fn no_words(ui: &mut Ui, list: Rect) {
     let st = ui.st;
     // Until there is an answer it only says whose words they are going to be.
     let title = if st.lyrics.is_some() { tr("No lyrics for this song") } else { st.track.as_ref().map_or("", |t| &t.title) };
-    ui.empty(list, g::TEXT, title, tr("They come from lrclib.net"));
+    let unmeasured = st.lyrics.is_some() && st.track.as_ref().is_some_and(|t| t.duration <= 0.0);
+    ui.empty(list, g::TEXT, title, tr(if unmeasured { "The player does not say how long the song is" } else { "They come from lrclib.net" }));
 }
 
 pub fn draw(ui: &mut Ui) {

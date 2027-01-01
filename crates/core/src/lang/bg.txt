@@ -667,6 +667,7 @@ Lyrics = Текст на песента
 Title and artist of what plays go to lrclib.net = Заглавието и изпълнителят на това, което звучи, се изпращат до lrclib.net
 No lyrics for this song = Няма текст за тази песен
 They come from lrclib.net = Идва от lrclib.net
+The player does not say how long the song is = Плейърът не съобщава колко е дълга песента
 All shortcuts = Всички клавишни комбинации
 Open or switch to an app on the bar = Отваряне или превключване към приложение на лентата
 New window of that app = Нов прозорец на приложението

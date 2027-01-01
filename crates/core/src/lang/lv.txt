@@ -666,6 +666,7 @@ Lyrics = Dziesmas vārdi
 Title and artist of what plays go to lrclib.net = Skanošās dziesmas nosaukums un izpildītājs tiek sūtīti uz lrclib.net
 No lyrics for this song = Šai dziesmai vārdu nav
 They come from lrclib.net = Tie nāk no lrclib.net
+The player does not say how long the song is = Atskaņotājs nenorāda dziesmas garumu
 All shortcuts = Visi īsinājumtaustiņi
 Open or switch to an app on the bar = Atvērt lietotni joslā vai pārslēgties uz to
 New window of that app = Jauns šīs lietotnes logs

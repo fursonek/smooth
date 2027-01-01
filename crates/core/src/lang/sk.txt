@@ -666,6 +666,7 @@ Lyrics = Text skladby
 Title and artist of what plays go to lrclib.net = Názov a interpret toho, čo hrá, sa pošlú na lrclib.net
 No lyrics for this song = K tejto skladbe nie je text
 They come from lrclib.net = Pochádza z lrclib.net
+The player does not say how long the song is = Prehrávač neuvádza dĺžku skladby
 All shortcuts = Všetky skratky
 Open or switch to an app on the bar = Otvoriť aplikáciu z lišty alebo na ňu prepnúť
 New window of that app = Nové okno tejto aplikácie

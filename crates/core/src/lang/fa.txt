@@ -670,6 +670,7 @@ Lyrics = متن آهنگ
 Title and artist of what plays go to lrclib.net = عنوان و هنرمند آنچه پخش می‌شود به lrclib.net فرستاده می‌شود
 No lyrics for this song = متنی برای این آهنگ نیست
 They come from lrclib.net = از lrclib.net گرفته می‌شود
+The player does not say how long the song is = پخش‌کننده مدت آهنگ را اعلام نمی‌کند
 All shortcuts = همه میان‌برها
 Open or switch to an app on the bar = باز کردن یا رفتن به برنامه روی نوار
 New window of that app = پنجره جدید از آن برنامه

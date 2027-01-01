@@ -665,6 +665,7 @@ Lyrics = เนื้อเพลง
 Title and artist of what plays go to lrclib.net = ชื่อเพลงและศิลปินที่กำลังเล่นจะถูกส่งไปที่ lrclib.net
 No lyrics for this song = ไม่มีเนื้อเพลงของเพลงนี้
 They come from lrclib.net = เนื้อเพลงมาจาก lrclib.net
+The player does not say how long the song is = เครื่องเล่นไม่ได้บอกความยาวของเพลง
 All shortcuts = ปุ่มลัดทั้งหมด
 Open or switch to an app on the bar = เปิดหรือสลับไปยังแอปบนแถบ
 New window of that app = เปิดหน้าต่างใหม่ของแอปนั้น

@@ -665,6 +665,7 @@ Lyrics = Şarkı sözleri
 Title and artist of what plays go to lrclib.net = Çalan parçanın adı ve sanatçısı lrclib.net adresine gönderilir
 No lyrics for this song = Bu şarkının sözleri yok
 They come from lrclib.net = Sözler lrclib.net sitesinden gelir
+The player does not say how long the song is = Oynatıcı şarkının süresini bildirmiyor
 All shortcuts = Tüm kısayollar
 Open or switch to an app on the bar = Çubuktaki uygulamayı aç veya ona geç
 New window of that app = Uygulamada yeni pencere aç

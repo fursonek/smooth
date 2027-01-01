@@ -665,6 +665,7 @@ Lyrics = Ән мәтіні
 Title and artist of what plays go to lrclib.net = Ойнап тұрған әннің атауы мен орындаушысы lrclib.net сайтына жіберіледі
 No lyrics for this song = Бұл әннің мәтіні жоқ
 They come from lrclib.net = Мәтіндер lrclib.net сайтынан алынады
+The player does not say how long the song is = Ойнатқыш әннің ұзақтығын хабарламайды
 All shortcuts = Барлық жылдам пернелер
 Open or switch to an app on the bar = Тақтадағы қолданбаны ашу немесе соған ауысу
 New window of that app = Сол қолданбаның жаңа терезесі

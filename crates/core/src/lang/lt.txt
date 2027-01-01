@@ -666,6 +666,7 @@ Lyrics = Dainos žodžiai
 Title and artist of what plays go to lrclib.net = Grojamos dainos pavadinimas ir atlikėjas siunčiami į lrclib.net
 No lyrics for this song = Šios dainos žodžių nėra
 They come from lrclib.net = Žodžiai iš lrclib.net
+The player does not say how long the song is = Grotuvas nenurodo dainos trukmės
 All shortcuts = Visi spartieji klavišai
 Open or switch to an app on the bar = Atidaryti juostoje esančią programą arba pereiti į ją
 New window of that app = Naujas tos programos langas

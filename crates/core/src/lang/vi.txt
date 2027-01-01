@@ -668,6 +668,7 @@ Lyrics = Lời bài hát
 Title and artist of what plays go to lrclib.net = Tên bài và nghệ sĩ đang phát được gửi đến lrclib.net
 No lyrics for this song = Không có lời cho bài hát này
 They come from lrclib.net = Lời bài hát lấy từ lrclib.net
+The player does not say how long the song is = Trình phát không cho biết độ dài bài hát
 All shortcuts = Tất cả các phím tắt
 Open or switch to an app on the bar = Mở hoặc chuyển sang một ứng dụng trên thanh
 New window of that app = Cửa sổ mới của ứng dụng đó

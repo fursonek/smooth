@@ -483,9 +483,9 @@ fn progress_moves(playing: bool, position: f64, duration: f64) -> bool {
     playing && duration > 0.0 && position < duration
 }
 
-/// What a song is remembered by.
+/// What a song is remembered by. Some players tell its length only later, and then it is another question.
 fn song_key(t: &media::Track) -> String {
-    format!("{}\n{}", t.title, lyrics::lookup_artist(&t.app, &t.artist))
+    format!("{}\n{}\n{}", t.title, lyrics::lookup_artist(&t.app, &t.artist), t.duration > 0.0)
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
@@ -2337,7 +2337,7 @@ impl App {
     /// The words that go with what is playing, as far as they are known. Who skips through a list wants none of them, so
     /// nobody is asked before a song has played for a moment.
     fn lyrics(&mut self) {
-        let song = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0.0);
+        let song = self.st.music().filter(|_| self.st.cfg.pill.lyrics);
         let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t.duration)));
         let lines = found.and_then(|(all, length)| Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| s.lines.clone())));
         let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
@@ -4177,6 +4177,15 @@ mod tests {
         assert!(progress_moves(true, 0.0, 60.0));
     }
 
+    #[test]
+    fn a_song_is_asked_for_once_its_length_is_known() {
+        let mut t = crate::state::tests::track("player", true);
+        let known = song_key(&t);
+        t.duration += 1.0;
+        assert_eq!(song_key(&t), known);
+        t.duration = 0.0;
+        assert_ne!(song_key(&t), known, "that there are no words for it counts only for now");
+    }
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {
         assert_eq!(measure_every(true, false, true, 30), Some(5000));

@@ -668,6 +668,7 @@ Lyrics = Letra
 Title and artist of what plays go to lrclib.net = El título y el artista de lo que suena se envían a lrclib.net
 No lyrics for this song = No hay letra para esta canción
 They come from lrclib.net = Vienen de lrclib.net
+The player does not say how long the song is = El reproductor no indica cuánto dura la canción
 All shortcuts = Todos los atajos
 Open or switch to an app on the bar = Abrir una aplicación de la barra o cambiar a ella
 New window of that app = Nueva ventana de esa aplicación

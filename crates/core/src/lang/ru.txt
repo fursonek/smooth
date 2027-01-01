@@ -666,6 +666,7 @@ Lyrics = Текст песни
 Title and artist of what plays go to lrclib.net = Название и исполнитель того, что играет, отправляются на lrclib.net
 No lyrics for this song = Нет текста этой песни
 They come from lrclib.net = Тексты берутся с lrclib.net
+The player does not say how long the song is = Плеер не сообщает длительность песни
 All shortcuts = Все сочетания клавиш
 Open or switch to an app on the bar = Открыть приложение на панели или перейти к нему
 New window of that app = Новое окно этого приложения

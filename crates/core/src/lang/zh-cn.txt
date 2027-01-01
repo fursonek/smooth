@@ -664,6 +664,7 @@ Lyrics = 歌词
 Title and artist of what plays go to lrclib.net = 正在播放的歌曲名和歌手会发送到 lrclib.net
 No lyrics for this song = 没有这首歌的歌词
 They come from lrclib.net = 歌词来自 lrclib.net
+The player does not say how long the song is = 播放器未提供歌曲时长
 All shortcuts = 所有快捷键
 Open or switch to an app on the bar = 打开或切换到任务栏上的应用
 New window of that app = 新建该应用的窗口

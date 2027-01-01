@@ -662,6 +662,7 @@ Lyrics = Versuri
 Title and artist of what plays go to lrclib.net = Titlul și artistul melodiei se trimit la lrclib.net
 No lyrics for this song = Nu există versuri pentru această melodie
 They come from lrclib.net = Vin de la lrclib.net
+The player does not say how long the song is = Playerul nu spune cât durează melodia
 All shortcuts = Toate comenzile rapide
 Open or switch to an app on the bar = Deschide o aplicație de pe bară sau comută la ea
 New window of that app = Fereastră nouă a acelei aplicații

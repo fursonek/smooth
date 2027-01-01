@@ -666,6 +666,7 @@ Lyrics = Besedilo skladbe
 Title and artist of what plays go to lrclib.net = Naslov in izvajalec skladbe, ki se predvaja, se pošljeta na lrclib.net
 No lyrics for this song = Za to skladbo ni besedila
 They come from lrclib.net = Prihaja z lrclib.net
+The player does not say how long the song is = Predvajalnik ne sporoča dolžine skladbe
 All shortcuts = Vse bližnjice
 Open or switch to an app on the bar = Odpri aplikacijo v vrstici ali preklopi nanjo
 New window of that app = Novo okno te aplikacije

@@ -664,6 +664,7 @@ Lyrics = Στίχοι
 Title and artist of what plays go to lrclib.net = Ο τίτλος και ο καλλιτέχνης όσων παίζουν στέλνονται στο lrclib.net
 No lyrics for this song = Δεν υπάρχουν στίχοι για αυτό το τραγούδι
 They come from lrclib.net = Έρχονται από το lrclib.net
+The player does not say how long the song is = Το πρόγραμμα αναπαραγωγής δεν δίνει τη διάρκεια
 All shortcuts = Όλες οι συντομεύσεις
 Open or switch to an app on the bar = Άνοιγμα ή μετάβαση σε εφαρμογή της γραμμής
 New window of that app = Νέο παράθυρο της εφαρμογής

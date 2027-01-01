@@ -663,6 +663,7 @@ Lyrics = 가사
 Title and artist of what plays go to lrclib.net = 재생 중인 곡의 제목과 아티스트가 lrclib.net으로 전송됩니다
 No lyrics for this song = 이 곡의 가사가 없습니다
 They come from lrclib.net = 가사는 lrclib.net에서 가져옵니다
+The player does not say how long the song is = 플레이어가 곡의 길이를 알려 주지 않습니다
 All shortcuts = 모든 바로 가기 키
 Open or switch to an app on the bar = 바의 앱을 열거나 해당 앱으로 전환
 New window of that app = 해당 앱의 새 창 열기

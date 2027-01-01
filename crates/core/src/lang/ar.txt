@@ -670,6 +670,7 @@ Lyrics = كلمات الأغاني
 Title and artist of what plays go to lrclib.net = يُرسل عنوان الأغنية واسم الفنان إلى lrclib.net
 No lyrics for this song = لا كلمات لهذه الأغنية
 They come from lrclib.net = المصدر lrclib.net
+The player does not say how long the song is = المشغّل لا يذكر مدة الأغنية
 All shortcuts = كل الاختصارات
 Open or switch to an app on the bar = فتح تطبيق على الشريط أو الانتقال إليه
 New window of that app = نافذة جديدة للتطبيق

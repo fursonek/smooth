@@ -665,6 +665,7 @@ Lyrics = Sanoitukset
 Title and artist of what plays go to lrclib.net = Soivan kappaleen nimi ja esittäjä lähetetään lrclib.netiin
 No lyrics for this song = Tälle kappaleelle ei ole sanoja
 They come from lrclib.net = Ne tulevat lrclib.netistä
+The player does not say how long the song is = Soitin ei kerro kappaleen pituutta
 All shortcuts = Kaikki pikanäppäimet
 Open or switch to an app on the bar = Avaa palkin sovellus tai siirry siihen
 New window of that app = Sovelluksen uusi ikkuna

@@ -664,6 +664,7 @@ Lyrics = Laulusõnad
 Title and artist of what plays go to lrclib.net = Mängiva loo pealkiri ja esitaja saadetakse aadressile lrclib.net
 No lyrics for this song = Sellele loole sõnu pole
 They come from lrclib.net = Need tulevad aadressilt lrclib.net
+The player does not say how long the song is = Pleier ei ütle, kui pikk lugu on
 All shortcuts = Kõik kiirklahvid
 Open or switch to an app on the bar = Ava ribal olev rakendus või lülitu sellele
 New window of that app = Selle rakenduse uus aken

@@ -660,6 +660,7 @@ Lyrics = गाने के बोल
 Title and artist of what plays go to lrclib.net = जो बज रहा है उसका शीर्षक और कलाकार lrclib.net को भेजे जाते हैं
 No lyrics for this song = इस गाने के बोल नहीं मिले
 They come from lrclib.net = ये lrclib.net से आते हैं
+The player does not say how long the song is = प्लेयर गाने की अवधि नहीं बताता
 All shortcuts = सभी शॉर्टकट
 Open or switch to an app on the bar = बार का ऐप खोलें या उस पर जाएँ
 New window of that app = उस ऐप की नई विंडो
