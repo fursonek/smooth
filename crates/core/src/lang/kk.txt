@@ -146,6 +146,7 @@ End = Аяқтау
 Focus: alerts are quiet = Фокус: хабарландырулар дыбыссыз
 Set a timer = Таймер қою
 Stopwatch = Секундомер
+Until {} = {} дейін
 Timer: 1h 30… = 1сағ 30…
 Delete = Жою
 Clear everything = Бәрін тазалау

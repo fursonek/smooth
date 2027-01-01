@@ -145,6 +145,7 @@ End = Afslut
 Focus: alerts are quiet = Fokus: meddelelser er lydløse
 Set a timer = Indstil en timer
 Stopwatch = Stopur
+Until {} = Til {}
 Timer: 1h 30… = Timer: 1t 30…
 Delete = Slet
 Clear everything = Ryd alt

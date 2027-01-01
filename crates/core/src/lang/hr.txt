@@ -148,6 +148,7 @@ End = Zaustavi
 Focus: alerts are quiet = Fokus: obavijesti su utišane
 Set a timer = Postavi brojač
 Stopwatch = Štoperica
+Until {} = Do {}
 Timer: 1h 30… = Brojač: 1h 30…
 Delete = Izbriši
 Clear everything = Očisti sve

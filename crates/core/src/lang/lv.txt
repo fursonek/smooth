@@ -147,6 +147,7 @@ End = Apturēt
 Focus: alerts are quiet = Fokuss: paziņojumi ir klusi
 Set a timer = Iestatīt taimeri
 Stopwatch = Hronometrs
+Until {} = Līdz {}
 Timer: 1h 30… = Taimeris: 1h 30…
 Delete = Dzēst
 Clear everything = Notīrīt visu

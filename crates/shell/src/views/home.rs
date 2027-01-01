@@ -414,11 +414,18 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        let what = match t {
+        let mut what = match t {
             t if t.focus => tr("Focus: alerts are quiet"),
             t if t.counts_up() => tr("Stopwatch"),
             _ => tr("Timer"),
         };
+        if let Some(end) = t.until() {
+            let end = tr("Until {}").replace("{}", &st.clock(smooth_platform::util::to_local(end) % 86400 / 60));
+            ui.right(&end, a.cut_right(ui.p.measure(&end, 12.5, 400) + 10.0), 12.5, 400, c.dim);
+            if t.focus && ui.p.measure(what, 12.5, 400) > a.w {
+                what = tr("Focus");
+            }
+        }
         ui.text(what, a, 12.5, 400, c.dim);
         return;
     }

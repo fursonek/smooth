@@ -148,6 +148,7 @@ End = Detener
 Focus: alerts are quiet = Enfoque: las alertas están silenciadas
 Set a timer = Pon un temporizador
 Stopwatch = Cronómetro
+Until {} = Hasta las {}
 Timer: 1h 30… = Tiempo: 1h 30…
 Delete = Eliminar
 Clear everything = Borrar todo

@@ -145,6 +145,7 @@ End = Peata
 Focus: alerts are quiet = Keskendumine: teavitused on vaiksed
 Set a timer = Sea taimer
 Stopwatch = Stopper
+Until {} = Kuni {}
 Timer: 1h 30… = Taimer: 1t 30…
 Delete = Kustuta
 Clear everything = Tühjenda kõik

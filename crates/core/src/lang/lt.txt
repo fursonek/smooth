@@ -147,6 +147,7 @@ End = Stabdyti
 Focus: alerts are quiet = Susikaupimas: pranešimai tylūs
 Set a timer = Nustatyti laikmatį
 Stopwatch = Chronometras
+Until {} = Iki {}
 Timer: 1h 30… = 1h 30…
 Delete = Ištrinti
 Clear everything = Išvalyti viską

@@ -150,6 +150,7 @@ End = إنهاء
 Focus: alerts are quiet = التركيز مفعّل والتنبيهات صامتة
 Set a timer = ضبط مؤقت
 Stopwatch = ساعة إيقاف
+Until {} = حتى {}
 Timer: 1h 30… = مؤقت: 1 س 30 د…
 Delete = حذف
 Clear everything = مسح الكل
