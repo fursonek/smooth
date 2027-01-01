@@ -1,6 +1,7 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -71,6 +72,10 @@ pub enum Cmd {
     Source(usize),
     Players,
     Preview(u64, Button),
+    /// Title or cover of one of the players changed; it knows itself which one.
+    Tunes,
+    /// Follow this one.
+    Pick(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,21 +97,83 @@ pub struct Player {
     pub can_next: bool,
 }
 
+/// One of the players, with what it plays.
+#[derive(Clone, Debug)]
+pub struct Song {
+    pub player: Player,
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<Arc<Pixels>>,
+    /// The one that `Track` is about.
+    pub front: bool,
+}
+impl PartialEq for Song {
+    fn eq(&self, o: &Self) -> bool {
+        let same_cover = match (&self.cover, &o.cover) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        same_cover && (&self.player, &self.title, &self.artist, self.front) == (&o.player, &o.title, &o.artist, o.front)
+    }
+}
+
+/// Title, artist and cover.
+type Tune = (String, String, Option<Arc<Pixels>>);
+/// What a player plays now. The same picture object when nothing changed, so nothing is redrawn.
+fn tune(s: &Session, was: &Tune) -> Option<Tune> {
+    let p = answer(s.TryGetMediaPropertiesAsync()).ok()?;
+    let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
+    let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
+    let new = p.Thumbnail().ok().and_then(|t| cover(&t));
+    let same = was.0 == title && was.1 == artist && was.2.as_deref() == new.as_ref();
+    Some(if same { was.clone() } else { (title, artist, new.map(Arc::new)) })
+}
+fn plays(s: &Session) -> bool {
+    s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+}
+
 struct Transport {
     key: u64,
     app: String,
     session: Session,
     token: i64,
+    tune_token: i64,
+    tune: Tune,
+    /// Whether its tune has to be read, and how often it had no cover.
+    stale: Arc<AtomicBool>,
+    bare: u8,
 }
 impl Transport {
     fn new(key: u64, session: Session, tx: &Sender<Cmd>) -> Result<Self> {
         let app = session.SourceAppUserModelId()?.to_string();
-        let tx = tx.clone();
+        let own = tx.clone();
         let token = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = tx.send(Cmd::Players);
+            let _ = own.send(Cmd::Players);
             Ok(())
         }))?;
-        Ok(Self { key, app, session, token })
+        let (own, stale) = (tx.clone(), Arc::new(AtomicBool::new(true)));
+        let old = stale.clone();
+        let tune_token = session
+            .MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                old.store(true, Relaxed);
+                let _ = own.send(Cmd::Tunes);
+                Ok(())
+            }))
+            .unwrap_or_default();
+        Ok(Self { key, app, session, token, tune_token, tune: Default::default(), stale, bare: 0 })
+    }
+
+    /// Read what it plays, if that may have changed. A cover that is missing is asked for once more.
+    fn renew(&mut self) {
+        if self.stale.swap(false, Relaxed) {
+            self.bare = 0;
+        } else if self.tune.0.is_empty() || self.tune.2.is_some() || self.bare > 1 {
+            return;
+        }
+        if let Some(t) = tune(&self.session, &self.tune) {
+            self.tune = t;
+        }
+        self.bare += self.tune.2.is_none() as u8;
     }
 
     fn state(&self) -> Result<Player> {
@@ -152,6 +219,7 @@ impl Transport {
 impl Drop for Transport {
     fn drop(&mut self) {
         let _ = self.session.RemovePlaybackInfoChanged(self.token);
+        let _ = self.session.RemoveMediaPropertiesChanged(self.tune_token);
     }
 }
 
@@ -174,7 +242,7 @@ fn gather(first: Cmd, rx: &Receiver<Cmd>) -> (News, Option<Cmd>) {
             Cmd::Sessions => news.sessions = true,
             Cmd::Players => news.players = true,
             Cmd::Song => news.song = true,
-            Cmd::Changed => {}
+            Cmd::Changed | Cmd::Tunes => {}
             wish => return (news, Some(wish)),
         }
         match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -312,7 +380,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     ))
 }
 
-pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
+pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>, post_songs: Post<Vec<Song>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
@@ -335,8 +403,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut last: Option<Track> = None;
         let mut start = 0.0f64;
         let (mut news, mut wish) = (News { sessions: true, ..Default::default() }, None);
-        let mut transports = Vec::new();
-        let mut players = Vec::new();
+        let mut transports: Vec<Transport> = Vec::new();
+        let mut players: Vec<Player> = Vec::new();
+        let mut songs: Vec<Song> = Vec::new();
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
         loop {
@@ -361,8 +430,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     let _ = p.press(button);
                 }
             }
+            let mut turn = false;
             if news.sessions || news.players {
                 let next: Vec<_> = transports.iter().filter_map(|p| p.state().ok()).collect();
+                // What starts while the chosen one is silent is followed again, or an old choice would hide it.
+                let started = next.iter().any(|p| p.playing && !players.iter().any(|o| o.key == p.key && o.playing));
+                if started && picked.is_some() && !watch.as_ref().is_some_and(|w| plays(&w.session)) {
+                    (picked, turn) = (None, true);
+                }
                 if players != next {
                     players = next;
                     post_players(players.clone());
@@ -370,9 +445,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             }
             let other = match wish {
                 Some(Cmd::Source(i)) => all.get(i).map(|s| (s.clone(), name(s))),
+                Some(Cmd::Pick(key)) => transports.iter().find(|p| p.key == key).map(|p| (p.session.clone(), p.app.clone())),
                 _ => None,
             };
-            let turn = other.is_some();
+            turn |= other.is_some();
             picked = other.or(picked);
             let quiet = QUIET.lock().unwrap().clone();
             if news.sessions || turn || watch.is_none() || news.players && !quiet.is_empty() {
@@ -429,6 +505,26 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             if now != last {
                 last = now.clone();
                 post(now);
+            }
+            let front = watch.as_ref().and_then(|w| {
+                let sessions: Vec<Session> = transports.iter().map(|p| p.session.clone()).collect();
+                place(&sessions, &w.session, &name(&w.session), name)
+            });
+            // The one in front is read already. When another one takes its place, it is still to be read as a player.
+            transports.iter_mut().enumerate().filter(|(i, _)| Some(*i) != front).for_each(|(_, p)| p.renew());
+            let next: Vec<Song> = transports
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| {
+                    let front = Some(i) == front;
+                    let (title, artist, cover) = if front { song.clone() } else { p.tune.clone() };
+                    let player = players.iter().find(|x| x.key == p.key).filter(|_| !title.is_empty())?.clone();
+                    Some(Song { player, title, artist, cover, front })
+                })
+                .collect();
+            if songs != next {
+                songs = next;
+                post_songs(songs.clone());
             }
             (news, wish) = match rx.recv() {
                 Ok(c) => gather(c, &rx),

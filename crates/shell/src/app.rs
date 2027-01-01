@@ -520,7 +520,7 @@ impl App {
         media::quiet(&st.cfg.pill.quiet);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
-            media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
+            media: media::start(link.post(Msg::Track), link.post(Msg::Players), link.post(Msg::Playlist)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
@@ -1131,7 +1131,8 @@ impl App {
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
             Tick::Keys => {
-                if let Some((monitor, width)) = self.over_music() {
+                // While several things play, each has its own in the panel that opens below.
+                if let Some((monitor, width)) = self.over_music().filter(|_| !self.st.stacked()) {
                     self.st.keys = Some(Keys { monitor, width, hold: false });
                     self.dirty |= topic::PILL;
                 }
@@ -1736,6 +1737,26 @@ impl App {
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
+            }
+            Msg::Playlist(songs) => {
+                let mut old = std::mem::take(&mut st.songs);
+                st.songs = songs
+                    .into_iter()
+                    .map(|song| {
+                        let cover = song.cover.clone().map(|p| {
+                            let had = old.iter().position(|o| o.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)));
+                            had.and_then(|i| old.swap_remove(i).cover).unwrap_or_else(|| {
+                                let tint = smooth_core::color::accent(&p.rgba());
+                                (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint)
+                            })
+                        });
+                        Playing { song, cover }
+                    })
+                    .collect();
+                self.dirty |= topic::MEDIA;
+                if self.st.songs.is_empty() && self.panel() == Some(&What::Players) {
+                    self.close(false);
+                }
             }
             Msg::Track(t) => {
                 if st.between_songs(t.as_ref(), self.shown.panel.is_some() || st.keys.is_some()) {
