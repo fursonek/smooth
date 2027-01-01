@@ -413,6 +413,7 @@ Second calendar = দ্বিতীয় ক্যালেন্ডার
 Such as lunar days, below those of the month = যেমন চান্দ্র তারিখ, মাসের তারিখের নিচে
 Gregorian calendar = গ্রেগরিয়ান ক্যালেন্ডার
 Persian calendar = ফার্সি ক্যালেন্ডার
+Bikram Sambat calendar = বিক্রম সম্বৎ ক্যালেন্ডার
 Islamic calendar = ইসলামি ক্যালেন্ডার
 Hebrew calendar = হিব্রু ক্যালেন্ডার
 Chinese lunar calendar = চীনা চান্দ্র ক্যালেন্ডার

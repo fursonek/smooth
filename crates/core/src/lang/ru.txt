@@ -411,6 +411,7 @@ Second calendar = Второй календарь
 Such as lunar days, below those of the month = Например, лунные дни под днями месяца
 Gregorian calendar = Григорианский календарь
 Persian calendar = Персидский календарь
+Bikram Sambat calendar = Календарь Бикрам Самбат
 Islamic calendar = Исламский календарь
 Hebrew calendar = Еврейский календарь
 Chinese lunar calendar = Китайский лунный календарь

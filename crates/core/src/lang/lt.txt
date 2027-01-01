@@ -416,6 +416,7 @@ Second calendar = Antras kalendorius
 Such as lunar days, below those of the month = Pvz., mėnulio dienos po mėnesio dienomis
 Gregorian calendar = Grigaliaus kalendorius
 Persian calendar = Persų kalendorius
+Bikram Sambat calendar = Bikram Sambat kalendorius
 Islamic calendar = Islamo kalendorius
 Hebrew calendar = Hebrajų kalendorius
 Chinese lunar calendar = Kinų mėnulio kalendorius

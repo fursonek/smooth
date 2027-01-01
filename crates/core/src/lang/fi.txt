@@ -415,6 +415,7 @@ Second calendar = Toinen kalenteri
 Such as lunar days, below those of the month = Esimerkiksi kuukalenterin päivät kuukauden päivien alla
 Gregorian calendar = Gregoriaaninen kalenteri
 Persian calendar = Persialainen kalenteri
+Bikram Sambat calendar = Bikram Sambat -kalenteri
 Islamic calendar = Islamilainen kalenteri
 Hebrew calendar = Juutalainen kalenteri
 Chinese lunar calendar = Kiinalainen kuukalenteri

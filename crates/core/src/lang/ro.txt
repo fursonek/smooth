@@ -412,6 +412,7 @@ Second calendar = Al doilea calendar
 Such as lunar days, below those of the month = De exemplu zilele lunare, sub cele ale lunii
 Gregorian calendar = Calendar gregorian
 Persian calendar = Calendar persan
+Bikram Sambat calendar = Calendar Bikram Sambat
 Islamic calendar = Calendar islamic
 Hebrew calendar = Calendar ebraic
 Chinese lunar calendar = Calendar lunar chinezesc

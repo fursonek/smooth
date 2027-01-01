@@ -409,6 +409,7 @@ Second calendar = Drugi kalendarz
 Such as lunar days, below those of the month = Na przykład dni księżycowe pod dniami miesiąca
 Gregorian calendar = Kalendarz gregoriański
 Persian calendar = Kalendarz perski
+Bikram Sambat calendar = Kalendarz Bikram Sambat
 Islamic calendar = Kalendarz islamski
 Hebrew calendar = Kalendarz hebrajski
 Chinese lunar calendar = Chiński kalendarz księżycowy

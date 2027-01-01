@@ -413,6 +413,7 @@ Second calendar = 2つ目の暦
 Such as lunar days, below those of the month = 旧暦などの日付を月の日付の下に表示
 Gregorian calendar = 西暦
 Persian calendar = イラン暦
+Bikram Sambat calendar = ビクラム・サンバット暦
 Islamic calendar = イスラム暦
 Hebrew calendar = ユダヤ暦
 Chinese lunar calendar = 中国の旧暦

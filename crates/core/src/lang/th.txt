@@ -415,6 +415,7 @@ Second calendar = ปฏิทินที่สอง
 Such as lunar days, below those of the month = เช่น วันทางจันทรคติ ใต้วันที่ของเดือน
 Gregorian calendar = ปฏิทินเกรกอเรียน
 Persian calendar = ปฏิทินเปอร์เซีย
+Bikram Sambat calendar = ปฏิทินบิกรามสัมบัต
 Islamic calendar = ปฏิทินอิสลาม
 Hebrew calendar = ปฏิทินฮีบรู
 Chinese lunar calendar = ปฏิทินจันทรคติจีน

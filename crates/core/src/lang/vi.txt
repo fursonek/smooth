@@ -415,6 +415,7 @@ Second calendar = Lịch phụ
 Such as lunar days, below those of the month = Ví dụ ngày âm lịch, nằm dưới ngày dương
 Gregorian calendar = Dương lịch
 Persian calendar = Lịch Ba Tư
+Bikram Sambat calendar = Lịch Bikram Sambat
 Islamic calendar = Lịch Hồi giáo
 Hebrew calendar = Lịch Do Thái
 Chinese lunar calendar = Âm lịch Trung Quốc

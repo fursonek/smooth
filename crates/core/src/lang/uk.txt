@@ -415,6 +415,7 @@ Second calendar = Другий календар
 Such as lunar days, below those of the month = Наприклад, місячні дні під днями місяця
 Gregorian calendar = Григоріанський календар
 Persian calendar = Перський календар
+Bikram Sambat calendar = Календар Бікрам Самбат
 Islamic calendar = Ісламський календар
 Hebrew calendar = Єврейський календар
 Chinese lunar calendar = Китайський місячний календар

@@ -410,6 +410,7 @@ Second calendar = Druhý kalendář
 Such as lunar days, below those of the month = Například lunární dny pod dny v měsíci
 Gregorian calendar = Gregoriánský kalendář
 Persian calendar = Perský kalendář
+Bikram Sambat calendar = Kalendář Bikram Sambat
 Islamic calendar = Islámský kalendář
 Hebrew calendar = Židovský kalendář
 Chinese lunar calendar = Čínský lunární kalendář

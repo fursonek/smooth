@@ -413,6 +413,7 @@ Second calendar = 附加历法
 Such as lunar days, below those of the month = 例如农历，显示在公历日期下方
 Gregorian calendar = 公历
 Persian calendar = 波斯历
+Bikram Sambat calendar = 维克拉姆桑瓦特历
 Islamic calendar = 伊斯兰历
 Hebrew calendar = 希伯来历
 Chinese lunar calendar = 中国农历

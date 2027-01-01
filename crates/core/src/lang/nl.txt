@@ -415,6 +415,7 @@ Second calendar = Tweede kalender
 Such as lunar days, below those of the month = Zoals de dagen van de maankalender, onder die van de maand
 Gregorian calendar = Gregoriaanse kalender
 Persian calendar = Perzische kalender
+Bikram Sambat calendar = Bikram Sambat-kalender
 Islamic calendar = Islamitische kalender
 Hebrew calendar = Hebreeuwse kalender
 Chinese lunar calendar = Chinese maankalender

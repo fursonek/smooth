@@ -416,6 +416,7 @@ Second calendar = Drugi koledar
 Such as lunar days, below those of the month = Na primer lunarni dnevi pod dnevi v mesecu
 Gregorian calendar = Gregorijanski koledar
 Persian calendar = Perzijski koledar
+Bikram Sambat calendar = Koledar Bikram Sambat
 Islamic calendar = Islamski koledar
 Hebrew calendar = Hebrejski koledar
 Chinese lunar calendar = Kitajski lunarni koledar

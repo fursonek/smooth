@@ -418,6 +418,7 @@ Second calendar = Segon calendari
 Such as lunar days, below those of the month = Per exemple, els dies lunars, sota els del mes
 Gregorian calendar = Calendari gregorià
 Persian calendar = Calendari persa
+Bikram Sambat calendar = Calendari Bikram Sambat
 Islamic calendar = Calendari islàmic
 Hebrew calendar = Calendari hebreu
 Chinese lunar calendar = Calendari lunar xinès

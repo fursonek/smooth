@@ -412,6 +412,7 @@ Second calendar = 보조 달력
 Such as lunar days, below those of the month = 음력 같은 날짜를 달력의 날짜 아래에 표시
 Gregorian calendar = 그레고리력
 Persian calendar = 페르시아력
+Bikram Sambat calendar = 비크람 삼뱃력
 Islamic calendar = 이슬람력
 Hebrew calendar = 유대력
 Chinese lunar calendar = 중국 음력

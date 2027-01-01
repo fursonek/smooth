@@ -419,6 +419,7 @@ Second calendar = تقويم ثانٍ
 Such as lunar days, below those of the month = مثل التواريخ الهجرية تحت أيام الشهر
 Gregorian calendar = التقويم الميلادي
 Persian calendar = التقويم الفارسي
+Bikram Sambat calendar = تقويم بيكرام سامبات
 Islamic calendar = التقويم الهجري
 Hebrew calendar = التقويم العبري
 Chinese lunar calendar = التقويم القمري الصيني

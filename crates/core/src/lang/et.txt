@@ -414,6 +414,7 @@ Second calendar = Teine kalender
 Such as lunar days, below those of the month = Näiteks kuukalendri päevad kuu päevade all
 Gregorian calendar = Gregoriuse kalender
 Persian calendar = Pärsia kalender
+Bikram Sambat calendar = Bikram Sambati kalender
 Islamic calendar = Islami kalender
 Hebrew calendar = Juudi kalender
 Chinese lunar calendar = Hiina kuukalender
