@@ -1061,7 +1061,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4 };
-    let vpn = |name: &str, connected| os::vpn::Vpn { name: name.into(), connected };
+    let vpn = |name: &str, connected| os::vpn::Vpn { name: name.into(), connected, managed: true };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
