@@ -650,6 +650,12 @@ impl App {
             a.gfx.recover();
             a.build()
         })?;
+        // The bar must not show over a game or a film.
+        a.look_around();
+        // Explorer can take its time over what it is asked next, and without this there would be no bar at all until it has answered.
+        a.first_picture();
+        // Much of what follows counts on being painted with everything else.
+        a.dirty |= topic::ALL;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
@@ -707,32 +713,45 @@ impl App {
         self.timers.iter().any(|x| x.0 == t)
     }
 
+    /// Paint the bar and get it onto the screen. What comes in meanwhile waits for the main loop.
+    fn first_picture(&mut self) {
+        self.settle();
+        let until = Instant::now() + Duration::from_millis(30);
+        while !self.quit && Instant::now() < until {
+            self.wait(Some(until));
+        }
+    }
+    /// Take the messages of Windows, and wait for one until `next` if there are none.
+    fn wait(&mut self, next: Option<Instant>) {
+        // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
+        // other way, however similar, leaves its changes lying around until something else happens.
+        unsafe {
+            let mut m = MSG::default();
+            let due = next.is_some_and(|t| t <= Instant::now());
+            if !due {
+                let ms = next.map_or(60_000, |t| t.saturating_duration_since(Instant::now()).as_millis().min(60_000) as u32 + 1);
+                SetTimer(Some(util::hwnd(self.host)), 1, ms, None);
+                if !GetMessageW(&mut m, None, 0, 0).as_bool() {
+                    self.quit = true;
+                }
+                // Without this the key that wakes us up types nothing.
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                if m.message == WM_QUIT {
+                    self.quit = true;
+                }
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+    }
+
     pub fn main_loop(&mut self) {
         while !self.quit {
             let next = self.settle();
-            // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
-            // other way, however similar, leaves its changes lying around until something else happens.
-            unsafe {
-                let mut m = MSG::default();
-                let due = next.is_some_and(|t| t <= Instant::now());
-                if !due {
-                    let ms = next.map_or(60_000, |t| t.saturating_duration_since(Instant::now()).as_millis().min(60_000) as u32 + 1);
-                    SetTimer(Some(util::hwnd(self.host)), 1, ms, None);
-                    if !GetMessageW(&mut m, None, 0, 0).as_bool() {
-                        self.quit = true;
-                    }
-                    // Without this the key that wakes us up types nothing.
-                    let _ = TranslateMessage(&m);
-                    DispatchMessageW(&m);
-                }
-                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                    if m.message == WM_QUIT {
-                        self.quit = true;
-                    }
-                    let _ = TranslateMessage(&m);
-                    DispatchMessageW(&m);
-                }
-            }
+            self.wait(next);
             while let Some(e) = win::next() {
                 self.event(e);
             }
