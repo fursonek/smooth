@@ -49,6 +49,7 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.quick_search = has("quick-search");
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
         }

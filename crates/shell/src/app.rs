@@ -1328,6 +1328,17 @@ impl App {
                     }
                 }
             }
+            Ev::SearchHotkey => {
+                if self.st.quick_search && self.panel() == Some(&What::Start) {
+                    self.close(true);
+                } else {
+                    let here = self.here();
+                    if self.panel() == Some(&What::Start) {
+                        self.close(false);
+                    }
+                    self.open_mode(What::Start, Some(here), None, true);
+                }
+            }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
@@ -2449,6 +2460,7 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
+        win::search_hotkey(self.host, on && g.alt_space);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
@@ -2883,6 +2895,10 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.open_mode(what, monitor, from, false)
+    }
+    fn open_mode(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>, compact: bool) {
+        self.st.quick_search = compact;
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -3756,7 +3772,7 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
+            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.alt_space);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
@@ -3949,6 +3965,7 @@ impl App {
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.
+        win::search_hotkey(self.host, false);
         win::destroy(self.host);
         self.screen_time();
         self.save_now();

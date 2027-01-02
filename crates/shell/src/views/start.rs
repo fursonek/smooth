@@ -117,6 +117,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
+    if st.quick_search {
+        return (640.0f32.min(ctx.w - 24.0), 2.0 * PAD + 48.0);
+    }
     rest(st, ctx)
 }
 /// While nothing is looked for.
@@ -128,6 +131,11 @@ fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.
 pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    if st.quick_search {
+        // Anchor the input while results unfold below it.
+        let top = ((ctx.h - 500.0) / 2.0).min(ctx.h - s.1 - 12.0).max(12.0);
+        return rect((ctx.w - s.0) / 2.0, top, s.0, s.1);
+    }
     let (m, top) = (crate::layout::middle(ctx, s), crate::layout::middle(ctx, rest(st, ctx)).y);
     rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1)
 }
@@ -139,6 +147,9 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(12.0);
     if searching(st) {
         return results(ui, a);
+    }
+    if st.quick_search {
+        return;
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
@@ -525,6 +536,19 @@ mod tests {
                 assert!(h < 600.0 || search.y == start.y);
             }
         }
+    }
+    #[test]
+    fn quick_search_starts_with_only_the_field_and_expands_down() {
+        let mut st = state(Config::default());
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1366., h: 768. };
+        let full = super::size(&st, ctx);
+        st.quick_search = true;
+        let empty = middle(&st, ctx, super::size(&st, ctx));
+        assert_eq!(empty.h, 84.);
+        assert!(empty.h < full.1);
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
+        let results = middle(&st, ctx, super::size(&st, ctx));
+        assert!(results.h > empty.h && empty.y == results.y);
     }
     #[test]
     fn a_letter_leads_to_where_its_apps_are() {

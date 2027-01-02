@@ -953,3 +953,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Shortcut in use. Release it and toggle again = Сочетание занято. Освободите и включите снова
+Open Smooth search. Press again to close = Открыть поиск Smooth. Нажмите ещё раз, чтобы закрыть

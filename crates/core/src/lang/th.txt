@@ -953,3 +953,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Shortcut in use. Release it and toggle again = มีการใช้ทางลัดนี้อยู่ เลิกใช้ที่อื่นแล้วเปิดอีกครั้ง
+Open Smooth search. Press again to close = เปิดการค้นหา Smooth กดอีกครั้งเพื่อปิด

@@ -951,3 +951,5 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Shortcut in use. Release it and toggle again = শর্টকাটটি ব্যবহৃত হচ্ছে। মুক্ত করে আবার চালু করুন
+Open Smooth search. Press again to close = Smooth অনুসন্ধান খুলুন। বন্ধ করতে আবার চাপুন

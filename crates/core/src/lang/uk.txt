@@ -953,3 +953,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Shortcut in use. Release it and toggle again = Сполучення зайняте. Звільніть і ввімкніть знову
+Open Smooth search. Press again to close = Відкрити пошук Smooth. Натисніть ще раз, щоб закрити

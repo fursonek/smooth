@@ -950,3 +950,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Shortcut in use. Release it and toggle again = 사용 중인 단축키입니다. 해제 후 다시 켜세요
+Open Smooth search. Press again to close = Smooth 검색 열기. 다시 누르면 닫힙니다

@@ -952,3 +952,5 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apps
+Shortcut in use. Release it and toggle again = Genvejen er optaget. Frigør og slå den til igen
+Open Smooth search. Press again to close = Åbn søgning i Smooth. Tryk igen for at lukke

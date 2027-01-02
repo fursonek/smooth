@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Shortcut in use. Release it and toggle again = 快捷键已被占用。请释放后重新开启
+Open Smooth search. Press again to close = 打开 Smooth 搜索，再按一次收起

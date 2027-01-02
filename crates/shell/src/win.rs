@@ -60,6 +60,7 @@ pub enum Ev {
     Touch(isize, Touch, i32, i32),
     /// The keyboard on the screen came up over this part of the desktop (`left, top, right, bottom`), or went away.
     Keyboard(isize, Option<(i32, i32, i32, i32)>),
+    SearchHotkey,
     Key(u16),
     Char(char),
     Ime(Ime),
@@ -210,6 +211,25 @@ fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
 
+const SEARCH_ID: i32 = 0x534d;
+thread_local! { static SEARCH_STATUS: Cell<Option<bool>> = const { Cell::new(None) }; }
+
+pub fn search_conflict() -> bool {
+    SEARCH_STATUS.get() == Some(false)
+}
+pub fn search_hotkey(host: isize, on: bool) {
+    let window = Some(hwnd(host));
+    unsafe {
+        if !on {
+            if SEARCH_STATUS.take() == Some(true) {
+                let _ = UnregisterHotKey(window, SEARCH_ID);
+            }
+        } else if SEARCH_STATUS.get() != Some(true) {
+            SEARCH_STATUS.set(Some(RegisterHotKey(window, SEARCH_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32).is_ok()));
+        }
+    }
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let me = id(h);
@@ -221,6 +241,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            WM_HOTKEY if w.0 == SEARCH_ID as usize && SEARCH_STATUS.get() == Some(true) => {
+                push(Ev::SearchHotkey);
+                return LRESULT(0);
+            }
             WM_MOUSEMOVE => {
                 let_click_take_front(h);
                 if WATCHED.replace(me) != me {
@@ -841,5 +865,28 @@ mod tests {
     fn a_notch_scrolls_as_far_as_windows_says() {
         let notch = |lines| Wheel { delta: -120, fine: false }.distance(lines, 500.0);
         assert_eq!((notch(0), notch(3), notch(6), notch(u32::MAX)), (0.0, 92.0, 184.0, 500.0));
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "briefly reserves Alt+Space on the interactive desktop"]
+fn alt_space_registers_dispatches_and_releases() {
+    register().unwrap();
+    unsafe {
+        let hi = GetModuleHandleW(None).unwrap();
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Smooth test"), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None).unwrap();
+        search_hotkey(id(h), true);
+        assert!(!search_conflict(), "Alt+Space is already taken");
+        assert!(RegisterHotKey(None, 998, MOD_ALT, VK_SPACE.0 as u32).is_err());
+        SendMessageW(h, WM_HOTKEY, Some(WPARAM(SEARCH_ID as usize)), Some(LPARAM(0)));
+        assert!(std::iter::from_fn(next).any(|e| e == Ev::SearchHotkey));
+        search_hotkey(id(h), false);
+        RegisterHotKey(None, 998, MOD_ALT, VK_SPACE.0 as u32).unwrap();
+        search_hotkey(id(h), true);
+        assert!(search_conflict());
+        UnregisterHotKey(None, 998).unwrap();
+        search_hotkey(id(h), false);
+        DestroyWindow(h).unwrap();
     }
 }

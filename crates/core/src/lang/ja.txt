@@ -951,3 +951,5 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Shortcut in use. Release it and toggle again = 使用中のショートカットです。解除してから再度有効にしてください
+Open Smooth search. Press again to close = Smooth 検索を開く。もう一度押すと閉じます

@@ -65,7 +65,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && (st.quick_search || st.cfg.search.start_at != StartAt::Pill))
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -117,7 +117,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
 
 /// Start can open in the middle of the screen too.
 fn centred(st: &State, w: &What) -> bool {
-    *w == What::Start && st.cfg.search.start_at == StartAt::Middle
+    *w == What::Start && (st.quick_search || st.cfg.search.start_at == StartAt::Middle)
 }
 /// A centred Start keeps its top edge fixed while its height changes.
 fn popover_anchor(st: &State, w: &What, grow: (f32, f32)) -> (f32, f32) {

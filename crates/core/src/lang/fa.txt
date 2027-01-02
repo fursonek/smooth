@@ -957,3 +957,5 @@ km/h = km/h
 10 s = 10 ثانیه
 20 s = 20 ثانیه
 Auto = خودکار
+Shortcut in use. Release it and toggle again = میان‌بر در حال استفاده است. آن را آزاد و دوباره فعال کنید
+Open Smooth search. Press again to close = جستجوی Smooth را باز کنید. برای بستن دوباره فشار دهید
