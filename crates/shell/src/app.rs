@@ -1378,7 +1378,7 @@ impl App {
             }
             Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Devices => {
-                if matches!(self.panel(), Some(What::Quick(_))) {
+                if self.st.cfg.quick.thunderbolt && matches!(self.panel(), Some(What::Quick(_))) {
                     let _ = self.to.thunderbolt.send(());
                 }
             }
@@ -3041,7 +3041,9 @@ impl App {
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
-                let _ = self.to.thunderbolt.send(());
+                if self.st.cfg.quick.thunderbolt {
+                    let _ = self.to.thunderbolt.send(());
+                }
                 match q {
                     Quick::Thunderbolt => self.after(Tick::Rescan, 2000),
                     Quick::Wifi | Quick::Bluetooth => {

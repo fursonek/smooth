@@ -540,6 +540,7 @@ Screens = Экрандар
 Memory access protection = Жадқа қатынасудан қорғау
 Connected to = Қосылған жері
 USB settings = USB параметрлері
+A button that shows what is connected = Не қосылғанын көрсететін түйме
 Sticks and disks to eject = Шығаруға болатын флешкалар мен дискілер
 A line for each one, only while it is plugged in = Әрқайсысына бір жол, тек қосулы тұрғанда
 Middle-click to close an app = Ортаңғы түймемен жабу

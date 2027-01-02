@@ -539,6 +539,7 @@ Screens = 画面
 Memory access protection = メモリ アクセス保護
 Connected to = 接続先
 USB settings = USB の設定
+A button that shows what is connected = 接続されているものを表示するボタン
 Sticks and disks to eject = 取り外せる USB メモリとディスク
 A line for each one, only while it is plugged in = 接続されている間だけ、1 台につき 1 行表示します
 Middle-click to close an app = 中クリックでアプリを閉じる

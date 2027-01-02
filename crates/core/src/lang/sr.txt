@@ -542,6 +542,7 @@ Screens = Ekrani
 Memory access protection = Zaštita pristupa memoriji
 Connected to = Priključeno na
 USB settings = USB podešavanja
+A button that shows what is connected = Dugme koje pokazuje šta je priključeno
 Sticks and disks to eject = USB memorije i diskovi za izbacivanje
 A line for each one, only while it is plugged in = Po jedan red za svaki, samo dok je priključen
 Middle-click to close an app = Srednji klik zatvara aplikaciju

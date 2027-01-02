@@ -540,6 +540,7 @@ Screens = Skjermer
 Memory access protection = Beskyttelse av minnetilgang
 Connected to = Koblet til
 USB settings = USB-innstillinger
+A button that shows what is connected = En knapp som viser hva som er koblet til
 Sticks and disks to eject = Minnepinner og disker som kan løses ut
 A line for each one, only while it is plugged in = En rad for hver, bare mens den er koblet til
 Middle-click to close an app = Midtklikk for å lukke en app

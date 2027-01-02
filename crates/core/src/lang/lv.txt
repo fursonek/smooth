@@ -541,6 +541,7 @@ Screens = Ekrāni
 Memory access protection = Atmiņas piekļuves aizsardzība
 Connected to = Savienots ar
 USB settings = USB iestatījumi
+A button that shows what is connected = Poga, kas rāda, kas ir pievienots
 Sticks and disks to eject = Izstumjamās zibatmiņas un diski
 A line for each one, only while it is plugged in = Rinda katram, tikai kamēr tas ir pieslēgts
 Middle-click to close an app = Aizvērt lietotni ar vidējo klikšķi

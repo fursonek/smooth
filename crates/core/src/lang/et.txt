@@ -539,6 +539,7 @@ Screens = Ekraanid
 Memory access protection = Mälupöörduse kaitse
 Connected to = Ühendatud seadmega
 USB settings = USB-sätted
+A button that shows what is connected = Nupp, mis näitab, mis on ühendatud
 Sticks and disks to eject = Väljutatavad mälupulgad ja kettad
 A line for each one, only while it is plugged in = Rida iga seadme kohta, ainult siis, kui see on ühendatud
 Middle-click to close an app = Sule rakendus keskklõpsuga

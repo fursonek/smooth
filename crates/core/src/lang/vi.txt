@@ -543,6 +543,7 @@ Screens = Màn hình
 Memory access protection = Bảo vệ truy cập bộ nhớ
 Connected to = Kết nối với
 USB settings = Cài đặt USB
+A button that shows what is connected = Một nút cho biết thiết bị nào đang được kết nối
 Sticks and disks to eject = USB và ổ đĩa có thể tháo
 A line for each one, only while it is plugged in = Mỗi thiết bị một dòng, chỉ khi đang cắm
 Middle-click to close an app = Nhấp chuột giữa để đóng ứng dụng

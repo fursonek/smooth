@@ -540,6 +540,7 @@ Screens = Bildschirme
 Memory access protection = Speicherzugriffsschutz
 Connected to = Angeschlossen an
 USB settings = USB-Einstellungen
+A button that shows what is connected = Eine Schaltfläche, die zeigt, was angeschlossen ist
 Sticks and disks to eject = USB-Sticks und Laufwerke zum Auswerfen
 A line for each one, only while it is plugged in = Eine Zeile für jedes, nur solange es angeschlossen ist
 Middle-click to close an app = App mit Mittelklick schließen

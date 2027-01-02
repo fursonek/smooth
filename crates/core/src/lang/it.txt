@@ -540,6 +540,7 @@ Screens = Schermi
 Memory access protection = Protezione dell'accesso alla memoria
 Connected to = Collegato a
 USB settings = Impostazioni USB
+A button that shows what is connected = Un pulsante che mostra cosa è collegato
 Sticks and disks to eject = Chiavette e dischi da espellere
 A line for each one, only while it is plugged in = Una riga per ciascuno, solo mentre è collegato
 Middle-click to close an app = Clic centrale per chiudere un'app

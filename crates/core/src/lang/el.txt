@@ -539,6 +539,7 @@ Screens = Οθόνες
 Memory access protection = Προστασία προσπέλασης μνήμης
 Connected to = Συνδεδεμένο σε
 USB settings = Ρυθμίσεις USB
+A button that shows what is connected = Ένα κουμπί που δείχνει τι είναι συνδεδεμένο
 Sticks and disks to eject = Στικάκια USB και δίσκοι για εξαγωγή
 A line for each one, only while it is plugged in = Μία σειρά για το καθένα, μόνο όσο είναι συνδεδεμένο
 Middle-click to close an app = Μεσαίο κλικ για κλείσιμο εφαρμογής

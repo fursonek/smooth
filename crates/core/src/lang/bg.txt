@@ -542,6 +542,7 @@ Screens = Екрани
 Memory access protection = Защита на достъпа до паметта
 Connected to = Свързано към
 USB settings = Настройки за USB
+A button that shows what is connected = Бутон, който показва какво е свързано
 Sticks and disks to eject = Флашки и дискове за изваждане
 A line for each one, only while it is plugged in = По един ред за всяко, само докато е включено
 Middle-click to close an app = Затваряне на приложение със среден клик

@@ -538,6 +538,7 @@ Screens = 화면
 Memory access protection = 메모리 액세스 보호
 Connected to = 연결 대상
 USB settings = USB 설정
+A button that shows what is connected = 연결된 기기를 보여 주는 단추
 Sticks and disks to eject = 꺼낼 수 있는 USB 메모리와 디스크
 A line for each one, only while it is plugged in = 연결되어 있는 동안에만 한 줄씩 표시합니다
 Middle-click to close an app = 가운데 버튼으로 클릭해 앱 닫기

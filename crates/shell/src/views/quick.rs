@@ -534,7 +534,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
-    if !st.thunderbolt.controllers.is_empty() {
+    if st.cfg.quick.thunderbolt && !st.thunderbolt.controllers.is_empty() {
         let (state, tone) = details::connected(st);
         let r = foot.cut_right(36.0);
         bolt(ui.p, r, 15.0, thunder_ink(c, tone));
@@ -1038,6 +1038,8 @@ mod tests {
         assert_eq!(bolt(&st).unwrap(), "Thunderbolt: Nothing connected");
         st.thunderbolt.controllers[0].devices = vec![Device { router: dock, ..Default::default() }];
         assert_eq!(bolt(&st).unwrap(), "Thunderbolt: Acme Dock");
+        st.cfg.quick.thunderbolt = false;
+        assert_eq!(bolt(&st), None, "switched off");
         // Its page has the sign, the facts that roll, and the way to Windows
         let (w, h) = size(&st, ctx, Quick::Thunderbolt);
         let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Quick::Thunderbolt));

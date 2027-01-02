@@ -537,6 +537,7 @@ Screens = Képernyők
 Memory access protection = Memória-hozzáférés védelme
 Connected to = Csatlakozik ehhez
 USB settings = USB-beállítások
+A button that shows what is connected = Egy gomb, amely megmutatja, mi van csatlakoztatva
 Sticks and disks to eject = Kiadható pendrive-ok és lemezek
 A line for each one, only while it is plugged in = Mindegyiknek egy sor, csak amíg csatlakoztatva van
 Middle-click to close an app = Alkalmazás bezárása középső kattintással

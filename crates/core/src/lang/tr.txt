@@ -540,6 +540,7 @@ Screens = Ekranlar
 Memory access protection = Bellek erişimi koruması
 Connected to = Bağlı olduğu cihaz
 USB settings = USB ayarları
+A button that shows what is connected = Nelerin bağlı olduğunu gösteren bir düğme
 Sticks and disks to eject = Çıkarılacak USB bellekler ve diskler
 A line for each one, only while it is plugged in = Yalnızca takılıyken, her biri için bir satır
 Middle-click to close an app = Orta tıkla uygulamayı kapat

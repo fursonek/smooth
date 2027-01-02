@@ -541,6 +541,7 @@ Screens = Экраны
 Memory access protection = Защита доступа к памяти
 Connected to = Подключено к
 USB settings = Настройки USB
+A button that shows what is connected = Кнопка, которая показывает, что подключено
 Sticks and disks to eject = Флешки и диски для извлечения
 A line for each one, only while it is plugged in = По строке на каждый, только пока он подключён
 Middle-click to close an app = Закрывать средней кнопкой мыши

@@ -541,6 +541,7 @@ Screens = Ekranai
 Memory access protection = Atminties prieigos apsauga
 Connected to = Prijungta prie
 USB settings = USB nustatymai
+A button that shows what is connected = Mygtukas, rodantis, kas prijungta
 Sticks and disks to eject = USB atmintinės ir diskai, kuriuos galima išstumti
 A line for each one, only while it is plugged in = Po eilutę kiekvienam, tik kol prijungtas
 Middle-click to close an app = Uždaryti programą viduriniu mygtuku

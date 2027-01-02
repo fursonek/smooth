@@ -540,6 +540,7 @@ Screens = Näytöt
 Memory access protection = Muistin käytön suojaus
 Connected to = Kytketty laitteeseen
 USB settings = USB-asetukset
+A button that shows what is connected = Painike, joka näyttää, mitä on kytkettynä
 Sticks and disks to eject = Irrotettavat USB-tikut ja levyt
 A line for each one, only while it is plugged in = Rivi kullekin, vain kun se on kytkettynä
 Middle-click to close an app = Sulje sovellus keskipainikkeella

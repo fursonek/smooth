@@ -543,6 +543,7 @@ Screens = Pantallas
 Memory access protection = Protección de acceso a la memoria
 Connected to = Conectado a
 USB settings = Configuración de USB
+A button that shows what is connected = Un botón que muestra lo que está conectado
 Sticks and disks to eject = Unidades USB y discos para expulsar
 A line for each one, only while it is plugged in = Una línea por cada una, solo mientras está conectada
 Middle-click to close an app = Clic central para cerrar una aplicación

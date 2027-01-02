@@ -540,6 +540,7 @@ Screens = หน้าจอ
 Memory access protection = การป้องกันการเข้าถึงหน่วยความจำ
 Connected to = เชื่อมต่อกับ
 USB settings = การตั้งค่า USB
+A button that shows what is connected = ปุ่มที่แสดงว่ามีอะไรเชื่อมต่ออยู่
 Sticks and disks to eject = แฟลชไดรฟ์และดิสก์ที่นำออกได้
 A line for each one, only while it is plugged in = หนึ่งบรรทัดต่อหนึ่งอุปกรณ์ เฉพาะขณะที่เสียบอยู่
 Middle-click to close an app = คลิกปุ่มกลางของเมาส์เพื่อปิดแอป

@@ -543,6 +543,7 @@ Screens = Pantalles
 Memory access protection = Protecció d'accés a la memòria
 Connected to = Connectat a
 USB settings = Configuració USB
+A button that shows what is connected = Un botó que mostra què hi ha connectat
 Sticks and disks to eject = Memòries USB i discs per expulsar
 A line for each one, only while it is plugged in = Una línia per a cada un, només mentre està connectat
 Middle-click to close an app = Tanca l'aplicació amb el botó central

@@ -545,6 +545,7 @@ Screens = نمایشگرها
 Memory access protection = محافظت از دسترسی به حافظه
 Connected to = متصل به
 USB settings = تنظیمات USB
+A button that shows what is connected = دکمه‌ای که نشان می‌دهد چه چیزی متصل است
 Sticks and disks to eject = فلش‌ها و دیسک‌های جداشدنی
 A line for each one, only while it is plugged in = یک سطر برای هر کدام، فقط تا وقتی متصل است
 Middle-click to close an app = بستن برنامه با کلیک وسط

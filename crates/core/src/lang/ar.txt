@@ -545,6 +545,7 @@ Screens = الشاشات
 Memory access protection = حماية الوصول إلى الذاكرة
 Connected to = متصل بـ
 USB settings = إعدادات USB
+A button that shows what is connected = زر يعرض ما هو متصل
 Sticks and disks to eject = وحدات USB وأقراص للإخراج
 A line for each one, only while it is plugged in = سطر لكل منها أثناء توصيلها فقط
 Middle-click to close an app = إغلاق التطبيق بالزر الأوسط

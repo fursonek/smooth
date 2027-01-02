@@ -540,6 +540,7 @@ Screens = Obrazovky
 Memory access protection = Ochrana přístupu k paměti
 Connected to = Připojeno k
 USB settings = Nastavení USB
+A button that shows what is connected = Tlačítko, které ukazuje, co je připojeno
 Sticks and disks to eject = Flash disky a disky k vysunutí
 A line for each one, only while it is plugged in = Řádek pro každý, jen dokud je připojený
 Middle-click to close an app = Zavřít aplikaci prostředním tlačítkem

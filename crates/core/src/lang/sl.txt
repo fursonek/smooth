@@ -541,6 +541,7 @@ Screens = Zasloni
 Memory access protection = Zaščita dostopa do pomnilnika
 Connected to = Priključeno na
 USB settings = Nastavitve USB
+A button that shows what is connected = Gumb, ki pokaže, kaj je priključeno
 Sticks and disks to eject = Ključki USB in diski, ki jih lahko izvržeš
 A line for each one, only while it is plugged in = Vsak v svoji vrstici, samo dokler je priključen
 Middle-click to close an app = Srednji klik zapre aplikacijo

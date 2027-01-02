@@ -538,6 +538,7 @@ Screens = Layar
 Memory access protection = Perlindungan akses memori
 Connected to = Terhubung ke
 USB settings = Pengaturan USB
+A button that shows what is connected = Tombol yang menampilkan apa yang terhubung
 Sticks and disks to eject = Flash disk dan disk yang dapat dikeluarkan
 A line for each one, only while it is plugged in = Satu baris untuk masing-masing, hanya selama terpasang
 Middle-click to close an app = Klik tengah untuk menutup aplikasi
