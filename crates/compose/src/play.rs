@@ -1,8 +1,9 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, fade_late, go, go_at, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, fade_late, go, go_at, scale, single, span, ui_color, Glass, Ramp};
+use crate::springs::{run, swing};
 use crate::{Bitmap, Gfx, Painter};
-use smooth_motion::Spring;
+use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::Color;
 use smooth_shapes::Rect;
 use std::cell::Cell;
@@ -26,6 +27,9 @@ pub struct Carrier {
     pub visual: ContainerVisual,
     /// From when on nothing of it can be seen.
     gone: Cell<Option<Instant>>,
+    /// The CPU's copy of where it is: `x`, `y` and `scale`.
+    path: Cell<[Animated; 3]>,
+    faded: Cell<Option<Ramp>>,
 }
 
 impl Carrier {
@@ -33,11 +37,41 @@ impl Carrier {
         let visual = gfx.compositor.CreateContainerVisual()?;
         visual.Children()?.InsertAtTop(&glass.root)?;
         glass.rest(&visual.cast()?)?;
-        Ok(Carrier { visual, gone: Cell::new(None) })
+        let path = Cell::new([Animated::new(0.0), Animated::new(0.0), Animated::new(1.0)]);
+        Ok(Carrier { visual, gone: Cell::new(None), path, faded: Cell::new(None) })
+    }
+    /// Where a rectangle of the glass inside is on the screen, how large, how solid, and whether that is still changing.
+    pub fn carried(&self, r: Rect, now: Instant) -> (Rect, f32, f32, bool) {
+        let path = self.path.get();
+        let [x, y, k] = path.map(|a| a.value(now));
+        let fade = self.faded.get();
+        let solid = fade.map_or(1.0, |f| f.value(now));
+        let moving = path.iter().any(|a| !a.left(now, 0.002).is_zero()) || fade.is_some_and(|f| f.running(now));
+        (Rect { x: x + r.x * k, y: y + r.y * k, w: r.w * k, h: r.h * k }, k, solid, moving)
+    }
+    fn follow(&self, from: Option<[f32; 3]>, to: [f32; 3], on: Option<Spring>, after: Duration, speed: [Option<f32>; 3]) {
+        let mut path = self.path.get();
+        let start = Instant::now() + after;
+        for (k, a) in path.iter_mut().enumerate() {
+            if let Some(f) = from {
+                a.set(f[k]);
+            }
+            a.go(start, to[k], on);
+            if let (Some(v), Some(_)) = (speed[k], on) {
+                a.push(v);
+            }
+        }
+        self.path.set(path);
+    }
+    fn fading(&self, from: Option<f32>, to: f32, time: Duration, after: Duration, ease: [f32; 4]) {
+        let now = Instant::now();
+        let from = from.unwrap_or_else(|| self.faded.get().map_or(1.0, |f| f.value(now)));
+        self.faded.set(Some(Ramp { start: now + after, time, from, to, ease }));
     }
     /// Out of sight, at once.
     pub fn stow(&self) -> Result<()> {
         self.gone.set(Some(Instant::now()));
+        self.fading(Some(0.0), 0.0, Duration::ZERO, Duration::ZERO, [0.0, 0.0, 1.0, 1.0]);
         fade(&self.visual, None, 0.0, Duration::ZERO, Duration::ZERO)
     }
     /// Come from there to where it belongs. If it has not quite left yet, it just turns around.
@@ -45,15 +79,34 @@ impl Carrier {
         let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
         let start = |v| hidden.then_some(v);
         let after = if hidden { after } else { Duration::ZERO };
+        self.follow(hidden.then_some([from.x, from.y, from.scale]), [0.0, 0.0, 1.0], on, after, [None; 3]);
+        self.fading(start(0.0), 1.0, time, after, [0.16, 1.0, 0.3, 1.0]);
         go(&self.visual, h!("Offset.X"), start(from.x), 0.0, on, after)?;
         go(&self.visual, h!("Offset.Y"), start(from.y), 0.0, on, after)?;
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
+    /// Put it where it is by now, for the reason `Glass::settle` gives.
+    pub fn settle(&self) -> Result<()> {
+        let v = &self.visual;
+        match self.gone.get() {
+            Some(t) if Instant::now() < t => Ok(()),
+            Some(_) => fade(v, None, 0.0, Duration::ZERO, Duration::ZERO),
+            None => {
+                self.follow(None, [0.0, 0.0, 1.0], None, Duration::ZERO, [None; 3]);
+                self.faded.set(None);
+                crate::parts::glide(v, 0.0, 0.0, None)?;
+                scale(v, None, 1.0, None, Duration::ZERO)?;
+                fade(v, None, 1.0, Duration::ZERO, Duration::ZERO)
+            }
+        }
+    }
     /// Go there and disappear. `run_up`: see `Motion`.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration, run_up: Option<f32>) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
         let back = |way: f32| run_up.map(|r| -way * r);
+        self.follow(None, [to.x, to.y, to.scale], on, after, [back(to.x), back(to.y), None]);
+        self.fading(None, 0.0, time, after, [0.4, 0.0, 0.85, 1.0]);
         go_at(&self.visual, h!("Offset.X"), None, to.x, on, after, back(to.x))?;
         go_at(&self.visual, h!("Offset.Y"), None, to.y, on, after, back(to.y))?;
         scale(&self.visual, None, to.scale, on, after)?;
@@ -76,7 +129,7 @@ pub fn hop(v: &Visual, to: (f32, f32), time: Duration) -> Result<()> {
             a.InsertKeyFrameWithEasingFunction(*t, *x, *e)?;
         }
         a.SetDuration(span(time))?;
-        v.StartAnimation(name, &a)
+        run(&v.cast()?, name, &a)
     };
     let (way, to, wide, high) = if to.0 != 0.0 { (h!("Offset.X"), to.0, h!("Scale.Y"), h!("Scale.X")) } else { (h!("Offset.Y"), to.1, h!("Scale.X"), h!("Scale.Y")) };
     move_through(way, &[(0.08, 0.0, &fall), (0.36, to, &rise), (0.64, 0.0, &fall), (0.80, to * 0.16, &rise), (1.0, 0.0, &fall)])?;
@@ -92,7 +145,7 @@ pub fn dip(v: &Visual, to: (f32, f32), on: Option<Spring>) -> Result<()> {
     a.SetPeriod(span(s.period()))?;
     a.SetFinalValue(&single(0.0)?)?;
     a.SetInitialVelocity(down * s.omega * 1.7)?;
-    v.StartAnimation(way, &a)?;
+    swing(&v.cast()?, way, &a, s, 0.0, Duration::ZERO)?;
     scale(v, None, 1.0, on, Duration::ZERO)
 }
 
