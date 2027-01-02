@@ -962,6 +962,7 @@ impl App {
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::PillMaxWidth => self.set(|c| c.pill.max_width = smooth_core::config::PillCfg::max_width_at(v)),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
