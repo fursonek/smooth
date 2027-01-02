@@ -17,14 +17,18 @@ const MARGIN: f32 = 8.0;
 fn air(st: &State) -> f32 {
     st.cfg.bar.distance.min(4.0)
 }
+/// How far from the edge the islands at rest reach, with the pill and its neighbours on one line.
+pub fn bar_depth(st: &State) -> f32 {
+    st.cfg.bar.distance + (bar::PILL_H + bar::pill_h(st)) / 2.0
+}
 /// How deep the strip is that is kept free for the bar.
 pub fn strip(st: &State) -> f32 {
-    st.cfg.bar.distance + bar::pill_h(st) + air(st)
+    bar_depth(st) + air(st)
 }
 /// How far an island stays from the edge, across it. A smaller island is centred in the strip of the pill.
 pub fn edge_gap(st: &State, i: Island) -> f32 {
     let rest = if i == Island::Pill { bar::pill_h(st) } else { bar::H };
-    st.cfg.bar.distance + (bar::pill_h(st) - rest) / 2.0
+    st.cfg.bar.distance + (bar::PILL_H - rest) / 2.0
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -82,9 +86,7 @@ pub fn live_islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Islan
     let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
     let owner = grown.map(|(i, _)| i);
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
-    let edges = |items: &[Item<Island>]| {
-        items.first().map_or(bar.distance, |i| edge_gap(st, i.kind)) + items.last().map_or(bar.distance, |i| edge_gap(st, i.kind))
-    };
+    let edges = |items: &[Item<Island>]| items.first().map_or(bar.distance, |i| edge_gap(st, i.kind)) + items.last().map_or(bar.distance, |i| edge_gap(st, i.kind));
     loop {
         join(bar, &mut items, tall);
         if !bar.joined.is_empty() {
@@ -172,7 +174,7 @@ pub fn pieces(st: &State, ctx: Ctx, places: &[(Island, Rect)]) -> Vec<(Vec<Islan
         let last = out.last_mut().filter(|(who, all)| {
             let all = edge.seat(screen, *all);
             let touches = (all.end() - s.at).abs().min((s.end() - all.at).abs()) < 0.5;
-            touches && s.far().max(all.far()) <= st.cfg.bar.distance + bar::pill_h(st) + 0.5 && st.cfg.bar.group(*i).contains(&who[0])
+            touches && s.far().max(all.far()) <= bar_depth(st) + 0.5 && st.cfg.bar.group(*i).contains(&who[0])
         });
         match last {
             Some((who, all)) => {
@@ -203,7 +205,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
         Some((_, r)) => {
             let most = (edge.turn(screen).0 - margin - len).max(margin);
             let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(margin, most);
-            *r = edge.place(screen, Seat { at, len, off: margin, deep });
+            *r = edge.place(screen, Seat { at, len, off: edge_gap(st, Island::Pill), deep });
         }
         None if tells_beside(st, ctx.monitor) => all.push((Island::Pill, edge.place(screen, Seat { at: alone(st, ctx, len), len, off: strip(st), deep }))),
         None => {}
@@ -307,7 +309,7 @@ fn popover_at(st: &State, ctx: Ctx, from: (f32, f32), size: (f32, f32)) -> Rect 
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let (from, (len, deep)) = (edge.seat(screen, from), edge.turn(s));
-    let off = from.far().max(st.cfg.bar.distance + bar::pill_h(st) - 3.0) + gap;
+    let off = from.far().max(bar_depth(st) - 3.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
@@ -527,21 +529,35 @@ mod tests {
         }
     }
     #[test]
-    fn the_pill_is_in_one_line_with_the_others_and_as_high_if_wanted() {
+    fn the_pill_keeps_the_row_in_one_line_when_it_gets_lower() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        let ways = [(false, AtRest::Greeting), (false, AtRest::Dot), (true, AtRest::Greeting), (true, AtRest::Dot)];
         for edge in Edge::ALL.iter().copied() {
             st.cfg.bar.edge = edge;
-            for (level, at_rest) in ways {
-                (st.cfg.pill.level, st.cfg.pill.at_rest) = (level, at_rest);
-                let seats: Vec<_> = islands(&st, &sh, &mut ctx, None).into_iter().map(|(i, r)| (i, edge.seat((1920.0, 1080.0), r))).collect();
-                let pill = seats.iter().find(|s| s.0 == Island::Pill).unwrap().1;
-                assert_eq!((pill.off, pill.deep == bar::H), (st.cfg.bar.distance, level), "{edge:?} {at_rest:?}");
+            for at_rest in [AtRest::Greeting, AtRest::Dot] {
+                st.cfg.pill.at_rest = at_rest;
+                let mut place = |st: &mut State| -> Vec<_> { islands(st, &sh, &mut ctx, None).into_iter().map(|(i, r)| (i, edge.seat((1920.0, 1080.0), r))).collect() };
+                st.cfg.pill.level = false;
+                let low = place(&mut st);
+                st.cfg.pill.level = true;
+                let high = place(&mut st);
+                let pill = |seats: &[(Island, Seat)]| seats.iter().find(|s| s.0 == Island::Pill).unwrap().1;
+                assert_eq!((pill(&low).off, pill(&low).deep), (st.cfg.bar.distance, bar::PILL_H), "{edge:?} {at_rest:?}");
+                assert_eq!((pill(&high).off, pill(&high).deep), (st.cfg.bar.distance + 3.0, bar::H), "{edge:?} {at_rest:?}");
+                // Everyone stays centred on the same line, and the other islands keep their distance from the edge.
                 let across = |s: Seat| s.off + s.deep / 2.0;
-                assert!(seats.iter().all(|(i, s)| across(*s) == across(pill) && (*i == Island::Pill || s.deep == bar::H)), "{edge:?} {level}: {seats:?}");
+                for seats in [&low, &high] {
+                    let line = across(pill(seats));
+                    assert!(seats.iter().all(|(i, s)| across(*s) == line && (*i == Island::Pill || s.deep == bar::H)), "{edge:?}: {seats:?}");
+                }
+                for (i, before) in &low {
+                    let after = high.iter().find(|p| p.0 == *i).unwrap().1;
+                    if *i != Island::Pill {
+                        assert_eq!(after.off, before.off, "{edge:?} {at_rest:?} {i:?}");
+                    }
+                }
                 // A bar that is less deep takes less from the windows.
-                assert_eq!(strip(&st), pill.far() + 4.0);
+                assert_eq!(strip(&st), pill(&high).far() + 4.0);
             }
         }
     }
@@ -802,42 +818,45 @@ mod tests {
     fn spacing_live_islands_reorder_and_restore() {
         use Island::*;
         let sh = shared();
-        for edge in Edge::ALL {
-            for rtl in [false, true] {
-                for group in [[Network, Memory, Status], [Cpu, Disk, Memory], [Ai, Network, Cpu], [Status, Memory, Network], [Github, ScreenTime, Gpu]] {
-                    let (mut ctx, mut st) = screen(3200.0, 2200.0);
-                    st.cfg.bar.edge = *edge;
-                    st.rtl = rtl;
-                    st.stats.up = 2048.0;
-                    st.stats.down = 43008.0;
-                    st.stats.mem_total = 100;
-                    st.stats.mem_used = 53;
-                    st.cfg.bar.order = [vec![Apps, Pill], group.to_vec()].concat();
-                    st.cfg.bar.left.clear();
-                    st.cfg.bar.right.clear();
-                    let original = islands(&st, &sh, &mut ctx, None);
-                    st.cfg.bar.joined = group[1..].to_vec();
-                    let compact = islands(&st, &sh, &mut ctx, None);
-                    let measure = |row: &[(Island, Rect)], i| edge.seat((ctx.w, ctx.h), row.iter().find(|x| x.0 == i).unwrap().1);
-                    let length = |row: &[(Island, Rect)]| group.iter().map(|&i| measure(row, i).len).sum::<f32>();
-                    assert!(length(&compact) <= length(&original));
-                    if !edge.upright() && group == [Network, Memory, Status] {
-                        assert!(length(&original) - length(&compact) > 20.0);
+        for level in [false, true] {
+            for edge in Edge::ALL {
+                for rtl in [false, true] {
+                    for group in [[Network, Memory, Status], [Cpu, Disk, Memory], [Ai, Network, Cpu], [Status, Memory, Network], [Github, ScreenTime, Gpu]] {
+                        let (mut ctx, mut st) = screen(3200.0, 2200.0);
+                        st.cfg.pill.level = level;
+                        st.cfg.bar.edge = *edge;
+                        st.rtl = rtl;
+                        st.stats.up = 2048.0;
+                        st.stats.down = 43008.0;
+                        st.stats.mem_total = 100;
+                        st.stats.mem_used = 53;
+                        st.cfg.bar.order = [vec![Apps, Pill], group.to_vec()].concat();
+                        st.cfg.bar.left.clear();
+                        st.cfg.bar.right.clear();
+                        let original = islands(&st, &sh, &mut ctx, None);
+                        st.cfg.bar.joined = group[1..].to_vec();
+                        let compact = islands(&st, &sh, &mut ctx, None);
+                        let measure = |row: &[(Island, Rect)], i| edge.seat((ctx.w, ctx.h), row.iter().find(|x| x.0 == i).unwrap().1);
+                        let length = |row: &[(Island, Rect)]| group.iter().map(|&i| measure(row, i).len).sum::<f32>();
+                        assert!(length(&compact) <= length(&original));
+                        if !edge.upright() && group == [Network, Memory, Status] {
+                            assert!(length(&original) - length(&compact) > 20.0);
+                        }
+                        assert_eq!(pieces(&st, ctx, &compact).len(), 1);
+                        assert_eq!(ctx.offsets[group[0] as usize], 0);
+                        for i in group {
+                            let old = measure(&original, i);
+                            let new = measure(&compact, i);
+                            assert_eq!(old.deep, new.deep);
+                            assert!(new.len >= old.len.min(32.0));
+                            let m = bar::bounds(&st, &sh, ctx, i);
+                            let front = ctx.offsets[i as usize] as f32;
+                            assert!(front <= m.front && old.len - new.len - front <= m.back);
+                        }
+                        st.cfg.bar.joined.clear();
+                        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+                        assert!(ctx.offsets.iter().all(|&x| x == 0));
                     }
-                    assert_eq!(pieces(&st, ctx, &compact).len(), 1);
-                    assert_eq!(ctx.offsets[group[0] as usize], 0);
-                    for i in group {
-                        let old = measure(&original, i);
-                        let new = measure(&compact, i);
-                        assert_eq!(old.deep, new.deep);
-                        assert!(new.len >= old.len.min(32.0));
-                        let m = bar::bounds(&st, &sh, ctx, i);
-                        let front = ctx.offsets[i as usize] as f32;
-                        assert!(front <= m.front && old.len - new.len - front <= m.back);
-                    }
-                    st.cfg.bar.joined.clear();
-                    assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-                    assert!(ctx.offsets.iter().all(|&x| x == 0));
                 }
             }
         }
@@ -845,27 +864,30 @@ mod tests {
     #[test]
     fn joined_islands_share_a_piece_until_one_of_them_opens() {
         let sh = shared();
-        for (edge, rtl) in Edge::ALL.iter().map(|e| (*e, false)).chain([(Edge::Top, true)]) {
-            let (mut ctx, mut st) = screen(2560.0, 1440.0);
-            (st.cfg.bar.edge, st.rtl) = (edge, rtl);
-            st.cfg.bar.order = vec![Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps];
-            let apart = islands(&st, &sh, &mut ctx, None);
-            assert_eq!(pieces(&st, ctx, &apart), []);
-            st.cfg.bar.join(Island::Cpu, Island::Memory, false);
-            st.cfg.bar.join(Island::Status, Island::Memory, true);
-            let all = islands(&st, &sh, &mut ctx, None);
-            let of = |all: &[(Island, Rect)], i| edge.seat((2560.0, 1440.0), all.iter().find(|p| p.0 == i).unwrap().1);
-            let p = pieces(&st, ctx, &all);
-            assert_eq!((p.len(), &p[0].0), (1, &vec![Island::Cpu, Island::Memory, Island::Status]), "{edge:?}");
-            let len = |i| of(&all, i).len;
-            assert_eq!(edge.seat((2560.0, 1440.0), p[0].1).len, len(Island::Cpu) + len(Island::Memory) + len(Island::Status));
-            // The pill is not joined, but the same way from them as ever.
-            let gap = |all: &[(Island, Rect)], a, b| (of(all, b).at - of(all, a).end()).max(of(all, a).at - of(all, b).end());
-            assert_eq!(gap(&all, Island::Status, Island::Pill), GAP);
-            if !edge.upright() {
-                let open = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 500.0))));
-                assert_eq!((gap(&open, Island::Memory, Island::Status), gap(&open, Island::Cpu, Island::Memory)), (GAP, 0.0));
-                assert_eq!(pieces(&st, ctx, &open)[0].0, [Island::Cpu, Island::Memory]);
+        for level in [false, true] {
+            for (edge, rtl) in Edge::ALL.iter().map(|e| (*e, false)).chain([(Edge::Top, true)]) {
+                let (mut ctx, mut st) = screen(2560.0, 1440.0);
+                st.cfg.pill.level = level;
+                (st.cfg.bar.edge, st.rtl) = (edge, rtl);
+                st.cfg.bar.order = vec![Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps];
+                let apart = islands(&st, &sh, &mut ctx, None);
+                assert_eq!(pieces(&st, ctx, &apart), []);
+                st.cfg.bar.join(Island::Cpu, Island::Memory, false);
+                st.cfg.bar.join(Island::Status, Island::Memory, true);
+                let all = islands(&st, &sh, &mut ctx, None);
+                let of = |all: &[(Island, Rect)], i| edge.seat((2560.0, 1440.0), all.iter().find(|p| p.0 == i).unwrap().1);
+                let p = pieces(&st, ctx, &all);
+                assert_eq!((p.len(), &p[0].0), (1, &vec![Island::Cpu, Island::Memory, Island::Status]), "{edge:?}");
+                let len = |i| of(&all, i).len;
+                assert_eq!(edge.seat((2560.0, 1440.0), p[0].1).len, len(Island::Cpu) + len(Island::Memory) + len(Island::Status));
+                // The pill is not joined, but the same way from them as ever.
+                let gap = |all: &[(Island, Rect)], a, b| (of(all, b).at - of(all, a).end()).max(of(all, a).at - of(all, b).end());
+                assert_eq!(gap(&all, Island::Status, Island::Pill), GAP);
+                if !edge.upright() {
+                    let open = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 500.0))));
+                    assert_eq!((gap(&open, Island::Memory, Island::Status), gap(&open, Island::Cpu, Island::Memory)), (GAP, 0.0));
+                    assert_eq!(pieces(&st, ctx, &open)[0].0, [Island::Cpu, Island::Memory]);
+                }
             }
         }
     }

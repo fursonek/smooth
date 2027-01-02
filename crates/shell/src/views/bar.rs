@@ -18,7 +18,8 @@ use smooth_platform::stats::{Disk, Gpu};
 use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
-const PILL_H: f32 = 46.0;
+/// How high the pill is before the option to make it as high as the rest of the bar.
+pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
