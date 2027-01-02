@@ -18,6 +18,8 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    /// The letter that chooses it, in the menus that have letters.
+    key: Option<char>,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -28,6 +30,42 @@ const NOTE: char = '\u{1}';
 const NOTE_H: f32 = 22.0;
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
+/// The room for the letter at the end of a line, and before it.
+const CAP: f32 = 18.0;
+const CAP_GAP: f32 = 8.0;
+/// And for the arrow of a line that leads into a submenu.
+const ARROW: f32 = 12.0;
+
+/// A line that can be chosen.
+pub struct Choice {
+    pub key: Option<char>,
+    pub act: Act,
+}
+/// Whether the lines of a menu have letters.
+pub fn lettered(m: &Menu) -> bool {
+    matches!(m, Menu::System | Menu::SystemPower)
+}
+/// The menu a submenu comes out of.
+pub fn above(m: &Menu) -> Option<Menu> {
+    (*m == Menu::SystemPower).then_some(Menu::System)
+}
+/// Whether this leads into a submenu.
+pub fn leads_down(a: &Act) -> bool {
+    matches!(a, Act::Open(What::Menu(m)) if above(m).is_some())
+}
+/// Whether one of the two is the submenu of the other. The glass then moves from one into the other.
+pub fn kin(a: &What, b: &What) -> bool {
+    let (What::Menu(a), What::Menu(b)) = (a, b) else { return false };
+    above(a).as_ref() == Some(b) || above(b).as_ref() == Some(a)
+}
+/// The lines that can be chosen, in the order they are painted in: the first is `Place::Chrome(0)` of the menu.
+pub fn choices(st: &State, ctx: Ctx, m: &Menu) -> Vec<Choice> {
+    items(st, ctx, m).into_iter().flatten().filter(|i| !matches!(i.glyph, QUESTION | NOTE)).map(|i| Choice { key: i.key, act: i.act }).collect()
+}
+/// Gives a line its letter.
+fn keyed(key: char, item: Option<Item>) -> Option<Item> {
+    item.map(|i| Item { key: Some(key), ..i })
+}
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -45,9 +83,9 @@ pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, key: None });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, key: None });
+    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false, key: None });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -145,7 +183,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, key: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -236,20 +274,30 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
-            let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
-            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
+            // The letters are those of the Win+X menu of Windows 11, in English.
+            let tools = [
+                ('P', "Installed apps"),
+                ('O', "Power options"),
+                ('V', "Event Viewer"),
+                ('Y', "About this PC"),
+                ('M', "Device Manager"),
+                ('W', "Network connections"),
+                ('K', "Disk Management"),
+                ('G', "Computer Management"),
+            ];
+            let mut v: Vec<_> = tools.into_iter().filter_map(|(key, name)| search::tool(name).map(|(glyph, label, act)| keyed(key, i(glyph, label, act)))).collect();
             v.extend([
-                i(g::CODE, tr("Terminal"), Act::Terminal(false)),
-                i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
+                keyed('I', i(g::CODE, tr("Terminal"), Act::Terminal(false))),
+                keyed('A', i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
-                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-                i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
-                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
-                i(g::WINDOW, tr("Run"), Act::RunDialog),
+                keyed('T', i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe")))),
+                keyed('N', i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into()))),
+                keyed('E', i(g::FOLDER, tr("File Explorer"), Act::Url(util::files()))),
+                keyed('S', i(g::SEARCH, tr("Search"), Act::Open(What::Start))),
+                keyed('R', i(g::WINDOW, tr("Run"), Act::RunDialog)),
                 None,
-                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
-                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+                keyed('U', i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::SystemPower)))),
+                keyed('D', i(g::HIDE, tr("Show desktop"), Act::ShowDesktop)),
             ]);
             v
         }
@@ -319,17 +367,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (Detail, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = which)));
             super::settings::details().map(line).into()
         }
-        Menu::Power => {
-            let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
+        Menu::Power | Menu::SystemPower => {
+            // Windows has these letters in the submenu of Win+X. It has no Lock there; L is the one of Win+L.
+            let lettered = *m == Menu::SystemPower;
+            let line = |key, glyph, label, what| {
+                let item = i(glyph, label, Act::Session(what));
+                if lettered {
+                    keyed(key, item)
+                } else {
+                    item
+                }
+            };
+            // The one of Win+X takes the place of that menu, so it says which line of it this is.
+            let mut v = if lettered { vec![says(QUESTION, tr("Shut down or sign out").into()), None] } else { vec![] };
+            v.extend([line('L', g::LOCK, tr("Lock"), Session::Lock), line('S', g::MOON, tr("Sleep"), Session::Sleep)]);
             if st.can_hibernate {
-                v.push(i(g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)));
+                v.push(line('H', g::HIBERNATE, tr("Hibernate"), Session::Hibernate));
             }
-            v.extend([
-                i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
-                None,
-                i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
-                i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
-            ]);
+            v.extend([line('I', g::SIGN_OUT, tr("Sign out"), Session::SignOut), None, line('R', g::RESTART, tr("Restart"), Session::Restart), line('U', g::POWER, tr("Shut down"), Session::ShutDown)]);
             v
         }
         Menu::Tray(pid, key) => {
@@ -436,13 +491,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
-        _ => sh.measure(&i.label, 13.0, 400, None).0,
+        _ => sh.measure(&i.label, 13.0, 400, None).0 + if leads_down(&i.act) { ARROW + CAP_GAP } else { 0.0 },
     });
     let cols = columns(m);
     let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let first = &v[..v.len().div_ceil(cols)];
     let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(first, row_height(ctx, first)) };
-    ((w.ceil() + 54.0) * cols as f32 + 14.0, h + 14.0)
+    let letters = if v.iter().flatten().any(|i| i.key.is_some()) { CAP + CAP_GAP } else { 0.0 };
+    ((w.ceil() + 54.0 + letters) * cols as f32 + 14.0, h + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -482,7 +538,8 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        let down = leads_down(&i.act);
+        ui.spot(r, &i.label, 11.0, i.act).key = i.key;
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
@@ -490,6 +547,25 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if let Some(key) = i.key {
+            // The letter that chooses this line, as a key at its end. Not under a letter of the name: many languages have
+            // none of these in it.
+            let end = q.cut_right(CAP);
+            q.cut_right(CAP_GAP);
+            let tall = CAP.min(r.h - 2.0);
+            let cap = rect(end.x, end.cy() - tall / 2.0, end.w, tall);
+            ui.plate(cap, 5.0, c.track);
+            // A letter that no line has was typed: these are the ones that there are.
+            let lit = ui.st.wrong_key;
+            if lit {
+                ui.chosen(cap, 5.0, 0.35);
+            }
+            ui.center(key.encode_utf8(&mut [0; 4]), cap, 11.0, 600, if lit { c.text } else { c.dim });
+        }
+        if down {
+            ui.p.icon(g::RIGHT, q.cut_right(ARROW), 11.0, c.faint);
+            q.cut_right(CAP_GAP);
+        }
         ui.text(&i.label, q, 13.0, 400, col);
     }
 }
@@ -526,5 +602,117 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+
+    use smooth_core::menukeys::{decide, Line, Outcome, Press, Stroke};
+
+    fn lines(st: &State, m: &Menu) -> Vec<Choice> {
+        choices(st, crate::ui::tests::screen(1080.0), m)
+    }
+    /// Type letters into the Win+X menu, going down as the program does. The menu that is left open, and what was done.
+    fn typed(st: &State, keys: &str) -> (Menu, Vec<Act>) {
+        let (mut menu, mut done) = (Menu::System, vec![]);
+        for c in keys.chars() {
+            let all = lines(st, &menu);
+            let of: Vec<_> = all.iter().map(|c| Line { letter: c.key, leads_down: leads_down(&c.act) }).collect();
+            let stroke = Stroke { press: Press::Letter(c), held: false, chord: false };
+            if let Some(Outcome::Choose(n)) = decide(&of, None, above(&menu).is_some(), stroke) {
+                match &all[n].act {
+                    Act::Open(What::Menu(m)) if above(m).is_some() => menu = m.clone(),
+                    act => {
+                        done.push(act.clone());
+                        // The menu is gone, and what is typed next is not for it.
+                        break;
+                    }
+                }
+            }
+        }
+        (menu, done)
+    }
+    fn with_hibernate() -> State {
+        let mut st = crate::ui::tests::state();
+        st.can_hibernate = true;
+        st
+    }
+
+    #[test]
+    fn every_line_of_win_x_has_a_letter_of_its_own() {
+        let st = with_hibernate();
+        for m in [Menu::System, Menu::SystemPower] {
+            let keys: Vec<_> = lines(&st, &m).iter().map(|l| l.key.unwrap_or_else(|| panic!("a line of {m:?} has no letter"))).collect();
+            assert!(keys.iter().all(char::is_ascii_uppercase), "{keys:?}");
+            let mut once = keys.clone();
+            once.sort_unstable();
+            once.dedup();
+            assert_eq!(once.len(), keys.len(), "{m:?}: {keys:?}");
+        }
+    }
+    #[test]
+    fn menus_outside_win_x_have_no_letters() {
+        let st = with_hibernate();
+        for m in [Menu::Power, Menu::Bar, Menu::RecycleBin, Menu::AtRest] {
+            assert!(!lettered(&m) && lines(&st, &m).iter().all(|l| l.key.is_none()), "{m:?}");
+        }
+        // The two power menus can do the same. The one of Win+X has letters and says where it is.
+        assert_eq!(lines(&st, &Menu::Power).len(), lines(&st, &Menu::SystemPower).len());
+    }
+    #[test]
+    fn the_submenu_of_win_x_says_where_it_is() {
+        let st = with_hibernate();
+        let first = |m: Menu| items(&st, crate::ui::tests::screen(1080.0), &m).into_iter().flatten().next().map(|i| i.glyph);
+        assert_eq!(first(Menu::SystemPower), Some(QUESTION));
+        assert_ne!(first(Menu::Power), Some(QUESTION));
+        let (top, sub, other) = (What::Menu(Menu::System), What::Menu(Menu::SystemPower), What::Menu(Menu::Power));
+        assert!(kin(&top, &sub) && kin(&sub, &top));
+        assert!(!kin(&top, &other) && !kin(&top, &top));
+    }
+    #[test]
+    fn single_letters_choose_their_tools() {
+        let st = with_hibernate();
+        let one = |k: &str| typed(&st, k).1.pop();
+        let url = |k: &str| match one(k) {
+            Some(Act::Url(u)) => u.to_lowercase(),
+            _ => panic!("{k} opens nothing"),
+        };
+        assert!(url("T").ends_with(r"\taskmgr.exe"));
+        assert!(url("M").ends_with(r"\devmgmt.msc"));
+        assert!(url("K").ends_with(r"\diskmgmt.msc"));
+        assert!(url("G").ends_with(r"\compmgmt.msc"));
+        assert!(url("V").ends_with(r"\eventvwr.msc"));
+        assert_eq!(url("P"), "ms-settings:appsfeatures");
+        assert_eq!(url("N"), "ms-settings:");
+        assert_eq!(url("Y"), "ms-settings:about");
+        assert!(url("W").contains("7007acc7") && url("O").contains("025a5937"));
+        assert!(matches!(one("I"), Some(Act::Terminal(false))));
+        assert!(matches!(one("A"), Some(Act::Terminal(true))));
+        assert!(matches!(one("E"), Some(Act::Url(_))));
+        assert!(matches!(one("S"), Some(Act::Open(What::Start))));
+        assert!(matches!(one("R"), Some(Act::RunDialog)));
+        assert!(matches!(one("D"), Some(Act::ShowDesktop)));
+    }
+    #[test]
+    fn two_letters_reach_into_the_submenu_of_win_x() {
+        let st = with_hibernate();
+        assert_eq!(typed(&st, "U").0, Menu::SystemPower);
+        assert!(typed(&st, "U").1.is_empty(), "the first one only opens it");
+        for (keys, what) in [("UU", Session::ShutDown), ("UR", Session::Restart), ("US", Session::Sleep), ("UI", Session::SignOut), ("UH", Session::Hibernate), ("UL", Session::Lock)] {
+            assert!(matches!(typed(&st, keys).1[..], [Act::Session(s)] if s == what), "{keys}");
+        }
+    }
+    #[test]
+    fn a_wrong_letter_in_win_x_does_nothing_and_the_next_one_still_counts() {
+        let mut st = with_hibernate();
+        for keys in ["B", "F", "J", "Q", "X", "Z"] {
+            let (menu, done) = typed(&st, keys);
+            assert!(menu == Menu::System && done.is_empty(), "{keys}");
+        }
+        // T and D mean something a level up, but not down here.
+        for keys in ["UT", "UD", "UX"] {
+            let (menu, done) = typed(&st, keys);
+            assert!(menu == Menu::SystemPower && done.is_empty(), "{keys}");
+        }
+        assert!(matches!(typed(&st, "ZUXTU").1[..], [Act::Session(Session::ShutDown)]));
+        st.can_hibernate = false;
+        assert!(typed(&st, "UH").1.is_empty(), "there is none to choose");
     }
 }

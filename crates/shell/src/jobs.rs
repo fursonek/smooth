@@ -89,6 +89,8 @@ pub enum Msg {
     Unheard(String),
     /// An app with that name could not open what was dropped on it.
     NotOpened(String),
+    /// A terminal did not start; `true`: one as administrator.
+    NotStarted(bool),
     /// To be pinned to the bar behind that app, or first of all.
     Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
     /// A file that could not be written.
