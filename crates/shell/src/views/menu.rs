@@ -347,6 +347,23 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::Wifi(ssid) => {
+            let Some(w) = st.net.networks.iter().find(|w| w.ssid == *ssid) else { return vec![] };
+            // Windows has no address for the page of a single network. These are the ones that lead to it.
+            let (first, page) = if w.connected {
+                (i(g::CLOSE, tr("Disconnect"), Act::Disconnect), "ms-settings:network-wifi")
+            } else {
+                (i(g::WIFI[4], tr("Connect"), Act::Connect(ssid.clone(), w.secure && !w.known)), "ms-settings:network-wifisettings")
+            };
+            let mut v = vec![first, i(g::SETTINGS, tr("Network settings"), Act::Url(page.into()))];
+            if w.known {
+                v.extend([None, bad(g::DELETE, tr("Forget"), Act::Open(What::Menu(Menu::ForgetWifi(ssid.clone()))))]);
+            }
+            v
+        }
+        Menu::ForgetWifi(ssid) => {
+            vec![says(QUESTION, tr("Forget this network?").into()), None, bad(g::DELETE, tr("Forget"), Act::Forget(ssid.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -512,6 +529,30 @@ mod tests {
         assert_eq!(ends(Menu::App("a".into())), [100, 200]);
         assert_eq!((ends(Menu::One("a".into(), 10)), ends(Menu::One("a".into(), 11))), (vec![100], vec![200]));
         assert!(ends(Menu::One("a".into(), 13)).is_empty(), "one that is gone takes no other along");
+    }
+    #[test]
+    fn a_network_offers_what_can_be_done_with_it() {
+        let mut st = crate::ui::tests::state();
+        let net = |ssid: &str, known, connected| smooth_platform::net::Wifi { ssid: ssid.into(), known, connected, ..Default::default() };
+        st.net.networks = vec![net("home", true, true), net("cafe", true, false), net("guest", false, true)];
+        let list = |m| items(&st, crate::ui::tests::screen(1080.0), &m).into_iter().flatten().map(|i| (i.label, i.act)).collect::<Vec<_>>();
+        let of = |ssid: &str| list(Menu::Wifi(ssid.into()));
+        let page = |a: &Act, to: &str| matches!(a, Act::Url(u) if u == to);
+
+        let home = of("home");
+        assert_eq!(home.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["Disconnect", "Network settings", "Forget"]);
+        assert!(matches!(home[0].1, Act::Disconnect) && page(&home[1].1, "ms-settings:network-wifi"));
+        let cafe = of("cafe");
+        assert_eq!(cafe.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["Connect", "Network settings", "Forget"]);
+        assert!(matches!(&cafe[0].1, Act::Connect(s, false) if s == "cafe") && page(&cafe[1].1, "ms-settings:network-wifisettings"));
+        assert_eq!(of("guest").len(), 2, "what is not saved cannot be forgotten");
+        assert!(of("gone").is_empty());
+
+        // Nothing is forgotten without a question.
+        assert!(matches!(&cafe[2].1, Act::Open(What::Menu(Menu::ForgetWifi(s))) if s == "cafe"));
+        let sure = list(Menu::ForgetWifi("cafe".into()));
+        assert_eq!(sure.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["Forget this network?", "Forget", "Cancel"]);
+        assert!(matches!(&sure[1].1, Act::Forget(s) if s == "cafe") && matches!((&sure[0].1, &sure[2].1), (Act::None, Act::None)));
     }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {

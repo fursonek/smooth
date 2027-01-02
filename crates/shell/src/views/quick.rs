@@ -745,7 +745,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let act = click(st, w);
                 let joining = act.is_none();
                 if let Some(act) = act {
-                    ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
+                    let s = ui.spot(r, &w.ssid, 12.0, act);
+                    s.role = Role::Radio(w.connected);
+                    if w.connected || w.known {
+                        s.alt = Act::Open(What::Menu(Menu::Wifi(w.ssid.clone())));
+                    }
                 }
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
@@ -941,6 +945,19 @@ mod tests {
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);
         assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
+    }
+    #[test]
+    fn a_right_click_opens_the_menu_of_a_network_in_use_or_saved() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let net = |ssid: &str, known, connected| Wifi { ssid: ssid.into(), known, connected, ..Default::default() };
+        st.net.networks = vec![net("home", true, true), net("cafe", true, false), net("other", false, false)];
+        let out = Easel::new().draw(&st, screen(1080.0), (360.0, 400.0), |ui| body(ui, Quick::Wifi));
+        let alt = |ssid: &str| &out.spots.iter().find(|s| s.label == ssid).unwrap().alt;
+        for ssid in ["home", "cafe"] {
+            assert!(matches!(alt(ssid), Act::Open(What::Menu(Menu::Wifi(s))) if s == ssid), "{ssid}");
+        }
+        assert!(matches!(alt("other"), Act::None));
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
