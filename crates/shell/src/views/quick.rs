@@ -161,6 +161,9 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::Accessibility => (g::ACCESS, tr("Accessibility")),
     }
 }
+/// The page of Windows for casting.
+pub const CAST: &str = "ms-settings-connectabledevices:devicediscovery";
+
 /// Where a right click leads: to the page Windows has for it, or else to the list of tiles.
 fn page(t: Tile) -> Act {
     let page = match t {
@@ -436,7 +439,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
             (glyph, name) = if quiet { (g::MIC_OFF, tr("Muted")) } else { (g::MIC, tr("Microphone")) };
             (st.sound.quiet, st.sound.quiet.map_or(page(t), |on| Act::Quiet(!on)))
         }
-        Tile::Cast => (None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
+        Tile::Cast => (None, Act::Url(CAST.into())),
         Tile::Project => (None, Act::Url(smooth_platform::util::system("DisplaySwitch.exe"))),
         Tile::Accessibility => (None, page(t)),
         _ => return,

@@ -7,6 +7,7 @@ use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
 use smooth_core::agents::Maker;
+use smooth_core::cast::Visit;
 use smooth_core::config::{Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -682,6 +683,9 @@ impl App {
             }
             Act::Url(u) => {
                 self.expect();
+                if u == crate::views::quick::CAST {
+                    self.cast = Some((Visit::Asked(Instant::now()), at.monitor));
+                }
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
                 let (link, tools) = (self.link.clone(), self.st.cfg.tools.clone());

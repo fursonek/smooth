@@ -13,6 +13,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
+use smooth_core::cast::{Next, Visit};
 use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
@@ -182,6 +183,7 @@ pub enum Tick {
     TrayMenu,
     /// The Start menu of Windows is there although the key is ours.
     Start,
+    Cast,
     /// Has a program done something about the click on its message?
     Answer,
 }
@@ -333,6 +335,8 @@ pub struct App {
     agents: [AgentsOf; Maker::ALL.len()],
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
+    /// Casting was opened from our quick settings, on this screen.
+    pub cast: Option<(Visit, isize)>,
     blinks: Blinks<(isize, u32)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
@@ -563,6 +567,7 @@ impl App {
             sources: vec![],
             agents: Default::default(),
             unanswered: None,
+            cast: None,
             blinks: Default::default(),
             hover: None,
             edge: None,
@@ -1273,6 +1278,7 @@ impl App {
             }
             Tick::TrayMenu => self.tray_foreground(true),
             Tick::Start => self.replace_start(),
+            Tick::Cast => self.back_from_cast(),
             Tick::Answer => {
                 if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
                     self.bring_any(&id);
@@ -1609,6 +1615,20 @@ impl App {
         }
         self.dirty |= topic::KEYBOARD;
     }
+    /// The way back from the page for casting leads to the quick settings of Windows, but it was opened from ours.
+    fn back_from_cast(&mut self) {
+        let (Some((visit, monitor)), front @ 1..) = (&mut self.cast, wins::foreground()) else { return };
+        let monitor = *monitor;
+        match visit.look(wins::cast_front(front), Instant::now()) {
+            Next::Wait => {}
+            Next::Close => wins::close_control_center(front),
+            Next::Open => {
+                self.cast = None;
+                self.open(What::Quick(Quick::Main), Some(monitor), None);
+            }
+            Next::Over => self.cast = None,
+        }
+    }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
         let known = self.st.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
@@ -1849,6 +1869,10 @@ impl App {
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 self.replace_start();
+                if self.cast.is_some() {
+                    // It is told a moment before it is true.
+                    self.after(Tick::Cast, 30);
+                }
                 self.keyboard_notice.foreground(wins::foreground(), Instant::now());
                 self.look_at_keyboard();
                 let front = wins::root_owner(wins::foreground());

@@ -1000,6 +1000,19 @@ fn is_start_host(exe: &str) -> bool {
 pub fn start_host(h: isize) -> bool {
     h != 0 && process_path(pid(hwnd(h))).is_some_and(|p| is_start_host(&p))
 }
+/// Is this the page of Windows for casting, or its quick settings?
+pub fn cast_front(h: isize) -> smooth_core::cast::Front {
+    use smooth_core::cast::Front;
+    match class(hwnd(h)).as_str() {
+        "ControlCenterWindow" => Front::Theirs,
+        "Windows.UI.Core.CoreWindow" if process_path(pid(hwnd(h))).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case("ShellExperienceHost")) => Front::Page,
+        _ => Front::Other,
+    }
+}
+/// Close the quick settings of Windows. They do not listen to `close`.
+pub fn close_control_center(h: isize) {
+    let _ = unsafe { PostMessageW(Some(hwnd(h)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
 /// Is the Start menu of Windows open?
 pub fn start_open() -> bool {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
