@@ -53,7 +53,8 @@ choice!(
 );
 choice!(
     /// Whether the bar lies on one strip of glass from side to side: never, while a window fills the screen, or always.
-    Backing { Off, Filled, Always }
+    /// Or on a piece that is only as long as the islands in the middle.
+    Backing { Off, Filled, Always, Dock }
 );
 choice!(
     /// Where Alt+Tab opens.

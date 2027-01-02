@@ -468,6 +468,7 @@ Top = Øverst
 Distance from the edge = Avstand fra kanten
 Background behind the bar = Bakgrunn bak linjen
 One strip of glass from side to side = Én stripe glass fra side til side
+Dock = Dock
 When maximised = Ved maksimering
 On every screen = På alle skjermer
 Open apps = Åpne apper

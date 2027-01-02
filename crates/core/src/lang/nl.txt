@@ -468,6 +468,7 @@ Top = Boven
 Distance from the edge = Afstand tot de rand
 Background behind the bar = Achtergrond achter de balk
 One strip of glass from side to side = Eén strook glas van rand tot rand
+Dock = Dock
 When maximised = Bij maximaliseren
 On every screen = Op elk scherm
 Open apps = Open apps

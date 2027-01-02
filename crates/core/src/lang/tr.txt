@@ -467,6 +467,7 @@ Top = Üst
 Distance from the edge = Kenardan uzaklık
 Background behind the bar = Çubuğun arkasındaki arka plan
 One strip of glass from side to side = Bir uçtan diğerine tek bir cam şerit
+Dock = Dock
 When maximised = Ekran kaplanınca
 On every screen = Tüm ekranlarda göster
 Open apps = Açık uygulamalar

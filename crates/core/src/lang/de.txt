@@ -467,6 +467,7 @@ Top = Oben
 Distance from the edge = Abstand zum Rand
 Background behind the bar = Hintergrund hinter der Leiste
 One strip of glass from side to side = Ein Streifen aus Glas über die ganze Breite
+Dock = Dock
 When maximised = Bei maximierten Fenstern
 On every screen = Auf jedem Bildschirm
 Open apps = Offene Apps

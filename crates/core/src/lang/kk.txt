@@ -468,6 +468,7 @@ Top = Жоғарыда
 Distance from the edge = Шеттен қашықтығы
 Background behind the bar = Тақта артындағы фон
 One strip of glass from side to side = Бір шеттен екінші шетке дейінгі шыны жолақ
+Dock = Dock
 When maximised = Терезе жайылғанда
 On every screen = Әр экранда
 Open apps = Ашық қолданбалар

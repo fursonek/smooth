@@ -470,6 +470,7 @@ Top = Gore
 Distance from the edge = Razmak od ivice
 Background behind the bar = Pozadina iza trake
 One strip of glass from side to side = Jedna staklena pruga s kraja na kraj
+Dock = Dock
 When maximised = Uz uvećan prozor
 On every screen = Na svakom ekranu
 Open apps = Otvorene aplikacije

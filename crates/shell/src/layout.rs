@@ -30,6 +30,26 @@ pub fn sink(st: &State) -> f32 {
     ((st.cfg.bar.distance - air(st)) / 2.0).round()
 }
 
+/// How far a dock reaches past the first and the last island on it.
+const DOCK_PAD: f32 = 6.0;
+/// The piece of glass under the islands in the middle, for a bar that lies on a dock. Those at the ends of the screen stay
+/// on their own, and so does one that is being dragged.
+pub fn dock(st: &State, ctx: Ctx, places: &[(Island, Rect)], held: Option<Island>) -> Option<Rect> {
+    let (bar, screen) = (&st.cfg.bar, (ctx.w, ctx.h));
+    let on = places.iter().filter(|p| bar.zone(p.0) == Some(Zone::Middle) && held != Some(p.0));
+    let (from, to) = on.map(|p| bar.edge.seat(screen, p.1)).filter(|s| s.off < strip(st)).map(|s| (s.at, s.end())).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))?;
+    let (from, to) = ((from - DOCK_PAD).max(0.0), (to + DOCK_PAD).min(bar.edge.turn(screen).0));
+    Some(bar.edge.place(screen, Seat { at: from, len: to - from, off: bar.distance, deep: bar::PILL_H }))
+}
+/// How a dock looks: where it is, and how round. Right at the edge of the screen it stands on it, with its lower corners past it.
+pub fn dock_shape(st: &State, ctx: Ctx, dock: Rect) -> (Rect, f32) {
+    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let round = crate::views::radius(st, &What::Island(Island::Apps), (dock.w, dock.h));
+    let s = edge.seat(screen, dock);
+    let under = if st.cfg.bar.distance < 1.0 { round.max(4.0) } else { 0.0 };
+    (edge.place(screen, Seat { off: s.off - under, deep: s.deep + under, ..s }), round)
+}
+
 /// Whether the islands go from right to left, as the taskbar of Windows does in such a language. An upright bar stays on the
 /// side where the user has put it.
 pub fn mirrored(st: &State) -> bool {
@@ -456,6 +476,41 @@ mod tests {
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
         }
+    }
+    #[test]
+    fn a_dock_holds_the_islands_in_the_middle() {
+        let sh = shared();
+        for edge in Edge::ALL.iter().copied() {
+            for distance in [0.0, 8.0] {
+                let (mut ctx, mut st) = screen(1920.0, 1080.0);
+                (st.cfg.bar.edge, st.cfg.bar.distance) = (edge, distance);
+                st.cfg.bar.put(Island::Cpu, Some(Zone::Left));
+                st.cfg.bar.put(Island::ShowDesktop, Some(Zone::Right));
+                let (screen, all) = ((ctx.w, ctx.h), islands(&st, &sh, &mut ctx, None));
+                let d = edge.seat(screen, dock(&st, ctx, &all, None).unwrap());
+                for (i, r) in &all {
+                    let s = edge.seat(screen, *r);
+                    let on = s.at >= d.at && s.end() <= d.end();
+                    assert_eq!(on, st.cfg.bar.zone(*i) == Some(Zone::Middle), "{edge:?} {distance}: {i:?} {s:?} {d:?}");
+                }
+                assert!(d.at >= 0.0 && d.end() <= edge.turn(screen).0);
+                assert!(d.off == distance && d.off + d.deep <= strip(&st), "the windows end beside it");
+                let (shape, round) = dock_shape(&st, ctx, dock(&st, ctx, &all, None).unwrap());
+                let s = edge.seat(screen, shape);
+                assert_eq!((s.off + s.deep, s.off < 0.0), (d.off + d.deep, distance == 0.0));
+                assert!(distance > 0.0 || -s.off >= round, "no round corner shows at the edge");
+            }
+        }
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let all = islands(&st, &sh, &mut ctx, None);
+        let (_, last) = *all.iter().max_by(|a, b| a.1.x.total_cmp(&b.1.x)).unwrap();
+        let held = all.iter().find(|p| p.1 == last).map(|p| p.0);
+        assert!(dock(&st, ctx, &all, held).unwrap().right() < last.right(), "one that is dragged leaves it");
+        for i in Island::ALL.iter().copied().filter(|i| st.cfg.bar.zone(*i).is_some()).collect::<Vec<_>>() {
+            st.cfg.bar.put(i, Some(Zone::Left));
+        }
+        let all = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(dock(&st, ctx, &all, None), None, "nothing in the middle, no dock");
     }
     #[test]
     fn the_button_for_the_desktop_goes_to_the_corner() {

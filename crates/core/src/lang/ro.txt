@@ -465,6 +465,7 @@ Top = Sus
 Distance from the edge = Distanța față de margine
 Background behind the bar = Fundal în spatele barei
 One strip of glass from side to side = O fâșie de sticlă dintr-o parte în alta
+Dock = Dock
 When maximised = La maximizare
 On every screen = Pe fiecare ecran
 Open apps = Aplicații deschise

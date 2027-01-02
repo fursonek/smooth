@@ -466,6 +466,7 @@ Top = উপরে
 Distance from the edge = কিনারা থেকে দূরত্ব
 Background behind the bar = বারের পেছনে ব্যাকগ্রাউন্ড
 One strip of glass from side to side = এক পাশ থেকে অন্য পাশ পর্যন্ত গ্লাসের একটি ফালি
+Dock = Dock
 When maximised = ম্যাক্সিমাইজ হলে
 On every screen = প্রতিটি স্ক্রিনে
 Open apps = খোলা অ্যাপ

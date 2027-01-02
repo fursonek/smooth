@@ -472,6 +472,7 @@ Top = أعلى
 Distance from the edge = البعد عن الحافة
 Background behind the bar = خلفية الشريط
 One strip of glass from side to side = شريط زجاجي يمتد بين الحافتين
+Dock = Dock
 When maximised = عند التكبير
 On every screen = على كل شاشة
 Open apps = التطبيقات المفتوحة

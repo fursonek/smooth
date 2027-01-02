@@ -469,6 +469,7 @@ Top = Viršuje
 Distance from the edge = Tarpas nuo krašto
 Background behind the bar = Fonas už juostos
 One strip of glass from side to side = Vienas stiklo ruožas nuo krašto iki krašto
+Dock = Dock
 When maximised = Kai langas išskleistas
 On every screen = Kiekviename ekrane
 Open apps = Atidarytos programos

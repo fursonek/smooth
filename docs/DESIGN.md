@@ -300,6 +300,8 @@ A bar can lie on one strip of glass from side to side, always or while a window 
 reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
 (`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
 there is no strip, and without the setting it is not even built.
+As a dock (`layout::dock`) the same piece of glass is only as long as the islands in the middle and moves along with them. Those at the ends of
+the screen keep their own. With no distance from the edge it stands on it, and its lower corners lie past the screen.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 

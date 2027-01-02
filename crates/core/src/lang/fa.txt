@@ -472,6 +472,7 @@ Top = بالا
 Distance from the edge = فاصله از لبه
 Background behind the bar = پس‌زمینه پشت نوار
 One strip of glass from side to side = یک نوار شیشه‌ای از این سر تا آن سر
+Dock = Dock
 When maximised = هنگام بزرگ‌شدن
 On every screen = در همه نمایشگرها
 Open apps = برنامه‌های باز

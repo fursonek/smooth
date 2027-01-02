@@ -11,7 +11,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop, Zone};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -234,8 +234,10 @@ pub struct Overlay {
     _target: DesktopWindowTarget,
     /// A point of glass above the bar, see `feel`.
     feeler: SpriteVisual,
-    /// One piece of glass from side to side, under the islands.
+    /// One piece of glass under the islands: from side to side, or as a dock.
     band: Option<Glass>,
+    /// Where the dock is, in units of the interface.
+    dock: Option<Rect>,
     /// A window fills this screen, up to the bar.
     pub filled: bool,
     /// The thin line where a hidden bar is, and its colour.
@@ -336,6 +338,7 @@ impl Overlay {
             _target: target,
             feeler,
             band: None,
+            dock: None,
             line: None,
             filled: false,
             bars,
@@ -502,12 +505,16 @@ impl Overlay {
             Backing::Off => false,
             Backing::Filled => self.filled,
             Backing::Always => !self.kept_off,
+            Backing::Dock => !self.kept_off && self.dock.is_some(),
         };
         wanted && self.side == Side::Here
     }
     /// All that is kept free for the bar, in pixels: exactly as deep as `reserve` has it, or a line of the desktop would show.
     /// `over`: so much larger on all sides but the one towards the windows.
     fn band_place(&self, st: &State, over: f32) -> Rect {
+        if let Some(d) = self.dock {
+            return px(d, self.scale);
+        }
         let (all, deep) = (self.whole_screen(), (layout::strip(st) * self.scale).round());
         self.edge.place(all, Seat { at: -over, len: self.edge.turn(all).0 + 2.0 * over, off: -over, deep: deep + over })
     }
@@ -529,19 +536,31 @@ impl Overlay {
         }
         self.feeler.SetIsVisible(live)
     }
-    /// One strip of glass with everything on it, or a piece for each island.
-    fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
+    /// One strip of glass with everything on it, or a piece for each island. `was`: the dock before, if it can move from there.
+    fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>, was: Option<Rect>) -> Result<()> {
         let (whole, time) = (self.whole(st), motion.popover());
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
             b.style(&self.style, &st.pal)?;
-            b.flat()?;
             self.bars.Children()?.InsertAtBottom(&b.root)?;
             self.band = Some(b);
         }
         if let Some(b) = &self.band {
-            // Past the edges of the screen, so that its rim only shows towards the windows.
-            b.move_to(Shape { rect: self.band_place(st, 4.0), radius: 0.0 }, None)?;
+            // While it fades away it stays as it was.
+            match self.dock {
+                _ if !whole => {}
+                Some(d) => {
+                    let (r, round) = layout::dock_shape(st, self.ctx, d);
+                    // It goes along with the islands on it.
+                    let spring = was.filter(|_| b.visible() && held.is_none()).and_then(|w| if d.w <= w.w && d.h <= w.h { motion.retreat() } else { motion.panel() });
+                    b.move_to(Shape { rect: px(r, self.scale), radius: round * self.scale }, spring)?;
+                }
+                // Past the edges of the screen, so that its rim only shows towards the windows.
+                None => b.move_to(Shape { rect: self.band_place(st, 4.0), radius: 0.0 }, None)?,
+            }
+            if whole {
+                b.flat(self.dock.is_none())?;
+            }
             match (whole, b.visible()) {
                 (true, false) => b.fade_in(time)?,
                 (false, true) => b.fade_out(time)?,
@@ -552,7 +571,8 @@ impl Overlay {
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
-                let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
+                let on = self.dock.is_none() || st.cfg.bar.zone(*i) == Some(Zone::Middle);
+                let flat = on && matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
                 s.glass.bare(whole && flat, time)?;
             }
         }
@@ -621,7 +641,10 @@ impl Overlay {
             }
         }
         self.depth = layout::strip(st);
-        if self.whole(st) {
+        let docks = st.cfg.bar.backing == Backing::Dock;
+        let dock = docks.then(|| layout::dock(st, self.ctx, &places, held.map(|h| h.0))).flatten();
+        let dock_was = std::mem::replace(&mut self.dock, dock);
+        if self.whole(st) && !docks {
             let (x, y) = edge.inward(-layout::sink(st));
             for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
                 *r = r.offset(x, y);
@@ -730,7 +753,7 @@ impl Overlay {
             self.leaving.push((s, c));
         }
 
-        self.unite(st, motion, held.map(|h| h.0))?;
+        self.unite(st, motion, held.map(|h| h.0), dock_was.filter(|_| !unseen))?;
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {

@@ -468,6 +468,7 @@ Top = ด้านบน
 Distance from the edge = ระยะห่างจากขอบจอ
 Background behind the bar = พื้นหลังด้านหลังแถบ
 One strip of glass from side to side = แผ่นกระจกยาวจากขอบถึงขอบ
+Dock = Dock
 When maximised = เมื่อขยายใหญ่สุด
 On every screen = แสดงบนทุกหน้าจอ
 Open apps = แอปที่เปิดอยู่
