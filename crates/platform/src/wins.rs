@@ -333,6 +333,10 @@ pub fn app_pid(h: isize) -> u32 {
 pub fn root_owner(h: isize) -> isize {
     unsafe { id(GetAncestor(hwnd(h), GA_ROOTOWNER)) }
 }
+/// The window this one belongs to, or 0. `root_owner` passes over those of ordinary windows, and sees only those of popups.
+pub fn owner(h: isize) -> isize {
+    unsafe { GetWindow(hwnd(h), GW_OWNER) }.map_or(0, id)
+}
 /// Every top-level window, seen or not.
 pub fn all() -> Vec<HWND> {
     unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
@@ -409,6 +413,31 @@ fn usable_popup(popup: HWND, modal: bool) -> bool {
     }
 }
 
+/// Some programs list an empty window, and the one that is seen only belongs to it. The keyboard is for that one.
+fn shown_for(w: HWND) -> HWND {
+    unsafe {
+        let empty = |h: HWND| {
+            let mut r = RECT::default();
+            GetWindowRect(h, &mut r).is_ok() && (r.right <= r.left || r.bottom <= r.top)
+        };
+        if !empty(w) || IsIconic(w).as_bool() {
+            return w;
+        }
+        let seen = |h: &HWND| owner(id(*h)) == id(w) && IsWindowVisible(*h).as_bool() && !IsIconic(*h).as_bool() && !empty(*h);
+        let all: Vec<HWND> = all().into_iter().filter(seen).collect();
+        // One that waits for its own dialog is disabled, and that dialog is found from there.
+        all.iter().find(|h| IsWindowEnabled(**h).as_bool()).or(all.first()).copied().unwrap_or(w)
+    }
+}
+fn to_front(w: HWND) -> (HWND, HWND) {
+    let target = activation_target(w);
+    if target != w {
+        return (w, target);
+    }
+    let shown = shown_for(w);
+    (shown, activation_target(shown))
+}
+
 /// A foreground change across input queues completes on the other thread. Check the result
 /// without making the bar wait for that thread or attaching the two input queues.
 pub struct Activation {
@@ -437,7 +466,7 @@ fn switch_to(h: isize, bring_back: bool) -> Option<Activation> {
     if bring_back {
         restore(w);
     }
-    let target = activation_target(w);
+    let (w, target) = to_front(w);
     if bring_back && target != w {
         restore(target);
     }
@@ -451,7 +480,7 @@ impl Activation {
         if pid(w) != self.process || !unsafe { IsWindowVisible(w) }.as_bool() {
             return None;
         }
-        let target = activation_target(w);
+        let (w, target) = to_front(w);
         let front = unsafe { GetForegroundWindow() };
         if front == target && !unsafe { IsIconic(front) }.as_bool() {
             raise_if_covered(w, front);

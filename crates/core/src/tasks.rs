@@ -110,6 +110,13 @@ pub fn beside(windows: &[isize], now: isize, back: bool) -> Option<isize> {
     Some(windows[(i + step) % windows.len()])
 }
 
+/// The window in the list that `front` stands for: itself, or the nearest one it belongs to. Programs made with Delphi or
+/// Lazarus, such as Cheat Engine, list an empty window, and the one that is seen only belongs to it.
+pub fn listed_for(front: isize, owner: impl Fn(isize) -> isize, listed: impl Fn(isize) -> bool) -> Option<isize> {
+    // Owners never go in a circle, but they can change while we ask.
+    std::iter::successors(Some(front), |h| Some(owner(*h))).take_while(|h| *h != 0).take(32).find(|h| listed(*h))
+}
+
 /// Window `h` is in use now. `recent` are the windows by when they were used, the last one first.
 pub fn used(recent: &mut Vec<isize>, h: isize) {
     if recent.first() != Some(&h) {
@@ -524,6 +531,21 @@ mod tests {
         used(&mut recent, video);
         used(&mut recent, game);
         assert_eq!(by_use(&[video, game, browser, notes], &recent), [game, video, browser, notes]);
+    }
+    #[test]
+    fn a_window_that_only_belongs_to_a_listed_one_counts_for_it() {
+        let (game, chat, empty, seen, asks) = (1, 2, 3, 4, 5);
+        let listed = |h| [game, chat, empty].contains(&h);
+        let owner = |h| [(asks, seen), (seen, empty)].iter().find(|o| o.0 == h).map_or(0, |o| o.1);
+        let of = |h| listed_for(h, owner, listed);
+        assert_eq!([of(game), of(seen), of(asks), of(9), of(0)], [Some(game), Some(empty), Some(empty), None, None]);
+        assert_eq!(listed_for(8, |h| h, listed), None, "ends by itself");
+        let mut recent = vec![];
+        for h in [chat, seen, game] {
+            used(&mut recent, of(h).unwrap());
+        }
+        let list = by_use(&[game, chat, empty], &recent);
+        assert_eq!(list[begin(&list, &recent, false, false)], empty, "back to the program, not to the chat before it");
     }
     #[test]
     fn keyboard_navigation_holds_hover_again_after_it_was_released() {

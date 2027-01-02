@@ -1678,12 +1678,13 @@ impl App {
     /// Another window came to the front.
     fn activated(&mut self) {
         let front = wins::foreground();
-        let h = wins::root_owner(front);
-        if self.screens.iter().any(|s| s.input == h) || h == 0 {
+        let root = wins::root_owner(front);
+        if self.screens.iter().any(|s| s.input == root) || root == 0 {
             return;
         }
+        let listed = |h: isize| self.st.wins.iter().any(|w| w.hwnd == h);
         // A window can belong to another one and still have a place of its own in the list.
-        let h = if self.st.wins.iter().any(|w| w.hwnd == front) { front } else { h };
+        let h = smooth_core::tasks::listed_for(front, wins::owner, listed).unwrap_or(root);
         smooth_core::tasks::used(&mut self.recent, h);
         let mut cleared = self.st.attention.remove(&h);
         if front != h {
@@ -1847,6 +1848,7 @@ impl App {
             Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.activated();
                 self.tray_foreground(false);
                 self.replace_start();
                 self.keyboard_notice.foreground(wins::foreground(), Instant::now());
