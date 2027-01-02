@@ -248,6 +248,8 @@ pub struct Overlay {
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
+    /// How round the pictures are, of the usual.
+    round: f32,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
@@ -345,6 +347,7 @@ impl Overlay {
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
+            round: 1.0,
             thumbs_at: None,
             thumbs_for: vec![],
             strip: None,
@@ -488,7 +491,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
+        let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::pill_h(st)) * self.scale).round() as i32);
         (r.left, r.top, r.right, r.bottom)
     }
     pub fn forget_strip(&mut self) {
@@ -552,7 +555,7 @@ impl Overlay {
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
-                let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
+                let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::pill_h(st) && held != Some(*i);
                 s.glass.bare(whole && flat, time)?;
             }
         }
@@ -623,7 +626,7 @@ impl Overlay {
         self.depth = layout::strip(st);
         if self.whole(st) {
             let (x, y) = edge.inward(-layout::sink(st));
-            for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
+            for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::pill_h(st)) {
                 *r = r.offset(x, y);
             }
         }
@@ -664,6 +667,8 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
+                        // A growing pill is given each width in turn. A spring would lag behind what is painted on it.
+                        _ if *i == Island::Pill && st.pill_moving() => None,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -849,6 +854,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.picture_style(st);
         note(self.haul(st, motion, shown.cargo.as_ref(), dirty));
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -918,7 +924,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale * self.round);
         }
 
         let k = self.scale;
@@ -982,6 +988,12 @@ impl Overlay {
         if !self.thumbs.healthy() {
             self.recover_thumbs();
         }
+    }
+    fn picture_style(&mut self, st: &State) {
+        let switching = self.sheet.as_ref().is_some_and(|s| s.what == What::Switcher);
+        let fit = if switching { st.cfg.switcher.fit } else { st.cfg.bar.fit_previews };
+        self.thumbs.style = smooth_compose::Style { fill: fit, trim: st.cfg.bar.trim_previews };
+        self.round = if fit { st.cfg.look.corners / 100.0 } else { 1.0 };
     }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand. They
     /// cannot travel with it: they go when it sets out, and come when it is there.
@@ -1070,7 +1082,7 @@ impl Overlay {
         if i == Island::Pill && self.edge.upright() {
             // All of its place in the column, or the pill would lie down and get up again under a pointer that is still.
             let half = views::bar::pill_slot(st, &self.gfx.shared) / 2.0;
-            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
+            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::pill_h(st));
         }
         if from < margin {
             from = 0.0;
@@ -1161,7 +1173,7 @@ impl Overlay {
                 }
                 // Out in the corner it is the button next to it that is meant.
                 let ((at, _), (len, deep)) = (self.edge.turn((x - f.rect.x, y - f.rect.y)), self.edge.turn((f.rect.w, f.rect.h)));
-                let inside = if self.edge.upright() { deep.min(views::bar::PILL_H) } else { deep } / 2.0;
+                let inside = if self.edge.upright() { deep.min(views::bar::pill_h(st)) } else { deep } / 2.0;
                 let at = if (0.0..len).contains(&at) { at } else { at.clamp(inside, (len - inside).max(inside)) };
                 let r = self.edge.place((f.rect.w, f.rect.h), Seat { at, off: inside, ..Default::default() });
                 Some((r.x, r.y))
@@ -1217,7 +1229,7 @@ impl Overlay {
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
     /// is deeper than all others.
     fn away(&self, st: &State, r: Rect, pull: f32, scale: f32) -> Away {
-        let far = if self.edge.upright() { r.w.max(views::bar::PILL_H) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
+        let far = if self.edge.upright() { r.w.max(views::bar::pill_h(st)) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
         let ((x, y), (dx, dy)) = (self.edge.inward(-far * self.scale), self.edge.turn((pull, 0.0)));
         Away { x: x + dx, y: y + dy, scale }
     }
@@ -1338,10 +1350,11 @@ impl Overlay {
         let r = self.edge.place(self.whole_screen(), Seat { at: at * self.scale, ..Default::default() });
         let _ = self.touch.at(r.x, r.y, time);
     }
-    /// An island rises to meet the pointer.
-    pub fn lift(&self, i: Island, up: bool, motion: Motion) {
+    /// An island rises to meet the pointer. A pill that is to be level with the others stays where it is.
+    pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        let by = if up && !motion.reduced { (3.0 * self.scale).round() } else { 0.0 };
+        let level = i == Island::Pill && st.cfg.pill.level;
+        let by = if up && !motion.reduced && !level { (3.0 * self.scale).round() } else { 0.0 };
         let _ = s.glass.lift(self.edge.inward(by), motion.follow());
     }
     /// Would something of this size show here, with the pointer there on the desktop?
@@ -1498,7 +1511,7 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale * self.round);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
@@ -1680,7 +1693,7 @@ mod tests {
             st.volume_until = Some(Instant::now() + Duration::from_secs(60));
             let place = |all: &[(Island, Rect)], i: Island| all.iter().find(|p| p.0 == i).map(|p| p.1).unwrap();
             let free = arrange(&st, &sh, &mut ctx, None, None);
-            assert!(st.pill_lies(0) && place(&free, Island::Pill).w > views::bar::PILL_H, "it has room");
+            assert!(st.pill_lies(0) && place(&free, Island::Pill).w > views::bar::pill_h(&st), "it has room");
             for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
                 let open = Panel { what, monitor: 0, from: place(&free, i) };
                 let now = arrange(&st, &sh, &mut ctx, Some(&open), None);

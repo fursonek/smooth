@@ -909,7 +909,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
+                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::pill_h(st) {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);

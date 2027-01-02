@@ -718,6 +718,8 @@ pub struct State {
     pub light: Option<(f32, Instant)>,
     pub hint: Option<Hint>,
     pub keys: Option<Keys>,
+    /// The screen whose pill is wider than usual for the pointer, and how far it has grown, up to 1.
+    pub pill_grown: Option<(isize, f32)>,
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
@@ -922,6 +924,7 @@ impl State {
             light: None,
             hint: None,
             keys: None,
+            pill_grown: None,
             bright: None,
             tray: vec![],
             tray_drag: None,
@@ -1357,6 +1360,10 @@ impl State {
         } else {
             self.pill_rest()
         }
+    }
+    /// Is the pill on its way to another width? Then what lies on it goes where it is put at once, or it would lag behind.
+    pub fn pill_moving(&self) -> bool {
+        self.pill_grown.is_some_and(|g| g.1 > 0.0 && g.1 < 1.0)
     }
     /// What it shows when nothing has just happened. That can last for hours.
     pub fn pill_rest(&self) -> Pill {

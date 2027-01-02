@@ -5,7 +5,9 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic};
 use windows_numerics::Matrix3x2;
 
 type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
@@ -48,7 +50,51 @@ impl Tree {
     }
 }
 
+/// How pictures are taken of their windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Style {
+    /// Take the shape of the place: what is too wide is cut at the right, what is too tall at the bottom.
+    pub fill: bool,
+    /// Only what is inside the window, without its title bar.
+    pub trim: bool,
+}
+
+/// Which part of a window of `size` goes into a place of `slot`. `inner` is what is inside its frame.
+fn source(size: (i32, i32), inner: Option<RECT>, slot: (f32, f32), fill: bool) -> RECT {
+    let whole = RECT { left: 0, top: 0, right: size.0, bottom: size.1 };
+    let mut r =
+        inner.map(|i| RECT { left: i.left.max(0), top: i.top.max(0), right: i.right.min(size.0), bottom: i.bottom.min(size.1) }).filter(|i| i.right > i.left && i.bottom > i.top).unwrap_or(whole);
+    if fill && slot.0 > 0.0 && slot.1 > 0.0 {
+        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        let wanted = slot.0 / slot.1;
+        if w / h > wanted {
+            r.right = r.left + ((h * wanted).round() as i32).max(1);
+        } else {
+            r.bottom = r.top + ((w / wanted).round() as i32).max(1);
+        }
+    }
+    r
+}
+
+/// Where the inside of a window is within its picture, which begins where the visible frame does.
+fn inside(w: HWND) -> Option<RECT> {
+    unsafe {
+        if IsIconic(w).as_bool() {
+            return None;
+        }
+        let (mut frame, mut client, mut at) = (RECT::default(), RECT::default(), POINT::default());
+        DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut frame as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        GetClientRect(w, &mut client).ok()?;
+        ClientToScreen(w, &mut at).ok().ok()?;
+        let (left, top) = (at.x - frame.left, at.y - frame.top);
+        Some(RECT { left, top, right: left + client.right, bottom: top + client.bottom })
+    }
+}
+
 pub struct Thumbs {
+    pub style: Style,
+    /// What the shown ones were made with.
+    applied: Style,
     win: HWND,
     tree: Option<Tree>,
     shown: Vec<Pic>,
@@ -64,6 +110,8 @@ struct Pic {
     id: isize,
     /// Only with rounded corners.
     page: Option<IDCompositionVisual2>,
+    /// The part of the window that is shown, if not all of it.
+    cut: Option<RECT>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -92,7 +140,7 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { style: Style::default(), applied: Style::default(), win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -120,6 +168,10 @@ impl Thumbs {
     pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
         if !self.healthy() {
             self.recover();
+        }
+        if self.applied != self.style {
+            self.clear();
+            self.applied = self.style;
         }
         if self.wanted == list {
             return;
@@ -192,19 +244,21 @@ impl Thumbs {
     }
     fn add(&mut self, src: isize, at: Rect, radius: f32, rounded: bool) -> Option<Pic> {
         let win = self.win;
-        let source = HWND(src as _);
+        let source_window = HWND(src as _);
         unsafe {
-            let plain = DwmRegisterThumbnail(win, source).ok()?;
+            let plain = DwmRegisterThumbnail(win, source_window).ok()?;
             let size = DwmQueryThumbnailSourceSize(plain).unwrap_or_default();
             if size.cx <= 0 || size.cy <= 0 {
                 let _ = DwmUnregisterThumbnail(plain);
                 return None;
             }
-            let (w, h) = (size.cx as f32, size.cy as f32);
+            let inner = self.style.trim.then(|| inside(source_window)).flatten();
+            let from = source((size.cx, size.cy), inner, (at.w, at.h), self.style.fill);
+            let (w, h) = ((from.right - from.left) as f32, (from.bottom - from.top) as f32);
+            let cut = (from != RECT { left: 0, top: 0, right: size.cx, bottom: size.cy }).then_some(from);
             let k = (at.w / w).min(at.h / h).min(1.0);
             let q = at.center((w * k).round().max(1.0), (h * k).round().max(1.0));
             let q = rect(q.x.round(), q.y.round(), q.w, q.h);
-            let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
             if rounded {
                 if let (Some(f), Some(t)) = (shared(), self.tree()) {
                     const ENABLE_3D: u32 = 0x400_0000;
@@ -212,23 +266,23 @@ impl Thumbs {
                     let p = DWM_THUMBNAIL_PROPERTIES {
                         dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
                         rcDestination: RECT { left: 0, top: 0, right: q.w as i32, bottom: q.h as i32 },
-                        rcSource: whole,
+                        rcSource: from,
                         opacity: 255,
                         fVisible: true.into(),
                         ..Default::default()
                     };
                     let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
-                    if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
+                    if f(win, source_window, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
                         let v = IUnknown::from_raw(v);
                         if let Ok(page) = place(t, &v, q, radius) {
                             let _ = DwmUnregisterThumbnail(plain);
-                            return Some(Pic { source: src, at, fills: q, id, page: Some(page) });
+                            return Some(Pic { source: src, at, fills: q, id, page: Some(page), cut });
                         }
                         let _ = DwmUnregisterThumbnail(id);
                     }
                 }
             }
-            let p = Pic { source: src, at, fills: q, id: plain, page: None };
+            let p = Pic { source: src, at, fills: q, id: plain, page: None, cut };
             p.put();
             Some(p)
         }
@@ -251,7 +305,13 @@ impl Pic {
                 Some(v) => v.SetTransform2(&Matrix3x2::translation(q.x, q.y)),
                 None => {
                     let to = RECT { left: q.x as i32, top: q.y as i32, right: q.right() as i32, bottom: q.bottom() as i32 };
-                    let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION, rcDestination: to, fVisible: true.into(), ..Default::default() };
+                    let p = DWM_THUMBNAIL_PROPERTIES {
+                        dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | if self.cut.is_some() { DWM_TNP_RECTSOURCE } else { 0 },
+                        rcDestination: to,
+                        rcSource: self.cut.unwrap_or_default(),
+                        fVisible: true.into(),
+                        ..Default::default()
+                    };
                     DwmUpdateThumbnailProperties(self.id, &p)
                 }
             };
@@ -293,6 +353,18 @@ impl Drop for Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_of_a_window_is_shown() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let size = (1922, 1112);
+        let slot = (320.0, 180.0);
+        assert_eq!(source(size, None, slot, false), r(0, 0, 1922, 1112), "all of it");
+        assert_eq!(source(size, Some(r(1, 31, 1921, 1111)), slot, false), r(1, 31, 1921, 1111), "without the title bar");
+        assert_eq!(source((3440, 1000), None, slot, true), r(0, 0, 1778, 1000), "cut at the right");
+        assert_eq!(source((500, 1000), None, slot, true), r(0, 0, 500, 281), "cut at the bottom");
+        assert_eq!(source(size, Some(r(5, 5, 5, 5)), slot, false), r(0, 0, 1922, 1112), "nothing inside");
+    }
 
     #[test]
     fn commit_failure_rebuilds_once_then_falls_back_to_plain() {

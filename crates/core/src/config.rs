@@ -441,6 +441,8 @@ pub struct Switcher {
     pub by_click: bool,
     /// Leave out the windows on other screens.
     pub this_screen: bool,
+    /// Pictures shaped like their windows, without a plate behind them.
+    pub fit: bool,
     /// Alt and the key above Tab goes through the windows of the app in front.
     pub same_app: bool,
 }
@@ -522,6 +524,14 @@ pub struct Bar {
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
     pub previews: Previews,
+    /// Cards shaped like their windows, without a plate behind the picture.
+    pub fit_previews: bool,
+    /// Show what is inside a window without its title bar, here and in Alt+Tab.
+    pub trim_previews: bool,
+    /// Less room around the pictures in previews.
+    pub tight_previews: bool,
+    /// The name of each window over its preview, and the button that closes it.
+    pub preview_names: bool,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub meters: Meters,
@@ -908,6 +918,23 @@ pub struct PillCfg {
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
     pub lyrics: bool,
+    /// As high as the other islands, and not a little higher.
+    pub level: bool,
+    pub width: PillWidth,
+}
+
+/// How wide the pill lies, whatever it says. What needs more than that still gets it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PillWidth {
+    /// As wide as what it says.
+    #[default]
+    AsIs,
+    /// As wide as Home.
+    Home,
+    Medium,
+    /// Medium, and as wide as Home while pointed at.
+    Grows,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1168,6 +1195,10 @@ impl Default for Bar {
             jumps: true,
             badges: true,
             previews: Previews::Always,
+            fit_previews: false,
+            trim_previews: false,
+            tight_previews: false,
+            preview_names: true,
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,
@@ -1222,7 +1253,20 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+            level: false,
+            width: PillWidth::AsIs,
+        }
     }
 }
 impl Default for Home {

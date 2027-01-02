@@ -410,6 +410,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.progress",
             "pill.player",
             "pill.lyrics",
+            "pill.level",
+            "pill.width",
             "home.new_songs",
         ],
         Page::Apps => &[
@@ -429,9 +431,14 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.jumps",
             "bar.badges",
             "bar.previews",
+            "bar.fit_previews",
+            "bar.trim_previews",
+            "bar.tight_previews",
+            "bar.preview_names",
             "bar.peek",
             "switcher.place",
             "switcher.by_click",
+            "switcher.fit",
             "switcher.this_screen",
         ],
         Page::Home => &[
@@ -889,6 +896,9 @@ fn pill(l: &mut List) {
         AtRest::Weather if cfg.weather.town.is_none() => l.button(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), tr("Choose"), Act::Open(What::Settings(Page::Feeds))),
         _ => {}
     }
+    l.toggle(tr("The same height as the rest of the bar"), "", cfg.pill.level, |c| c.pill.level ^= true);
+    let widths = picks!(cfg.pill.width, pill.width; tr("As it is") => PillWidth::AsIs, tr("Wide") => PillWidth::Home, tr("Medium") => PillWidth::Medium, tr("Grows") => PillWidth::Grows);
+    l.pick(tr("Width of the pill"), "", widths);
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
         let mut all: Vec<&String> = cfg.pill.quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();
@@ -933,6 +943,10 @@ fn apps(l: &mut List) {
         let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
         l.pick(tr("Window previews"), tr("While pointing at an app"), which);
     }
+    l.toggle(tr("Previews shaped like their windows"), "", cfg.bar.fit_previews, |c| c.bar.fit_previews ^= true);
+    l.toggle(tr("Trim title bars in previews"), "", cfg.bar.trim_previews, |c| c.bar.trim_previews ^= true);
+    l.toggle(tr("Less space around previews"), "", cfg.bar.tight_previews, |c| c.bar.tight_previews ^= true);
+    l.toggle(tr("Window names in previews"), tr("Without them, close a window with the middle button"), cfg.bar.preview_names, |c| c.bar.preview_names ^= true);
     l.toggle(tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), cfg.bar.peek, |c| c.bar.peek ^= true);
     for id in &cfg.bar.hidden_apps {
         let k = id.clone();
@@ -989,6 +1003,7 @@ fn switcher(l: &mut List) {
     l.section("Alt+Tab");
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
     l.toggle(tr("Only windows of this screen"), tr("The one the pointer is on"), cfg.switcher.this_screen, |c| c.switcher.this_screen ^= true);
+    l.toggle(tr("Pictures shaped like their windows"), "", cfg.switcher.fit, |c| c.switcher.fit ^= true);
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);
 }
 

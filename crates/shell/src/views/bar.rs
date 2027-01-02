@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, PillWidth, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -18,13 +18,12 @@ use smooth_platform::stats::{Disk, Gpu};
 use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
-pub const PILL_H: f32 = 46.0;
+const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
 /// The picture of a screenshot in the pill.
-const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
 pub const SHOT_ROUND: f32 = 10.0;
 /// The most room for words of one's own.
@@ -46,7 +45,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
         let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
         let h = match i {
-            Island::Pill if down => PILL_H,
+            Island::Pill if down => pill_h(st),
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
@@ -110,24 +109,52 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let mut f = Flow::new(None, sh, st, ctx, i);
     island(&mut f, st, ctx, i);
-    f.size()
+    let (w, h) = f.size();
+    match pill_target(st, ctx).filter(|_| i == Island::Pill && !f.down) {
+        Some(to) => (w.max(to), h),
+        None => (w, h),
+    }
+}
+/// The width of the pill that is asked for while it says nothing that needs more.
+const MEDIUM: f32 = 260.0;
+/// How wide the pill is to be, if anything was chosen. A dot and nothing stay as small as they are.
+pub fn pill_target(st: &State, ctx: Ctx) -> Option<f32> {
+    let small = st.pill(ctx.monitor) == Pill::Idle && matches!(st.cfg.pill.at_rest, AtRest::Dot | AtRest::Nothing);
+    let wide = match st.cfg.pill.width {
+        PillWidth::AsIs => return None,
+        PillWidth::Home => true,
+        PillWidth::Medium => false,
+        PillWidth::Grows => false,
+    };
+    // On its way to the wide one, or back.
+    let grown = st.pill_grown.filter(|g| st.cfg.pill.width == PillWidth::Grows && g.0 == ctx.monitor).map_or(0.0, |g| g.1);
+    let to = if wide { super::home::W } else { MEDIUM + (super::home::W - MEDIUM) * grown };
+    (!small).then(|| to.min(ctx.w * 0.9).floor())
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: true };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_h(st), down: false };
     pill(&mut f, st, ctx);
-    f.x.ceil()
+    f.x.ceil().max(pill_target(st, ctx).unwrap_or(0.0))
+}
+/// How high the pill is, or how wide on an upright bar, while it tells nothing that needs more.
+pub fn pill_h(st: &State) -> f32 {
+    if st.cfg.pill.level {
+        H
+    } else {
+        PILL_H
+    }
 }
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
         Pill::Toast => 62.0,
-        _ => PILL_H,
+        _ => pill_h(st),
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -158,7 +185,17 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     let whole = ui.out.spots.len();
-    island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+    let mut f = Flow::new(Some(ui), sh, st, ctx, i);
+    // What does not fill the width that was asked for stands in its middle. The media fill it, and the picture of a
+    // screenshot stays where it flies to.
+    if i == Island::Pill && !f.down && !matches!(st.pill(ctx.monitor), Pill::Media | Pill::Shot) {
+        if let Some(to) = pill_target(st, ctx) {
+            let mut said = Flow::new(None, sh, st, ctx, i);
+            island(&mut said, st, ctx, i);
+            f.x = ((to - said.x.ceil()) / 2.0).max(0.0).floor();
+        }
+    }
+    island(&mut f, st, ctx, i);
     // The highlights inside are as round as the island around them. Those in the pill stay: some of its buttons have a shape of their own.
     if i != Island::Pill {
         for s in &mut ui.out.spots[whole..] {
@@ -1183,21 +1220,33 @@ pub fn music_color(st: &State) -> Color {
     st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && st.pal.edge.is_none()).unwrap_or(st.pal.accent)
 }
 
+/// What is around the picture of a screenshot in the pill.
+fn shot_gap(st: &State) -> f32 {
+    SHOT_GAP - if st.cfg.pill.level { 1.0 } else { 0.0 }
+}
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
-    let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    let gap = shot_gap(st);
+    let h = pill_h(st) - 2.0 * gap;
+    let w = (h * p.w as f32 / p.h.max(1) as f32).clamp(h, 64.0).round();
+    Some(rect(gap, gap, w, h))
 }
 
 /// How wide a key of the music is, and what is before the title.
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
+/// A title and a smaller line below it, together in the middle of the pill.
+fn two_lines(r: Rect) -> (Rect, Rect) {
+    (rect(r.x, r.cy() - 17.0, r.w, 18.0), rect(r.x, r.cy(), r.w, 16.0))
+}
+
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
     let full = ui.p.measure(&t.title, 13.0, 600);
-    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+    let (above, below) = two_lines(r);
+    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (above, Some(below)) };
     let style = Ui::style(13.0, 600, c.text, Align::Left);
     if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
         ui.out.marquee = Some((title, t.title.clone(), style));
@@ -1230,9 +1279,9 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     };
     // A long line is written smaller before it is cut short.
     let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
-    let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
+    let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, r.cy() - 18.0, r.w, 20.0) };
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    ui.center(&below, rect(r.x, r.cy() + 1.0, r.w, 15.0), 11.0, 400, ui.c.dim);
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
@@ -1269,7 +1318,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
-            (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            (AtRest::Dot, _) => f.add(pill_h(st), |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
             (AtRest::Weather, Some(w)) => {
                 f.gap(16.0);
                 f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
@@ -1311,8 +1360,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+                let (above, below) = two_lines(r);
+                ui.text(&title, above, 13.0, 600, c.text);
+                ui.text(doing(a.phase), below, 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }
@@ -1322,7 +1372,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.add(0.0, |ui, _| {
                     // Along the straight part of the edge.
                     let a = ui.p.area();
-                    let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
+                    let line = rect(a.h / 2.0, a.h - if st.cfg.pill.level { 3.0 } else { 4.5 }, a.w - a.h, 2.0);
                     ui.p.fill(line, 1.0, c.track);
                     ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, music_color(st));
                 });
@@ -1337,10 +1387,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let target = pill_target(st, ctx).unwrap_or(0.0);
+            // What is left of a chosen width goes to the title, so that the wave stays at the end.
+            let shown = w.clamp(60.0, 210.0).max(target - (COVER + 14.0 + 26.0 + 16.0));
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
                 if lyric_room(st) {
-                    f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
+                    f.add(LYRIC.min(ctx.w * 0.16).max(target - (COVER + 14.0 + 26.0 + 16.0)), |ui, r| sung(ui, st, t, r));
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
@@ -1419,7 +1471,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let Some(t @ Toast { note: n, to, .. }) = &st.toast else { return };
             let file = if let To::File(p) = to { Some(p) } else { None };
             f.gap(16.0);
-            f.add(32.0, |ui, r| super::note::face(ui, t, r));
+            f.add(32.0, |ui, r| super::note::face(ui, t, r, 34.0));
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
             let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
@@ -1445,7 +1497,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
-            f.gap(SHOT_GAP);
+            f.gap(shot_gap(st));
             f.add(place.w, |ui, r| {
                 let r = r.center(place.w, place.h);
                 match item.face().and_then(|p| st.icon(&format!("{}{p}", crate::icons::BIG))) {
@@ -1461,8 +1513,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                let (above, below) = two_lines(r);
+                ui.text(title, above, 13.0, 600, c.text);
+                ui.text(sub, below, 11.5, 400, c.dim);
             });
             f.gap(20.0);
         }
@@ -1538,14 +1591,14 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
 /// The same on an upright bar, where there is room for a sign and a number below it. What only comes for a moment is as
 /// round as it gets: the pill lies down for it, unless something is open there.
 fn brief(f: &mut Flow, st: &State, what: Pill) {
-    let c = f.c;
+    let (c, high) = (f.c, pill_h(st));
     let level = |f: &mut Flow, glyph: char, v: f32| {
-        f.add(PILL_H, |ui, r| {
+        f.add(high, |ui, r| {
             ui.p.ring(r.cx(), r.cy(), 16.0, 2.6, v, c.accent, c.track);
             ui.p.icon(glyph, r, 15.0, c.text);
         })
     };
-    let sign = |f: &mut Flow, glyph: char| f.add(PILL_H, |ui, r| ui.p.icon(glyph, r, 17.0, c.dim));
+    let sign = |f: &mut Flow, glyph: char| f.add(high, |ui, r| ui.p.icon(glyph, r, 17.0, c.dim));
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             (AtRest::Weather, Some(w)) => {
@@ -1562,7 +1615,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 f.text(&st.day_number(day), 17.0, 600, c.text);
                 f.gap(9.0);
             }
-            _ => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            _ => f.add(high, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
         },
         Pill::Agents => {
             let list = st.busy_agents();
@@ -1632,13 +1685,13 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         }
         Pill::Toast => {
             let Some(t) = &st.toast else { return };
-            f.add(PILL_H, |ui, r| super::note::face(ui, t, r));
+            f.add(high, |ui, r| super::note::face(ui, t, r, high - 12.0));
         }
         Pill::Volume => level(f, volume_glyph(st), st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| l.1)),
         Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.0)),
         Pill::Keyboard => {
             let l = st.keyboard.layout().map_or("", |l| &l.short);
-            f.add(PILL_H, |ui, r| ui.center(l, r, 14.0, 600, c.text));
+            f.add(high, |ui, r| ui.center(l, r, 14.0, 600, c.text));
         }
         Pill::Hint => sign(f, st.hint.as_ref().map_or(g::BELL, |h| h.glyph)),
         Pill::Shot => sign(f, g::CAMERA),
@@ -1743,6 +1796,46 @@ mod tests {
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
     }
 
+    #[test]
+    fn a_chosen_width_holds_for_the_pill() {
+        use super::*;
+        use smooth_core::config::Edge;
+        let gfx = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        let ctx = Ctx { apps: 4, monitor: 1, w: 1920.0, h: 1080.0 };
+        let wide = |st: &State, ctx| size(st, &gfx, ctx, Island::Pill).0;
+        let greeting = wide(&st, ctx);
+        for (chosen, grown, expected) in [
+            (PillWidth::Home, None, super::super::home::W),
+            (PillWidth::Medium, None, MEDIUM),
+            (PillWidth::Grows, None, MEDIUM),
+            (PillWidth::Grows, Some((1, 0.5)), (MEDIUM + super::super::home::W) / 2.0),
+            (PillWidth::Grows, Some((1, 1.0)), super::super::home::W),
+            (PillWidth::Grows, Some((2, 1.0)), MEDIUM),
+        ] {
+            (st.cfg.pill.width, st.pill_grown) = (chosen, grown);
+            assert_eq!(wide(&st, ctx), expected, "{chosen:?} {grown:?}");
+            st.track = Some(crate::state::tests::track("player", true));
+            assert_eq!(wide(&st, ctx), expected, "music, {chosen:?} {grown:?}");
+            st.track = None;
+        }
+        (st.cfg.pill.width, st.pill_grown) = (PillWidth::Home, None);
+        // Never more than the screen has room for.
+        assert_eq!(wide(&st, Ctx { w: 400.0, ..ctx }), 360.0);
+        // A dot and nothing stay small.
+        st.cfg.pill.at_rest = AtRest::Dot;
+        assert_eq!(wide(&st, ctx), PILL_H);
+        // What needs more keeps its own width.
+        st.cfg.pill.at_rest = AtRest::Words;
+        st.cfg.pill.words = "w".repeat(80);
+        st.cfg.pill.width = PillWidth::Medium;
+        assert!(wide(&st, ctx) > MEDIUM);
+        // An upright pill is left as it is.
+        (st.cfg.pill.at_rest, st.cfg.bar.edge) = (AtRest::Greeting, Edge::Left);
+        assert_eq!(wide(&st, ctx), PILL_H);
+        (st.cfg.bar.edge, st.cfg.pill.width) = (Edge::Bottom, PillWidth::AsIs);
+        assert_eq!(wide(&st, ctx), greeting);
+    }
     #[test]
     fn the_music_pill_keeps_the_lyric_width_while_the_words_are_fetched() {
         use super::*;
@@ -1948,12 +2041,12 @@ mod tests {
         st.cfg.status.seconds = true;
         st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
         st.track = Some(crate::state::tests::track("player", true));
-        for edge in [Edge::Left, Edge::Right] {
-            st.cfg.bar.edge = edge;
+        for (edge, level) in [(Edge::Left, false), (Edge::Right, false), (Edge::Left, true), (Edge::Right, true)] {
+            (st.cfg.bar.edge, st.cfg.pill.level) = (edge, level);
             st.keys = None;
             for i in Island::ALL.iter().copied() {
                 let (w, h) = size(&st, &sh, ctx, i);
-                assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
+                assert_eq!(w, if i == Island::Pill && !level { PILL_H } else { H }, "{i:?}");
                 assert!(h > 0.0 || i == Island::Tray, "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
