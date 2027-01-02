@@ -3010,8 +3010,16 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
-            What::Clips => self.open_clips(),
+            What::Clips => {
+                if self.st.cfg.feeds.clipboard {
+                    let _ = self.to.clips.send(());
+                }
+                self.open_clips();
+            }
             What::Home | What::Calendar => {
+                if matches!(w, What::Home) && self.st.cfg.feeds.clipboard {
+                    let _ = self.to.clips.send(());
+                }
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
                     self.st.tab = Tab::Stash;

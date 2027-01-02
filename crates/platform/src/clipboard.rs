@@ -141,14 +141,38 @@ pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
     )
 }
 
+/// Whether the clipboard has an unread non-secret supported format whose delayed render may still be arriving
+/// (for example from Hyper-V VM Connection, RDP, or cross-device clipboard sync tools).
+pub fn delayed_pending(owner: isize, last: u32) -> bool {
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    if seq != 0 && seq == last {
+        return false;
+    }
+    let Some(_open) = Open::within(owner, 40) else {
+        return false;
+    };
+    !secret() && (has(CF_HDROP.0 as u32) || has(CF_UNICODETEXT.0 as u32) || has(unsafe { RegisterClipboardFormatW(PNG) }) || has(CF_DIB.0 as u32))
+}
+
 fn has(format: u32) -> bool {
     unsafe { IsClipboardFormatAvailable(format) }.is_ok()
 }
+/// VM, RDP, and cross-device clipboard sync bridges (such as Hyper-V `vmconnect.exe` or phone-sync
+/// services) commonly tag synced items with `CanIncludeInClipboardHistory = 0` or `Clipboard Viewer Ignore`
+/// to prevent sync loops rather than to mark passwords.
+fn is_sync_bridge(path: Option<&str>) -> bool {
+    let Some(name) = path.and_then(|p| p.rsplit(['\\', '/']).next()) else {
+        return false;
+    };
+    let low = name.to_ascii_lowercase();
+    matches!(low.as_str(), "vmconnect.exe" | "mstsc.exe" | "rdpclip.exe" | "vmware-vmx.exe" | "virtualboxvm.exe" | "phoneexperiencehost.exe") || low.starts_with("vivo")
+}
 fn secret() -> bool {
     let named = |name| Some(unsafe { RegisterClipboardFormatW(name) }).filter(|f| has(*f));
+    let sync = is_sync_bridge(owner_program().as_deref());
     named(w!("ExcludeClipboardContentFromMonitorProcessing")).is_some()
-        || named(w!("Clipboard Viewer Ignore")).is_some()
-        || named(w!("CanIncludeInClipboardHistory")).and_then(bytes).is_some_and(|b| b.first() == Some(&0))
+        || (!sync && named(w!("Clipboard Viewer Ignore")).is_some())
+        || (!sync && named(w!("CanIncludeInClipboardHistory")).and_then(bytes).is_some_and(|b| b.first() == Some(&0)))
         // A page cannot mark anything as secret, but Chrome, Edge and the like leave its address.
         || named(w!("Chromium internal source URL")).and_then(bytes).is_some_and(|b| from_passwords(&b))
 }

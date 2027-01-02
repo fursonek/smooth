@@ -226,7 +226,27 @@ pub fn clips(link: &Link) -> Sender<()> {
             }
             let shot = || is_shot(&from, os::keys::since_snip());
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
-            let c = os::clipboard::read_changed(reader, &mut sequence).and_then(|c| match c {
+            let mut clip = os::clipboard::read_changed(reader, &mut sequence);
+            // Remote/VM and cross-device sync tools (Hyper-V vmconnect, RDP, phone sync) often use delayed
+            // rendering and need a moment to transfer the payload after announcing the format.
+            if clip.is_none() && os::clipboard::delayed_pending(reader, sequence) {
+                for wait_ms in [120u64, 250, 400, 600] {
+                    match rx.recv_timeout(std::time::Duration::from_millis(wait_ms)) {
+                        Ok(()) => {
+                            while rx.try_recv().is_ok() {}
+                            clip = os::clipboard::read_changed(reader, &mut sequence);
+                            break;
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                    clip = os::clipboard::read_changed(reader, &mut sequence);
+                    if clip.is_some() || !os::clipboard::delayed_pending(reader, sequence) {
+                        break;
+                    }
+                }
+            }
+            let c = clip.and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
                 os::clipboard::Clip::Image(p) => keep_picture(&p, None, shot()),
