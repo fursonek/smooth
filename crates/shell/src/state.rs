@@ -1698,6 +1698,23 @@ pub mod tests {
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
     }
+    #[test]
+    fn lyrics_clock_does_not_ignore_short_seeks() {
+        let first = track("music", false);
+        let mut moved = first.clone();
+        moved.position += 0.25;
+        assert_ne!(first, moved);
+        moved.playing = true;
+        let mut fast = moved.clone();
+        fast.rate = 2.0;
+        assert_ne!(moved, fast);
+        let mut correction = moved.clone();
+        correction.position += 0.24;
+        assert_ne!(moved, correction);
+        correction.position = moved.position + 0.005;
+        assert_eq!(moved, correction);
+    }
+
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());
         os::media::Track {
@@ -1706,6 +1723,7 @@ pub mod tests {
             artist,
             cover: None,
             playing,
+            rate: 1.0,
             position: 0.0,
             duration: 200.0,
             at: Instant::now(),

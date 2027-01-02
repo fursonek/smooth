@@ -199,8 +199,13 @@ fn enhanced(line: &mut Line, offset: f64) {
             line.words.push(Word { at, end, start, stop });
         }
     }
-    if stamps.last().is_some_and(|s| s.1 == text.len()) {
-        line.until = stamps.last().unwrap().0;
+    if let Some(&(at, start)) = stamps.last() {
+        if start == text.len() {
+            line.until = at;
+        } else {
+            // A final opening tag without a closing tag ends at the next line.
+            line.words.push(Word { at, end: f64::INFINITY, start, stop: text.len() });
+        }
     }
     line.text = text;
 }
@@ -239,10 +244,58 @@ pub fn fill_line_timings(song: &mut Song) {
         let end = if row.until > row.at { row.until.min(next) } else { next };
         row.until = end.max(row.at);
         next = row.at;
+        // Some plain QRC files count milliseconds from the line rather than the track.
+        if row.words.first().is_some_and(|w| w.at < row.at && w.at < row.until - row.at) && row.words.iter().all(|w| w.end <= row.until - row.at + 0.001) {
+            for word in &mut row.words {
+                word.at += row.at;
+                word.end += row.at;
+            }
+        }
+        if row.words.windows(2).any(|p| p[0].at >= p[1].at) || row.words.iter().any(|w| w.at < row.at - 0.001 || w.at >= row.until) {
+            row.words.clear();
+        }
+        if let Some(last) = row.words.last_mut() {
+            last.end = last.end.min(row.until);
+        }
     }
 }
 
 impl Line {
+    /// Locate the sweep edge between measured text boundaries. A gap between
+    /// timed words holds the completed text, even after seeking backwards.
+    pub fn sweep_width(&self, now: f64, width: f32, measure: impl Fn(&str) -> f32) -> f32 {
+        if now < self.at || self.until <= self.at {
+            return 0.0;
+        }
+        if now >= self.until {
+            return width;
+        }
+        if self.words.is_empty() {
+            return width * self.progress(now);
+        }
+        let n = self.words.partition_point(|w| w.at <= now);
+        if n == 0 {
+            return 0.0;
+        }
+        let w = &self.words[n - 1];
+        let edge = |pos| {
+            if pos == 0 {
+                0.0
+            } else if pos == self.text.len() {
+                width
+            } else {
+                measure(&self.text[..pos]).clamp(0.0, width)
+            }
+        };
+        let left = edge(w.start);
+        let right = edge(w.stop).max(left);
+        let end = self.words.get(n).map_or(self.until, |next| next.at).min(w.end);
+        if now >= end {
+            return right;
+        }
+        left + (right - left) * ((now - w.at) / (end - w.at)) as f32
+    }
+
     pub fn progress(&self, now: f64) -> f32 {
         if self.until <= self.at || now <= self.at {
             return 0.0;
@@ -347,4 +400,28 @@ mod tests {
         assert_eq!([199.0, 202.9, 210.0, 0.0].map(|d| pick(&s, d).map(|s| s.lines[0].text.as_str())), [Some("a"), Some("c"), None, None]);
         assert!(songs("<html>").is_empty());
     }
+}
+
+#[test]
+fn lyrics_follow_real_word_boundaries_and_resume_after_gaps() {
+    for raw in ["[10000,4000](10000,500,0)甲(12000,2000,0)乙", "[10000,4000]甲(0,500)乙(2000,2000)", "[00:10]<00:10>甲<00:10.5><00:12>乙<00:14>"] {
+        let mut song = Song { duration: 18.0, lines: decode(raw).into() };
+        fill_line_timings(&mut song);
+        let at = |now| song.lines[0].sweep_width(now, 100.0, |_| 30.0);
+        assert_eq!(at(10.25), 15.0);
+        assert_eq!(at(11.5), 30.0);
+        assert_eq!(at(13.0), 65.0);
+        assert_eq!(at(10.0), 0.0);
+        assert_eq!(at(14.0), 100.0);
+    }
+}
+
+#[test]
+fn lyrics_open_final_tag_and_bad_timing_fallback() {
+    let mut song = Song { duration: 15.0, lines: decode("[offset:500]\n[00:10.5]<00:10.5>甲<00:11.5>乙\n[00:14.5]下一行").into() };
+    fill_line_timings(&mut song);
+    assert_eq!(song.lines[0].sweep_width(12.5, 100.0, |_| 50.0), 75.0);
+    let mut bad = Song { duration: 8.0, lines: decode("[1000,4000](3000,1000,0)甲(2000,800,0)乙").into() };
+    fill_line_timings(&mut bad);
+    assert_eq!(bad.lines[0].sweep_width(2.0, 100.0, |_| 50.0), 25.0);
 }

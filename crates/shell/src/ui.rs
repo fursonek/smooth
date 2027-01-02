@@ -665,7 +665,7 @@ pub fn tenths(v: f64) -> String {
 fn sweep_text(p: &mut Painter, line: &smooth_core::lyrics::Line, now: f64, r: Rect, size: f32, weight: u16, ink: Color, tint: Color, centered: bool) {
     let measured = p.measure(&line.text, size, weight);
     let width = measured + 3.0;
-    let progress = measured * line.progress(now);
+    let progress = line.sweep_width(now, measured, |prefix| p.measure(prefix, size, weight));
     let shift = (progress - r.w * 0.55).clamp(0.0, (width - r.w).max(0.0));
     let offset = if centered { (r.w - width).max(0.0) * 0.5 } else { 0.0 };
     let x = r.x + offset - shift;

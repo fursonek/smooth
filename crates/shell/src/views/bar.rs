@@ -1754,6 +1754,7 @@ mod tests {
             artist: "Artist".into(),
             cover: None,
             playing: true,
+            rate: 1.0,
             position: 0.0,
             duration: 180.0,
             at: std::time::Instant::now(),

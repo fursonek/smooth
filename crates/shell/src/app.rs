@@ -2377,14 +2377,15 @@ impl App {
         (read || shown || (self.st.cfg.pill.lyric_display != 0 && self.visible && self.st.cfg.pill.lyrics)) && self.st.music().is_some_and(|t| t.playing)
     }
     fn next_line(&self) -> Option<u64> {
-        let now = self.st.music()?.now();
+        let track = self.st.music()?;
+        let now = track.now();
         let rows = self.st.lyrics.as_ref()?;
         let i = rows.partition_point(|l| l.at <= now);
         let next = rows.get(i).map(|l| l.at);
         if i > 0 && now < rows[i - 1].until && !rows[i - 1].text.is_empty() {
             return Some(if now - rows[i - 1].at < 0.36 { 16 } else { 33 });
         }
-        Some(((next? - now) * 1000.0) as u64 + 3)
+        Some(((next? - now) * 1000.0 / track.rate) as u64 + 3)
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
