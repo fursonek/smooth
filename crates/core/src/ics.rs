@@ -481,6 +481,10 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     let (places, mut dates, mut months) = (numbers("BYSETPOS"), numbers("BYMONTHDAY"), numbers("BYMONTH"));
     let freq = get("FREQ").unwrap_or("");
     let year_days: Vec<_> = if freq == "YEARLY" { numbers("BYYEARDAY").into_iter().filter(|n| *n != 0).collect() } else { vec![] };
+    // A birthday from Google can repeat the day it starts on. It means that day of that month, not of every month.
+    if freq == "YEARLY" && get("BYMONTH").or(get("BYWEEKNO")).is_none() && by.is_empty() && year_days.is_empty() && places.is_empty() && dates == [d0.d as i64] {
+        dates.clear();
+    }
     // "The 20th Monday" or "the 100th day": days named without a month are counted through the whole year.
     let all_year = freq == "YEARLY" && get("BYMONTH").or(get("BYWEEKNO")).is_none() && !(by.is_empty() && dates.is_empty() && year_days.is_empty());
     if all_year {
@@ -1038,6 +1042,18 @@ mod tests {
         assert_eq!(days("20260518", "BYDAY=20MO"), ["2026-05-18", "2027-05-17", "2028-05-15"], "the 20th Monday");
         assert_eq!(days("20260213", "BYDAY=FR;BYMONTHDAY=13"), ["2026-02-13", "2026-03-13", "2026-11-13"]);
         assert_eq!(days("20260105", ""), ["2026-01-05", "2027-01-05", "2028-01-05"]);
+    }
+    #[test]
+    fn a_yearly_rule_that_repeats_the_day_of_its_start_keeps_the_month() {
+        let days = |start: &str, rule: &str| {
+            let event = format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART;VALUE=DATE:{start}\nRRULE:FREQ=YEARLY;{rule}\nEND:VEVENT");
+            list(&event, Date::new(2026, 1, 1), 1100).into_iter().map(|e| e.1[..10].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(days("20201030", "INTERVAL=1;BYMONTHDAY=30"), ["2026-10-30", "2027-10-30", "2028-10-30"], "a birthday from Google Calendar");
+        assert_eq!(days("20201030", "INTERVAL=2;BYMONTHDAY=30"), ["2026-10-30", "2028-10-30"]);
+        assert_eq!(days("20240229", "BYMONTHDAY=29"), ["2028-02-29"]);
+        assert_eq!(days("20261030", "BYMONTHDAY=30,31;COUNT=3"), ["2026-10-30", "2026-10-31", "2026-11-30"], "more days than that of the start");
+        assert_eq!(days("20260130", "BYMONTHDAY=30;BYSETPOS=-1;COUNT=2"), ["2026-12-30", "2027-12-30"], "the last 30th of the year");
     }
     #[test]
     fn yearly_year_days_are_counted_from_either_end() {
