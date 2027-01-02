@@ -411,6 +411,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.player",
             "pill.lyrics",
             "pill.extra_lyrics",
+            "pill.lyric_display",
             "home.new_songs",
         ],
         Page::Apps => &[
