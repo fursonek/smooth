@@ -421,6 +421,8 @@ pub struct General {
     pub clips_key: bool,
     /// Win+S opens our search, not that of Windows.
     pub search_key: bool,
+    /// Alt+Space optionally opens the same Start and search.
+    pub alt_space_key: bool,
     pub clock: Clock,
     pub week: Week,
     /// What months, days and years are counted by.
@@ -1103,6 +1105,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             search_key: true,
+            alt_space_key: false,
             clock: Clock::Auto,
             week: Week::Auto,
             calendar: Calendar::Gregorian,
@@ -1876,6 +1879,17 @@ mod tests {
         assert!(c.bar.screens.is_empty());
         // One value of a newer version does not lose the others.
         assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
+    }
+    #[test]
+    fn alt_space_is_opt_in_and_round_trips() {
+        let old = Config::parse("[general]\nwin_key = false");
+        assert!(!old.general.alt_space_key && !old.general.win_key);
+        let enabled = old.with("general.alt_space_key=true").unwrap();
+        let saved = toml::to_string_pretty(&enabled).unwrap();
+        assert!(saved.contains("alt_space_key = true"));
+        assert!(Config::parse(&saved).general.alt_space_key);
+        assert!(!enabled.reset(&["general.alt_space_key"]).general.alt_space_key);
+        assert!(!Config::parse("[general]\nalt_space_key = 'bad'").general.alt_space_key);
     }
     #[test]
     fn a_size_with_a_name_is_understood() {

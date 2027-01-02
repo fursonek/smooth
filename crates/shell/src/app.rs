@@ -2449,10 +2449,11 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
+        keys::ALT_SPACE.store(on && g.alt_space_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks || g.alt_space_key) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -4000,7 +4001,7 @@ fn other_room(was: &Config, now: &Config) -> bool {
 
 /// Whether a change is about keys that are taken, and nothing else `take_over` sees to.
 fn other_keys(was: &Config, now: &Config) -> bool {
-    (was.pill.changes, was.switcher.same_app) != (now.pill.changes, now.switcher.same_app)
+    (was.pill.changes, was.switcher.same_app, was.general.alt_space_key) != (now.pill.changes, now.switcher.same_app, now.general.alt_space_key)
 }
 
 /// Does a game have this screen? One that is not seen on any may have them all.
@@ -4250,7 +4251,7 @@ mod tests {
     #[test]
     fn a_switch_for_a_key_counts_at_once() {
         let was = Config::default();
-        for change in ["pill.changes=true", "switcher.same_app=true"] {
+        for change in ["pill.changes=true", "switcher.same_app=true", "general.alt_space_key=true"] {
             let now = was.with(change).unwrap();
             assert!(other_keys(&was, &now) && other_keys(&now, &was), "{change}");
         }
