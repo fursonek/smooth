@@ -33,7 +33,7 @@ enum Rule {
     Polish,
     /// 1 and 21, 2-4 and 22-24, the rest, with the teens as the rest.
     EastSlavic,
-    /// 1, then 0 and what ends in 01-19, the rest.
+    /// 1, then 0 and what ends in 02-19, the rest.
     Romanian,
     /// What ends in 01, in 02, in 03 and 04, the rest.
     Slovenian,
@@ -60,7 +60,7 @@ impl Rule {
             (Rule::Polish | Rule::EastSlavic, 2..=4, t) if !(12..=14).contains(&t) => 1,
             (Rule::Polish | Rule::EastSlavic, ..) => 2,
             (Rule::Romanian, ..) if n == 1 => 0,
-            (Rule::Romanian, _, t) => 2 - (n == 0 || (1..=19).contains(&t)) as usize,
+            (Rule::Romanian, _, t) => 2 - (n == 0 || (2..=19).contains(&t)) as usize,
             (Rule::Slovenian, _, t @ 1..=4) => (t as usize - 1).min(2),
             (Rule::Slovenian, ..) => 3,
             (Rule::Lithuanian, _, 11..=19) | (Rule::Lithuanian, 0, _) => 2,
@@ -602,7 +602,8 @@ mod tests {
     #[test]
     fn rules_of_numbers() {
         let of = |r: Rule| [0, 1, 2, 3, 5, 11, 12, 19, 20, 21, 22, 101, 102, 111, 120].map(|n| r.form(n));
-        assert_eq!(of(Rule::Romanian), [1, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 2]);
+        // 101 ends in 01 but is not in 02-19, so it is "other" and not "few".
+        assert_eq!(of(Rule::Romanian), [1, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 1, 1, 2]);
         assert_eq!(of(Rule::Slovenian), [3, 0, 1, 2, 3, 3, 3, 3, 3, 3, 3, 0, 1, 3, 3]);
         assert_eq!(of(Rule::Lithuanian), [2, 0, 1, 1, 1, 2, 2, 2, 2, 0, 1, 0, 1, 2, 2]);
         assert_eq!(of(Rule::Latvian), [1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1]);
@@ -761,6 +762,8 @@ mod tests {
         assert_eq!((long_date(crate::date::Date::new(2027, 1, 1)), pair("Wi-Fi", 1)), ("vendredi 1er janvier".into(), "Wi-Fi\u{a0}: 1".into()));
         assert_eq!(crate::calendars::Day::read("1|rajab|rajab|1448|1 rajab|1/7/1448").unwrap().full, "1er rajab");
         assert_eq!(weekday_and_day(4, "1", "farvardin"), "vendredi 1er farvardin");
+        set_language("ro");
+        assert_eq!([plural(2, "window", "windows"), plural(101, "window", "windows")], ["2 ferestre", "101 de ferestre"].map(String::from));
         set_language("en");
     }
     #[test]
