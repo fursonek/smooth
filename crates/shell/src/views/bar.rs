@@ -267,7 +267,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
+        Island::Status | Island::Apps | Island::Start | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -632,6 +632,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Pill if f.down => return brief(f, st, st.pill(ctx.monitor)),
         Island::Pill => return pill(f, st, ctx),
+        Island::Start => return start(f, st, edge(st)),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
@@ -1027,28 +1028,35 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
 }
 
+/// Whether Start has a button of its own on the bar. Without the Windows key there is always one, or nobody could open it.
+pub fn shows_start(st: &State) -> bool {
+    st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key
+}
+/// Start sits in its own island. The mark is two pictures: the outer one is raised by a click, the inner one turns while Start is
+/// open. It does not magnify, since the lens belongs to the island of the apps.
+fn start(f: &mut Flow, st: &State, edge: Edge) {
+    let icon = st.cfg.bar.icon_size;
+    let start = st.cfg.bar.start_button;
+    f.add(SLOT, |ui, r| {
+        let a = cell(r, edge, 36.0, 32.0);
+        let draw = match start {
+            StartButton::Squares => Drawn::Squares,
+            StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
+            _ => Drawn::Mark,
+        };
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: false });
+        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::System));
+        s.pic = Some(START.into());
+    });
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
-    // Without the button there has to be another way to Start, and something else on the island.
-    let start = st.cfg.bar.start_button;
-    if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
-        f.add(SLOT, |ui, r| {
-            let a = cell(r, edge, 36.0, 32.0);
-            let draw = match start {
-                StartButton::Squares => Drawn::Squares,
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
-                _ => Drawn::Mark,
-            };
-            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
-            let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-            s.alt = Act::Open(What::Menu(Menu::System));
-            s.pic = Some(START.into());
-        });
-    }
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
         let title = if t.windows.is_empty() { 0.0 } else { title };
@@ -1741,6 +1749,29 @@ mod tests {
         use super::*;
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn start_is_a_glass_island_of_its_own() {
+        use super::*;
+        let gfx = smooth_compose::Gfx::fonts().unwrap();
+        let st = State::new(Default::default(), plain());
+        let ctx = crate::ui::tests::screen(1080.0);
+        assert_eq!(size(&st, &gfx, ctx, Island::Start), (SLOT, H));
+        let (w, h) = size(&st, &gfx, ctx, Island::Start);
+        let out = crate::ui::tests::Easel::new().draw(&st, ctx, (w, h), |ui| draw(ui, Island::Start));
+        let spot = out.spots.iter().find(|s| s.label == tr("Start")).unwrap();
+        assert!(matches!(spot.act, Act::Toggle(What::Start)));
+        assert!(matches!(spot.alt, Act::Open(What::Menu(Menu::System))));
+        assert!(out.sprites.iter().any(|s| s.key == START && !s.magnify));
+        // The apps no longer carry Start: without apps or the Recycle Bin their island holds nothing.
+        assert_eq!(size(&st, &gfx, ctx, Island::Apps), (10.0, H));
+        assert!(shows_start(&st));
+        let mut hidden = st;
+        hidden.cfg.bar.start_button = StartButton::Hidden;
+        assert!(!shows_start(&hidden));
+        hidden.cfg.general.win_key = false;
+        assert!(shows_start(&hidden));
     }
 
     #[test]

@@ -48,7 +48,8 @@ choice!(
     Zone { Middle, Left, Right }
 );
 choice!(
-    /// Ready-made places for the islands: all in the middle, or Start and the apps on the left and the clock on the right.
+    /// Ready-made places for the islands: Start at the left end and the pill and the apps in the middle, or Start and the apps at
+    /// the left end and the clock and the rest on the right.
     Layout { Middle, Windows }
 );
 choice!(
@@ -215,6 +216,7 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    Start,
     Memory,
     Cpu,
     Gpu,
@@ -234,6 +236,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Start,
         Island::Memory,
         Island::Cpu,
         Island::Gpu,
@@ -251,9 +254,9 @@ impl Island {
     pub fn meter(self) -> bool {
         matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
     }
-    /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
+    /// The pill, the apps, Start and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Start | Island::Status)
     }
 }
 
@@ -668,11 +671,13 @@ impl Bar {
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
-        if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
+        let start_left = self.zone(Island::Start).is_none_or(|z| z == Zone::Left);
+        if self.left.iter().all(|i| *i == Island::Start) && start_left && self.right.iter().all(|i| *i == Island::ShowDesktop) {
             return Some(Layout::Middle);
         }
-        let at = [(Island::Apps, Zone::Left), (Island::Pill, Zone::Middle), (Island::Status, Zone::Right)];
-        let windows = self.left.iter().all(|i| *i == Island::Apps) && at.iter().any(|(i, _)| self.zone(*i).is_some()) && at.iter().all(|(i, z)| self.zone(*i).is_none_or(|x| x == *z));
+        let at = [(Island::Start, Zone::Left), (Island::Apps, Zone::Left), (Island::Pill, Zone::Middle), (Island::Status, Zone::Right)];
+        let left = self.left.iter().all(|i| matches!(i, Island::Start | Island::Apps));
+        let windows = left && at.iter().any(|(i, _)| self.zone(*i).is_some()) && at.iter().all(|(i, z)| self.zone(*i).is_none_or(|x| x == *z));
         windows.then_some(Layout::Windows)
     }
     /// Put the islands that are there into the places of a ready-made layout. Nothing changes if it is this one already.
@@ -686,11 +691,11 @@ impl Bar {
         let status = [Tray, Status].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
-                // As at the beginning: the limits come after the apps, all the others before the clock.
+                // As at the beginning: Start at the left end, the limits come after the apps, all the others before the clock.
                 let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps].into_iter().filter(is)).chain(widgets().filter(|i| *i == Ai));
-                (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
+                ([Start].into_iter().filter(is).collect(), row.collect(), [ShowDesktop].into_iter().filter(is).collect())
             }
-            Layout::Windows => ([Apps].into_iter().filter(is).collect(), [Pill].into_iter().filter(is).collect(), widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
+            Layout::Windows => ([Start, Apps].into_iter().filter(is).collect(), [Pill].into_iter().filter(is).collect(), widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
@@ -754,9 +759,13 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        // Start is an island of its own. A bar from before it was one gets it at its left end.
+        if !seen.contains(&Island::Start) {
+            self.left.insert(0, Island::Start);
+        }
         for s in self.screens.values_mut() {
-            // The pill is what comes out when the rest of the bar is hidden.
-            s.without.retain(|i| *i != Island::Pill);
+            // The pill is what comes out when the rest of the bar is hidden, and Start stays wherever the bar is.
+            s.without.retain(|i| *i != Island::Pill && *i != Island::Start);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
@@ -1138,7 +1147,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
-            left: vec![],
+            left: vec![Start],
             right: vec![],
             locked: false,
             all_screens: true,
@@ -1740,8 +1749,8 @@ mod tests {
     fn an_island_is_in_one_row_only() {
         use Island::*;
         let mut c = Config::parse("[bar]\nleft = ['disk', 'disk', 'tray']\nright = ['tray', 'status']\norder = ['disk', 'pill', 'status', 'apps', 'cpu']").bar;
-        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Disk, Tray][..], &[Pill, Apps, Cpu][..], &[Status][..]));
-        assert_eq!(c.islands().collect::<Vec<_>>(), [Disk, Tray, Pill, Apps, Cpu, Status]);
+        assert_eq!((&c.left[..], &c.order[..], &c.right[..]), (&[Start, Disk, Tray][..], &[Pill, Apps, Cpu][..], &[Status][..]));
+        assert_eq!(c.islands().collect::<Vec<_>>(), [Start, Disk, Tray, Pill, Apps, Cpu, Status]);
         c.put(Github, Some(Zone::Right));
         c.put(ShowDesktop, Some(Zone::Right));
         c.put(Memory, Some(Zone::Right));
@@ -1749,14 +1758,14 @@ mod tests {
         c.put(Disk, Some(Zone::Middle));
         c.put(Disk, Some(Zone::Middle));
         c.put(Cpu, None);
-        assert_eq!((&c.left[..], &c.order[..], c.zone(Cpu)), (&[Tray][..], &[Pill, Apps, Disk][..], None));
+        assert_eq!((&c.left[..], &c.order[..], c.zone(Cpu)), (&[Start, Tray][..], &[Pill, Apps, Disk][..], None));
         c.move_to(Pill, Zone::Left, None);
         c.move_to(Apps, Zone::Left, Some(Tray));
-        assert_eq!((&c.left[..], &c.order[..]), (&[Pill, Tray, Apps][..], &[Disk][..]));
-        // What the bar cannot do without comes back into the middle.
+        assert_eq!((&c.left[..], &c.order[..]), (&[Pill, Start, Tray, Apps][..], &[Disk][..]));
+        // What the bar cannot do without comes back: Start at the left end, the rest into the middle.
         c.left.clear();
         c.repair();
-        assert_eq!(c.order, [Pill, Disk, Apps]);
+        assert_eq!((&c.left[..], &c.order[..]), (&[Start][..], &[Pill, Disk, Apps][..]));
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
     }
@@ -1779,17 +1788,31 @@ mod tests {
         b.put(ShowDesktop, Some(Zone::Right));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Start, Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Start][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Start][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+    }
+    #[test]
+    fn start_comes_out_of_the_apps_on_an_older_bar() {
+        use Island::*;
+        // A bar from before Start had an island of its own: it goes to the left end.
+        let b = Config::parse("[bar]\norder = ['disk', 'status', 'pill', 'apps']").bar;
+        assert_eq!((&b.left[..], &b.order[..]), (&[Start][..], &[Disk, Status, Pill, Apps][..]));
+        // One that was laid out as in Windows keeps its apps at the left end, beside Start.
+        let b = Config::parse("[bar]\nleft = ['apps']\norder = ['pill']\nright = ['status']").bar;
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Start, Apps][..], &[Pill][..], &[Status][..]));
+        assert_eq!(b.layout(), Some(Layout::Windows));
+        // Even where a screen had left Start out, it stays with the bar.
+        let b = Config::parse("[bar.screens.tv]\nwithout = ['start']").bar;
+        assert!(b.screens.is_empty());
     }
     #[test]
     fn arranging_a_layout_keeps_hidden_islands_hidden() {
@@ -1798,19 +1821,19 @@ mod tests {
         let mut b = Bar::default();
         b.arrange(Layout::Windows);
         assert_eq!(b.layout(), Some(Layout::Windows));
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Status][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Start, Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Status][..]));
         b.arrange(Layout::Middle);
         assert_eq!(b.layout(), Some(Layout::Middle));
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Start][..], &[Disk, Memory, Cpu, Status, Pill, Apps, Ai][..], &[][..]));
 
         // Windows -> Middle -> Windows preserves hidden islands as well.
         b.arrange(Layout::Windows);
         b.put(Disk, None);
         b.put(Ai, None);
         b.arrange(Layout::Middle);
-        assert_eq!((b.layout(), &b.left[..], &b.order[..], &b.right[..]), (Some(Layout::Middle), &[][..], &[Memory, Cpu, Status, Pill, Apps][..], &[][..]));
+        assert_eq!((b.layout(), &b.left[..], &b.order[..], &b.right[..]), (Some(Layout::Middle), &[Start][..], &[Memory, Cpu, Status, Pill, Apps][..], &[][..]));
         b.arrange(Layout::Windows);
-        assert_eq!((b.layout(), &b.left[..], &b.order[..], &b.right[..]), (Some(Layout::Windows), &[Apps][..], &[Pill][..], &[Memory, Cpu, Status][..]));
+        assert_eq!((b.layout(), &b.left[..], &b.order[..], &b.right[..]), (Some(Layout::Windows), &[Start, Apps][..], &[Pill][..], &[Memory, Cpu, Status][..]));
 
         // Hiding Apps, Pill, Status, Tray, ShowDesktop, or widgets keeps them hidden and preserves layout classification.
         for hidden in [Apps, Pill, Status] {

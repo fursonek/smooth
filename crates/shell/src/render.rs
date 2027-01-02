@@ -856,17 +856,24 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
     });
     out
 }
-/// Where that would be opened from: its island, or one of the apps.
+/// Where that would be opened from: its island, or one of the apps. Start has an island of its own; if it has no button, its
+/// panel is drawn from the pill.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
-    let owner = overlay::panel_owner(w).filter(|_| *w != What::Start).unwrap_or(Island::Apps);
-    let r = layout::islands(st, sh, &mut ctx, None).into_iter().find(|i| i.0 == owner).map_or(Rect::default(), |i| i.1);
+    let owner = match overlay::panel_owner(w).filter(|_| *w != What::Start) {
+        Some(i) => i,
+        None if *w == What::Start => Island::Start,
+        None => Island::Apps,
+    };
+    let all = layout::islands(st, sh, &mut ctx, None);
+    let at = |i: Island| all.iter().find(|p| p.0 == i).map(|p| p.1);
+    let r = at(owner).or_else(|| if owner == Island::Start { at(Island::Pill) } else { None });
+    let Some(r) = r else { return Rect::default() };
     if owner != Island::Apps {
         return r;
     }
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let s = edge.seat(screen, r);
-    let n = if *w == What::Start { 0.0 } else { 2.0 };
-    edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
+    edge.place(screen, Seat { at: s.at + 5.0 + views::bar::SLOT, len: views::bar::SLOT, ..s })
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
