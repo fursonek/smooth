@@ -473,14 +473,20 @@ pub fn weather(link: &Link, t: &Town, air: bool) {
         link.send(Msg::Weather(turn, w))
     });
 }
-pub fn songs(link: &Link, key: String, url: String) {
+pub fn songs(link: &Link, key: String, url: String, duration: f64) {
     let link = link.clone();
     thread("lyrics", move || {
-        let found = match os::web::get(&url) {
+        let ask = |url: &str| match os::web::get(url) {
             Ok(j) => Some(lyrics::songs(&j)),
             Err(e) if os::web::missing(&e) => Some(vec![]),
             Err(_) => None,
         };
+        let found = ask(&url).and_then(|mut all| {
+            if lyrics::pick(&all, duration).is_none() {
+                all.extend(ask(&lyrics::address_of_length(&url, duration))?);
+            }
+            Some(all)
+        });
         link.send(Msg::Songs(key, found))
     });
 }

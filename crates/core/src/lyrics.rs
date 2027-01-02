@@ -93,14 +93,18 @@ pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
     let (artist, title) = title.split_once(" - ").filter(|(a, _)| name(a) == name(artist)).unwrap_or((artist, title));
     Some(format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&plain(title)), encode(artist.trim())))
 }
-/// The recordings in an answer that say when each line is sung.
+/// The same question for the recording of one length. A search gives only twenty, and those of a well-known song can all be of another.
+pub fn address_of_length(search: &str, duration: f64) -> String {
+    format!("{}&duration={duration:.0}", search.replacen("/api/search?", "/api/get?", 1))
+}
+/// The recordings in an answer that say when each line is sung. It is a list, or a single one when asked for a length.
 pub fn songs(json: &str) -> Vec<Song> {
     let v: Value = serde_json::from_str(json).unwrap_or_default();
     let song = |x: &Value| {
         let lines = parse(x["syncedLyrics"].as_str()?);
         (lines.len() > 1).then_some(Song { duration: x["duration"].as_f64()?, lines: lines.into() })
     };
-    v.as_array().into_iter().flatten().filter_map(song).collect()
+    v.as_array().map_or(std::slice::from_ref(&v), Vec::as_slice).iter().filter_map(song).collect()
 }
 /// The recording that is as long as what is playing. In another one the words would come at the wrong time.
 pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
@@ -174,5 +178,16 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!([199.0, 202.9, 210.0, 0.0].map(|d| pick(&s, d).map(|s| s.lines[0].text.as_str())), [Some("a"), Some("c"), None, None]);
         assert!(songs("<html>").is_empty());
+    }
+    #[test]
+    fn asks_for_the_length_when_the_search_has_only_others() {
+        let search = address("Don't Stop The Music", "Rihanna", 255.0).unwrap();
+        assert_eq!(address_of_length(&search, 255.4), "https://lrclib.net/api/get?track_name=Don%27t%20Stop%20The%20Music&artist_name=Rihanna&duration=255");
+        let mut s = songs(r#"[{"duration":267.0,"syncedLyrics":"[00:01.00]a\n[00:02.00]b"}]"#);
+        assert_eq!(pick(&s, 255.0), None);
+        // This answer is not a list.
+        s.extend(songs(r#"{"duration":256.0,"syncedLyrics":"[00:03.00]c\n[00:04.00]d"}"#));
+        assert_eq!(pick(&s, 255.0).map(|s| s.lines[0].text.as_str()), Some("c"));
+        assert!(songs(r#"{"statusCode":404,"name":"TrackNotFound"}"#).is_empty());
     }
 }

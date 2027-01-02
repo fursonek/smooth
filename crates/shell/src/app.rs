@@ -483,9 +483,9 @@ fn progress_moves(playing: bool, position: f64, duration: f64) -> bool {
     playing && duration > 0.0 && position < duration
 }
 
-/// What a song is remembered by.
+/// What a song is remembered by. Its length is a part of it, because other words are found for another recording.
 fn song_key(t: &media::Track) -> String {
-    format!("{}\n{}", t.title, lyrics::lookup_artist(&t.app, &t.artist))
+    format!("{}\n{}\n{:.0}", t.title, lyrics::lookup_artist(&t.app, &t.artist), t.duration)
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
@@ -2363,7 +2363,7 @@ impl App {
         }
         self.songs.insert(key.clone(), if url.is_some() { None } else { Some(vec![]) });
         if let Some(url) = url {
-            jobs::songs(&self.link, key, url);
+            jobs::songs(&self.link, key, url, t.duration);
         }
         self.lyrics();
     }
