@@ -83,6 +83,8 @@ pub enum Event {
     Badges(Badges),
     /// How far they are with something, by window.
     Progress(HashMap<isize, Progress>),
+    /// What the buttons of Explorer say, for programs that do not tell us.
+    Words(crate::heard::Said),
     /// An old-style balloon: icon owner, title, text.
     Balloon {
         hwnd: isize,
@@ -625,7 +627,7 @@ unsafe fn noted(bar: HWND) -> Option<HWND> {
     unsafe { foreign(GetPropW(bar, REAL)) }
 }
 /// Explorer's own list of tasks. It has a new one whenever it starts again.
-fn real_tasks() -> Option<HWND> {
+pub(crate) fn real_tasks() -> Option<HWND> {
     thread_local!(static KNOWN: Cell<isize> = const { Cell::new(0) });
     let known = hwnd(KNOWN.get());
     unsafe {
@@ -909,6 +911,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
+        let words = post.clone();
         HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), retired: vec![], calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
@@ -942,6 +945,7 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
+        crate::heard::start(Arc::new(move |w| words(Event::Words(w))));
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
         // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarButtonCreated")), WPARAM(0), LPARAM(0));
@@ -952,6 +956,7 @@ pub fn start(post: Post<Event>) {
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
         }
+        crate::heard::stop();
         if let Some(t) = tasks {
             LIST.store(0, Relaxed);
             let _ = DestroyWindow(t);

@@ -641,6 +641,8 @@ pub struct State {
     pub opened: Vec<isize>,
     /// What programs put on their taskbar buttons, by window.
     pub badges: HashMap<isize, Rc<Bitmap>>,
+    /// What is known of those that put nothing there.
+    pub heard: crate::badges::Heard,
     /// How far programs are with something, by window.
     pub progress: HashMap<isize, os::tray::Progress>,
     /// The numbers of apps from the Store.
@@ -874,6 +876,7 @@ impl State {
             agents: None,
             tasks: vec![],
             jumps: vec![],
+            heard: Default::default(),
             in_tray: false,
             order: vec![],
             taskbar_pins: vec![],
@@ -1450,7 +1453,7 @@ impl State {
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
         let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
-        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number)).or_else(|| self.waiting(t))
     }
     /// How far an app is with something; of several windows the one that will take longest. Less than one per
     /// cent is nothing to show: a program can say that it is at work and never get anywhere.

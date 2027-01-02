@@ -1130,7 +1130,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     if n < tasks.len() {
         f.add(SLOT, |ui, r| {
-            let alert = tasks[n..].iter().any(|t| st.alert(t));
+            let alert = tasks[n..].iter().any(|t| st.alert(t) || st.badge(t).is_some());
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(cell(r, edge, 36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });

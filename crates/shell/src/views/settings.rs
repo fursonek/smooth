@@ -428,6 +428,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.labels",
             "bar.jumps",
             "bar.badges",
+            "bar.counts",
             "bar.previews",
             "bar.peek",
             "switcher.place",
@@ -916,6 +917,19 @@ fn pill(l: &mut List) {
 fn apps(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    l.section(tr("Badges"));
+    l.toggle(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), cfg.bar.badges, |c| c.bar.badges ^= true);
+    if cfg.bar.badges && st.heard.off {
+        l.button(tr("Badges are switched off in the settings of Windows"), "", tr("Open settings"), Act::Url("ms-settings:taskbar".into()));
+    } else if cfg.bar.badges {
+        if cfg.reads_notifications() {
+            l.toggle(tr("Numbers from notifications"), tr("For apps that put no badge on their icon themselves"), cfg.bar.counts, |c| c.bar.counts ^= true);
+            if cfg.bar.counts && st.notes_denied {
+                l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
+            }
+        }
+        l.note(tr("Apps that were open before Smooth show their badges once they are started again."));
+    }
     l.section(tr("On the bar"));
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
     l.pick(tr("Several windows of an app"), "", picks!(cfg.bar.several, bar.several; tr("Next one") => Several::Next, tr("Show all") => Several::Show, tr("An icon each") => Several::Apart));
@@ -927,8 +941,6 @@ fn apps(l: &mut List) {
     l.amount(tr("Recently used apps"), &n.to_string(), n as f32 / Bar::RECENT_MAX as f32, Slide::Recent);
     l.toggle(tr("Recycle Bin"), tr("Behind the apps, to drop files on"), cfg.bar.recycle_bin, |c| c.bar.recycle_bin ^= true);
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
-    l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
-    l.toggle(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), cfg.bar.badges, |c| c.bar.badges ^= true);
     if cfg.bar.several != Several::Apart {
         let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
         l.pick(tr("Window previews"), tr("While pointing at an app"), which);

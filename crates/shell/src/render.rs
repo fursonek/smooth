@@ -144,6 +144,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "badges-off" => {
+            st.heard.off = true;
+            What::Settings(Page::Apps)
+        }
+        "bar-badges" | "apps-badges" => {
+            // Words Explorer has, a dot, and what the demo has anyway.
+            let app = |st: &State, i: usize| st.app_name(&st.tasks[i].id);
+            st.tasks[0].windows.push(2);
+            st.heard.words(vec![(app(st, 4), "128 unread".into()), (app(st, 2), "Unread messages".into())]);
+            return Some(if name == "bar-badges" { vec![] } else { vec![What::Widget(Island::Apps)] });
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);
