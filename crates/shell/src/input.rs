@@ -155,7 +155,7 @@ impl App {
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
             // Somebody else may use it as well.
             Ev::Keyboard(h, at) if self.keyboard == Some(h) => self.make_room(h, at),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, held) => self.key_down(k, held),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -1442,7 +1442,7 @@ impl App {
 
     // The keyboard.
 
-    fn key_down(&mut self, k: u16) {
+    fn key_down(&mut self, k: u16, held: bool) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if matches!(self.grab, Grab::Start { .. }) {
@@ -1498,7 +1498,7 @@ impl App {
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
                 if n > 0 {
-                    self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    self.st.selected = smooth_core::search::step(self.st.selected, n, k == VK_UP, held);
                     self.dirty |= topic::SEARCH;
                 }
                 return;
