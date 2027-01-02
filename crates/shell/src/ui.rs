@@ -60,6 +60,8 @@ pub mod g {
     pub const DISK: char = '\u{EDA2}';
     pub const USB: char = '\u{E88E}';
     pub const NETWORK: char = '\u{E968}';
+    pub const IN: char = '\u{E74B}';
+    pub const OUT: char = '\u{E74A}';
     pub const HOTSPOT: char = '\u{E88A}';
     pub const VPN: char = '\u{E705}';
     pub const AIRPLANE: char = '\u{E709}';

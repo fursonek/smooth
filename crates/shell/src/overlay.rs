@@ -61,7 +61,8 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    let home = |i| if i == Island::Memory && st.joined(st.monitor) { Island::Cpu } else { i };
+    panel_owner(w).filter(|_| !floats(st, w)).map(home)
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {

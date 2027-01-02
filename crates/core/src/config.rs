@@ -100,8 +100,8 @@ choice!(
     GpuShows { Load, Memory, Temperature }
 );
 choice!(
-    /// How much the meters say: all, a ring with one number, or only the number.
-    Meters { Full, Compact, Number }
+    /// How much the meters say: all, a ring with one number, only the number, or only the ring.
+    Meters { Full, Compact, Number, Ring }
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
@@ -525,6 +525,8 @@ pub struct Bar {
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub meters: Meters,
+    /// The processor and the memory share an island.
+    pub together: bool,
     pub disk: DiskShows,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
@@ -532,6 +534,11 @@ pub struct Bar {
     pub adapter: String,
     /// Speeds as those who sell connections tell them, in bits.
     pub bits: bool,
+    /// Only what comes in or only what goes out, whichever is more.
+    pub busier: bool,
+    /// What the connection can do, in megabits a second. 0: the fastest it has been.
+    pub most_down: u16,
+    pub most_up: u16,
     pub desktops: Desks,
     pub scrolling: Scrolling,
     pub gpu: GpuShows,
@@ -543,6 +550,8 @@ pub struct Bar {
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// Meters that say more or less than the others.
+    pub forms: BTreeMap<Island, Meters>,
     /// The profiles of browsers among the pins and `hidden_apps`, for when they have no window to ask.
     pub profiles: BTreeMap<String, Profile>,
     /// Start follows the bar until its first edit.
@@ -639,6 +648,22 @@ impl Bar {
     /// Every island that is switched on, from left to right.
     pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
         Self::ZONES.into_iter().flat_map(|z| self.row(z).iter().copied())
+    }
+    /// How much a meter says. On an upright bar there is only room for a ring.
+    pub fn form(&self, i: Island) -> Meters {
+        match self.forms.get(&i).copied().unwrap_or(self.meters) {
+            Meters::Ring => Meters::Ring,
+            _ if self.edge.upright() => Meters::Compact,
+            f => f,
+        }
+    }
+    /// Let one meter say that much. What it has in common with the others is not written down.
+    pub fn set_form(&mut self, i: Island, f: Meters) {
+        if f == self.meters {
+            self.forms.remove(&i);
+        } else {
+            self.forms.insert(i, f);
+        }
     }
     /// Which row an island is in, if it is on the bar at all.
     pub fn zone(&self, i: Island) -> Option<Zone> {
@@ -834,6 +859,8 @@ impl Bar {
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
+    /// Connections as they are sold, in megabits a second. 0 is for one that nobody has told.
+    pub const LINES: [u16; 17] = [0, 2, 5, 10, 16, 25, 50, 75, 100, 150, 200, 250, 300, 500, 750, 1000, 2500];
 
     /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
     /// are so high that hardly an island would keep its place.
@@ -1170,10 +1197,14 @@ impl Default for Bar {
             previews: Previews::Always,
             peek: false,
             meters: Meters::Full,
+            together: false,
             disk: DiskShows::Free,
             drive: String::new(),
             adapter: String::new(),
             bits: false,
+            busier: false,
+            most_down: 0,
+            most_up: 0,
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
             gpu: GpuShows::Load,
@@ -1182,6 +1213,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
+            forms: BTreeMap::new(),
             start_button: StartButton::Smooth,
             profiles: BTreeMap::new(),
             start_pins: None,
@@ -1501,6 +1533,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_meter_can_say_as_much_as_it_should() {
+        let mut b = Config::parse("[bar]\nmeters = 'compact'\n[bar.forms]\ncpu = 'ring'\nnetwork = 'full'\n").bar;
+        assert_eq!([Island::Cpu, Island::Memory, Island::Network].map(|i| b.form(i)), [Meters::Ring, Meters::Compact, Meters::Full]);
+        b.set_form(Island::Cpu, Meters::Compact);
+        b.set_form(Island::Memory, Meters::Number);
+        assert_eq!(b.forms, [(Island::Memory, Meters::Number), (Island::Network, Meters::Full)].into(), "one like the others follows them");
+        b.edge = Edge::Left;
+        assert_eq!((b.form(Island::Memory), b.form(Island::Network)), (Meters::Compact, Meters::Compact));
+        b.set_form(Island::Disk, Meters::Ring);
+        assert_eq!(b.form(Island::Disk), Meters::Ring, "a ring is as narrow as an upright bar");
+        let text = Config { bar: b.clone(), ..Default::default() }.text().unwrap();
+        assert_eq!(Config::parse(&text).bar.forms, b.forms);
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();
