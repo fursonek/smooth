@@ -367,11 +367,12 @@ pub fn curve(ui: &Ui, r: Rect, loads: &std::collections::VecDeque<f32>, n: usize
     ui.p.chart(r, &all, width, load_color(&ui.c, last), true);
 }
 
+/// Each asks for its colours, so that it is painted once and then kept.
 pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
     match s {
         Sky::Clear if day => "☀️",
-        Sky::Clear => "🌙",
-        Sky::Partly if day => "⛅",
+        Sky::Clear => "🌙\u{fe0f}",
+        Sky::Partly if day => "⛅\u{fe0f}",
         Sky::Partly | Sky::Cloudy => "☁️",
         Sky::Fog => "🌫️",
         Sky::Rain => "🌧️",

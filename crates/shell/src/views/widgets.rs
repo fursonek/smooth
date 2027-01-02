@@ -937,6 +937,29 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_weather_sign_looks_like_a_painted_one() {
+        use windows::Win32::System::WinRT::*;
+        // The compositor wants one on its thread.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        for sky in [Sky::Clear, Sky::Partly, Sky::Cloudy, Sky::Fog, Sky::Rain, Sky::Snow, Sky::Storm] {
+            for (day, size, scale) in [true, false].into_iter().flat_map(|day| [(day, 17.0, 1.0), (day, 17.0, 1.25), (day, 42.0, 1.5), (day, 14.0, 2.0)]) {
+                let style = Ui::style(size, 400, smooth_core::color::rgb(0xffffff), smooth_compose::Align::Left);
+                let sign = sky_glyph(sky, day);
+                // The same with a space behind it is an ordinary text. The line it stands on goes to another pixel on the way down.
+                let other = format!("{sign} ");
+                // While something on the screen is painted, too.
+                gfx.layer().unwrap().paint(80.0, 70.0, scale, |p| p.text(sign, p.area(), style)).unwrap();
+                for top in [0.0, 0.3, 0.6, 1.2, 1.9] {
+                    let paint = |s: &str| gfx.offscreen(180, 160, scale, |p| p.text(s, rect(0.0, top, 80.0, 70.0), style)).unwrap();
+                    let (kept, painted) = (paint(sign), paint(&other));
+                    assert!(kept == painted && kept.iter().any(|b| *b > 0), "{sky:?} at {top}, size {size}");
+                }
+            }
+        }
+    }
+    #[test]
     fn minimized_windows_have_a_picture_too_unless_they_play() {
         use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
