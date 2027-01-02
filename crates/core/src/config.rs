@@ -749,14 +749,10 @@ impl Bar {
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
             self.row_mut(z).retain(|i| seen.insert(*i));
         }
-        for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+        for (must, at) in [(Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
             }
-        }
-        for s in self.screens.values_mut() {
-            // The pill is what comes out when the rest of the bar is hidden.
-            s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
@@ -1756,7 +1752,7 @@ mod tests {
         // What the bar cannot do without comes back into the middle.
         c.left.clear();
         c.repair();
-        assert_eq!(c.order, [Pill, Disk, Apps]);
+        assert_eq!(c.order, [Disk, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
     }
@@ -1868,7 +1864,7 @@ mod tests {
         let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         c.bar.hide = Hide::Never;
         assert_eq!((c.bar.hide_on("tv"), c.bar.hide_on("desk"), c.bar.hide_on("new")), (Hide::Always, Hide::Never, Hide::Never));
-        assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, true, true));
+        assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, false, true));
         c.bar.on_screen("tv", |s| s.hide = None);
         assert!(!c.bar.screens.contains_key("tv"));
         c.bar.reset_layout();
@@ -1925,7 +1921,7 @@ mod tests {
     fn one_bad_value_costs_one_value() {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", 100.0));
-        for must in [Island::Pill, Island::Apps, Island::Status] {
+        for must in [Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
@@ -1981,5 +1977,14 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn the_pill_can_be_turned_off() {
+        let mut c = Config::default();
+        c.bar.put(Island::Pill, None);
+        c.repair();
+        assert_eq!(c.bar.zone(Island::Pill), None);
+        let reparsed = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(reparsed.bar.zone(Island::Pill), None);
     }
 }
