@@ -467,6 +467,7 @@ Top = Üleval
 Distance from the edge = Kaugus servast
 Background behind the bar = Taust riba taga
 One strip of glass from side to side = Üks klaasriba servast servani
+Dock = Dock
 When maximised = Maksimeeritud aknaga
 On every screen = Igal ekraanil
 Open apps = Avatud rakendused

@@ -469,6 +469,7 @@ Top = Augšā
 Distance from the edge = Attālums no malas
 Background behind the bar = Fons aiz joslas
 One strip of glass from side to side = Viena stikla josla no malas līdz malai
+Dock = Dock
 When maximised = Ar maksimizētu logu
 On every screen = Katrā ekrānā
 Open apps = Atvērtās lietotnes

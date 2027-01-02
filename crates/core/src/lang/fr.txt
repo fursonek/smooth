@@ -469,6 +469,7 @@ Top = Haut
 Distance from the edge = Distance du bord
 Background behind the bar = Arrière-plan derrière la barre
 One strip of glass from side to side = Une bande de verre d'un bord à l'autre
+Dock = Dock
 When maximised = Si agrandi
 On every screen = Sur tous les écrans
 Open apps = Applications ouvertes

@@ -472,6 +472,7 @@ Top = Em cima
 Distance from the edge = Distância da borda
 Background behind the bar = Fundo atrás da barra
 One strip of glass from side to side = Uma faixa de vidro de um lado ao outro
+Dock = Dock
 When maximised = Ao maximizar
 On every screen = Em todas as telas
 Open apps = Aplicativos abertos

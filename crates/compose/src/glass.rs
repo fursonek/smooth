@@ -386,9 +386,9 @@ impl Glass {
         let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
     }
-    /// It ends where windows begin, so it throws no shadow on them.
-    pub fn flat(&self) -> Result<()> {
-        self.shadow.SetIsVisible(false)
+    /// A piece that ends where windows begin throws no shadow on them.
+    pub fn flat(&self, on: bool) -> Result<()> {
+        self.shadow.SetIsVisible(!on)
     }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {

@@ -464,6 +464,7 @@ Top = Felül
 Distance from the edge = Távolság a széltől
 Background behind the bar = Háttér a sáv mögött
 One strip of glass from side to side = Egyetlen üvegsáv széltől szélig
+Dock = Dock
 When maximised = Teljes méretnél
 On every screen = Minden képernyőn
 Open apps = Nyitott alkalmazások

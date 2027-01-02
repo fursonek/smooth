@@ -470,6 +470,7 @@ Top = Trên cùng
 Distance from the edge = Khoảng cách từ mép
 Background behind the bar = Nền phía sau thanh
 One strip of glass from side to side = Một dải kính chạy suốt chiều ngang
+Dock = Dock
 When maximised = Khi phóng to
 On every screen = Trên mọi màn hình
 Open apps = Ứng dụng đang mở

@@ -466,6 +466,7 @@ Top = Atas
 Distance from the edge = Jarak dari tepi
 Background behind the bar = Latar di belakang bilah
 One strip of glass from side to side = Satu lajur kaca dari sisi ke sisi
+Dock = Dock
 When maximised = Saat dimaksimalkan
 On every screen = Di setiap layar
 Open apps = Aplikasi terbuka

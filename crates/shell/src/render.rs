@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize, Zone};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -173,6 +173,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "bar-strip" | "bar-windows-strip" => {
             pick(st, name.strip_suffix("-strip")?);
             st.cfg.bar.backing = Backing::Always;
+            return Some(vec![]);
+        }
+        "bar-dock" => {
+            st.cfg.bar.backing = Backing::Dock;
             return Some(vec![]);
         }
         "bar-airplane" | "bar-charging" | "bar-saver" | "bar-low" => {
@@ -906,10 +910,16 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     Edge::Right => (w - ctx.w, 0.0),
                     Edge::Top | Edge::Left => (0.0, 0.0),
                 };
+                let dock = (st.cfg.bar.backing == Backing::Dock).then(|| layout::dock(st, ctx, &all, None)).flatten();
+                if let Some(d) = dock {
+                    let (r, round) = layout::dock_shape(st, ctx, d);
+                    glass(p, st, r.offset(cut.0, cut.1), round);
+                }
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
+                    let lies = whole || dock.is_some() && st.cfg.bar.zone(*i) == Some(Zone::Middle);
+                    if !lies || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);

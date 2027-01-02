@@ -468,6 +468,7 @@ Top = Угорі
 Distance from the edge = Відстань від краю
 Background behind the bar = Тло за панеллю
 One strip of glass from side to side = Смуга скла на всю ширину
+Dock = Dock
 When maximised = Коли вікно розгорнуто
 On every screen = На кожному екрані
 Open apps = Відкриті програми

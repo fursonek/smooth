@@ -469,6 +469,7 @@ Top = Hore
 Distance from the edge = Vzdialenosť od okraja
 Background behind the bar = Pozadie za lištou
 One strip of glass from side to side = Jeden pás skla od kraja po kraj
+Dock = Dock
 When maximised = Pri maximalizácii
 On every screen = Na každej obrazovke
 Open apps = Otvorené aplikácie
