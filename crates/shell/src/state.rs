@@ -310,10 +310,13 @@ pub enum Act {
     Paste(u64),
     StashCopy(u64),
     StashPin(u64),
+    StashToggle(u64),
     StashDelete(u64),
     StashClear,
     /// Only what the list shows.
     ClipsClear,
+    /// Only the items selected in the clipboard list.
+    ClipsDeletePicked,
     /// Copy the words in a picture.
     Words(String),
     /// Look at what is selected in the list with all the room there is, or go back to the list.
@@ -758,6 +761,7 @@ pub struct State {
     pub pin_drag: Option<smooth_core::start::Drag>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
+    pub clips_picked: Vec<u64>,
     pub sort: Sort,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
@@ -953,6 +957,7 @@ impl State {
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],
+            clips_picked: vec![],
             sort: Sort::All,
             selected: 0,
             peek: false,
@@ -1097,6 +1102,20 @@ impl State {
     pub fn newest(&self) -> usize {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
         self.clips.iter().position(|id| !kept(id)).filter(|_| self.query(Field::Clips).trim().is_empty()).unwrap_or(0)
+    }
+    pub fn clip_picked(&self, id: u64) -> bool {
+        self.clips_picked.contains(&id)
+    }
+    pub fn toggle_clip(&mut self, id: u64) {
+        if self.stash.get(id).is_none_or(|i| i.pinned) {
+            self.clips_picked.retain(|&x| x != id);
+            return;
+        }
+        if let Some(pos) = self.clips_picked.iter().position(|&x| x == id) {
+            self.clips_picked.remove(pos);
+        } else {
+            self.clips_picked.push(id);
+        }
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
@@ -1519,6 +1538,25 @@ impl State {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_batch_selection_skips_pinned_and_toggles() {
+        use smooth_core::stash::StashKind;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.stash.push(StashKind::Text("one".into()), 1, None);
+        st.stash.push(StashKind::Text("two".into()), 2, None);
+        let id1 = st.stash.items[1].id;
+        let id2 = st.stash.items[0].id;
+        st.stash.items[0].pinned = true;
+
+        st.toggle_clip(id1);
+        st.toggle_clip(id2);
+        assert!(st.clip_picked(id1));
+        assert!(!st.clip_picked(id2), "pinned items cannot be picked for batch delete");
+
+        st.toggle_clip(id1);
+        assert!(!st.clip_picked(id1));
+    }
     fn with(apps: Vec<os::apps::App>) -> State {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;

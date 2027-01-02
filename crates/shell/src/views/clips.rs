@@ -38,15 +38,27 @@ pub fn draw(ui: &mut Ui) {
     top.cut_right(10.0);
     // What is kept for good stays, so there has to be something else to clear. Next to a single one, large, it would not be clear what goes.
     if !st.peek && st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
-        let b = top.cut_left(TOP);
+        let picked = st.clips_picked.len();
+        let b = top.cut_left(if picked > 0 { TOP + 22.0 } else { TOP });
         top.cut_left(10.0);
         // The shape of the field it stands next to.
-        ui.plate(b, 14.0, c.well);
-        ui.p.icon(g::DELETE, b, 16.0, c.dim);
-        let all = st.sort == Sort::All && st.draft(Field::Clips).trim().is_empty();
-        let clear = if all { tr("Clear everything") } else { tr("Delete what is shown") };
+        ui.plate(b, 14.0, if picked > 0 { c.bad.alpha(0.18) } else { c.well });
+        let (label, act, icon_color) = if picked > 0 {
+            (format!("{} ({picked})", tr("Delete")), Act::ClipsDeletePicked, c.bad)
+        } else {
+            let all = st.sort == Sort::All && st.draft(Field::Clips).trim().is_empty();
+            let clear = if all { tr("Clear everything") } else { tr("Delete what is shown") };
+            (clear.to_string(), Act::ClipsClear, c.dim)
+        };
+        if picked > 0 {
+            let mut r = b.inset(10.0, 0.0);
+            ui.p.icon(g::DELETE, r.cut_left(18.0), 15.0, icon_color);
+            ui.center(&picked.to_string(), r, 12.5, 600, icon_color);
+        } else {
+            ui.p.icon(g::DELETE, b, 16.0, icon_color);
+        }
         // Without words on it, it says them when pointed at.
-        ui.spot(b, clear, 14.0, Act::ClipsClear).tip = Some(clear.to_string());
+        ui.spot(b, &label, 14.0, act).tip = Some(label.clone());
     }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
@@ -150,7 +162,9 @@ pub fn body(ui: &mut Ui) {
 }
 
 /// Room at the end of the chosen row for what can be done with it.
-const ACTIONS: f32 = 3.0 * 32.0 + 6.0;
+fn actions_width(i: &StashItem) -> f32 {
+    (if i.pinned { 3.0 } else { 4.0 }) * 32.0 + 6.0
+}
 /// What can be done with the chosen row without going to the other side for it.
 fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
     let mut r = q.inset(10.0, 0.0);
@@ -158,6 +172,14 @@ fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
     // From the right, in the order they have next to the big button.
     for (glyph, label, act) in [(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), (pin.0, pin.1, Act::StashPin(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))] {
         ui.icon_button(r.cut_right(32.0).center(30.0, 30.0), glyph, label, act).tip = Some(label.into());
+    }
+    if !i.pinned {
+        let picked = ui.st.clip_picked(i.id);
+        let spot = r.cut_right(32.0).center(30.0, 30.0);
+        if picked {
+            ui.plate(spot, 8.0, ui.c.accent.alpha(0.22));
+        }
+        ui.icon_button(spot, g::CHECK, tr("Delete"), Act::StashToggle(i.id));
     }
 }
 
@@ -185,7 +207,9 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     r.cut_left(12.0);
     r.cut_right(5.0);
     if n == st.selected {
-        r.cut_right(ACTIONS);
+        r.cut_right(actions_width(i));
+    } else if st.clip_picked(i.id) {
+        ui.p.icon(g::CHECK, r.cut_right(20.0), 12.0, c.accent);
     } else if i.pinned {
         ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
     }
@@ -208,6 +232,10 @@ fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
         let b = rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0);
         ui.p.fill(b, 10.0, c.accent);
         ui.p.icon(g::PIN, b, 10.0, c.on_accent);
+    } else if st.clip_picked(i.id) {
+        let b = rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0);
+        ui.p.fill(b, 10.0, c.accent);
+        ui.p.icon(g::CHECK, b, 10.0, c.on_accent);
     }
     let when = ago(st, i.at);
     let w = ui.p.measure(&when, 11.0, 400) + 3.0;

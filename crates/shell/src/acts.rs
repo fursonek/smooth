@@ -405,19 +405,34 @@ impl App {
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
                     i.pinned ^= true;
+                    if i.pinned {
+                        self.st.clips_picked.retain(|&x| x != id);
+                    }
                 }
                 self.forget_pictures(vec![]);
             }
+            Act::StashToggle(id) => {
+                self.st.toggle_clip(id);
+                self.dirty |= topic::VIEW;
+            }
             Act::StashDelete(id) => {
+                self.st.clips_picked.retain(|&x| x != id);
                 let gone = self.st.stash.remove(id);
                 self.forget_pictures(gone);
             }
             Act::StashClear => {
+                self.st.clips_picked.clear();
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
             }
             Act::ClipsClear => {
+                self.st.clips_picked.clear();
                 let gone = self.st.stash.clear_those(&self.st.clips);
+                self.forget_pictures(gone);
+            }
+            Act::ClipsDeletePicked => {
+                let ids = std::mem::take(&mut self.st.clips_picked);
+                let gone = self.st.stash.clear_those(&ids);
                 self.forget_pictures(gone);
             }
             Act::TodoDone(i) => {

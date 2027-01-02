@@ -200,6 +200,7 @@ impl App {
         let on = st.clips.get(st.selected).copied();
         let q = st.query(Field::Clips).into_owned();
         st.clips = st.stash.find(&q, st.sort);
+        st.clips_picked.retain(|id| st.clips.contains(id) && st.stash.get(*id).is_some_and(|i| !i.pinned));
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
         self.dirty |= topic::LISTS;
@@ -212,6 +213,7 @@ impl App {
     }
     pub fn sort_clips(&mut self, s: Sort) {
         self.st.sort = s;
+        self.st.clips_picked.clear();
         self.first_clip();
     }
     pub fn peek(&mut self) {
@@ -274,10 +276,17 @@ impl App {
                     VK_RETURN if ctrl => Act::StashCopy(id),
                     VK_RETURN => Act::Paste(id),
                     VK_P if ctrl => Act::StashPin(id),
+                    VK_SPACE if ctrl => Act::StashToggle(id),
                     VK_SPACE if !ctrl && self.st.query(Field::Clips).is_empty() => Act::Peek,
                     // These belong to the text of the search as long as they can do something there.
                     VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
-                    VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
+                    VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => {
+                        if self.st.clips_picked.is_empty() {
+                            Act::StashDelete(id)
+                        } else {
+                            Act::ClipsDeletePicked
+                        }
+                    }
                     _ => return false,
                 };
                 // Not also a character for the search.

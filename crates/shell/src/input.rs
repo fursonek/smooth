@@ -1474,6 +1474,11 @@ impl App {
                 return self.show_folder(None);
             }
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
+            VK_ESCAPE if !self.st.clips_picked.is_empty() && self.panel() == Some(&What::Clips) => {
+                self.st.clips_picked.clear();
+                self.dirty |= topic::VIEW;
+                return;
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.query(f).is_empty() && live_field(f) => {
