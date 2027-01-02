@@ -680,6 +680,7 @@ impl App {
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
+        crate::turzx::start(&a.st.cfg);
         Ok(a)
     }
 
@@ -2125,6 +2126,7 @@ impl App {
                     c.bar.start_button = StartButton::Picture;
                 }
             }),
+            Msg::TurzxBackground(path) => self.set(move |c| c.turzx.background = path.clone()),
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
             Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
@@ -3859,6 +3861,15 @@ impl App {
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
         }
+        if was.turzx != now.turzx
+            || was.weather != now.weather
+            || was.bar.adapter != now.bar.adapter
+            || was.bar.card != now.bar.card
+            || was.bar.drive != now.bar.drive
+            || was.general.language != now.general.language
+        {
+            crate::turzx::update(&now);
+        }
         self.dirty = topic::ALL;
     }
 
@@ -3955,6 +3966,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        crate::turzx::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
         self.screens.clear();

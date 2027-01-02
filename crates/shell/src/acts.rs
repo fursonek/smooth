@@ -277,6 +277,10 @@ impl App {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
             }
+            Act::TurzxBackground => {
+                self.close(false);
+                jobs::choose_turzx_background(&self.link);
+            }
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),

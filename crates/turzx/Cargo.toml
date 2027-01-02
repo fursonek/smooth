@@ -1,0 +1,14 @@
+[package]
+name = "smooth-turzx"
+description = "Native telemetry display for a TURZX (Turing Smart Screen) USB display"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+smooth-core.workspace = true
+smooth-platform.workspace = true
+windows.workspace = true
+windows-core.workspace = true
