@@ -277,6 +277,8 @@ pub struct Ui<'a, 'p> {
     pub c: Palette,
     pub out: Out,
     pub ctx: Ctx,
+    /// The edge this surface stands on. One screen can keep islands on two edges now.
+    pub edge: smooth_core::config::Edge,
 }
 
 /// What depends on the screen the view is on.
@@ -299,7 +301,7 @@ pub enum Kind {
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         p.mirror(st.rtl);
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, edge: st.cfg.bar.edge }
     }
     /// What the view declared, where it really is on the page. Until then all places count from the side where one begins to
     /// read; whoever paints afterwards means the real ones too.

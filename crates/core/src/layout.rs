@@ -129,6 +129,60 @@ pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32) 
     out
 }
 
+/// The rows of a bar whose pill stays exactly in the middle of the screen. The islands in the middle row before the pill
+/// stay to its left and those after it to its right; one that no longer fits between the pill and an end row is left out
+/// instead of moving the pill. End rows keep their places.
+pub fn centred_pill<K: Copy>((left, right): (&[Item<K>], &[Item<K>]), (before, after): (&[Item<K>], &[Item<K>]), pill: Item<K>, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut out = Vec::with_capacity(left.len() + before.len() + 1 + after.len() + right.len());
+    let mut x = margin;
+    for i in left {
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    let left_end = x;
+    let right_start = if right.is_empty() { width - margin } else { (width - margin - right.iter().map(|i| i.w).sum::<f32>() - gap * (right.len() - 1) as f32).max(margin) };
+    let pill_x = ((width - pill.w) / 2.0).round();
+    // Keep the neighbours nearest the pill; the ones further out give way.
+    let room_before = (pill_x - gap - left_end).max(0.0);
+    let mut keep_before = before.len();
+    let mut extent = 0.0;
+    while keep_before > 0 {
+        let i = before[keep_before - 1];
+        let add = i.w + if keep_before < before.len() { gap } else { 0.0 };
+        if extent + add > room_before + 0.001 {
+            break;
+        }
+        extent += add;
+        keep_before -= 1;
+    }
+    let mut x = pill_x - gap - extent;
+    for i in &before[keep_before..] {
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    out.push(Placed { kind: pill.kind, x: pill_x, w: pill.w });
+    let start_after = pill_x + pill.w + gap;
+    let boundary = if right.is_empty() { width - margin } else { right_start - gap };
+    let room_after = (boundary - start_after).max(0.0);
+    let mut x = start_after;
+    let mut extent = 0.0;
+    for (n, i) in after.iter().enumerate() {
+        let add = i.w + if n > 0 { gap } else { 0.0 };
+        if extent + add > room_after + 0.001 {
+            break;
+        }
+        extent += add;
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    let mut x = right_start;
+    for i in right {
+        out.push(Placed { kind: i.kind, x, w: i.w });
+        x += i.w + gap;
+    }
+    out
+}
+
 /// Where a dragged island belongs, held with its middle at `x`: of all the places it could have, the one closest to
 /// that. `parts` are the rows without it, `now` is where it was, and so is the answer: which row, and which number in it.
 /// What the bar looks like in the meantime plays no part, so nothing can jump to and fro.
@@ -400,6 +454,25 @@ mod tests {
                 assert!((p[0].x - (w - last.x - last.w)).abs() <= 1.0, "{p:?}");
             }
         }
+    }
+    #[test]
+    fn a_pill_kept_in_the_middle_never_moves_for_its_neighbours() {
+        let (l, before, pill, after, r) = ([it('d', 100.0)], [it('s', 160.0), it('x', 90.0)], it('p', 200.0), [it('a', 120.0), it('i', 80.0)], [it('t', 60.0), it('c', 140.0)]);
+        let p = centred_pill((&l, &r), (&before, &after), pill, 1920.0, 8.0, 8.0);
+        assert_eq!(names(&p), "dsxpaitc");
+        let pill_x = p.iter().find(|q| q.kind == 'p').unwrap().x;
+        assert_eq!(pill_x, 860.0, "the pill is exactly centred");
+        // Everything next to the pill keeps its gap, and the ends stay at the edges.
+        assert!(p[1..6].windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3), "{p:?}");
+        assert!(p[6..8].windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3), "{p:?}");
+        assert_eq!((p[0].x, p.last().unwrap().x + p.last().unwrap().w), (8.0, 1912.0));
+        // Too little room on one side: what lies furthest from the pill is left out first.
+        let p = centred_pill((&l, &r), (&before, &after), pill, 920.0, 8.0, 8.0);
+        assert_eq!(p.iter().find(|q| q.kind == 'p').unwrap().x, (920.0 - 200.0) / 2.0);
+        assert!(p.iter().any(|q| q.kind == 'x'));
+        assert!(!p.iter().any(|q| q.kind == 's'));
+        assert!(!p.iter().any(|q| q.kind == 'i'));
+        assert!(p.iter().any(|q| q.kind == 'a'));
     }
     #[test]
     fn the_rows_at_the_ends_stay_there() {

@@ -40,17 +40,19 @@ struct Flow<'u, 'a, 'p> {
     x: f32,
     h: f32,
     down: bool,
+    edge: Edge,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
-        let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
+        let edge = st.cfg.bar.edge_of(i);
+        let down = edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
         let h = match i {
             Island::Pill if down => PILL_H,
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
-        Flow { ui, sh, c: st.pal, x: 0.0, h, down }
+        Flow { ui, sh, c: st.pal, x: 0.0, h, down, edge }
     }
     fn size(&self) -> (f32, f32) {
         if self.down {
@@ -114,13 +116,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true, edge: st.cfg.bar.edge };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false, edge: st.cfg.bar.edge };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
@@ -132,7 +134,7 @@ pub fn pill_height(st: &State, monitor: isize) -> f32 {
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx) = (ui.st, ui.ctx);
-    let (sh, upright) = (ui.p.shared(), st.cfg.bar.edge.upright());
+    let (sh, upright) = (ui.p.shared(), ui.edge.upright());
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), (a.w, a.h)), whole.1);
@@ -492,14 +494,14 @@ pub fn status(st: &State) -> Vec<String> {
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
-fn pinned_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
-    let (pins, slots) = (st.tray_pins(), ((st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
+fn pinned_tray(st: &State, ctx: Ctx, edge: Edge) -> (Vec<usize>, usize) {
+    let (pins, slots) = (st.tray_pins(), ((edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
     let visible = if pins.len() > slots && !st.cfg.bar.tray_arrow { slots - 1 } else { pins.len().min(slots) };
     (pins, visible)
 }
 /// What is behind the arrow.
 pub fn other_tray(st: &State, ctx: Ctx) -> Vec<usize> {
-    let (pins, visible) = pinned_tray(st, ctx);
+    let (pins, visible) = pinned_tray(st, ctx, st.cfg.bar.edge);
     let mut all = if st.cfg.bar.tray_arrow { st.tray_icons() } else { vec![] };
     all.retain(|i| !pins[..visible].contains(i));
     all
@@ -507,10 +509,10 @@ pub fn other_tray(st: &State, ctx: Ctx) -> Vec<usize> {
 
 /// The edge of the screen the bar is at, for what is painted: in a language that is read from right to left the painter turns
 /// both sides around, but an upright bar stays where it is.
-fn edge(st: &State) -> Edge {
-    match st.cfg.bar.edge {
-        Edge::Left if st.rtl => Edge::Right,
-        Edge::Right if st.rtl => Edge::Left,
+fn oriented(edge: Edge, rtl: bool) -> Edge {
+    match edge {
+        Edge::Left if rtl => Edge::Right,
+        Edge::Right if rtl => Edge::Left,
         e => e,
     }
 }
@@ -521,12 +523,16 @@ fn cell(slot: Rect, edge: Edge, long: f32, deep: f32) -> Rect {
 }
 
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let ((pins, visible), arrow) = (pinned_tray(st, ctx), st.cfg.bar.tray_arrow);
-    let others = !other_tray(st, ctx).is_empty();
+    let edge = f.edge;
+    let ((pins, visible), arrow) = (pinned_tray(st, ctx, edge), st.cfg.bar.tray_arrow);
+    let mut all = if arrow { st.tray_icons() } else { vec![] };
+    let (pins_only, visible_pins) = (pins.clone(), visible);
+    all.retain(|i| !pins_only[..visible_pins].contains(i));
+    let others = !all.is_empty();
     if pins.is_empty() && !others {
         return;
     }
-    let edge = edge(st);
+    let edge = oriented(edge, st.rtl);
     f.gap(5.0);
     if others {
         f.add(28.0, |ui, r| {
@@ -1028,7 +1034,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (c, edge) = (f.c, edge(st));
+    let (c, edge) = (f.c, oriented(f.edge, st.rtl));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);
@@ -1240,7 +1246,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     // From an upright bar it comes out over the windows, where nobody has a place to keep.
     let free = level && st.pill_lies(ctx.monitor);
     let wide = if !free && (level || matches!(now, Pill::Keyboard | Pill::Hint)) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
+        let mut below = Flow { ui: None, sh: f.sh, c: f.c, edge: f.edge, x: 0.0, h: f.h, down: false };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {

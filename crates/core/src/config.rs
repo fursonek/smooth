@@ -11,7 +11,7 @@ use std::path::Path;
 macro_rules! choice {
     ($(#[$m:meta])* $n:ident { $($v:ident),+ }) => {
         $(#[$m])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
         #[serde(rename_all = "kebab-case")]
         pub enum $n { #[default] $($v),+ }
         impl $n { pub const ALL: &'static [$n] = &[$($n::$v),+]; }
@@ -472,6 +472,13 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Islands that are not on the edge the bar starts on. Only the top and the bottom can be mixed; `edge` stays the
+    /// default for every island that is not named here.
+    pub edges: BTreeMap<Island, Edge>,
+    /// The pill stays exactly in the middle of the screen, whatever else is on its row.
+    pub pill_center: bool,
+    /// How islands hide when there is more than one edge. The top and the bottom are separate.
+    pub hide_edges: BTreeMap<Edge, Hide>,
     /// The islands in the middle, and those at the two ends of the screen, each from left to right. None is there twice.
     pub order: Vec<Island>,
     pub left: Vec<Island>,
@@ -614,7 +621,46 @@ impl Bar {
         }
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
-        self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+        self.hide_on_edge(screen, self.edge)
+    }
+    /// When the islands of that edge leave on that screen. A screen of its own still overrides all edges, as before.
+    pub fn hide_on_edge(&self, screen: &str, edge: Edge) -> Hide {
+        if let Some(hide) = self.screens.get(screen).and_then(|s| s.hide) {
+            return hide;
+        }
+        if !self.edge.upright() {
+            if let Some(hide) = self.hide_edges.get(&edge) {
+                return *hide;
+            }
+        }
+        self.hide
+    }
+    /// Which edge an island is on. The left and right edges stay whole; only the top and bottom can differ.
+    pub fn edge_of(&self, i: Island) -> Edge {
+        if self.edge.upright() {
+            return self.edge;
+        }
+        self.edges.get(&i).copied().filter(|e| !e.upright()).unwrap_or(self.edge)
+    }
+    /// The edges that actually carry an island, from top to bottom and left to right.
+    pub fn used_edges(&self) -> Vec<Edge> {
+        [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right].into_iter().filter(|e| self.islands().any(|i| self.edge_of(i) == *e)).collect()
+    }
+    /// Put an island on the top or the bottom, or back on the bar's default edge. A bar at the left or the right stays whole.
+    pub fn set_edge(&mut self, i: Island, edge: Edge) {
+        if self.edge.upright() || edge.upright() {
+            return;
+        }
+        if edge == self.edge {
+            self.edges.remove(&i);
+        } else {
+            self.edges.insert(i, edge);
+        }
+    }
+    /// Whether the top and the bottom both have islands.
+    pub fn two_edges(&self) -> bool {
+        let edges = self.used_edges();
+        edges.contains(&Edge::Top) && edges.contains(&Edge::Bottom)
     }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
@@ -770,6 +816,21 @@ impl Bar {
             ids.retain(|id| seen.insert(id.clone()));
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
+        // Only the top and bottom can be mixed; the other edges keep the whole bar as it was.
+        if self.edge.upright() {
+            self.edges.clear();
+            self.hide_edges.clear();
+        } else {
+            let edge = self.edge;
+            self.edges.retain(|i, e| Island::ALL.contains(i) && !e.upright() && *e != edge);
+            let edges = self.used_edges();
+            if edges.contains(&Edge::Top) && edges.contains(&Edge::Bottom) {
+                self.hide_edges.retain(|e, _| matches!(e, Edge::Top | Edge::Bottom));
+            } else {
+                // With one edge there is one setting for all, as there always was.
+                self.hide_edges.clear();
+            }
+        }
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
@@ -1137,6 +1198,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            edges: BTreeMap::new(),
+            pill_center: false,
+            hide_edges: BTreeMap::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
@@ -1981,5 +2045,46 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn islands_can_live_on_both_edges() {
+        let mut c = Config::default();
+        c.bar.set_edge(Island::Apps, Edge::Top);
+        c.bar.pill_center = true;
+        c.bar.hide_edges.insert(Edge::Top, Hide::Always);
+        c.bar.hide_edges.insert(Edge::Bottom, Hide::Never);
+        assert_eq!((c.bar.edge_of(Island::Apps), c.bar.edge_of(Island::Pill)), (Edge::Top, Edge::Bottom));
+        assert!(c.bar.two_edges());
+        assert_eq!(c.bar.used_edges(), [Edge::Top, Edge::Bottom]);
+        assert_eq!(c.bar.hide_on_edge("main", Edge::Top), Hide::Always);
+        assert_eq!(c.bar.hide_on_edge("main", Edge::Bottom), Hide::Never);
+
+        let text = toml::to_string_pretty(&c).unwrap();
+        let back = Config::parse(&text);
+        assert_eq!((back.bar.edge_of(Island::Apps), back.bar.edge_of(Island::Pill), back.bar.pill_center), (Edge::Top, Edge::Bottom, true));
+        assert_eq!((back.bar.hide_on_edge("main", Edge::Top), back.bar.hide_on_edge("main", Edge::Bottom)), (Hide::Always, Hide::Never));
+        assert!(back.bar.two_edges());
+
+        // A screen of its own still has the last word over both edges.
+        let mut c = back;
+        c.bar.on_screen("tv", |s| s.hide = Some(Hide::Covered));
+        assert_eq!((c.bar.hide_on_edge("tv", Edge::Top), c.bar.hide_on_edge("tv", Edge::Bottom)), (Hide::Covered, Hide::Covered));
+        c.bar.hide_edges.remove(&Edge::Top);
+        let back = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(back.bar.hide_on_edge("main", Edge::Top), back.bar.hide);
+        assert_eq!(back.bar.hide_on_edge("main", Edge::Bottom), Hide::Never);
+
+        // Left and right keep the whole bar: there is no mixing to remember.
+        let up = Config::parse("[bar]\nedge = \"left\"\n");
+        assert!(!up.bar.two_edges());
+        assert_eq!(up.bar.edges.len(), 0);
+        let mut c = up;
+        c.bar.set_edge(Island::Apps, Edge::Top);
+        assert_eq!(c.bar.edge_of(Island::Apps), Edge::Left);
+        c.bar.pill_center = true;
+        assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.pill_center);
+        c.bar.hide_edges.insert(Edge::Top, Hide::Always);
+        let back = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(back.bar.hide_on_edge("main", Edge::Top), back.bar.hide);
     }
 }

@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Edge, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -103,6 +103,10 @@ pub enum Menu {
     Keyboard,
     /// What the pill can show at rest.
     AtRest,
+    /// On which edge and in which zone an island rests.
+    Place(Island),
+    /// Along the top and bottom, or on the left or the right.
+    BarSide,
     /// What the web is searched with.
     Engine,
     /// The drives the disk island can be about.
@@ -603,6 +607,8 @@ impl TrayDrag {
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
+    /// Started with --try: the Windows taskbar stays, and there are no tray icons of our own.
+    pub trial: bool,
     /// The language is read from right to left, and so everything is laid out.
     pub rtl: bool,
     /// The day a week begins with in the region of Windows: 0 = Monday … 6 = Sunday.
@@ -848,6 +854,7 @@ impl State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
+            trial: false,
             rtl: false,
             week: 0,
             contrast: None,
@@ -1208,8 +1215,12 @@ impl State {
     fn key(&self, monitor: isize) -> &str {
         self.choice().iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
     }
+    #[cfg(test)]
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
+    }
+    pub fn hide_on_edge(&self, monitor: isize, edge: Edge) -> Hide {
+        self.cfg.bar.hide_on_edge(self.key(monitor), edge)
     }
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
