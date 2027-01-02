@@ -948,3 +948,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Playback devices = प्लेबैक डिवाइस
+Recording devices = रिकॉर्डिंग डिवाइस

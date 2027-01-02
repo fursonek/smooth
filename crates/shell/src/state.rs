@@ -69,6 +69,8 @@ pub enum Quick {
     Bluetooth,
     Vpn,
     Sound,
+    /// The volume of the output and of each app, on its own.
+    Mixer,
     Power,
 }
 
@@ -101,6 +103,8 @@ pub enum Menu {
     Date,
     /// The layouts of the keyboard to choose from.
     Keyboard,
+    /// The outputs to play through, and the sound menus of Windows.
+    Sound,
     /// What the pill can show at rest.
     AtRest,
     /// What the web is searched with.

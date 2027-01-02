@@ -271,6 +271,18 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([None, i(g::SETTINGS, tr("Language settings"), Act::Url("ms-settings:regionlanguage".into()))]);
             v
         }
+        Menu::Sound => {
+            let mut devices: Vec<_> = st.sound.devices.iter().collect();
+            devices.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+            let mut v: Vec<Option<Item>> = devices.into_iter().map(|d| i(if d.id == st.sound.device { g::CHECK } else { NONE }, &d.name, Act::Output(d.id.clone()))).collect();
+            if v.is_empty() {
+                v.push(says(NONE, tr("No output").into()));
+            }
+            let panel = |panel: &str| format!("shell32.dll,Control_RunDLL mmsys.cpl,,{panel}");
+            let rundll = util::system("rundll32.exe");
+            v.extend([None, i(g::SPEAKER, tr("Playback devices"), Act::Jump(rundll.clone(), panel("playback"))), i(g::MIC, tr("Recording devices"), Act::Jump(rundll, panel("recording")))]);
+            v
+        }
         Menu::AtRest => {
             let now = st.cfg.pill.at_rest;
             let line = |(which, label): (AtRest, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.pill.at_rest = which)));
@@ -401,7 +413,7 @@ fn letters(ui: &mut Ui) {
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
 fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+    matches!(m, Menu::Fonts | Menu::Sound)
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {
@@ -512,6 +524,26 @@ mod tests {
         assert_eq!(ends(Menu::App("a".into())), [100, 200]);
         assert_eq!((ends(Menu::One("a".into(), 10)), ends(Menu::One("a".into(), 11))), (vec![100], vec![200]));
         assert!(ends(Menu::One("a".into(), 13)).is_empty(), "one that is gone takes no other along");
+    }
+    #[test]
+    fn the_sound_menu_lists_outputs_and_the_windows_sound_panels() {
+        use smooth_platform::audio::Device;
+        let mut st = crate::ui::tests::state();
+        st.sound.devices = vec![Device { id: "z".into(), name: "Speakers".into(), headphones: false }, Device { id: "a".into(), name: "Headphones".into(), headphones: true }];
+        st.sound.device = "a".into();
+        let all = items(&st, crate::ui::tests::screen(1080.0), &Menu::Sound);
+        let labels: Vec<_> = all.iter().map(|i| i.as_ref().map(|i| i.label.as_str()).unwrap_or("-")).collect();
+        assert_eq!(labels, ["Headphones", "Speakers", "-", "Playback devices", "Recording devices"]);
+        assert_eq!((all[0].as_ref().unwrap().glyph, all[1].as_ref().unwrap().glyph), (g::CHECK, NONE));
+        assert!(matches!(&all[0].as_ref().unwrap().act, Act::Output(id) if id == "a"));
+        let rundll = util::system("rundll32.exe");
+        for (row, panel) in [(all[3].as_ref().unwrap(), "playback"), (all[4].as_ref().unwrap(), "recording")] {
+            assert!(matches!(&row.act, Act::Jump(exe, args) if exe == &rundll && args == &format!("shell32.dll,Control_RunDLL mmsys.cpl,,{panel}")));
+        }
+        st.sound.devices.clear();
+        let all = items(&st, crate::ui::tests::screen(1080.0), &Menu::Sound);
+        assert_eq!(all[0].as_ref().unwrap().label, "No output");
+        assert!(matches!(all[0].as_ref().unwrap().act, Act::None));
     }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {

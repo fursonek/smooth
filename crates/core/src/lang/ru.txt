@@ -953,3 +953,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Playback devices = Устройства воспроизведения
+Recording devices = Устройства записи

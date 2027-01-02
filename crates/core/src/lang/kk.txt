@@ -953,3 +953,5 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Playback devices = Ойнату құрылғылары
+Recording devices = Жазу құрылғылары

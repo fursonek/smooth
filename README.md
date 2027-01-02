@@ -76,7 +76,9 @@ under *Notifications*.
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
 hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
-While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
+While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it. A click on the sound
+icon opens the volume mixer on its own; a right click lists the outputs to play through and opens the Windows playback or
+recording devices.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
 goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what

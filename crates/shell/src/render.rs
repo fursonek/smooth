@@ -432,6 +432,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Vpn)
         }
         "sound" => What::Quick(Quick::Sound),
+        "sound-mixer" | "sound-mixer-empty" => {
+            if name == "sound-mixer-empty" {
+                st.sound.sessions.clear();
+            }
+            What::Quick(Quick::Mixer)
+        }
         "player-lyrics" => {
             sing(st);
             st.tab = Tab::Lyrics;
@@ -478,6 +484,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
         "menu-bar" => What::Menu(Menu::Bar),
+        "menu-sound" => What::Menu(Menu::Sound),
         "menu-date" => What::Menu(Menu::Date),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),
