@@ -44,12 +44,14 @@ impl Note {
 pub enum Event {
     /// Windows does not let us read them.
     Denied,
-    /// Everything there is, and which of it is new.
-    All(Vec<Note>, Vec<u32>),
+    /// Everything there is, which of it is new, and the unlock this read confirms, if any.
+    All { notes: Vec<Note>, new: Vec<u32>, checked: Option<u64> },
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
     Look,
+    /// The session was unlocked. Reply even if nothing has changed.
+    Check(u64),
     Remove(u32),
     Clear,
     /// The end of it. Without this it goes on, even when nobody can ask for anything any more.
@@ -184,6 +186,28 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32]) {
     gone.retain(|id| present.contains(id));
 }
 
+#[derive(Default)]
+struct List {
+    last: Vec<Note>,
+    seen: Option<HashSet<u32>>,
+    check: Option<u64>,
+}
+impl List {
+    fn report(&mut self, now: Vec<Note>, fresh: bool) -> Option<Event> {
+        // Reusing a cached list cannot confirm that a notification hasn't expired.
+        let checked = if fresh { self.check.take() } else { None };
+        if checked.is_none() && self.seen.is_some() && now == self.last {
+            return None;
+        }
+        let ids: HashSet<_> = now.iter().map(|n| n.id).collect();
+        // What was there before we started or while access was denied is not news.
+        let new = self.seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+        self.seen = Some(ids);
+        self.last.clone_from(&now);
+        Some(Event::All { notes: now, new, checked })
+    }
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let _ = tx.send(Cmd::Look);
@@ -194,10 +218,9 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         if denied {
             post(Event::Denied);
         }
-        let mut last: Vec<Note> = vec![];
+        let mut state = List::default();
         // Since when it cannot be read, and when to ask Windows instead.
         let (mut late, mut asks): (Option<Instant>, _) = (None, Asks::default());
-        let mut seen: Option<HashSet<u32>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
         let mut looks = Looks::default();
@@ -212,13 +235,17 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 }
                 Ok(Cmd::Clear) => {
                     // `ClearNotifications` finds nothing unless the program was installed as a package.
-                    for n in &last {
+                    for n in &state.last {
                         let _ = l.RemoveNotification(n.id);
                         gone.insert(n.id);
                     }
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
+                Ok(Cmd::Check(round)) => {
+                    state.check = Some(round);
+                    looks.again();
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Ok(Cmd::Stop) | Err(_) => break,
             }
@@ -230,12 +257,15 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             if !allowed(access.clone()) {
                 // It can be taken back at any time. No answer is not a no.
                 if access.is_ok() && !std::mem::replace(&mut denied, true) {
+                    state = List::default();
                     post(Event::Denied);
                 }
                 looks.again();
                 continue;
             }
-            let (ids, mut now): (Vec<u32>, Vec<Note>) = match read(&last) {
+            denied = false;
+            let mut fresh = true;
+            let (ids, mut now): (Vec<u32>, Vec<Note>) = match read(&state.last) {
                 Some(v) => {
                     late = None;
                     (v.iter().map(|n| n.id).collect(), v)
@@ -254,12 +284,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                         looks.again();
                         let Ok(list) = list else { continue };
                         ((&list).into_iter().filter_map(|n| n.Id().ok()).collect(), list.into_iter().filter_map(|n| ask(&n).ok()).collect())
-                    } else if seen.is_some() {
+                    } else if state.seen.is_some() {
                         if !asks.knows(&mark) {
                             looks.again();
                         }
                         // Still the same, except for what the user got rid of.
-                        (last.iter().map(|n| n.id).chain(gone.iter().copied()).collect(), last.clone())
+                        fresh = false;
+                        (state.last.iter().map(|n| n.id).chain(gone.iter().copied()).collect(), state.last.clone())
                     } else {
                         looks.again();
                         continue;
@@ -271,14 +302,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // Leave out the ones the user got rid of, so a closed panel stays cleared.
             now.retain(|n| !gone.contains(&n.id));
             now.sort_by_key(|n| std::cmp::Reverse((n.at, n.id)));
-            let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
-            // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
-            seen = Some(ids);
-            // Even if there is nothing, now that it may be read.
-            if std::mem::take(&mut denied) || now != last {
-                last = now.clone();
-                post(Event::All(now, new));
+            if let Some(event) = state.report(now, fresh) {
+                post(event);
             }
         }
     });
@@ -290,6 +315,25 @@ mod tests {
     use super::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Notifications::*;
+
+    #[test]
+    fn unlock_confirms_even_an_unchanged_list_but_never_a_cached_one() {
+        let note = |id| Note { id, app: "Mail".into(), aumid: "Mail".into(), title: "Hi".into(), body: String::new(), at: 1, face: None, click: None, source: None, tray: None, asks: false };
+        let mut state = List::default();
+        let news = |event| match event {
+            Some(Event::All { new, checked, .. }) => Some((new, checked)),
+            _ => None,
+        };
+        assert_eq!(news(state.report(vec![note(1)], true)), Some((vec![], None)));
+        let all = || vec![note(2), note(1)];
+        assert_eq!(news(state.report(all(), true)), Some((vec![2], None)));
+        state.check = Some(5);
+        assert_eq!(news(state.report(all(), false)), None);
+        assert_eq!(news(state.report(all(), true)), Some((vec![], Some(5))));
+        assert_eq!(news(state.report(all(), true)), None);
+        state.check = Some(6);
+        assert_eq!(news(state.report(vec![], true)), Some((vec![], Some(6))));
+    }
 
     /// Stands for a program that listens to clicks.
     #[implement(INotificationActivationCallback)]

@@ -9,7 +9,7 @@ use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -1134,6 +1134,24 @@ pub enum Change {
 
 /// Keep the banners of Windows off the screen, because we show what they say.
 pub static NO_BANNERS: AtomicBool = AtomicBool::new(false);
+static WATCHER: AtomicU32 = AtomicU32::new(0);
+const CHECK_BANNER: u32 = WM_APP + 1;
+
+/// The accessibility setting for how long Windows displays each notification.
+pub fn banner_duration() -> Duration {
+    let mut seconds = 0u32;
+    let _ = unsafe { SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, Some(&mut seconds as *mut _ as _), Default::default()) };
+    Duration::from_secs(seconds.into())
+}
+
+/// The desktop may already contain a visible banner when the session unlocks.
+/// Have the hook thread look once, so it can follow further moves as usual.
+pub fn check_banner() {
+    let thread = WATCHER.load(Relaxed);
+    if thread != 0 && NO_BANNERS.load(Relaxed) {
+        let _ = unsafe { PostThreadMessageW(thread, CHECK_BANNER, WPARAM(0), LPARAM(0)) };
+    }
+}
 /// A window, and where it stood.
 type Stood = (isize, i32, i32);
 /// The banner that was put away with the place it had, and the one that was needed and stays until it goes.
@@ -1173,7 +1191,7 @@ fn put_away(h: HWND) -> bool {
 /// Bring back the banner that was just put away. `false` if there is none.
 pub fn let_banner() -> bool {
     let mut b = BANNER.lock().unwrap();
-    let Some((h, x, y)) = b.0.take().filter(|b| !cloaked(hwnd(b.0))) else { return false };
+    let Some((h, x, y)) = b.0.take().filter(|b| !cloaked(hwnd(b.0)) && is_banner(hwnd(b.0))) else { return false };
     b.1 = h;
     put(hwnd(h), x, y);
     true
@@ -1188,7 +1206,7 @@ thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     /// Listens to the thread of the banner that is there.
-    static BANNERS: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
+    static BANNERS: Cell<Option<(HWND, HWINEVENTHOOK)>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -1205,7 +1223,8 @@ pub fn watch(post: Post<Change>) {
             return;
         }
         let what = match ev {
-            EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED if (NO_BANNERS.load(Relaxed) || BANNERS.get().is_some()) && is_banner(h) => return banner(h, ev == EVENT_OBJECT_UNCLOAKED),
+            EVENT_OBJECT_CLOAKED if BANNERS.get().is_some_and(|(window, _)| window == h) => return banner(h, false),
+            EVENT_OBJECT_UNCLOAKED if NO_BANNERS.load(Relaxed) && is_banner(h) => return banner(h, true),
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 Change::Foreground
@@ -1226,6 +1245,7 @@ pub fn watch(post: Post<Change>) {
                 }
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                    "Windows.UI.Core.CoreWindow" if NO_BANNERS.load(Relaxed) && is_banner(h) && !cloaked(h) => return banner(h, true),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ if shown_app_window(h) => return tell(Change::List),
                     _ => return,
@@ -1252,21 +1272,33 @@ pub fn watch(post: Post<Change>) {
         });
     }
     /// It gets its place, and another for each that joins it, after it is there.
-    unsafe extern "system" fn moved(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-        if obj == OBJID_WINDOW.0 && child == 0 && NO_BANNERS.load(Relaxed) && is_banner(h) && put_away(h) {
-            tell(Change::Banner);
+    unsafe extern "system" fn moved(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+        if obj != OBJID_WINDOW.0 || child != 0 || !BANNERS.get().is_some_and(|(window, _)| window == h) {
+            return;
+        }
+        match ev {
+            EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => banner(h, false),
+            EVENT_OBJECT_LOCATIONCHANGE if NO_BANNERS.load(Relaxed) && is_banner(h) && put_away(h) => tell(Change::Banner),
+            _ => {}
         }
     }
     fn banner(h: HWND, there: bool) {
-        if let Some(old) = BANNERS.take() {
+        if let Some((previous, old)) = BANNERS.take() {
             let _ = unsafe { UnhookWinEvent(old) };
+            if previous != h {
+                *BANNER.lock().unwrap() = (None, 0);
+            }
         }
         if !there || !NO_BANNERS.load(Relaxed) {
             *BANNER.lock().unwrap() = (None, 0);
             return;
         }
-        let e = EVENT_OBJECT_LOCATIONCHANGE;
-        BANNERS.set(Some(unsafe { SetWinEventHook(e, e, None, Some(moved), 0, GetWindowThreadProcessId(h, None), WINEVENT_OUTOFCONTEXT) }));
+        let thread = unsafe { GetWindowThreadProcessId(h, None) };
+        if thread == 0 {
+            return;
+        }
+        let hook = unsafe { SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, None, Some(moved), 0, thread, WINEVENT_OUTOFCONTEXT) };
+        BANNERS.set(Some((h, hook)));
         if put_away(h) {
             tell(Change::Banner);
         }
@@ -1299,9 +1331,21 @@ pub fn watch(post: Post<Change>) {
         }
         follow(GetForegroundWindow());
         let mut m = MSG::default();
+        WATCHER.store(GetCurrentThreadId(), Relaxed);
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == CHECK_BANNER && m.hwnd.is_invalid() && NO_BANNERS.load(Relaxed) {
+                let mut previous = None;
+                while let Ok(h) = FindWindowExW(None, previous, w!("Windows.UI.Core.CoreWindow"), None) {
+                    if IsWindowVisible(h).as_bool() && !cloaked(h) && is_banner(h) {
+                        banner(h, true);
+                        break;
+                    }
+                    previous = Some(h);
+                }
+            }
             DispatchMessageW(&m);
         }
+        WATCHER.store(0, Relaxed);
     });
 }
 

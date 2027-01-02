@@ -114,7 +114,7 @@ fn main() {
             "notes" => {
                 let _tx = notify::start(std::sync::Arc::new(|e| match e {
                     notify::Event::Denied => println!("denied"),
-                    notify::Event::All(v, new) => println!("{} notes from {:?}, new {new:?}", v.len(), v.iter().map(|n| &n.app).collect::<Vec<_>>()),
+                    notify::Event::All { notes, new, .. } => println!("{} notes from {:?}, new {new:?}", notes.len(), notes.iter().map(|n| &n.app).collect::<Vec<_>>()),
                 }));
                 wait(2500);
             }

@@ -77,8 +77,9 @@ pub enum Ev {
     Resumed,
     /// The system clock or time zone changed.
     TimeChange,
-    /// The screen went on or off, or the session was locked or unlocked.
+    /// The screen went on or off. It can light up while the session is still locked.
     Visible(bool),
+    Locked(bool),
     Power,
     /// Another power plan is in use.
     Plan,
@@ -377,8 +378,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 _ => push(Ev::Power),
             },
             WM_WTSSESSION_CHANGE => match w.0 as u32 {
-                WTS_SESSION_LOCK => push(Ev::Visible(false)),
-                WTS_SESSION_UNLOCK => push(Ev::Visible(true)),
+                WTS_SESSION_LOCK => push(Ev::Locked(true)),
+                WTS_SESSION_UNLOCK => push(Ev::Locked(false)),
                 _ => {}
             },
             WM_QUERYENDSESSION => {
@@ -522,6 +523,24 @@ pub fn rehook() {
     }
 }
 
+/// Smooth can restart while the computer is locked. Registration reports future changes only.
+fn session_locked() -> bool {
+    unsafe {
+        let (mut buffer, mut bytes) = (PWSTR::null(), 0);
+        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buffer, &mut bytes).is_err() || buffer.is_null() {
+            return false;
+        }
+        let locked = if bytes as usize >= size_of::<WTSINFOEXW>() {
+            let info = &*buffer.0.cast::<WTSINFOEXW>();
+            info.Level == 1 && info.Data.WTSInfoExLevel1.SessionFlags as u32 == WTS_SESSIONSTATE_LOCK
+        } else {
+            false
+        };
+        WTSFreeMemory(buffer.0.cast());
+        locked
+    }
+}
+
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
     unsafe {
@@ -535,7 +554,9 @@ pub fn host() -> Result<isize> {
         for what in [GUID_CONSOLE_DISPLAY_STATE, GUID_ACTIVE_POWERSCHEME, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, GUID_POWER_SAVING_STATUS, ENERGY_SAVER] {
             let _ = RegisterPowerSettingNotification(h.into(), &what, DEVICE_NOTIFY_WINDOW_HANDLE);
         }
-        let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+        if WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION).is_ok() && session_locked() {
+            push(Ev::Locked(true));
+        }
         // Another instance may run without our rights, or with more, and Explorer always runs without those of an administrator.
         for m in IDS.get() {
             let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
@@ -801,6 +822,24 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unlock_is_distinct_from_waking_the_monitor() {
+        let send = |msg, code: u32, data| {
+            unsafe { proc(HWND::default(), msg, WPARAM(code as usize), LPARAM(data)) };
+            next().unwrap()
+        };
+        let power = |on| {
+            let setting = POWERBROADCAST_SETTING { PowerSetting: GUID_CONSOLE_DISPLAY_STATE, DataLength: 4, Data: [on] };
+            send(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, &raw const setting as isize)
+        };
+        let lock = send(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+        let off = power(0);
+        let on = power(1);
+        let unlock = send(WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
+        assert_eq!((lock, unlock), (Ev::Locked(true), Ev::Locked(false)));
+        assert_eq!((off, on), (Ev::Visible(false), Ev::Visible(true)));
+        assert!(next().is_none());
+    }
     #[test]
     fn a_window_goes_to_its_icon() {
         let icon = [-640, 50, -610, 80];

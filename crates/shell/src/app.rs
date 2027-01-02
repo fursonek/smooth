@@ -435,6 +435,7 @@ pub struct App {
     /// Where the sound went when it was last heard of.
     output: String,
     banner: smooth_core::banner::Banner,
+    pending_notes: smooth_core::banner::Pending,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -623,6 +624,7 @@ impl App {
             keyboard_notice: Default::default(),
             output: String::new(),
             banner: Default::default(),
+            pending_notes: Default::default(),
             sketch: None,
             taking: None,
             reveal: false,
@@ -1064,7 +1066,7 @@ impl App {
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Banner => {
-                if self.banner.missed() {
+                if !self.pending_notes.locked() && self.banner.missed() {
                     wins::let_banner();
                 }
             }
@@ -1382,19 +1384,24 @@ impl App {
                 self.power();
                 self.refresh_power();
             }
-            Ev::Visible(on) => {
-                self.screen_time();
-                self.visible = on;
-                self.look_at_keyboard();
-                self.dirty |= topic::CLOCK;
-                if on {
-                    self.after(Tick::Display, 1500);
-                    self.after(Tick::Look, 0);
-                    self.schedule_icon_retry();
-                    if self.st.cfg.alerts.any_agents() {
-                        self.after(Tick::Agents, 0);
+            Ev::Visible(on) => self.visibility(on && !self.pending_notes.locked()),
+            Ev::Locked(locked) => {
+                if locked {
+                    self.pending_notes.lock();
+                    self.banner.cancel_replay();
+                } else if let Some(round) = self.pending_notes.unlock() {
+                    if self.to.notes.is_some() && !self.st.notes_denied {
+                        self.to.notes(notify::Cmd::Check(round));
+                    } else {
+                        self.pending_notes.clear();
+                    }
+                    // A banner may have arrived while the lock screen was still up.
+                    if wins::NO_BANNERS.load(Relaxed) {
+                        wins::check_banner();
+                        self.later(Tick::Banner, 2500);
                     }
                 }
+                self.visibility(!locked);
             }
             Ev::Power => {
                 if self.power() {
@@ -1519,6 +1526,20 @@ impl App {
         // had no title until now.
         let only_words = code == REDRAW && self.st.owner.contains_key(&h);
         self.after(Tick::Windows, if only_words { 500 } else { 40 });
+    }
+    fn visibility(&mut self, on: bool) {
+        self.screen_time();
+        self.visible = on;
+        self.look_at_keyboard();
+        self.dirty |= topic::CLOCK;
+        if on {
+            self.after(Tick::Display, 1500);
+            self.after(Tick::Look, 0);
+            self.schedule_icon_retry();
+            if self.st.cfg.alerts.any_agents() {
+                self.after(Tick::Agents, 0);
+            }
+        }
     }
     /// How long until the next look at something that does not say when it changes. While nobody can see the screen that
     /// is seldom, but not never.
@@ -3222,21 +3243,36 @@ impl App {
             return;
         }
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
-            notify::Event::All(v, new) => {
+            notify::Event::Denied => {
+                self.pending_notes.clear();
+                self.banner = Default::default();
+                self.st.notes_denied = true;
+            }
+            notify::Event::All { notes, new, checked } => {
                 self.st.notes_denied = false;
-                self.st.notes = v;
-                if !new.is_empty() {
-                    self.banner.told(Instant::now());
+                self.st.notes = notes;
+                // Let Windows take a call or stop an alarm even before the session is unlocked.
+                let needs_banner = |ids: &[u32]| self.st.notes.iter().any(|n| n.asks && ids.contains(&n.id));
+                let immediate = self.pending_notes.locked() && needs_banner(&new);
+                let (new, unlocked) = self.pending_notes.receive(self.st.notes.iter().map(|n| n.id), new, checked);
+                let asks = immediate || needs_banner(&new);
+                let now = Instant::now();
+                self.banner.retain_replay(now, self.st.notes.iter().map(|n| n.id));
+                if unlocked && !new.is_empty() && !asks && wins::NO_BANNERS.load(Relaxed) {
+                    self.banner.replayed(now, &new, wins::banner_duration());
+                } else if !new.is_empty() {
+                    self.banner.told(now);
                 }
                 // Even from an app that is muted. The banner may be a moment behind.
-                if self.st.notes.iter().any(|n| n.asks && new.contains(&n.id)) && !wins::let_banner() {
-                    self.banner.asked(Instant::now());
+                if asks && !wins::let_banner() {
+                    self.banner.asked(now);
                 }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
-                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.mutes(n)).cloned().collect();
+                // Newest first. On return show just one, leaving the rest in Home.
+                let limit = if unlocked { 1 } else { usize::MAX };
+                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.mutes(n) && !(unlocked && n.asks)).take(limit).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
@@ -3261,6 +3297,11 @@ impl App {
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
+        // Tray balloons can precede the copy in Windows' list. Don't spend its
+        // display time or mark its text as already shown behind the lock screen.
+        if self.pending_notes.locked() {
+            return;
+        }
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let text = format!("{}\n{}", n.title, n.body);
@@ -3802,7 +3843,11 @@ impl App {
             jobs::CALENDARS.next();
             self.later(Tick::Calendars, 0);
         }
+        if was.hides_banners() != now.hides_banners() {
+            self.banner = Default::default();
+        }
         if now.reads_notifications() != self.to.notes.is_some() {
+            self.pending_notes.clear();
             self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
