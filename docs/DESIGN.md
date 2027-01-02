@@ -594,6 +594,8 @@ Packages are removed by Windows directly, games by Steam, and the rest by their 
 names what the entry says: “Git”, not the “Git Bash” that was clicked. As uninstallers copy themselves elsewhere and end at once, the end of the
 process means nothing. An app counts as gone when its entry is, and only then do its pins go.
 
+A shortcut that only starts an uninstaller is not among all apps in Start. The search still finds it.
+
 ## Updating
 
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each

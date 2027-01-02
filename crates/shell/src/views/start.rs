@@ -44,10 +44,10 @@ pub fn cols(st: &State, folder: bool) -> usize {
         shape(st).0
     }
 }
-/// The apps listed below the pins.
+/// The apps listed below the pins. What only uninstalls one is left to the search.
 fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
-    st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
+    st.apps.iter().filter(|a| s.all_apps && !a.uninstalls && !s.hidden.contains(&a.id)).collect()
 }
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
@@ -537,6 +537,8 @@ mod tests {
         assert_eq!(list_height(&st), top + 7.0 * LETTER + 8.0 * APP);
         st.cfg.search.hidden = vec!["Alpha".into()];
         assert_eq!(letters(&st)[0], ('B', top));
+        st.apps[1].uninstalls = true;
+        assert_eq!(listed(&st).len(), 6);
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
         assert_eq!(list_height(&st), 0.0);
     }

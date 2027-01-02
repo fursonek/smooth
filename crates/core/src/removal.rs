@@ -29,6 +29,16 @@ pub enum Remove {
     List,
 }
 
+/// Is this shortcut only there to take a program off the computer?
+pub fn uninstalls(target: &str, args: &str) -> bool {
+    let file = target.to_lowercase();
+    let stem = file.rsplit('\\').next().unwrap_or_default().trim_end_matches(".exe").trim_end_matches(|c: char| c.is_ascii_digit());
+    // Not `uninstaller`, which is what programs made for removing others call themselves.
+    let own = file.ends_with(".exe") && stem.rsplit(|c: char| !c.is_alphanumeric()).next().is_some_and(|w| ["unins", "uninst", "uninstall"].contains(&w));
+    let asked = |w: &str| w.strip_prefix(['/', '-']).is_some_and(|w| w.starts_with('x') || w == "uninstall");
+    own || stem == "msiexec" && args.to_lowercase().split_whitespace().any(asked)
+}
+
 fn path(s: &str) -> String {
     s.trim().trim_matches('"').replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
@@ -199,6 +209,19 @@ mod tests {
     }
     fn found(l: &[Entry], name: &str, file: &str) -> Option<&'static str> {
         Entries::new(l.to_vec()).find(name, file).map(|e| &*e.name.clone().leak())
+    }
+    #[test]
+    fn shortcuts_that_only_uninstall() {
+        for (target, args) in
+            [(r"C:\Mail\unins000.exe", ""), (r"C:\Mail\Uninstall.exe", "/l1033"), (r"C:\Disc\vcd-uninst.exe", ""), (r"C:\Windows\System32\msiexec.exe", "/X{1}"), ("msiexec.exe", "/qb /uninstall {1}")]
+        {
+            assert!(uninstalls(target, args), "{target}");
+        }
+        for (target, args) in
+            [("", ""), (r"C:\Mail\mail.exe", "/x"), (r"C:\Uninstall\Tool.exe", ""), (r"C:\Mail\Uninstall", ""), (r"C:\Revo\RevoUninstaller.exe", ""), (r"C:\Windows\System32\msiexec.exe", "/i {1}")]
+        {
+            assert!(!uninstalls(target, args), "{target}");
+        }
     }
     #[test]
     fn by_name_icon_and_place() {
