@@ -454,6 +454,7 @@ impl Activation {
         let target = activation_target(w);
         let front = unsafe { GetForegroundWindow() };
         if front == target && !unsafe { IsIconic(front) }.as_bool() {
+            stuck_over(w).into_iter().for_each(|h| put_behind(h, w));
             raise_if_covered(w, front);
         } else if self.may_retry(id(front), crate::util::last_input()) && !front_is_locked() {
             // SwitchToThisWindow can activate a window in its own queue while leaving
@@ -473,6 +474,32 @@ impl Activation {
     fn may_retry(&self, front: isize, input: Option<u32>) -> bool {
         self.input.is_some() && self.input == input && (front == 0 || front == self.previous || front == self.window)
     }
+}
+
+/// Maximised windows that are stuck on top of the one that was chosen.
+///
+/// Now and then a window is left above all others though nobody wanted that, and then nothing can be brought in front of it. It looks
+/// like one that somebody pinned. But a maximised one leaves no room to see any other on its screen, so it has to
+/// give way. A video in full screen does not, nor does what PowerToys has pinned. Smaller ones can be moved aside.
+fn stuck_over(w: HWND) -> Vec<HWND> {
+    let on_top = |h: &HWND| WINDOW_EX_STYLE(unsafe { GetWindowLongW(*h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
+    if on_top(&w) {
+        return vec![];
+    }
+    let (monitor, root) = (monitor_of(id(w)), root_owner(id(w)));
+    let pinned = |h: HWND| !unsafe { GetPropW(h, w!("AlwaysOnTop_Pinned")) }.is_invalid();
+    let stuck = |h: &HWND| {
+        let maximised = unsafe { IsZoomed(*h).as_bool() && !IsIconic(*h).as_bool() };
+        let covers = maximised && stays(id(*h)) && monitor_of(id(*h)) == monitor && root_owner(id(*h)) != root;
+        covers && !store_app_above(*h) && !pinned(*h) && fullscreen(id(*h)).is_none()
+    };
+    let higher = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDPREV).ok() };
+    // The order can change while we walk through it.
+    std::iter::successors(higher(&w), higher).take(1000).filter(|h| on_top(h) && stuck(h)).collect()
+}
+/// Behind one that is not on top, a window is not on top any more either.
+fn put_behind(h: HWND, w: HWND) {
+    let _ = unsafe { SetWindowPos(h, Some(w), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
 }
 
 /// The keyboard can be with the selected app while its window is still behind another one.
@@ -1385,6 +1412,30 @@ mod tests {
                 assert_eq!(GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0, 0);
                 assert_ne!(GetForegroundWindow(), w);
                 DestroyWindow(w).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_maximised_window_stuck_on_top_gives_way() {
+        unsafe {
+            let make = |ex| CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOACTIVATE | ex, w!("STATIC"), None, WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
+            let (chosen, stuck, pinned, small) = (make(WINDOW_EX_STYLE(0)), make(WS_EX_TOPMOST), make(WS_EX_TOPMOST), make(WS_EX_TOPMOST));
+            SetPropW(pinned, w!("AlwaysOnTop_Pinned"), Some(HANDLE(1 as _))).unwrap();
+            for h in [stuck, pinned] {
+                SetWindowLongW(h, GWL_STYLE, GetWindowLongW(h, GWL_STYLE) | (WS_MAXIMIZE | WS_THICKFRAME | WS_CAPTION).0 as i32);
+            }
+            // The computer this runs on has windows of its own, which are left alone.
+            let over = |w| stuck_over(w).into_iter().filter(|h| [stuck, pinned, small].contains(h)).collect::<Vec<_>>();
+            assert_eq!(over(chosen), [stuck]);
+            assert!(over(small).is_empty(), "it is on top itself");
+            put_behind(stuck, chosen);
+            assert!(over(chosen).is_empty() && above(id(chosen), id(stuck)));
+            let on_top = [chosen, stuck, pinned, small].map(|h| GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0);
+            assert_eq!(on_top, [false, false, true, true]);
+            RemovePropW(pinned, w!("AlwaysOnTop_Pinned")).unwrap();
+            for h in [chosen, stuck, pinned, small] {
+                DestroyWindow(h).unwrap();
             }
         }
     }

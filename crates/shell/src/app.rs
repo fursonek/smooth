@@ -1624,8 +1624,10 @@ impl App {
         let Some(p) = self.passing.take() else { return false };
         self.cancel(Tick::Passing);
         // Somebody else has the keyboard by now, most likely the right one.
-        let still = wins::foreground() == p.holder && h != p.holder;
-        if still {
+        let front = wins::foreground();
+        let still = front == p.holder && h != p.holder;
+        // One that came by itself can still be covered.
+        if still || front == h {
             self.activate(h);
         }
         still
