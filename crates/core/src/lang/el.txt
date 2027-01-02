@@ -952,3 +952,4 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Antigravity (agy) was not found on this computer = Το Antigravity (agy) δεν βρέθηκε σε αυτόν τον υπολογιστή

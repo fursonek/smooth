@@ -579,8 +579,8 @@ pub struct Found {
     /// GitHub Copilot has been used on this PC, and OpenCode.
     pub copilot: bool,
     pub opencode: bool,
-    /// What came of asking Claude Code and Codex.
-    pub asked: [Outcome; 2],
+    /// What came of asking Claude Code, Codex and Antigravity.
+    pub asked: [Outcome; 3],
 }
 
 pub fn agents(link: &Link, by: Maker) {
@@ -600,7 +600,8 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     thread("limits", move || {
         let Some((all, found)) = read_limits(&cfg) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
-        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
+        let seen_ag = all.iter().filter(|p| p.id.starts_with("antigravity:")).map(|p| p.seen).max();
+        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex")), (Who::Antigravity, cfg.antigravity, seen_ag)];
         // Nobody waits for the answers.
         link.send(Msg::Limits(all, found));
         let mut new = false;
@@ -627,7 +628,9 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         let told = smooth_core::store::claude_files(&data_dir()).into_iter().filter_map(|(account, f)| usage::claude_of(&account, &os::util::read(&f)?, age(&f)?));
         all.extend(told.filter(|p| p.id == "claude" || p.seen > recent));
         all.extend(app.and_then(claude_app));
-        all.extend(ask::known(Who::Claude).0.filter(|_| cfg.ask_claude));
+        if cfg.ask_claude {
+            all.extend(ask::known(Who::Claude).0);
+        }
     }
     let home = cfg.codex.then(codex_home).flatten();
     let since = || age(&home.as_ref()?.join("auth.json"));
@@ -635,11 +638,14 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     if let Some(home) = &home {
         all.extend(codex(home.join("sessions"), codex_since));
         let (asked, _) = ask::known(Who::Codex);
-        if asked.as_ref().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
+        if asked.iter().any(|p| codex_since.is_some_and(|t| p.seen < t)) {
             ask::forget(Who::Codex);
-        } else {
-            all.extend(asked.filter(|_| cfg.ask_codex));
+        } else if cfg.ask_codex {
+            all.extend(asked);
         }
+    }
+    if cfg.antigravity {
+        all.extend(ask::known(Who::Antigravity).0);
     }
     let files = os::agents::limits(cfg.t3);
     let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
@@ -655,7 +661,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
-        asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
+        asked: [Who::Claude, Who::Codex, Who::Antigravity].map(|w| ask::known(w).1),
     };
     all.extend(t3);
     all.extend(orca.into_iter().flatten());

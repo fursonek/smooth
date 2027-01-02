@@ -9,7 +9,7 @@ mod asked;
 mod money;
 mod orca;
 mod saved;
-pub use asked::{claude_report, codex_report, Report};
+pub use asked::{antigravity_report, claude_report, codex_report, Report};
 pub use money::Money;
 pub use orca::orca;
 
@@ -145,13 +145,14 @@ pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
     out
 }
 
-/// Claude and Codex first, accounts of one service together, and otherwise the way they were found.
+/// Claude, Codex and Antigravity first, accounts of one service together, and otherwise the way they were found.
 pub fn in_order(mut all: Vec<Plan>) -> Vec<Plan> {
     let makers: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
     all.sort_by_key(|p| match p.maker.as_str() {
         "Claude" => 0,
         "Codex" => 1,
-        m => 2 + makers.iter().position(|x| x == m).unwrap_or(0),
+        "Antigravity" => 2,
+        m => 3 + makers.iter().position(|x| x == m).unwrap_or(0),
     });
     all
 }
@@ -692,8 +693,17 @@ mod tests {
     #[test]
     fn accounts_of_one_service_stand_together() {
         let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
-        let all = in_order(vec![p("a", "A"), p("codex", "Codex"), p("b", "B"), p("claude", "Claude"), p("a2", "A"), p("claude:work", "Claude")]);
-        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["claude", "claude:work", "codex", "a", "a2", "b"]);
+        let all = in_order(vec![
+            p("a", "A"),
+            p("antigravity:Gemini Models", "Antigravity"),
+            p("codex", "Codex"),
+            p("b", "B"),
+            p("claude", "Claude"),
+            p("a2", "A"),
+            p("claude:work", "Claude"),
+            p("antigravity:Claude and GPT models", "Antigravity"),
+        ]);
+        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["claude", "claude:work", "codex", "antigravity:Gemini Models", "antigravity:Claude and GPT models", "a", "a2", "b"]);
     }
     #[test]
     fn one_account_of_each_service_is_on_the_bar() {

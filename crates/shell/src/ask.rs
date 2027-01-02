@@ -1,5 +1,5 @@
-//! Asks Claude Code and Codex how much of their limits is used. What they write down by themselves only changes while they are used in a
-//! terminal. They sign in by themselves; Smooth sees percentages and times.
+//! Asks Claude Code, Codex and Antigravity how much of their limits is used. What they write down by themselves only changes while they are
+//! used in a terminal. They sign in by themselves; Smooth sees percentages and times.
 use smooth_core::usage::{self, Plan, Report};
 use smooth_platform::ask::{talk, Next};
 use smooth_platform::util;
@@ -18,6 +18,7 @@ const WATCH: i64 = 1800;
 pub enum Who {
     Claude,
     Codex,
+    Antigravity,
 }
 /// How the last question went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,12 +50,12 @@ struct Memory {
     /// When it was last asked, however that went.
     at: Option<i64>,
     outcome: Outcome,
-    plan: Option<Plan>,
+    plans: Vec<Plan>,
 }
-static MEMORY: [Mutex<Memory>; 2] = [const { Mutex::new(Memory::NEW) }; 2];
+static MEMORY: [Mutex<Memory>; 3] = [const { Mutex::new(Memory::NEW) }; 3];
 
 impl Memory {
-    const NEW: Memory = Memory { at: None, outcome: Outcome::None, plan: None };
+    const NEW: Memory = Memory { at: None, outcome: Outcome::None, plans: vec![] };
     /// Whether to ask now. `seen`: how old the newest numbers are, whoever they come from.
     fn due(&self, now: i64, seen: Option<i64>, by: Audience) -> bool {
         let within = |time: i64| [self.at, seen].into_iter().flatten().any(|t| (0..time).contains(&(now - t)));
@@ -67,8 +68,8 @@ impl Memory {
     }
     fn heard(&mut self, answer: Result<Report, Outcome>) {
         self.outcome = match answer {
-            Ok(Report::Limits(p)) => {
-                self.plan = Some(p);
+            Ok(Report::Limits(ps)) => {
+                self.plans = ps;
                 Outcome::Limits
             }
             Ok(Report::Nothing) => Outcome::Nothing,
@@ -79,9 +80,9 @@ impl Memory {
 }
 
 /// What is known from asking so far.
-pub fn known(who: Who) -> (Option<Plan>, Outcome) {
+pub fn known(who: Who) -> (Vec<Plan>, Outcome) {
     let m = MEMORY[who as usize].lock().unwrap();
-    (m.plan.clone(), m.outcome)
+    (m.plans.clone(), m.outcome)
 }
 /// It was switched off, or somebody else has signed in: the next question is the first again. Unless questions cost something.
 pub fn forget(who: Who) {
@@ -104,6 +105,7 @@ pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
     let answer = match who {
         Who::Claude => find_claude().and_then(|exe| claude(&exe, &util::data_dir(), PATIENCE)),
         Who::Codex => find_codex().ok_or(Outcome::Missing).and_then(|exe| codex(&exe, &util::data_dir(), PATIENCE)),
+        Who::Antigravity => find_agy().ok_or(Outcome::Missing).and_then(|exe| agy(&exe, &util::data_dir(), PATIENCE)),
     };
     MEMORY[who as usize].lock().unwrap().heard(answer);
     true
@@ -146,6 +148,19 @@ fn codex(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
         }
     });
     done.ok().and(answer).ok_or(Outcome::Silent)
+}
+/// Antigravity prints its quota groups as JSON when given `usage --json`.
+fn agy(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
+    let mut all = String::new();
+    let done = talk(exe, &["usage", "--json"], dir, time, None, |line| {
+        all += line;
+        all.push('\n');
+        Next::Listen
+    });
+    match (usage::antigravity_report(&all, util::now()), done) {
+        (Report::Nothing, Err(_) | Ok(false)) => Err(Outcome::Silent),
+        (r, _) => Ok(r),
+    }
 }
 
 /// The newest Claude Code on this computer.
@@ -227,6 +242,15 @@ fn below(dir: PathBuf, deep: u32, found: &mut Vec<PathBuf>) {
         }
     }
 }
+/// Antigravity CLI, on PATH or in its usual per-user install folders.
+fn find_agy() -> Option<PathBuf> {
+    let mut all: Vec<PathBuf> = commands().into_iter().map(|d| d.join("agy.exe")).collect();
+    if let Some(local) = var("LOCALAPPDATA") {
+        all.push(local.join(r"agy\bin\agy.exe"));
+        all.push(local.join(r"Programs\antigravity\bin\agy.exe"));
+    }
+    all.into_iter().find(|p| p.is_file())
+}
 
 #[cfg(test)]
 mod tests {
@@ -236,7 +260,7 @@ mod tests {
 
     #[test]
     fn asks_only_when_it_is_worth_it() {
-        let due = |at, outcome, seen, by| Memory { at, outcome, plan: None }.due(5000, seen, by);
+        let due = |at, outcome, seen, by| Memory { at, outcome, plans: vec![] }.due(5000, seen, by);
         assert!(due(None, Outcome::None, None, Audience::Bar) && due(None, Outcome::None, Some(4000), Audience::Panel));
         assert!(!due(None, Outcome::None, None, Audience::Nobody), "nobody sees it");
         assert!(!due(None, Outcome::None, Some(4500), Audience::Panel), "somebody else has just told");
@@ -298,8 +322,8 @@ Set-Content "$PSScriptRoot\b.txt" $b
 Start-Sleep 300"#;
         let (exe, dir) = fake("codex", "powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake.ps1\"");
         std::fs::write(dir.join("fake.ps1"), script).unwrap();
-        let Ok(Report::Limits(p)) = codex(&exe, &dir, LONG) else { panic!("no limits") };
-        assert_eq!((p.id.as_str(), p.windows[0].used), ("codex", 19.0));
+        let Ok(Report::Limits(ps)) = codex(&exe, &dir, LONG) else { panic!("no limits") };
+        assert_eq!((ps.len(), ps[0].id.as_str(), ps[0].windows[0].used), (1, "codex", 19.0));
         let said = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
         assert!(said("a.txt").contains(r#""method":"initialize""#));
         assert_eq!(said("b.txt").trim(), r#"{"method":"initialized"}{"id":2,"method":"account/rateLimits/read"}"#);
@@ -322,5 +346,29 @@ Start-Sleep 300"#;
         below(dir.clone(), 8, &mut found);
         assert_eq!(found, [deep.join("codex.exe")]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn asks_antigravity_and_guards_against_spending() {
+        let free = r#"{"conversation_id":"","status":"SUCCESS","num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.9,"reset_time":"2027-01-03T04:59:28Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.7,"reset_time":"2027-01-02T11:01:01Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.92,"reset_time":"2027-01-03T05:25:14Z"},{"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+        let spent = r#"{"status":"SUCCESS","num_turns":1,"usage":{"output_tokens":5,"total_tokens":12}}"#;
+        for (name, says, outcome, times) in [("agy-free", free, Outcome::Limits, 2), ("agy-spent", spent, Outcome::Spent, 1)] {
+            let (exe, dir) = fake(name, &format!("echo %*>>\"%~dp0asked.txt\"\r\necho {says}"));
+            let mut m = Memory::NEW;
+            for now in [10_000, 20_000] {
+                if m.due(now, None, Audience::Panel) {
+                    m.at = Some(now);
+                    m.heard(agy(&exe, &dir, LONG));
+                }
+            }
+            let asked = std::fs::read_to_string(dir.join("asked.txt")).unwrap();
+            assert!(asked.lines().all(|l| l.trim() == "usage --json"), "{asked}");
+            assert_eq!((m.outcome, asked.lines().count()), (outcome, times));
+            if outcome == Outcome::Limits {
+                assert_eq!(m.plans.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["antigravity:Gemini Models", "antigravity:Claude and GPT models"]);
+                assert_eq!((m.plans[0].windows[0].length, m.plans[0].windows[1].length), (5 * 3600, 7 * 86400));
+                assert_eq!((m.plans[1].windows[0].used, m.plans[1].windows[0].resets_at), (0.0, 0));
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }

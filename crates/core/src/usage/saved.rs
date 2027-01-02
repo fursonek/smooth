@@ -15,13 +15,14 @@ pub(super) fn plans(v: &Value, from: &str, seen: i64) -> Vec<Plan> {
         return purses.iter().filter_map(purse).collect();
     }
     if let Some(groups) = v.pointer("/command/data/groups").and_then(Value::as_array) {
-        return groups.iter().filter_map(|g| antigravity(g, from, seen)).collect();
+        let prefix = format!("{from}#");
+        return groups.iter().filter_map(|g| antigravity_group(g, &prefix, seen)).collect();
     }
     let router = |d: &Value| account("OpenRouter", Money::new(num(d, &["total_credits"])? - num(d, &["total_usage"])?, "USD"));
     v.get("data").and_then(router).into_iter().collect()
 }
 /// One of the groups of models Antigravity has limits for, as `agy usage --json` prints them.
-fn antigravity(group: &Value, from: &str, seen: i64) -> Option<Plan> {
+pub(super) fn antigravity_group(group: &Value, id_prefix: &str, seen: i64) -> Option<Plan> {
     let name = group.get("name")?.as_str().filter(|n| !n.is_empty())?;
     let window = |b: &Value| {
         let length = match b.get("window").and_then(Value::as_str) {
@@ -34,5 +35,5 @@ fn antigravity(group: &Value, from: &str, seen: i64) -> Option<Plan> {
     };
     let mut windows: Vec<_> = group.get("buckets")?.as_array()?.iter().filter_map(window).collect();
     windows.sort_by_key(|w| w.length);
-    (!windows.is_empty()).then(|| Plan { id: format!("{from}#{name}"), name: name.into(), maker: "Antigravity".into(), windows, seen, ..Default::default() })
+    (!windows.is_empty()).then(|| Plan { id: format!("{id_prefix}{name}"), name: name.into(), maker: "Antigravity".into(), windows, seen, ..Default::default() })
 }

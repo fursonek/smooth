@@ -1069,6 +1069,8 @@ pub struct Ai {
     pub ask_codex: bool,
     /// Read what Orca writes down.
     pub orca: bool,
+    /// Ask Antigravity (agy) for its limits.
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -1323,6 +1325,7 @@ impl Default for Ai {
             ask_claude: false,
             ask_codex: false,
             orca: false,
+            antigravity: false,
             sources: vec![],
             number: Number::Fullest,
             both: false,
@@ -1946,6 +1949,13 @@ mod tests {
     fn no_program_is_asked_unless_somebody_wants_it() {
         let ai = |s: &str| Config::parse(s).ai;
         assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
+    }
+    #[test]
+    fn antigravity_is_opt_in_by_default() {
+        assert!(!Config::default().ai.antigravity);
+        assert!(!Config::parse("").ai.antigravity);
+        assert!(Config::parse("[ai]\nantigravity = true\n").ai.antigravity);
+        assert!(!Config::parse("[ai]\nantigravity = false\n").ai.antigravity);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

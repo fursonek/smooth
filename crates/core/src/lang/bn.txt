@@ -951,3 +951,4 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Antigravity (agy) was not found on this computer = এই কম্পিউটারে Antigravity (agy) পাওয়া যায়নি

@@ -953,3 +953,4 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Antigravity (agy) was not found on this computer = Antigravity (agy) не знайдено на цьому компʼютері

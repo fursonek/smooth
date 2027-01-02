@@ -8,7 +8,7 @@ const MONTH: i64 = 30 * DAY;
 /// What came of asking.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Report {
-    Limits(Plan),
+    Limits(Vec<Plan>),
     /// An answer, but with no limits: not signed in with a plan, or too old to give them in this form.
     Nothing,
     /// The question was taken for a conversation, which counts towards the limits. Never ask again.
@@ -17,7 +17,7 @@ pub enum Report {
 fn report(id: &str, name: &str, windows: Vec<Window>, seen: i64) -> Report {
     match windows.is_empty() {
         true => Report::Nothing,
-        false => Report::Limits(Plan { id: id.into(), name: name.into(), maker: name.into(), windows, seen, ..Default::default() }),
+        false => Report::Limits(vec![Plan { id: id.into(), name: name.into(), maker: name.into(), windows, seen, ..Default::default() }]),
     }
 }
 
@@ -94,6 +94,36 @@ pub fn codex_report(answer: &Value, seen: i64) -> Report {
     report("codex", "Codex", windows.into_iter().flatten().collect(), seen)
 }
 
+/// The answer of Antigravity CLI to `usage --json`.
+pub fn antigravity_report(output: &str, seen: i64) -> Report {
+    let spent = |v: &Value| {
+        let more = |p: &str| v.pointer(p).and_then(Value::as_f64).is_some_and(|n| n > 0.0);
+        more("/num_turns") || more("/usage/output_tokens") || more("/usage/total_tokens")
+    };
+    let trimmed = output.trim();
+    let v = if let Some(v) = serde_json::from_str::<Value>(trimmed).ok().filter(Value::is_object) {
+        if spent(&v) {
+            return Report::Spent;
+        }
+        v
+    } else {
+        let objects: Vec<Value> = trimmed.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).filter(Value::is_object).collect();
+        if objects.iter().any(spent) {
+            return Report::Spent;
+        }
+        let Some(v) = objects.into_iter().rev().find(|v| v.pointer("/command/data/groups").is_some() || v.get("status").is_some()) else {
+            return Report::Nothing;
+        };
+        v
+    };
+    let plans: Vec<_> = v.pointer("/command/data/groups").and_then(Value::as_array).into_iter().flatten().filter_map(|g| super::saved::antigravity_group(g, "antigravity:", seen)).collect();
+    if plans.is_empty() {
+        Report::Nothing
+    } else {
+        Report::Limits(plans)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::merge;
@@ -117,13 +147,14 @@ mod tests {
     }
     #[test]
     fn reads_what_claude_code_reports() {
-        let Report::Limits(p) = claude_report(&told(), 9) else { panic!() };
+        let Report::Limits(ps) = claude_report(&told(), 9) else { panic!() };
+        let [p] = ps.as_slice() else { panic!() };
         assert_eq!((p.id.as_str(), p.maker.as_str(), p.seen), ("claude", "Claude", 9));
         assert_eq!(p.windows[..2], [win(32.0, DAY + 16200, 5 * 3600), win(41.5, 4 * DAY + 25200, 7 * DAY)]);
         assert_eq!((p.windows.len(), p.windows[2].label.as_str(), p.windows[2].used, p.windows[2].resets_at), (3, "Opus", 7.0, 0), "a limit on something without a name is left out");
         // It is the account the status line tells about, and the newer of the two counts.
         let line = super::super::claude(r#"{"rate_limits":{"five_hour":{"used_percentage":1,"resets_at":1}}}"#, 8).unwrap();
-        assert_eq!(merge(vec![line, p.clone()]), [p]);
+        assert_eq!(merge(vec![line, p.clone()]), std::slice::from_ref(p));
     }
     #[test]
     fn a_report_without_limits_is_nothing() {
@@ -145,10 +176,10 @@ mod tests {
     fn a_seat_without_limits_over_time_has_money_for_the_month() {
         let of = |extra: &str| claude_report(&format!(r#"{{"usage_report":{{"rate_limits":{{"limits":[],"extra_usage":{extra}}}}}}}"#), 0);
         let on = r#"{"is_enabled":true,"monthly_limit":100000,"used_credits":25000,"utilization":25.0,"currency":"USD"}"#;
-        let Report::Limits(p) = of(on) else { panic!() };
-        assert_eq!(p.windows, [Window { worth: Money::new(1000.0, "USD"), ..win(25.0, 0, MONTH) }]);
-        let Report::Limits(p) = of(r#"{"is_enabled":true,"utilization":104.2}"#) else { panic!() };
-        assert_eq!(p.windows, [win(100.0, 0, MONTH)], "without the amounts only the share is known");
+        let Report::Limits(ps) = of(on) else { panic!() };
+        assert_eq!(ps[0].windows, [Window { worth: Money::new(1000.0, "USD"), ..win(25.0, 0, MONTH) }]);
+        let Report::Limits(ps) = of(r#"{"is_enabled":true,"utilization":104.2}"#) else { panic!() };
+        assert_eq!(ps[0].windows, [win(100.0, 0, MONTH)], "without the amounts only the share is known");
         for none in [&on.replace("true", "false"), r#"{"is_enabled":true,"monthly_limit":null,"utilization":null}"#, "null"] {
             assert_eq!(of(none), Report::Nothing, "{none}");
         }
@@ -159,10 +190,11 @@ mod tests {
         let limits =
             r#"{"limitId":"codex","primary":{"usedPercent":19,"windowDurationMins":300,"resetsAt":700},"secondary":{"usedPercent":3,"windowDurationMins":null,"resetsAt":null},"credits":null}"#;
         let model = r#"{"limitId":"codex_other","primary":{"usedPercent":99}}"#;
-        let Report::Limits(p) = of(&format!(r#"{{"rateLimits":{model},"rateLimitsByLimitId":{{"codex":{limits},"codex_other":{model}}}}}"#)) else { panic!() };
+        let Report::Limits(ps) = of(&format!(r#"{{"rateLimits":{model},"rateLimitsByLimitId":{{"codex":{limits},"codex_other":{model}}}}}"#)) else { panic!() };
+        let [p] = ps.as_slice() else { panic!() };
         assert_eq!((p.id.as_str(), p.seen, &p.windows[..]), ("codex", 9, &[win(19.0, 700, 18000), win(3.0, 0, 7 * DAY)][..]));
         // Older versions only have the one.
-        assert_eq!(of(&format!(r#"{{"rateLimits":{limits}}}"#)), Report::Limits(p));
+        assert_eq!(of(&format!(r#"{{"rateLimits":{limits}}}"#)), Report::Limits(ps));
         for none in ["null", "{}", r#"{"rateLimits":{"primary":null,"secondary":null}}"#, &format!(r#"{{"rateLimits":{model}}}"#)] {
             assert_eq!(of(none), Report::Nothing, "{none}");
         }
@@ -170,10 +202,52 @@ mod tests {
     #[test]
     fn codex_can_have_a_limit_on_spending() {
         let of = |l: &str| codex_report(&serde_json::from_str(&format!(r#"{{"rateLimits":{{"primary":null,"individualLimit":{l}}}}}"#)).unwrap(), 0);
-        let Report::Limits(p) = of(r#"{"unit":"usd","used":"12.50","limit":"50","remainingPercent":75,"resetsAt":900}"#) else { panic!() };
-        assert_eq!(p.windows, [Window { worth: Money::new(50.0, "USD"), ..win(25.0, 900, MONTH) }]);
+        let Report::Limits(ps) = of(r#"{"unit":"usd","used":"12.50","limit":"50","remainingPercent":75,"resetsAt":900}"#) else { panic!() };
+        assert_eq!(ps[0].windows, [Window { worth: Money::new(50.0, "USD"), ..win(25.0, 900, MONTH) }]);
         assert_eq!(of(r#"{"unit":"usd","used":"12.50","limit":"unlimited","remainingPercent":100}"#), Report::Nothing);
-        let Report::Limits(p) = of(r#"{"used":"1","limit":"0"}"#) else { panic!() };
-        assert_eq!(p.windows[0].used, 100.0, "none at all is none left");
+        let Report::Limits(ps) = of(r#"{"used":"1","limit":"0"}"#) else { panic!() };
+        assert_eq!(ps[0].windows[0].used, 100.0, "none at all is none left");
+    }
+    const AGY: &str = r#"{"conversation_id":"","status":"SUCCESS","num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.9180622100830078,"reset_time":"2027-01-03T04:59:28Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.7122488021850586,"reset_time":"2027-01-02T11:01:01Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.9206402897834778,"reset_time":"2027-01-03T05:25:14Z"},{"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+    #[test]
+    fn reads_what_antigravity_reports() {
+        let Report::Limits(ps) = antigravity_report(AGY, 100) else { panic!() };
+        assert_eq!(
+            ps.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen)).collect::<Vec<_>>(),
+            [("antigravity:Gemini Models", "Gemini Models", "Antigravity", 100), ("antigravity:Claude and GPT models", "Claude and GPT models", "Antigravity", 100)]
+        );
+        let gemini = &ps[0].windows;
+        let expected_t = |s: &str| moment(&Value::String(s.into())).unwrap();
+        assert_eq!((gemini[0].length, gemini[1].length), (5 * 3600, 7 * DAY));
+        assert_eq!(gemini[0].resets_at, expected_t("2027-01-02T11:01:01Z"));
+        assert_eq!(gemini[1].resets_at, expected_t("2027-01-03T04:59:28Z"));
+        assert!((gemini[0].used - (100.0 - 0.7122488021850586 * 100.0) as f32).abs() < 1e-4);
+        assert!((gemini[1].used - (100.0 - 0.9180622100830078 * 100.0) as f32).abs() < 1e-4);
+        let third = &ps[1].windows;
+        assert_eq!((third[0].length, third[0].used, third[0].resets_at), (5 * 3600, 0.0, 0));
+        assert_eq!((third[1].length, third[1].resets_at), (7 * DAY, expected_t("2027-01-03T05:25:14Z")));
+        assert!((third[1].used - (100.0 - 0.9206402897834778 * 100.0) as f32).abs() < 1e-4);
+        // Falls back to scanning lines in reverse when surrounded by non-JSON output.
+        let noisy = format!("warning: starting\n{AGY}\nbye\n");
+        assert_eq!(antigravity_report(&noisy, 100), Report::Limits(ps.clone()));
+        // Merging keeps the newest reading and carries over future reset times when the newer reading reports 0.
+        let old = Plan { id: "antigravity:Claude and GPT models".into(), windows: vec![win(10.0, 500, 5 * 3600)], seen: 90, ..Default::default() };
+        let merged = merge(vec![old, ps[1].clone()]);
+        assert_eq!((merged.len(), merged[0].seen, merged[0].windows[0].used, merged[0].windows[0].resets_at), (1, 100, 0.0, 500));
+        // Pretty-printed JSON works via the trimmed full-string parse.
+        let pretty = serde_json::to_string_pretty(&serde_json::from_str::<Value>(AGY).unwrap()).unwrap();
+        assert_eq!(antigravity_report(&pretty, 100), Report::Limits(ps));
+    }
+    #[test]
+    fn antigravity_guards_against_spent_or_empty_answers() {
+        for (was, is) in [("\"num_turns\":0", "\"num_turns\":1"), ("\"output_tokens\":0", "\"output_tokens\":5"), ("\"total_tokens\":0", "\"total_tokens\":10")] {
+            assert!(AGY.contains(was));
+            assert_eq!(antigravity_report(&AGY.replace(was, is), 0), Report::Spent, "{is}");
+            assert_eq!(antigravity_report(&format!("noise\n{}\n", AGY.replace(was, is)), 0), Report::Spent, "noisy {is}");
+        }
+        assert_eq!(antigravity_report("log line\n{\"num_turns\":1}\n", 0), Report::Spent);
+        for t in ["", "error: not logged in", "[]", "{}", r#"{"status":"SUCCESS","num_turns":0}"#, r#"{"command":{"name":"usage","data":{"groups":[{"name":"Empty","buckets":[]}]}}}"#] {
+            assert_eq!(antigravity_report(t, 0), Report::Nothing, "{t}");
+        }
     }
 }
