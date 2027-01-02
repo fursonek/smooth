@@ -9,6 +9,7 @@ those who use Smooth: what they will notice, in plain words.
 
 - On computers with Thunderbolt or USB4, there is a button with a bolt at the lower edge of quick settings. It has a colour while something is
   connected. A click shows each device with its speed and version, and tells about the controller and its driver.
+  The button can be switched off under Settings → Quick settings.
 
 ## 0.7.2
 

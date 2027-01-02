@@ -77,7 +77,8 @@ under *Notifications*.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
 hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
 While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
-On computers with Thunderbolt or USB4, the bolt at the lower edge shows the controller and what is connected to it.
+On computers with Thunderbolt or USB4, the bolt at the lower edge shows the controller and what is connected to it. It can be
+switched off in the same place.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
 goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
