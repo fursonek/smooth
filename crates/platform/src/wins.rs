@@ -129,11 +129,43 @@ fn store_app_above(h: HWND) -> bool {
 pub fn front_is_locked() -> bool {
     store_app_above(hwnd(foreground()))
 }
+thread_local! {
+    /// Per-thread COM cache matching the calling thread's COM apartment.
+    static VIRTUAL_DESKTOPS: RefCell<Option<IVirtualDesktopManager>> = const { RefCell::new(None) };
+}
+
+fn cached_query<T: Clone, E>(slot: &RefCell<Option<T>>, create: impl FnOnce() -> Option<T>, query: impl FnOnce(&T) -> std::result::Result<bool, E>) -> bool {
+    let cached = slot.borrow().clone();
+    let item = match cached {
+        Some(v) => v,
+        None => {
+            let Some(v) = create() else { return false };
+            *slot.borrow_mut() = Some(v.clone());
+            v
+        }
+    };
+    match query(&item) {
+        Ok(v) => v,
+        Err(_) => {
+            *slot.borrow_mut() = None;
+            false
+        }
+    }
+}
+
 /// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
 /// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
 fn set_aside(h: HWND) -> bool {
-    let ask = || unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).and_then(|m| m.IsWindowOnCurrentVirtualDesktop(h)) };
-    store_app_above(h) && ask().is_ok_and(|here| here.as_bool())
+    let ask = || {
+        VIRTUAL_DESKTOPS.with(|slot| {
+            cached_query(
+                slot,
+                || unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok() },
+                |m| unsafe { m.IsWindowOnCurrentVirtualDesktop(h) }.map(|here| here.as_bool()),
+            )
+        })
+    };
+    store_app_above(h) && ask()
 }
 
 /// A window that is there to stay, and not a menu or the like?
@@ -1690,5 +1722,58 @@ mod tests {
         assert_eq!(pick_core(&Core { hwnd: 0, aumid: "App!Id", glom: 0, title: "Two" }, &[doc1, doc2]), Some(42));
         assert_eq!(pick_core(&Core { hwnd: 0, aumid: "App!Id", glom: 0, title: "One" }, &[doc1, dup]), None);
         assert_eq!(pick_core(&Core { hwnd: 0, aumid: "", glom: 1, title: "Microsoft Store" }, &[store]), None);
+    }
+
+    #[test]
+    fn cached_virtual_desktop_query_reuses_and_recovers_on_error() {
+        let slot = RefCell::new(None);
+        let mut created = 0u32;
+        assert!(!cached_query(&slot, || None::<u32>, |_| Ok::<bool, ()>(true)));
+        assert!(slot.borrow().is_none());
+        let ok = cached_query(
+            &slot,
+            || {
+                created += 1;
+                Some(created)
+            },
+            |id| {
+                assert_eq!(*id, 1);
+                Ok::<bool, ()>(true)
+            },
+        );
+        assert!(ok && created == 1);
+        let ok = cached_query(
+            &slot,
+            || {
+                created += 1;
+                Some(created)
+            },
+            |id| {
+                assert_eq!(*id, 1);
+                Ok::<bool, ()>(false)
+            },
+        );
+        assert!(!ok && created == 1, "cache hit must not recreate the COM object");
+        let failed = cached_query(
+            &slot,
+            || {
+                created += 1;
+                Some(created)
+            },
+            |_| Err(()),
+        );
+        assert!(!failed && slot.borrow().is_none(), "COM error must clear cached instance");
+        let recovered = cached_query(
+            &slot,
+            || {
+                created += 1;
+                Some(created)
+            },
+            |id| {
+                assert_eq!(*id, 2);
+                Ok::<bool, ()>(true)
+            },
+        );
+        assert!(recovered && created == 2 && *slot.borrow() == Some(2));
     }
 }
