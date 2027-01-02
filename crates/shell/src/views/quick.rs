@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_icon, percent, volume_glyph, wifi_icon};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
@@ -290,9 +290,20 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     ui.text(title, h, 15.0, 600, ui.c.text);
 }
 
+enum TileIcon {
+    Glyph(char),
+    Wifi(u8),
+    Net,
+}
+impl From<char> for TileIcon {
+    fn from(glyph: char) -> Self {
+        Self::Glyph(glyph)
+    }
+}
+
 /// A wide tile: the left part switches, the arrow leads further.
 #[allow(clippy::too_many_arguments)]
-fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
+fn wide(ui: &mut Ui, r: Rect, t: Tile, icon: impl Into<TileIcon>, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
     if on {
         ui.chosen(r, 17.0, 0.24);
@@ -307,7 +318,12 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
     ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
+    let fg = if on { c.on_accent } else { c.text };
+    match icon.into() {
+        TileIcon::Glyph(glyph) => ui.p.icon(glyph, i, 16.0, fg),
+        TileIcon::Wifi(bars) => wifi_icon(ui, i, 16.0, bars, fg),
+        TileIcon::Net => net_icon(ui, i, 16.0, fg),
+    }
     a.cut_left(10.0);
     if let Some(m) = more {
         let b = a.cut_right(22.0);
@@ -358,20 +374,18 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
             let name = wifi_name.or_else(|| (!n.name.is_empty()).then_some(n.name.as_str())).unwrap_or(tr("Not connected"));
             match n.wifi {
                 Some(on) if n.wireless || wifi_name.is_some() || n.name.is_empty() => {
-                    let glyph = if on {
-                        if n.wireless {
-                            net_glyph(st)
-                        } else {
-                            g::WIFI[n.bars.min(4) as usize]
-                        }
+                    let icon = if !on {
+                        TileIcon::Glyph(g::WIFI[0])
+                    } else if n.wireless && n.name.is_empty() {
+                        TileIcon::Glyph(g::OFFLINE)
                     } else {
-                        g::WIFI[0]
+                        TileIcon::Wifi(n.bars)
                     };
-                    wide(ui, r, t, glyph, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(open(Quick::Wifi)))
+                    wide(ui, r, t, icon, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(open(Quick::Wifi)))
                 }
                 w => {
                     let act = if w.is_some() { open(Quick::Wifi) } else { page(t) };
-                    wide(ui, r, t, net_glyph(st), tr("Network"), name, n.online, act, w.map(|_| open(Quick::Wifi)))
+                    wide(ui, r, t, TileIcon::Net, tr("Network"), name, n.online, act, w.map(|_| open(Quick::Wifi)))
                 }
             }
         }
@@ -748,7 +762,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
                 }
                 let mut r = r.inset(12.0, 0.0);
-                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
+                wifi_icon(ui, r.cut_left(20.0), 16.0, smooth_core::net::wifi_bars(w.signal), if w.connected { c.accent } else { c.text });
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);

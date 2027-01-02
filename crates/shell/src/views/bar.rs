@@ -391,14 +391,24 @@ pub fn temperature(st: &State, t: f32) -> String {
     let (t, unit) = in_units(st, t);
     format!("{t} {unit}")
 }
-pub fn net_glyph(st: &State) -> char {
-    let n = &st.net;
+/// Draws a Wi-Fi icon (`0..=4` bars) with a dimmed full-arc background track behind partial signals (`1..=3`).
+pub fn wifi_icon(ui: &Ui, r: Rect, size: f32, bars: u8, col: Color) {
+    let bars = bars.min(4);
+    if let Some(track) = smooth_core::net::wifi_track(bars, col) {
+        ui.p.icon(g::WIFI[4], r, size, track);
+    }
+    let frame = if bars == 0 { g::WIFI[0] } else { g::WIFI[4] };
+    ui.p.icon_in(g::WIFI[bars as usize], frame, r, size, col);
+}
+/// Draws the network status icon, layering background arcs for wireless signal levels.
+pub fn net_icon(ui: &Ui, r: Rect, size: f32, col: Color) {
+    let n = &ui.st.net;
     if n.name.is_empty() {
-        g::OFFLINE
+        ui.p.icon(g::OFFLINE, r, size, col);
     } else if n.wireless {
-        g::WIFI[n.bars.min(4) as usize]
+        wifi_icon(ui, r, size, n.bars, col);
     } else {
-        g::ETHERNET
+        ui.p.icon(g::ETHERNET, r, size, col);
     }
 }
 pub fn volume_glyph(st: &State) -> char {
@@ -694,7 +704,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
                             // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
                             (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+                            (Symbol::Network, _) => {
+                                let col = if st.net.online { c.text } else { c.dim };
+                                f.add(17.0, move |ui, r| net_icon(ui, r, 15.0, col));
+                            }
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
                                 f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
