@@ -684,6 +684,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let shown = symbols(st);
             if !shown.is_empty() {
                 let words = status(st);
+                let mut sound = None;
                 chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                     for (n, s) in shown.iter().enumerate() {
                         if n > 0 {
@@ -695,7 +696,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
                             (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
                             (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+                            (Symbol::Sound, _) => {
+                                let from = f.x;
+                                f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
+                                let r = f.since(from, 4.0);
+                                sound = Some(if f.down { r.inset(0.0, -4.0) } else { r.inset(-4.0, 0.0) });
+                            }
                             (Symbol::Battery, Some(b)) => {
                                 f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
                                 let low = b.percent <= Status::LOW && !b.plugged;
@@ -713,6 +719,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         }
                     }
                 });
+                if let (Some(r), Some(ui)) = (sound, &mut f.ui) {
+                    // On top of the others, and only different for a right click: that one is for the volume of each app.
+                    let s = ui.spot(r, tr("Sound"), 12.0, Act::Toggle(What::Quick(Quick::Main)));
+                    s.alt = Act::Toggle(What::Quick(Quick::Sound));
+                    s.tip = Some(words.join(" · "));
+                }
             }
             // All of a date in numbers is too long for an upright bar.
             let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
@@ -2011,6 +2023,27 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn a_right_click_on_the_sound_leads_to_the_volume_of_each_app() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        let ctx = crate::ui::tests::screen(1080.0);
+        for edge in [Edge::Bottom, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            st.cfg.status.hidden.clear();
+            let sound = |st: &State| {
+                let out = easel.draw(st, ctx, size(st, &smooth_compose::Gfx::fonts().unwrap(), ctx, Island::Status), |ui| draw(ui, Island::Status));
+                let at = out.spots.iter().position(|s| matches!(s.alt, Act::Toggle(What::Quick(Quick::Sound))))?;
+                let (x, y) = out.spots[at].r.center_point();
+                assert_eq!(out.spots.iter().rposition(|s| s.r.contains(x, y)), Some(at), "nothing lies over it");
+                Some(out.spots[at].act.clone())
+            };
+            assert!(matches!(sound(&st), Some(Act::Toggle(What::Quick(Quick::Main)))), "a click does what it does beside it");
+            st.cfg.status.show(Symbol::Sound, false);
+            assert!(sound(&st).is_none());
+        }
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {
