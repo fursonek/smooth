@@ -128,6 +128,9 @@ To show the bar on the main monitor alone, turn off *Settings → Bar → On eve
 whether each shows all open apps or only those with a window on that screen. With several monitors, *Settings for* at the top of the pages *Bar*
 and *Islands* chooses one of them: whether it has a bar, when that hides, and which islands are left out there.
 
+*Settings → Bar → Full screen* lets you call the bar over a video or another window in full screen: hold the pointer at the edge for a moment.
+Notifications and the language of the keyboard show there, too. Choose all screens or the main one. It is off at first, and games keep the edge to themselves.
+
 Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 

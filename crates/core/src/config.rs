@@ -64,6 +64,10 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
+    /// The screens where the bar can be called over a window in full screen, and where the pill still tells there.
+    FullOn { Off, Main, All }
+);
+choice!(
     /// Which screens tell about something new: all with a bar, the main one, or the one that is worked on.
     TellOn { All, Main, Used }
 );
@@ -492,6 +496,8 @@ pub struct Bar {
     pub line: bool,
     /// It comes out while a program wants the user.
     pub on_alert: bool,
+    /// Where it can be called over what is full screen, other than games.
+    pub over_full: FullOn,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
@@ -1042,6 +1048,13 @@ pub struct Games {
     pub exes: Vec<String>,
 }
 
+impl FullOn {
+    /// Can the bar be called over full screen on this one?
+    pub fn calls(self, main: bool) -> bool {
+        self == FullOn::All || self == FullOn::Main && main
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
@@ -1146,6 +1159,7 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            over_full: FullOn::Off,
             edge_glow: true,
             line: false,
             on_alert: false,
@@ -1501,6 +1515,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_bar_over_full_screen_is_called_only_where_it_may() {
+        let of = |on: FullOn| [true, false].map(|main| on.calls(main));
+        assert_eq!([FullOn::Off, FullOn::Main, FullOn::All].map(of), [[false, false], [true, false], [true, true]]);
+        assert_eq!(Bar::default().over_full, FullOn::Off, "a video keeps the edge to itself until somebody says otherwise");
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();
