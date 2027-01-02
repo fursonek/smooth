@@ -952,3 +952,5 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Playback devices = Συσκευές αναπαραγωγής
+Recording devices = Συσκευές εγγραφής

@@ -953,3 +953,5 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Playback devices = Пристрої відтворення
+Recording devices = Пристрої запису

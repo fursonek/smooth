@@ -895,7 +895,7 @@ impl App {
         }
         self.look_at_devices();
         let mixing = match self.panel() {
-            Some(What::Quick(Quick::Sound)) => true,
+            Some(What::Quick(Quick::Sound | Quick::Mixer)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
             Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
             Some(What::Player) => true,

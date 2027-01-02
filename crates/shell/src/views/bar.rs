@@ -471,24 +471,30 @@ fn symbols(st: &State) -> Vec<Symbol> {
     ];
     all.into_iter().filter(|(s, there)| *there && st.cfg.status.shows(*s)).map(|(s, _)| s).collect()
 }
-/// Is there always one of them to click on? What is only in use now and then does not count.
+/// Is there always one of them to click on? Sound has a menu of its own, and what is only in use now and then does not count.
 pub fn opens_quick(st: &State) -> bool {
-    symbols(st).iter().any(|s| !matches!(s, Symbol::Microphone | Symbol::Camera))
+    symbols(st).iter().any(|s| matches!(s, Symbol::Network | Symbol::Battery))
+}
+/// What one symbol says, in words.
+fn symbol_word(st: &State, s: Symbol) -> Option<String> {
+    Some(match s {
+        Symbol::Microphone => tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?)),
+        Symbol::Camera => pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?)),
+        Symbol::Network if st.net.flight => [tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string(),
+        Symbol::Network if st.net.name.is_empty() => tr("Not connected").to_string(),
+        Symbol::Network => st.net.name.clone(),
+        Symbol::Sound if st.sound.muted => tr("Muted").to_string(),
+        Symbol::Sound => format!("{} {}", tr("Volume"), percent(st.sound.volume)),
+        Symbol::Battery => {
+            let b = st.battery.as_ref()?;
+            smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)
+        }
+        _ => return None,
+    })
 }
 /// What they say, in words.
 pub fn status(st: &State) -> Vec<String> {
-    let words = |s: &Symbol| match s {
-        Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
-        Symbol::Camera => Some(pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
-        Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
-        Symbol::Network if st.net.name.is_empty() => Some(tr("Not connected").to_string()),
-        Symbol::Network => Some(st.net.name.clone()),
-        Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
-        Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
-        Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
-        _ => None,
-    };
-    symbols(st).iter().filter_map(words).collect()
+    symbols(st).iter().filter_map(|s| symbol_word(st, *s)).collect()
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
@@ -683,36 +689,50 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let shown = symbols(st);
             if !shown.is_empty() {
-                let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
-                        }
-                        match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
-                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
-                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
-                            (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
-                                let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
-                                if number {
-                                    f.step(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
-                                }
-                            }
-                            _ => {}
-                        }
+                let pad = if f.down { 7.0 } else { 9.0 };
+                f.gap(pad);
+                for (n, s) in shown.iter().enumerate() {
+                    if n > 0 {
+                        f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
                     }
-                });
+                    let from = f.x;
+                    match (s, &st.battery) {
+                        (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
+                        (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
+                        // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+                        (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+                        (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+                        (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+                        (Symbol::Battery, Some(b)) => {
+                            f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                            let low = b.percent <= Status::LOW && !b.plugged;
+                            let number = match st.cfg.status.battery_percent {
+                                Percentage::Always => true,
+                                Percentage::Low => low,
+                                Percentage::Never => false,
+                            };
+                            if number {
+                                f.step(3.0);
+                                f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+                            }
+                        }
+                        _ => {}
+                    }
+                    // Each symbol answers for itself. Sound opens the mixer and leads to the outputs on a right click.
+                    let r = f.since(from, 4.0);
+                    let hit = if f.down { rect(r.x, r.y - 2.0, r.w, r.h + 4.0) } else { rect(r.x - 2.0, r.y, r.w + 4.0, r.h) };
+                    if let Some(ui) = &mut f.ui {
+                        let (label, act, alt) = if *s == Symbol::Sound {
+                            (tr("Volume mixer"), Act::Toggle(What::Quick(Quick::Mixer)), Act::Open(What::Menu(Menu::Sound)))
+                        } else {
+                            (tr("Quick settings"), Act::Toggle(What::Quick(Quick::Main)), Act::Open(What::Menu(Menu::Bar)))
+                        };
+                        let spot = ui.spot(hit, label, 11.0, act);
+                        spot.alt = alt;
+                        spot.detail = symbol_word(st, *s).unwrap_or_default();
+                    }
+                }
+                f.gap(pad);
             }
             // All of a date in numbers is too long for an upright bar.
             let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
@@ -1741,6 +1761,27 @@ mod tests {
         use super::*;
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn the_sound_icon_opens_the_mixer_and_its_menu() {
+        use super::*;
+        let gfx = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        let ctx = crate::ui::tests::screen(1080.0);
+        let (w, h) = size(&st, &gfx, ctx, Island::Status);
+        let out = crate::ui::tests::Easel::new().draw(&st, ctx, (w, h), |ui| draw(ui, Island::Status));
+        let sound = out.spots.iter().find(|s| matches!(s.alt, Act::Open(What::Menu(Menu::Sound)))).unwrap();
+        assert!(matches!(sound.act, Act::Toggle(What::Quick(Quick::Mixer))));
+        assert_eq!(sound.label, tr("Volume mixer"));
+        assert!(sound.detail.starts_with(tr("Volume")));
+        let quick = out.spots.iter().find(|s| matches!(s.alt, Act::Open(What::Menu(Menu::Bar)))).unwrap();
+        assert!(matches!(quick.act, Act::Toggle(What::Quick(Quick::Main))));
+        // With Quick settings reachable only through the sound icon, the bar menu still offers them.
+        st.cfg.status.hidden = vec![Symbol::Network, Symbol::Battery];
+        assert!(!opens_quick(&st));
+        st.cfg.status.hidden = vec![Symbol::Battery];
+        assert!(opens_quick(&st));
     }
 
     #[test]

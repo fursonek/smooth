@@ -233,6 +233,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Mixer => (PAD * 2.0 + 40.0 + 10.0 + 38.0 + 12.0 + 28.0 + 4.0 + session_height(st)).min(620.0),
         Quick::Power => {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
             PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
@@ -275,8 +276,33 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let st = ui.st;
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
+        Quick::Mixer => mixer(ui, a),
         Quick::Power => power(ui, a),
     }
+}
+
+/// The mixer on its own: the output that is in use, the volume of it, and every app that is playing.
+fn mixer(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let h = a.cut_top(40.0);
+    ui.text(tr("Volume mixer"), rect(h.x, h.y, h.w, 20.0), 15.0, 600, c.text);
+    let output = st.sound.devices.iter().find(|d| d.id == st.sound.device).map_or(tr("No output"), |d| d.name.as_str());
+    ui.text(output, rect(h.x, h.y + 21.0, h.w, 16.0), 11.5, 400, c.dim);
+    a.cut_top(10.0);
+    let mut row = a.cut_top(38.0);
+    let mute = row.cut_left(38.0);
+    row.cut_left(6.0);
+    let amount = row.cut_right(48.0);
+    row.cut_right(8.0);
+    let loud = if st.sound.muted { 0.0 } else { st.sound.volume };
+    ui.icon_button(mute, volume_glyph(st), if st.sound.muted { tr("Unmute") } else { tr("Mute") }, Act::Mute);
+    ui.slider(row, loud, None, tr("Volume"), Slide::Volume);
+    let words = if st.sound.muted { tr("Muted").to_string() } else { percent(loud) };
+    ui.center(&words, amount, 12.5, 600, if st.sound.muted { c.dim } else { c.text });
+    a.cut_top(12.0);
+    ui.text(tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+    a.cut_top(4.0);
+    ui.out.body = Some((a, session_height(st)));
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
@@ -829,6 +855,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
             a.cut_top(4.0);
             sessions(ui, a);
         }
+        Quick::Mixer => sessions(ui, a),
         Quick::Power => {
             for p in &st.plans {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
@@ -954,6 +981,34 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+    #[test]
+    fn the_mixer_has_its_own_volume_and_app_sessions() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_platform::audio::{Device, Session};
+        let mut st = state();
+        st.sound.devices = vec![Device { id: "spk".into(), name: "Speakers".into(), headphones: false }, Device { id: "hp".into(), name: "Headphones".into(), headphones: true }];
+        st.sound.device = "hp".into();
+        st.sound.volume = 0.4;
+        st.sound.sessions = vec![Session { exe: String::new(), volume: 0.5, muted: false, playing: true }];
+        let ctx = screen(1080.0);
+        let easel = Easel::new();
+        let (w, h) = size(&st, ctx, Quick::Mixer);
+        let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Quick::Mixer));
+        let slider = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap();
+        assert!(matches!(slider.role, Role::Slider) && (slider.value - 0.4).abs() < 0.001);
+        let mute = out.spots.iter().find(|s| s.label == tr("Mute")).unwrap();
+        assert!(matches!(mute.act, Act::Mute));
+        let (area, whole) = out.body.unwrap();
+        let list = easel.draw(&st, ctx, (area.w, area.h.min(whole)), |ui| body(ui, Quick::Mixer));
+        assert!(list.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::App(_)))));
+        // Many sessions stay within the panel and scroll below the volume.
+        st.sound.sessions = vec![Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 20];
+        let (w, h) = size(&st, ctx, Quick::Mixer);
+        assert_eq!(h, 620.0);
+        let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Quick::Mixer));
+        let (area, whole) = out.body.unwrap();
+        assert!(whole > area.h);
     }
     #[test]
     fn project_opens_the_windows_chooser_and_offers_display_settings() {

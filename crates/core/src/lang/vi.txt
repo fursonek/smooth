@@ -955,3 +955,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Playback devices = Thiết bị phát
+Recording devices = Thiết bị ghi âm

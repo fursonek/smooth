@@ -951,3 +951,5 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Playback devices = প্লেব্যাক ডিভাইস
+Recording devices = রেকর্ডিং ডিভাইস
