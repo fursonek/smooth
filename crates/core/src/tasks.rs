@@ -588,6 +588,19 @@ mod tests {
         assert_eq!((of(0), of(2), of(9)), (String::new(), "bc".into(), "bcd".into()));
     }
     #[test]
+    fn without_the_pins_only_open_apps_are_there_and_places_stay() {
+        let (pins, mut order) = (s(&["a", "b", "c"]), vec![]);
+        let mut bar = |open: &[(isize, &str)]| {
+            let windows: Vec<_> = open.iter().map(|w| (w.0, w.1.to_string())).collect();
+            only(&arrange(&mut order, &pins, &windows, &[]), false, |_| true)
+        };
+        assert_eq!(ids(&bar(&[])), "");
+        assert_eq!(ids(&bar(&[(1, "x"), (2, "c")])), "cx");
+        let all = bar(&[(1, "x"), (2, "c"), (3, "a")]);
+        assert_eq!((ids(&all), all[0].pinned), ("acx".into(), true), "back where it was pinned");
+        assert_eq!(ids(&recent(&bar(&[(1, "x")]), ["b", "x"].into_iter(), 3)), "b", "a pinned one can be one of those used lately");
+    }
+    #[test]
     fn the_wheel_goes_around_the_windows() {
         let w = [10, 20, 30];
         assert_eq!((beside(&w, 20, false), beside(&w, 20, true)), (Some(30), Some(10)));

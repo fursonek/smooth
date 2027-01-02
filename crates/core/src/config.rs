@@ -512,6 +512,8 @@ pub struct Bar {
     pub several: Several,
     pub wheel: Wheel,
     pub marks: Marks,
+    /// Pinned apps are there without a window, too.
+    pub pinned: bool,
     /// So many apps that were used lately stay at the end.
     pub recent: u8,
     /// Their titles next to the icons, when each window has its own.
@@ -1162,6 +1164,7 @@ impl Default for Bar {
             several: Several::Next,
             wheel: Wheel::Nothing,
             marks: Marks::Dots,
+            pinned: true,
             recent: 0,
             titles: false,
             labels: true,
