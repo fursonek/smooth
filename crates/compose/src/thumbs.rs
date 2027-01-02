@@ -54,6 +54,7 @@ pub struct Thumbs {
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
+    part: Option<RECT>,
 }
 
 struct Pic {
@@ -92,7 +93,12 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], part: None }
+    }
+    /// Show only this part of the windows from now on, as large as its place: left, top, right and bottom in their dots.
+    pub fn cut(&mut self, (left, top, right, bottom): (i32, i32, i32, i32)) {
+        self.clear();
+        self.part = Some(RECT { left, top, right, bottom });
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -200,11 +206,11 @@ impl Thumbs {
                 let _ = DwmUnregisterThumbnail(plain);
                 return None;
             }
-            let (w, h) = (size.cx as f32, size.cy as f32);
-            let k = (at.w / w).min(at.h / h).min(1.0);
+            let whole = self.part.unwrap_or(RECT { left: 0, top: 0, right: size.cx, bottom: size.cy });
+            let (w, h) = ((whole.right - whole.left).max(1) as f32, (whole.bottom - whole.top).max(1) as f32);
+            let k = (at.w / w).min(at.h / h).min(if self.part.is_some() { f32::MAX } else { 1.0 });
             let q = at.center((w * k).round().max(1.0), (h * k).round().max(1.0));
             let q = rect(q.x.round(), q.y.round(), q.w, q.h);
-            let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
             if rounded {
                 if let (Some(f), Some(t)) = (shared(), self.tree()) {
                     const ENABLE_3D: u32 = 0x400_0000;
@@ -229,6 +235,7 @@ impl Thumbs {
                 }
             }
             let p = Pic { source: src, at, fills: q, id: plain, page: None };
+            let _ = DwmUpdateThumbnailProperties(plain, &DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_RECTSOURCE, rcSource: whole, ..Default::default() });
             p.put();
             Some(p)
         }

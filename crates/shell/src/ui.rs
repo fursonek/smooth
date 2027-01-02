@@ -65,11 +65,19 @@ pub mod g {
     pub const AIRPLANE: char = '\u{E709}';
     pub const CONTRAST: char = '\u{E793}';
     pub const SLIDERS: char = '\u{E9E9}';
+    pub const MUSIC: char = '\u{E8D6}';
+    pub const HEART: char = '\u{EB51}';
+    pub const HEART_FULL: char = '\u{EB52}';
+    pub const SHUFFLE: char = '\u{E8B1}';
+    pub const REPEAT: char = '\u{E8EE}';
+    pub const REPEAT_ONE: char = '\u{E8ED}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const MOUSE: char = '\u{E962}';
     pub const GAMEPAD: char = '\u{E7FC}';
+    pub const HANG_UP: char = '\u{E778}';
+    pub const VIDEO: char = '\u{E8B2}';
     pub const PHONE: char = '\u{E8EA}';
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
@@ -620,16 +628,13 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Label(text, weight, color) => p.text(text, r, Ui::style(12.5, *weight, *color, Align::Left)),
-        // Four drops around a point, or four squares; the same in every language.
-        Drawn::Mark | Drawn::Squares => {
+        Drawn::Mark => crate::views::marks::urchin(p, r.center(r.h * 0.74, r.h * 0.74), c.accent),
+        // The same in every language.
+        Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                let (round, colour) = match d {
-                    Drawn::Squares => (0.0, c.text),
-                    _ => (s * 0.38, if (dx * dy > 0.0) != p.mirrored() { c.accent } else { c.accent.mix(c.text, 0.55) }),
-                };
-                p.fill(q, round, colour);
+                p.fill(q, 0.0, c.text);
             }
         }
     }

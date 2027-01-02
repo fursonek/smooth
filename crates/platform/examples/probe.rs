@@ -8,6 +8,11 @@ fn wait(ms: u64) {
     std::thread::sleep(std::time::Duration::from_millis(ms));
 }
 fn main() {
+    // The second process for the batteries is this program once more.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == smooth_platform::batteryhub::ARG) {
+        return smooth_platform::batteryhub::serve(&args[1..]);
+    }
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
@@ -76,8 +81,11 @@ fn main() {
                 let list = std::sync::Arc::new(move |n: net::Net| {
                     println!("{} devices after {:?}", n.devices.len(), t.elapsed());
                     n.devices.iter().for_each(one);
+                    println!("{} with a receiver", n.others.len());
+                    n.others.iter().for_each(one);
                 });
                 let tx = net::start(list, show("one came or left"));
+                let _ = tx.send(net::Cmd::Receivers(Some(false)));
                 let _ = tx.send(net::Cmd::Devices);
                 wait(3000);
                 let _ = tx.send(net::Cmd::WatchDevices(true));
@@ -121,10 +129,10 @@ fn main() {
             "files" => {
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();
-                    let r = files::search(q, 8);
+                    let r = files::search(q, 8, true);
                     println!("{q}: {:?} in {:?}", r.map(|v| v.len()), t.elapsed());
                     let t = Instant::now();
-                    println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
+                    println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8, true).len(), t.elapsed());
                 }
             }
             // Time to switch to Xbox mode and back.

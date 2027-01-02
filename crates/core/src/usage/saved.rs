@@ -14,11 +14,15 @@ pub(super) fn plans(v: &Value, from: &str, seen: i64) -> Vec<Plan> {
         let purse = |b: &Value| account("DeepSeek", Money::new(num(b, &["total_balance"])?, b.get("currency")?.as_str()?));
         return purses.iter().filter_map(purse).collect();
     }
-    if let Some(groups) = v.pointer("/command/data/groups").and_then(Value::as_array) {
-        return groups.iter().filter_map(|g| antigravity(g, from, seen)).collect();
+    if let Some(all) = groups(v, from, seen) {
+        return all;
     }
     let router = |d: &Value| account("OpenRouter", Money::new(num(d, &["total_credits"])? - num(d, &["total_usage"])?, "USD"));
     v.get("data").and_then(router).into_iter().collect()
+}
+/// What `agy usage --json` prints, if it is that.
+pub(super) fn groups(v: &Value, from: &str, seen: i64) -> Option<Vec<Plan>> {
+    Some(v.pointer("/command/data/groups")?.as_array()?.iter().filter_map(|g| antigravity(g, from, seen)).collect())
 }
 /// One of the groups of models Antigravity has limits for, as `agy usage --json` prints them.
 fn antigravity(group: &Value, from: &str, seen: i64) -> Option<Plan> {

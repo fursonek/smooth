@@ -1,5 +1,6 @@
 //! Finding files through an index that is there already. Nothing is indexed here.
 mod everything;
+mod winrust;
 pub use everything::search as everything;
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -47,19 +48,25 @@ pub struct Hit {
 }
 
 /// Files and folders under the user's profile whose name contains every word of `query`.
-pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {
+/// `winrust`: ask its service first, if there is one.
+pub fn search(query: &str, max: usize, winrust: bool) -> Result<Vec<Hit>> {
+    if let Some(hits) = winrust.then(|| winrust::search(query, max)).flatten() {
+        return Ok(hits);
+    }
     let Some((home, names)) = home().zip(names(query)) else { return Ok(vec![]) };
     find(&home, &names, max)
 }
 /// The same everywhere else, for those who let Windows index more than their own folders. A disk it does not index has
 /// nothing to say, and says so at once.
-pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
+pub fn elsewhere(query: &str, max: usize, winrust: bool) -> Vec<Hit> {
     let Some((home, names)) = home().zip(names(query)) else { return vec![] };
     let filter = format!("{names} AND NOT System.ItemPathDisplay:~<\"{home}\\\"");
     let mut out = vec![];
     for disk in crate::stats::fixed() {
-        if out.len() < max {
-            out.extend(find(&format!("{disk}:\\"), &filter, max - out.len()).unwrap_or_default());
+        let left = max - out.len();
+        if left > 0 {
+            let hits = winrust.then(|| winrust::elsewhere(disk, query, left)).flatten();
+            out.extend(hits.unwrap_or_else(|| find(&format!("{disk}:\\"), &filter, left).unwrap_or_default()));
         }
     }
     out

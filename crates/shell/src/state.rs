@@ -41,6 +41,8 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
+    /// What Spotify has, and what it plays.
+    Spotify,
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -105,6 +107,22 @@ pub enum Menu {
     AtRest,
     /// What the web is searched with.
     Engine,
+    /// What the programs of WinRust look like.
+    WinRustStyle,
+    /// The sizes, refresh rates and scales a screen has.
+    Resolution(String),
+    Rate(String),
+    Scale(String),
+    /// After how long the computer sleeps, or only the screen; and whether that is on battery.
+    Idle(bool, bool),
+    /// The question before temporary files are deleted.
+    Clean,
+    /// Who an adapter can ask for addresses.
+    Dns(u32),
+    /// Open programs that could be a game nobody knows.
+    NewGame,
+    /// The games whose folder could be smaller.
+    Folders,
     /// The drives the disk island can be about.
     Drive,
     /// The network adapters to measure.
@@ -130,6 +148,20 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    // About Windows itself.
+    Display,
+    Sound,
+    Network,
+    Bluetooth,
+    Power,
+    Storage,
+    Update,
+    Security,
+    Programs,
+    Wallpaper,
+    Games,
+    More,
+    // About Smooth.
     General,
     Look,
     Bar,
@@ -140,16 +172,60 @@ pub enum Page {
     Home,
     Quick,
     Search,
+    Downloads,
+    Discord,
+    Spotify,
     Alerts,
     Keys,
     Ai,
     Feeds,
     Privacy,
+    /// Those of WinRust, where it is installed.
+    WinRust,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// What the settings open with.
+    pub const FIRST: Page = Page::Display;
+    pub const ALL: [Page; 30] = [
+        Page::Display,
+        Page::Sound,
+        Page::Network,
+        Page::Bluetooth,
+        Page::Power,
+        Page::Storage,
+        Page::Update,
+        Page::Security,
+        Page::Programs,
+        Page::Wallpaper,
+        Page::Games,
+        Page::More,
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Downloads,
+        Page::Discord,
+        Page::Spotify,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::WinRust,
+        Page::About,
+    ];
+    /// Whether it is about Windows, and not about Smooth.
+    pub fn windows(self) -> bool {
+        matches!(
+            self,
+            Page::Display | Page::Sound | Page::Network | Page::Bluetooth | Page::Power | Page::Storage | Page::Update | Page::Security | Page::Programs | Page::Wallpaper | Page::Games | Page::More
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,6 +251,23 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    /// A folder the search of WinRust leaves out.
+    LeftOut,
+    /// The number of the application at Discord.
+    Discord,
+    /// The number of the application at Spotify, and the search there.
+    Spotify,
+    Songs,
+    /// The address of this computer, what belongs to its network, and the way out of that.
+    Address,
+    Mask,
+    Router,
+    /// Who is asked for addresses.
+    Dns,
+    /// The proxy, the script that names one, and what is reached without.
+    Proxy,
+    ProxyScript,
+    ProxyPast,
     Name,
     /// What the pill says at rest.
     Words,
@@ -183,6 +276,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search among the installed apps.
+    Programs,
     /// The search in the settings.
     Find,
 }
@@ -193,6 +288,9 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    /// The song of Spotify, and how loud it is.
+    Tune,
+    Loud,
     Tint,
     Shadows,
     Corners,
@@ -389,6 +487,16 @@ pub enum Act {
     Here,
     Set(Change),
     Autostart(bool),
+    /// Change a setting of WinRust.
+    WinRust(smooth_core::winrust::options::Change),
+    /// Change something of Windows.
+    Pc(crate::pc::Do),
+    /// Something about a download.
+    Load(crate::loads::Do),
+    /// Something about the call in Discord.
+    Talk(crate::call::Do),
+    /// Something about Spotify.
+    Tune(crate::tune::Do),
     /// Copy this program to the user's programs and go on from there.
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
@@ -792,8 +900,19 @@ pub struct State {
     pub told_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Uni Launcher is on this PC as well.
+    pub launcher: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
+    /// What of WinRust was there at the start.
+    pub winrust: os::winrust::Parts,
+    /// Its settings, as they were when the settings here were opened or changed last.
+    pub winrust_options: smooth_core::winrust::options::Options,
+    /// What the pages about Windows show.
+    pub pc: crate::pc::Pc,
+    pub loads: crate::loads::Loads,
+    pub talks: crate::call::Talks,
+    pub tunes: crate::tune::Tunes,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
 }
@@ -972,8 +1091,15 @@ impl State {
             size: None,
             told_on: None,
             claude_ready: false,
+            launcher: true,
             autostart: false,
             installed: false,
+            winrust: Default::default(),
+            winrust_options: Default::default(),
+            pc: Default::default(),
+            loads: Default::default(),
+            talks: Default::default(),
+            tunes: Default::default(),
             settings_at: (0.0, 0.0),
         }
     }
@@ -1210,6 +1336,10 @@ impl State {
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
+    }
+    /// Whether the icon of Spotify is on the bar.
+    pub fn spotify_on_bar(&self) -> bool {
+        !self.cfg.spotify.app.is_empty() && self.cfg.bar.zone(Island::Spotify).is_some()
     }
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {

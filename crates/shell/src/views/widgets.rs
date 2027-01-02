@@ -47,6 +47,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
+            Island::Downloads => super::loads::size(st, ctx),
+            Island::Call => super::call::size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -90,6 +92,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::Downloads => super::loads::draw(ui, a),
+        Island::Call => super::call::draw(ui, a),
         Island::Memory => {
             let s = &st.stats;
             meter_title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
@@ -775,6 +779,12 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
+    }
+    if *w == What::Widget(Island::Call) {
+        return super::call::body(ui);
+    }
+    if *w == What::Widget(Island::Downloads) {
+        return super::loads::body(ui);
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;

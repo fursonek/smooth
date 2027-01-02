@@ -17,11 +17,15 @@ pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    /// Windows does not know this, only the drivers of BatteryHub for some.
+    pub charging: bool,
     pub kind: DeviceKind,
     /// Its number in Windows; 0 if it has none.
     pub container: u128,
     /// Whether it can be asked to connect. Whatever makes no sound decides that for itself.
     pub audio: bool,
+    /// How it is connected, where that is not Bluetooth.
+    pub via: &'static str,
 }
 
 /// One way a device is paired. Many are there twice, once for each sort of Bluetooth.
@@ -140,10 +144,10 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
     all
 }
 
-/// Those with a ring on the bar. There is room for three, and what is nearly empty matters most.
-pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
-    let mut all: Vec<_> = devices.iter().filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
-    while all.len() > 3 {
+/// Those with a ring on the bar. There is room for `most`, and what is nearly empty matters most.
+pub fn rings<'a>(devices: impl IntoIterator<Item = &'a Bluetooth>, most: usize) -> Vec<(&'a Bluetooth, u8)> {
+    let mut all: Vec<_> = devices.into_iter().filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
+    while all.len() > most {
         let fullest = (0..all.len()).max_by_key(|i| all[*i].1).unwrap_or(0);
         all.remove(fullest);
     }
@@ -241,6 +245,7 @@ mod tests {
     fn three_rings_at_most_and_never_without_the_emptiest() {
         let d = |name: &str, connected, battery| Bluetooth { name: name.into(), connected, battery, ..Default::default() };
         let all = [d("a", true, Some(90)), d("b", true, Some(12)), d("c", true, None), d("d", true, Some(100)), d("e", true, Some(50)), d("f", false, Some(1))];
-        assert_eq!(rings(&all).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
+        assert_eq!(rings(&all, 5).len(), 4, "all that are connected and have told it");
+        assert_eq!(rings(&all, 3).iter().map(|(d, v)| (d.name.as_str(), *v)).collect::<Vec<_>>(), [("a", 90), ("b", 12), ("e", 50)]);
     }
 }

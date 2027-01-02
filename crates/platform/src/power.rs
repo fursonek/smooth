@@ -128,6 +128,36 @@ fn set_plan(id: u128) {
     let _ = unsafe { PowerSetActiveScheme(None, Some(&GUID::from_u128(id))) };
 }
 
+/// After how many seconds without anybody there. 0 is never.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Idle {
+    /// The screen goes off: plugged in, and on battery.
+    pub screen: [u32; 2],
+    /// The computer sleeps.
+    pub sleep: [u32; 2],
+}
+const IDLE_SCREEN: (GUID, GUID) = (GUID::from_u128(0x7516b95f_f776_4464_8c53_06167f40cc99), GUID::from_u128(0x3c0bc021_c8a8_4e07_a973_6b14cbcb2b7e));
+const IDLE_SLEEP: (GUID, GUID) = (GUID::from_u128(0x238c9fa8_0aad_41ed_83f4_97be242c8f20), GUID::from_u128(0x29f6c1db_86da_48c5_9fdb_f2b67b1f44da));
+/// Those of the plan in use.
+pub fn idle() -> Option<Idle> {
+    let plan = active_plan()?;
+    let read = |(group, what): (GUID, GUID)| unsafe {
+        let (mut ac, mut dc) = (0, 0);
+        PowerReadACValueIndex(None, Some(&plan), Some(&group), Some(&what), &mut ac).ok().ok()?;
+        (PowerReadDCValueIndex(None, Some(&plan), Some(&group), Some(&what), &mut dc) == 0).then_some([ac, dc])
+    };
+    Some(Idle { screen: read(IDLE_SCREEN)?, sleep: read(IDLE_SLEEP)? })
+}
+pub fn set_idle(sleep: bool, battery: bool, seconds: u32) -> bool {
+    let Some(plan) = active_plan() else { return false };
+    let (group, what) = if sleep { IDLE_SLEEP } else { IDLE_SCREEN };
+    unsafe {
+        let done = if battery { PowerWriteDCValueIndex(None, &plan, Some(&group), Some(&what), seconds) == 0 } else { PowerWriteACValueIndex(None, &plan, Some(&group), Some(&what), seconds).is_ok() };
+        // Written down, it counts only once the plan is chosen again.
+        done && PowerSetActiveScheme(None, Some(&plan)).is_ok()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Pick {
     Refresh,

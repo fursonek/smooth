@@ -1,4 +1,4 @@
-//! Asks Claude Code and Codex how much of their limits is used. What they write down by themselves only changes while they are used in a
+//! Asks Claude Code, Codex and Antigravity how much of their limits is used. What they write down by themselves only changes while they are used in a
 //! terminal. They sign in by themselves; Smooth sees percentages and times.
 use smooth_core::usage::{self, Plan, Report};
 use smooth_platform::ask::{talk, Next};
@@ -13,11 +13,19 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const AGAIN: i64 = 600;
 /// The same while they are only on the bar.
 const WATCH: i64 = 1800;
+/// Claude Code answers in under a second and its limits move fast, so it is asked every minute and every five, a little less than the
+/// clock that looks after them, which would otherwise miss every other time. Only as long as it answers: then the times above count.
+const SOON: i64 = 55;
+const OFTEN: i64 = 290;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Claude,
     Codex,
+    Antigravity,
+}
+impl Who {
+    pub const ALL: [Who; 3] = [Who::Claude, Who::Codex, Who::Antigravity];
 }
 /// How the last question went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,26 +57,32 @@ struct Memory {
     /// When it was last asked, however that went.
     at: Option<i64>,
     outcome: Outcome,
-    plan: Option<Plan>,
+    plans: Vec<Plan>,
 }
-static MEMORY: [Mutex<Memory>; 2] = [const { Mutex::new(Memory::NEW) }; 2];
+static MEMORY: [Mutex<Memory>; 3] = [const { Mutex::new(Memory::NEW) }; 3];
 
 impl Memory {
-    const NEW: Memory = Memory { at: None, outcome: Outcome::None, plan: None };
+    const NEW: Memory = Memory { at: None, outcome: Outcome::None, plans: vec![] };
     /// Whether to ask now. `seen`: how old the newest numbers are, whoever they come from.
-    fn due(&self, now: i64, seen: Option<i64>, by: Audience) -> bool {
+    fn due(&self, who: Who, now: i64, seen: Option<i64>, by: Audience) -> bool {
+        let quick = who == Who::Claude && matches!(self.outcome, Outcome::None | Outcome::Limits);
+        let (again, watch) = if quick { (SOON, OFTEN) } else { (AGAIN, WATCH) };
         let within = |time: i64| [self.at, seen].into_iter().flatten().any(|t| (0..time).contains(&(now - t)));
         self.outcome != Outcome::Spent
             && match by {
                 Audience::Nobody => false,
-                Audience::Bar => !within(WATCH),
-                Audience::Panel => !within(AGAIN),
+                Audience::Bar => !within(watch),
+                Audience::Panel => !within(again),
             }
     }
     fn heard(&mut self, answer: Result<Report, Outcome>) {
         self.outcome = match answer {
             Ok(Report::Limits(p)) => {
-                self.plan = Some(p);
+                self.plans = vec![p];
+                Outcome::Limits
+            }
+            Ok(Report::Groups(all)) => {
+                self.plans = all;
                 Outcome::Limits
             }
             Ok(Report::Nothing) => Outcome::Nothing,
@@ -79,9 +93,9 @@ impl Memory {
 }
 
 /// What is known from asking so far.
-pub fn known(who: Who) -> (Option<Plan>, Outcome) {
+pub fn known(who: Who) -> (Vec<Plan>, Outcome) {
     let m = MEMORY[who as usize].lock().unwrap();
-    (m.plan.clone(), m.outcome)
+    (m.plans.clone(), m.outcome)
 }
 /// It was switched off, or somebody else has signed in: the next question is the first again. Unless questions cost something.
 pub fn forget(who: Who) {
@@ -95,7 +109,7 @@ pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
     {
         let mut m = MEMORY[who as usize].lock().unwrap();
         let now = util::now();
-        if !m.due(now, seen, by) {
+        if !m.due(who, now, seen, by) {
             return false;
         }
         // Nobody else asks while this one waits for the answer.
@@ -104,6 +118,7 @@ pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
     let answer = match who {
         Who::Claude => find_claude().and_then(|exe| claude(&exe, &util::data_dir(), PATIENCE)),
         Who::Codex => find_codex().ok_or(Outcome::Missing).and_then(|exe| codex(&exe, &util::data_dir(), PATIENCE)),
+        Who::Antigravity => find_antigravity().ok_or(Outcome::Missing).and_then(|exe| antigravity(&exe, &util::data_dir(), PATIENCE)),
     };
     MEMORY[who as usize].lock().unwrap().heard(answer);
     true
@@ -111,8 +126,21 @@ pub fn ask(who: Who, seen: Option<i64>, by: Audience) -> bool {
 
 /// Claude Code answers `/usage` by itself, and that costs nothing. Anything else in its place would be a question to the model, so these go to
 /// the program as they are, never through a shell. Versions without `--safe-mode` refuse to start with it, before they send anything; it also
-/// keeps out hooks, plugins and servers of the user, which have no business here.
-const QUESTION: [&str; 9] = ["-p", "/usage", "--output-format", "stream-json", "--verbose", "--safe-mode", "--no-session-persistence", "--tools", ""];
+/// keeps out hooks, plugins and servers of the user, which have no business here. With `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` in its settings
+/// it leaves the limits out of the answer, so that is lifted for this one question. The settings themselves stay as they are.
+const QUESTION: [&str; 11] = [
+    "-p",
+    "/usage",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--safe-mode",
+    "--no-session-persistence",
+    "--settings",
+    r#"{"env":{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":""}}"#,
+    "--tools",
+    "",
+];
 /// The first version with `--safe-mode`.
 const OLDEST: Version = [2, 1, 169];
 type Version = [u32; 3];
@@ -146,6 +174,21 @@ fn codex(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
         }
     });
     done.ok().and(answer).ok_or(Outcome::Silent)
+}
+
+/// Google lets others run its program as it is, but not use the sign-in it keeps. So this is the command it has for scripts, and nothing else
+/// of it is ever touched: <https://antigravity.google/docs/faq/>.
+fn antigravity(exe: &Path, dir: &Path, time: Duration) -> Result<Report, Outcome> {
+    let mut all = String::new();
+    let done = talk(exe, &["usage", "--json"], dir, time, None, |line| {
+        all += line;
+        all.push('\n');
+        Next::Listen
+    });
+    match (usage::antigravity_report(&all, util::now()), done) {
+        (Report::Nothing, Err(_) | Ok(false)) => Err(Outcome::Silent),
+        (r, _) => Ok(r),
+    }
 }
 
 /// The newest Claude Code on this computer.
@@ -207,6 +250,11 @@ fn claude_places() -> Vec<PathBuf> {
     all.retain(|p| p.is_file());
     all
 }
+/// Where its installer puts it, which is not on the path of programs that were running at that time.
+fn find_antigravity() -> Option<PathBuf> {
+    let usual = var("LOCALAPPDATA").map(|l| l.join(r"agy\bin"));
+    usual.into_iter().chain(commands()).map(|d| d.join("agy.exe")).find(|p| p.is_file())
+}
 /// The Codex that was installed last. Its file does not say which version it is.
 fn find_codex() -> Option<PathBuf> {
     let mut all: Vec<PathBuf> = commands().iter().map(|d| d.join("codex.exe")).filter(|p| p.is_file()).collect();
@@ -236,7 +284,7 @@ mod tests {
 
     #[test]
     fn asks_only_when_it_is_worth_it() {
-        let due = |at, outcome, seen, by| Memory { at, outcome, plan: None }.due(5000, seen, by);
+        let due = |at, outcome, seen, by| Memory { at, outcome, plans: vec![] }.due(Who::Codex, 5000, seen, by);
         assert!(due(None, Outcome::None, None, Audience::Bar) && due(None, Outcome::None, Some(4000), Audience::Panel));
         assert!(!due(None, Outcome::None, None, Audience::Nobody), "nobody sees it");
         assert!(!due(None, Outcome::None, Some(4500), Audience::Panel), "somebody else has just told");
@@ -246,6 +294,19 @@ mod tests {
         }
         assert!(due(Some(3200), Outcome::Limits, None, Audience::Bar) && !due(Some(3201), Outcome::Limits, None, Audience::Bar), "every half hour on the bar");
         assert!(due(Some(9000), Outcome::Limits, Some(9000), Audience::Panel), "the clock was set back");
+        assert!(!due(Some(0), Outcome::Spent, None, Audience::Panel), "never again");
+    }
+    #[test]
+    fn asks_claude_more_often_as_long_as_it_answers() {
+        let due = |at, outcome, seen, by| Memory { at, outcome, plans: vec![] }.due(Who::Claude, 5000, seen, by);
+        // The clock comes every 60 seconds.
+        assert!(due(Some(4940), Outcome::Limits, Some(4940), Audience::Panel) && !due(Some(4950), Outcome::Limits, None, Audience::Panel));
+        assert!(due(Some(4700), Outcome::Limits, Some(4700), Audience::Bar) && !due(Some(4760), Outcome::Limits, None, Audience::Bar));
+        assert!(!due(Some(4000), Outcome::Limits, None, Audience::Nobody), "nobody sees it");
+        for o in [Outcome::Missing, Outcome::Old, Outcome::Silent, Outcome::Nothing] {
+            assert!(!due(Some(4500), o, None, Audience::Panel) && due(Some(4400), o, None, Audience::Panel), "{o:?}");
+            assert!(!due(Some(3300), o, None, Audience::Bar) && due(Some(3200), o, None, Audience::Bar), "{o:?}");
+        }
         assert!(!due(Some(0), Outcome::Spent, None, Audience::Panel), "never again");
     }
     #[test]
@@ -273,13 +334,16 @@ mod tests {
             let (exe, dir) = fake(name, &format!("echo %*>>\"%~dp0asked.txt\"\r\necho {says}"));
             let mut m = Memory::NEW;
             for now in [10_000, 20_000, 30_000] {
-                if m.due(now, None, Audience::Panel) {
+                if m.due(Who::Claude, now, None, Audience::Panel) {
                     m.at = Some(now);
                     m.heard(claude(&exe, &dir, LONG));
                 }
             }
             let asked = std::fs::read_to_string(dir.join("asked.txt")).unwrap();
-            assert!(asked.lines().all(|l| l.trim() == "-p /usage --output-format stream-json --verbose --safe-mode --no-session-persistence --tools \"\""), "{asked}");
+            // Batch files are given quotes twice.
+            let question =
+                r#"-p /usage --output-format stream-json --verbose --safe-mode --no-session-persistence --settings "{""env"":{""CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"":""""}}" --tools """#;
+            assert!(asked.lines().all(|l| l.trim() == question), "{asked}");
             assert_eq!((m.outcome, asked.lines().count()), (outcome, times));
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -311,6 +375,44 @@ Start-Sleep 300"#;
         let (exe, dir) = fake("codex-hangs", "ping -n 300 127.0.0.1 >nul");
         assert_eq!(codex(&exe, &dir, Duration::from_secs(2)), Err(Outcome::Silent));
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn asks_antigravity() {
+        let says = r#"{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.75}]}]}}}"#;
+        let (exe, dir) = fake("agy", &format!("echo %*>\"%~dp0asked.txt\"\r\necho {says}"));
+        let mut m = Memory::NEW;
+        m.heard(antigravity(&exe, &dir, LONG));
+        assert_eq!(std::fs::read_to_string(dir.join("asked.txt")).unwrap().trim(), "usage --json");
+        assert_eq!((m.outcome, m.plans.len(), m.plans[0].windows[0].used), (Outcome::Limits, 1, 25.0));
+        let _ = std::fs::remove_dir_all(dir);
+        // What was known stays when it does not answer.
+        let (exe, dir) = fake("agy-hangs", "ping -n 300 127.0.0.1 >nul");
+        m.heard(antigravity(&exe, &dir, Duration::from_secs(2)));
+        assert_eq!((m.outcome, m.plans.len()), (Outcome::Silent, 1));
+        let _ = std::fs::remove_dir_all(dir);
+        let (exe, dir) = fake("agy-no", "echo Please sign in");
+        assert_eq!(antigravity(&exe, &dir, LONG), Ok(Report::Nothing));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// The same with Claude Code: `cargo test -p smooth-shell real_claude -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn asks_the_real_claude() {
+        let exe = find_claude().expect("not installed");
+        match claude(&exe, &std::env::temp_dir(), PATIENCE) {
+            Ok(Report::Limits(p)) => println!("{:?}", p.windows.iter().map(|w| (w.length / 3600, w.used)).collect::<Vec<_>>()),
+            o => panic!("no limits: {o:?}"),
+        }
+    }
+    /// With the real one, which has to be installed and signed in: `cargo test -p smooth-shell real_antigravity -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn asks_the_real_antigravity() {
+        let exe = find_antigravity().expect("not installed");
+        let Ok(Report::Groups(p)) = antigravity(&exe, &std::env::temp_dir(), PATIENCE) else { panic!("no limits") };
+        for p in p {
+            println!("{}: {:?}", p.name, p.windows.iter().map(|w| (w.length / 3600, w.used)).collect::<Vec<_>>());
+        }
     }
     #[test]
     fn finds_codex_some_folders_down() {

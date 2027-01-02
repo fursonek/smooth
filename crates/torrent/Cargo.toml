@@ -1,0 +1,17 @@
+[package]
+name = "smooth-torrent"
+description = "Fetches torrents, in a process of its own that may start nothing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+smooth-core.workspace = true
+smooth-platform.workspace = true
+serde_json.workspace = true
+anyhow = "1"
+# Nothing of it that listens for a web page or opens the router.
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls", "disable-upload"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }

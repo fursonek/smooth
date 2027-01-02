@@ -746,6 +746,23 @@ pub fn ancestry(pid: u32) -> Vec<u32> {
     }
     out
 }
+/// Whether a program of that name runs, whoever started it.
+pub fn runs(name: &str) -> bool {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut found = false;
+    unsafe {
+        if let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(s, &mut e).is_ok();
+            while more && !found {
+                found = text(&e.szExeFile).eq_ignore_ascii_case(name);
+                more = Process32NextW(s, &mut e).is_ok();
+            }
+            let _ = CloseHandle(s);
+        }
+    }
+    found
+}
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {
     use windows::Win32::Security::Cryptography::*;

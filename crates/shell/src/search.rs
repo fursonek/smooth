@@ -174,8 +174,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
-        ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
+    let commands: [(&'static str, char, Act); 19] = [
+        ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::FIRST))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
         ("Hibernate", g::HIBERNATE, Act::Session(Session::Hibernate)),
@@ -187,6 +187,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
+        ("Spotify", g::MUSIC, Act::Open(What::Spotify)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url(smooth_platform::util::system("taskmgr.exe"))),
         ("Run", g::WINDOW, Act::RunDialog),
@@ -201,7 +202,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         // Nobody wants the computer to restart because of a slip in "reset".
         let found = |name: &str| if matches!(act, Act::Session(_)) { search::score_exact(q, name) } else { score(name) };
         if let Some(s) = found(tr(name)).max(found(name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+            v.push(hit(tr(name), smooth_core::TITLE, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
     // "Windows recovery" is the page "Recovery", while "Windows Update" has it in its name.
@@ -232,7 +233,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
     }
     if let Some(u) = search::as_url(q) {
-        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
+        // What ends like a file is rather wanted than looked at.
+        let file = smooth_core::fetch::is_file(&u);
+        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u.clone()), 940));
+        v.push(hit(q, tr("Download"), IconRef::Glyph(g::DOWNLOAD), tr("Downloads"), Act::Load(crate::loads::Do::Get(u)), if file { 950 } else { 300 }));
+    }
+    if let Some(m) = smooth_core::torrent::magnet(q) {
+        let name = if m.name.is_empty() { "Torrent" } else { &m.name };
+        v.push(hit(name, "Download this torrent", IconRef::Glyph(g::DOWNLOAD), tr("Downloads"), Act::Load(crate::loads::Do::Get(q.trim().into())), 950));
     }
     let (name, url) = st.cfg.search.web(q);
     v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));

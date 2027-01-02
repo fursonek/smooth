@@ -42,9 +42,20 @@ pub fn picture() -> Option<String> {
 pub fn program() -> Option<String> {
     ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null())
 }
+/// A folder.
+pub fn folder() -> Option<String> {
+    unsafe {
+        CoUninitialize();
+        let _com = Com(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
+        let d: IFileDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
 /// A file with settings, to write into or to read from.
 pub fn settings(save: bool) -> Option<String> {
-    let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
+    let (kind, suggest) = if save { (&FileSaveDialog, w!("Uni Launcher.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
     ask(kind, tr("Settings"), w!("*.toml"), suggest)
 }
 

@@ -256,6 +256,11 @@ fn all_sessions(e: &IMMDeviceEnumerator) -> Vec<Session> {
     out
 }
 
+/// The programs that play something now.
+pub fn playing() -> Vec<String> {
+    enumerator().map(|e| all_sessions(&e)).unwrap_or_default().into_iter().filter(|s| s.playing).map(|s| s.exe).collect()
+}
+
 fn device_sessions(d: &IMMDevice) -> Vec<Session> {
     controls(d)
         .unwrap_or_default()

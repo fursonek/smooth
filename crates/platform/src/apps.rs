@@ -287,8 +287,19 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
     }
 }
 
+/// What opens links and files now, by what people call them. Only Windows itself may change that.
+pub fn defaults() -> Vec<(&'static str, String)> {
+    const KINDS: [(&str, &str); 6] = [("Web pages", "https"), ("E-mail", "mailto"), ("PDF files", ".pdf"), ("Pictures", ".jpg"), ("Videos", ".mp4"), ("Music", ".mp3")];
+    let app = |what: &str| unsafe {
+        let (mut b, mut n) = ([0u16; 260], 260);
+        let flags = if what.starts_with('.') { ASSOCF_NONE } else { ASSOCF_IS_PROTOCOL };
+        AssocQueryStringW(flags, ASSOCSTR_FRIENDLYAPPNAME, &HSTRING::from(what), None, Some(PWSTR(b.as_mut_ptr())), &mut n).is_ok().then(|| crate::util::text(&b))
+    };
+    KINDS.iter().filter_map(|(name, what)| Some((*name, app(what).filter(|a| !a.is_empty())?))).collect()
+}
+
 const STEAM: &str = "steam://rungameid/";
-fn steam_libs() -> Vec<PathBuf> {
+pub(crate) fn steam_libs() -> Vec<PathBuf> {
     use smooth_core::feeds::vdf;
     let Some(root) = reg_text(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath") else { return vec![] };
     let mut libs = vec![PathBuf::from(&root)];
@@ -938,6 +949,10 @@ impl Drop for Source {
     }
 }
 
+/// Where Windows keeps downloads.
+pub fn downloads() -> Option<String> {
+    known_dir(&windows::Win32::UI::Shell::FOLDERID_Downloads).map(|p| p.to_string_lossy().into_owned())
+}
 pub(crate) fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }

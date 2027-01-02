@@ -136,7 +136,10 @@ pub fn draw(ui: &mut Ui) {
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
-    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::FIRST)));
+    if !st.cfg.spotify.app.is_empty() {
+        ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::MUSIC, "Spotify", Act::Open(What::Spotify));
+    }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.chosen(b, 15.0, 0.18);
@@ -241,6 +244,9 @@ pub fn month(ui: &mut Ui) {
 }
 
 fn player_target(st: &State, source: &str) -> Option<Act> {
+    if st.tunes.plays(source) {
+        return Some(Act::Open(What::Spotify));
+    }
     if source.is_empty() {
         return None;
     }
@@ -255,6 +261,9 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
 
 /// The name of a program that plays. Some go by a file, others by a number.
 pub fn player_name(st: &State, source: &str) -> String {
+    if st.tunes.plays(source) {
+        return "Spotify".into();
+    }
     match player_target(st, source) {
         Some(Act::App(id) | Act::Launch(id)) => st.app_name(&id),
         _ => st.app_name(source),
@@ -301,6 +310,10 @@ fn media(ui: &mut Ui, r: Rect) {
             s.tip = who;
         }
         top.cut_right(6.0);
+    }
+    if st.tunes.plays(&t.app) {
+        let b = top.cut_right(34.0);
+        ui.icon_button(rect(b.x, b.y - 3.0, 28.0, 28.0), g::MUSIC, "Your playlists", Act::Open(What::Spotify));
     }
     if has_lyrics(st) {
         let on = tab(st) == Some(Tab::Lyrics);
@@ -354,6 +367,9 @@ fn media(ui: &mut Ui, r: Rect) {
 
 /// The volume of the program that plays, not of the computer.
 fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
+    if ui.st.tunes.plays(source) {
+        return super::tune::loudness(ui, r);
+    }
     let (st, c) = (ui.st, ui.c);
     let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
     let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
