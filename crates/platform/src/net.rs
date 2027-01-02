@@ -752,10 +752,13 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
-            if net.bluetooth != Some(true) {
-                net.listed(vec![]);
-            } else if devices {
-                net.listed(paired());
+            if devices {
+                let mut all = if net.bluetooth == Some(true) { paired() } else { vec![] };
+                all.extend(crate::wireless::devices());
+                all.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
+                net.listed(all);
+            } else if net.bluetooth != Some(true) {
+                net.devices.retain(|d| d.container == 0 && !d.audio && d.battery.is_some());
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());

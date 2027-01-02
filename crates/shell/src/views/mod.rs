@@ -100,6 +100,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Memory) => MEMORY,
         What::Island(I::Cpu) => CPU,
         What::Island(I::Gpu) => GPU,
+        What::Island(I::Devices) => NET,
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
         What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,

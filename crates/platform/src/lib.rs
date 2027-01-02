@@ -42,6 +42,7 @@ pub mod vpn;
 pub mod wallpaper;
 pub mod web;
 pub mod wins;
+mod wireless;
 
 use std::sync::Arc;
 

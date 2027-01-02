@@ -213,6 +213,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             (Some(g), GpuShows::Memory) => percent(part(g.used, g.total)) + comma() + &bytes(g.used),
             (Some(g), GpuShows::Temperature) => g.celsius.map(|t| temperature(st, t)).unwrap_or_default(),
         },
+        Island::Devices => rings(&st.net.devices).iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect::<Vec<_>>().join(comma()),
         Island::Disk => disk(st).map_or(String::new(), |d| {
             let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
             which
@@ -260,6 +261,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Gpu => w("Graphics card"),
+        Island::Devices => Some((tr("Devices").to_string(), Act::Toggle(What::Quick(Quick::Bluetooth)))),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
@@ -667,7 +669,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
                 });
             }
-            let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
+            let rings = if st.cfg.status.devices && st.cfg.bar.zone(Island::Devices).is_none() { rings(&st.net.devices) } else { vec![] };
             if !rings.is_empty() {
                 let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
                 chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
@@ -778,6 +780,41 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             (g, _) => busy(f, form, CARD, g.map(|g| g.load), st.gpu.of(g.map_or(0, |g| g.id))),
         },
+        Island::Devices => {
+            let all = rings(&st.net.devices);
+            if all.is_empty() {
+                short(f, form, g::BLUETOOTH, 0.0, "–", &percent(1.0));
+                if form == Meters::Full {
+                    f.gap(6.0);
+                    f.text(tr("Devices"), 12.5, 400, c.dim);
+                }
+            } else {
+                for (n, (d, v)) in all.iter().enumerate() {
+                    if n > 0 {
+                        f.gap(if form == Meters::Number { 8.0 } else { 10.0 });
+                    }
+                    let frac = *v as f32 / 100.0;
+                    let says = smooth_core::i18n::percent(*v);
+                    let col = device_color(*v, &c);
+                    if form == Meters::Number {
+                        let w = f.wide(&says, 13.0, 600).max(f.wide(&percent(1.0), 13.0, 600)).ceil() + 1.0;
+                        f.add(w, |ui, r| ui.center(&says, r, 13.0, 600, if *v <= Status::LOW { col } else { c.text }));
+                    } else {
+                        let glyph = device_glyph(d.kind);
+                        f.add(24.0, |ui, r| {
+                            ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, frac, if *v <= Status::LOW { col } else { c.accent }, c.track);
+                            sign(ui, glyph, r, 10.0, c.dim);
+                        });
+                        f.step(6.0);
+                        f.sized(&says, &percent(1.0), 13.0, 600, c.text);
+                        if form == Meters::Full {
+                            f.gap(6.0);
+                            f.text(&d.name, 12.5, 400, c.dim);
+                        }
+                    }
+                }
+            }
+        }
         Island::Disk => {
             let d = disk(st).unwrap_or_default();
             let v = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
