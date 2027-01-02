@@ -146,6 +146,8 @@ pub enum Tick {
     Reveal,
     /// A finger has rested long enough to mean the right button.
     Hold,
+    /// The island on the pointer has rested on another one long enough to go into it.
+    Sink,
     /// Is the window on the pointer still wanted there?
     Haul,
     /// Icons of what is being started hop again.
@@ -300,6 +302,11 @@ pub struct Run {
     pub screens: u32,
 }
 
+fn defer_reading(waiting: &mut Vec<Msg>, m: Msg) {
+    let kind = std::mem::discriminant(&m);
+    waiting.retain(|prev| std::mem::discriminant(prev) != kind);
+    waiting.push(m);
+}
 pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
@@ -365,6 +372,11 @@ pub struct App {
     /// The window the wheel went to last, and when.
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
+    delayed_readings: Vec<Msg>,
+    /// When a button was pressed last.
+    pub pressed: Instant,
+    /// How long it was held still before it moved.
+    pub still: Option<Duration>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -581,6 +593,9 @@ impl App {
             steps: Default::default(),
             flipped: None,
             grab: crate::input::Grab::None,
+            delayed_readings: Vec::new(),
+            pressed: Instant::now(),
+            still: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -736,6 +751,7 @@ impl App {
             while let Some(e) = win::next() {
                 self.event(e);
             }
+            self.resume_readings();
             self.link.awake();
             while let Ok(m) = self.rx.try_recv() {
                 self.message(m);
@@ -753,6 +769,15 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        self.resume_readings();
+        let held = self.hold_readings();
+        let now = Instant::now();
+        for s in &mut self.screens {
+            s.widths.held = held;
+            if !held && s.widths.deadline().is_some_and(|d| d <= now) {
+                self.dirty |= topic::VIEW;
+            }
+        }
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -774,6 +799,31 @@ impl App {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
+        }
+        // The compositor moves without invalidating the bar. Follow it only while moving.
+        let mut following = false;
+        let mut hover_moved = false;
+        for s in &mut self.screens {
+            hover_moved |= s.follow_input && self.pointer.is_some_and(|(w, _, _)| w == s.input);
+            following |= s.follow_motion(&self.st);
+            if !held {
+                if let Some(t) = s.widths.deadline() {
+                    next = Some(next.map_or(t, |n| n.min(t)));
+                }
+            }
+        }
+        if hover_moved && matches!(self.grab, crate::input::Grab::None) && self.finger.is_none() {
+            if let Some((w, x, y)) = self.pointer {
+                if let Some(n) = self.screens.iter().position(|s| s.input == w) {
+                    self.point(n, Some((x, y)));
+                    if self.dirty != 0 {
+                        next = Some(now);
+                    }
+                }
+            }
+        }
+        if following || self.screens.iter().any(|s| s.flowing()) {
+            jobs::beat(&self.link);
         }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
@@ -888,7 +938,7 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
-        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
+        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == self.st.cfg.bar.home(Symbol::Clock))) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -1150,6 +1200,7 @@ impl App {
                 }
             }
             Tick::Hold => self.finger_held(),
+            Tick::Sink => self.sink(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
@@ -1729,7 +1780,35 @@ impl App {
         }
     }
 
+    fn hold_readings(&self) -> bool {
+        use crate::input::Grab;
+        if self.st.cfg.bar.joined.is_empty() && !matches!(self.grab, Grab::Island(_)) {
+            return false;
+        }
+        match &self.grab {
+            Grab::Press { win, slot: Slot::Bar(i), .. } => self.screens.iter().any(|s| s.input == *win && s.surface(Slot::Bar(*i)).is_some_and(|f| matches!(f.what, What::Island(_)))),
+            Grab::Rim(..) | Grab::Island(_) | Grab::App(..) | Grab::Tray => true,
+            _ => false,
+        }
+    }
+    fn resume_readings(&mut self) {
+        if !self.delayed_readings.is_empty() && !self.hold_readings() {
+            for m in std::mem::take(&mut self.delayed_readings) {
+                self.message(m);
+            }
+        }
+    }
     pub fn message(&mut self, m: Msg) {
+        // Postpone only replaceable measurements. Input, the clock, drag feedback
+        // and window lifetime events must still run. A long hold uses bounded space.
+        if matches!(&m, Msg::Stats(..) | Msg::Limits(..) | Msg::Github(..) | Msg::Weather(..)) && self.hold_readings() {
+            match &m {
+                Msg::Github(turn, _) if !jobs::GITHUB.counts(*turn) => return,
+                Msg::Weather(turn, _) if !jobs::WEATHER.counts(*turn) => return,
+                _ => defer_reading(&mut self.delayed_readings, m),
+            }
+            return;
+        }
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
@@ -1967,6 +2046,8 @@ impl App {
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
+            // Whatever moves is looked at in any case.
+            Msg::Frame => {}
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
@@ -2308,6 +2389,7 @@ impl App {
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
         self.grab = crate::input::Grab::None;
+        self.st.status_preview = None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
@@ -2900,7 +2982,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Weather | What::Calendar | What::Quick(_) => crate::overlay::panel_owner(&self.st, &what).unwrap_or(Island::Status),
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -4177,6 +4259,16 @@ mod tests {
         assert!(progress_moves(true, 0.0, 60.0));
     }
 
+    #[test]
+    fn steady_drag_keeps_only_latest_readings() {
+        let mut q = vec![];
+        for i in 0..100 {
+            let stats = os::stats::Stats { down: i as f64, ..Default::default() };
+            defer_reading(&mut q, Msg::Stats(stats, None));
+        }
+        assert_eq!(q.len(), 1);
+        assert!(matches!(q.pop(), Some(Msg::Stats(v, _)) if v.down == 99.0));
+    }
     #[test]
     fn a_bar_next_to_a_game_is_still_measured() {
         assert_eq!(measure_every(true, false, true, 30), Some(5000));

@@ -17,6 +17,10 @@ use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
+mod liquid;
+
+pub use liquid::Liquid;
+
 pub fn ui_color(c: Color) -> windows::UI::Color {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     windows::UI::Color { A: q(c.a), R: q(c.r), G: q(c.g), B: q(c.b) }
@@ -67,6 +71,31 @@ impl GlassStyle {
         let drop = (reach * 0.18).round();
         Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
+    /// What can be seen through the glass.
+    fn behind(&self, c: &Compositor, p: &Palette) -> Result<CompositionBrush> {
+        if let Backdrop::Wallpaper(b) = &self.backdrop {
+            return Ok(b.clone());
+        }
+        if let (Backdrop::Live, Ok(behind)) = (&self.backdrop, c.CreateHostBackdropBrush()) {
+            // Raw blur washes colours out; put some life back.
+            let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+            let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+            let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("behind"), &behind)?;
+            return brush.cast();
+        }
+        c.CreateColorBrushWithColor(ui_color(p.solid))?.cast()
+    }
+}
+
+/// From one colour at the top to the other at the bottom.
+fn fall(c: &Compositor, (top, bottom): (Color, Color)) -> Result<CompositionLinearGradientBrush> {
+    let b = c.CreateLinearGradientBrush()?;
+    b.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+    b.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+    b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(top))?)?;
+    b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(bottom))?)?;
+    Ok(b)
 }
 
 fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
@@ -96,6 +125,16 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// What can be seen of a piece of glass, besides what is in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dress {
+    Full,
+    /// Neither rim nor shadow: it has flown together with something else, but still covers what is under it.
+    Body,
+    /// Nothing, because it lies on glass that is there for several.
+    Bare,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -114,7 +153,7 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    bare: Cell<bool>,
+    dress: Cell<Dress>,
     lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
@@ -194,7 +233,7 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            bare: Cell::new(false),
+            dress: Cell::new(Dress::Full),
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
@@ -220,22 +259,7 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        match &s.backdrop {
-            Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
-                }
-            }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
-        }
+        self.backdrop.SetBrush(&s.behind(c, p)?)?;
         if let Some(f) = &*self.frost.borrow() {
             let live = matches!(s.backdrop, Backdrop::Live);
             if live {
@@ -257,20 +281,9 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
-        let tint = c.CreateLinearGradientBrush()?;
-        tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
-        self.tint.SetBrush(&tint)?;
-
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+        self.tint.SetBrush(&fall(c, p.tint)?)?;
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
-        line.SetStrokeBrush(&rim)?;
+        line.SetStrokeBrush(&fall(c, p.rim)?)?;
         line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
 
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
@@ -379,12 +392,18 @@ impl Glass {
         fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(1500), Duration::ZERO)
     }
     /// Only what is in it can be seen, because it lies on glass that is there for several.
-    pub fn bare(&self, on: bool, time: Duration) -> Result<()> {
-        if self.bare.replace(on) == on {
-            return Ok(());
+    pub fn dress(&self, d: Dress, time: Duration) -> Result<()> {
+        let was = self.dress.replace(d);
+        let (outer, inner) = ([self.shadow.cast()?, self.rim.cast::<Visual>()?], [self.backdrop.cast()?, self.tint.cast::<Visual>()?]);
+        for (parts, on, was) in [(outer, d == Dress::Full, was == Dress::Full), (inner, d != Dress::Bare, was != Dress::Bare)] {
+            if on != was {
+                parts.iter().try_for_each(|v| fade(v, None, on as u8 as f32, time, Duration::ZERO))?;
+            }
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
-        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+        Ok(())
+    }
+    pub fn is_bare(&self) -> bool {
+        self.dress.get() == Dress::Bare
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {
