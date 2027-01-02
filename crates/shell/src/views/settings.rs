@@ -456,6 +456,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.start_at",
             "search.start_size",
             "search.pinned",
+            "search.most_used",
             "search.recent",
             "search.places",
             "search.all_apps",
@@ -1087,6 +1088,7 @@ fn search(l: &mut List) {
     if cfg.search.pinned {
         l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
     }
+    l.toggle(tr("Show most used apps"), tr("By screen time in the last 7 days, without the pinned ones"), cfg.search.most_used, |c| c.search.most_used ^= true);
     l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
@@ -1095,6 +1097,8 @@ fn search(l: &mut List) {
         if cfg.search.apps_as == AppsAs::List {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
         }
+    }
+    if cfg.search.all_apps || cfg.search.most_used {
         for id in &cfg.search.hidden {
             let k = id.clone();
             l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));

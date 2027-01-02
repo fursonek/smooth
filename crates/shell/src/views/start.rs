@@ -20,7 +20,7 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
-/// What stands above the recent files and all apps.
+/// What stands above the most used apps, the recent files and all apps.
 const HEADING: f32 = 34.0;
 const FILE: f32 = 48.0;
 /// All apps as a list: a letter, and an app or a folder.
@@ -49,6 +49,16 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
+/// The apps with the most screen time that are not among the pins above them anyway: one row.
+fn used(st: &State) -> Vec<&smooth_platform::apps::App> {
+    let s = &st.cfg.search;
+    if !s.most_used {
+        return vec![];
+    }
+    let pins = st.start_pins();
+    let apps = st.screen.most_used(st.today()).into_iter().filter(|id| !(s.pinned && pins.contains(id) || s.hidden.iter().any(|h| h == id)));
+    apps.filter_map(|id| st.apps.iter().find(|a| a.id == id)).take(cols(st, false)).collect()
+}
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
     let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (a.name.as_str(), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
@@ -63,7 +73,7 @@ fn row_height(r: &Row) -> f32 {
 }
 /// The letters all apps begin with, and how far down each of them is.
 pub fn letters(st: &State) -> Vec<(char, f32)> {
-    let mut y = pins_height(st, usize::MAX) + files_height(st) + HEADING;
+    let mut y = pins_height(st, usize::MAX) + used_height(st) + files_height(st) + HEADING;
     match st.cfg.search.apps_as {
         AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
         AppsAs::List => {
@@ -90,6 +100,13 @@ fn pins_height(st: &State, most: usize) -> f32 {
     let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
     HEADER + count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE
 }
+fn used_height(st: &State) -> f32 {
+    if used(st).is_empty() {
+        0.0
+    } else {
+        HEADING + TILE
+    }
+}
 fn files_height(st: &State) -> f32 {
     match recent(st) {
         0 => 0.0,
@@ -102,12 +119,12 @@ fn list_height(st: &State) -> f32 {
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
     };
-    pins_height(st, usize::MAX) + files_height(st) + apps
+    pins_height(st, usize::MAX) + used_height(st) + files_height(st) + apps
 }
-/// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
+/// The first rows of pins, the most used apps, the recent files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
+    pins_height(st, pins) + used_height(st) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -355,6 +372,11 @@ pub fn body(ui: &mut Ui) {
         ui.text(tr("Pinned"), a.cut_top(HEADER).inset(6.0, 0.0), 13.0, 600, c.dim);
         grid(ui, &mut a, None);
     }
+    let used = used(st);
+    if !used.is_empty() {
+        ui.text(tr("Most used"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+        apps(ui, &mut a, &used);
+    }
     if recent(st) > 0 {
         ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
         for row in st.recent[..recent(st)].chunks(2) {
@@ -381,8 +403,13 @@ pub fn body(ui: &mut Ui) {
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
-    let cols = cols(st, false);
-    for row in listed(st).chunks(cols) {
+    apps(ui, &mut a, &listed(st));
+}
+
+/// Apps next to each other, in as many rows as it takes.
+fn apps(ui: &mut Ui, a: &mut Rect, all: &[&smooth_platform::apps::App]) {
+    let cols = cols(ui.st, false);
+    for row in all.chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
             ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
@@ -539,6 +566,27 @@ mod tests {
         assert_eq!(letters(&st)[0], ('B', top));
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
         assert_eq!(list_height(&st), 0.0);
+    }
+    #[test]
+    fn the_most_used_apps_are_one_row_without_what_is_pinned_or_hidden() {
+        let mut st = state(Config::default());
+        st.apps = (0..9).map(|i| smooth_platform::apps::App { id: i.to_string(), name: i.to_string(), ..Default::default() }).collect();
+        st.taskbar_pins = vec!["1".into()];
+        st.cfg.search.hidden = vec!["2".into()];
+        let day = st.today();
+        for i in 0..9 {
+            st.screen.add(day, &i.to_string(), 90 - i);
+        }
+        st.screen.add(day, "gone", 999);
+        let ids = |st: &State| used(st).iter().map(|a| a.id.clone()).collect::<String>();
+        assert_eq!(ids(&st), "");
+        let (before, first) = (list_height(&st), letters(&st)[0].1);
+        st.cfg.search.most_used = true;
+        assert_eq!(ids(&st), "034567");
+        assert_eq!((list_height(&st), letters(&st)[0].1), (before + HEADING + TILE, first + HEADING + TILE));
+        // Without the pins above them, these are the only place for a pinned app.
+        st.cfg.search.pinned = false;
+        assert_eq!(ids(&st), "013456");
     }
 
     #[test]

@@ -128,8 +128,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.app_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
             }
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
-            if st.cfg.search.all_apps && !start.contains(id) {
-                let (k, hidden) = (id.clone(), st.cfg.search.hidden.contains(id));
+            let hidden = st.cfg.search.hidden.contains(id);
+            // A pin stays where it is, unless the pins are switched off.
+            if (st.cfg.search.all_apps || st.cfg.search.most_used) && (hidden || !(st.cfg.search.pinned && start.contains(id))) {
+                let k = id.clone();
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if hidden { c.search.hidden.retain(|x| *x != k) } else { c.search.hidden.push(k.clone()) }));
                 v.push(if hidden { i(g::APPS, tr("Show again"), act) } else { i(g::HIDE, tr("Hide from Start"), act) });
             }
@@ -497,6 +499,19 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pinned_app_can_be_hidden_from_start_only_while_the_pins_are_off() {
+        let mut st = crate::ui::tests::state();
+        st.taskbar_pins = vec!["a".into()];
+        let offers = |st: &State, id: &str, label: &str| items(st, crate::ui::tests::screen(1080.0), &Menu::StartApp(id.into())).into_iter().flatten().any(|i| i.label == label);
+        assert_eq!((offers(&st, "a", "Hide from Start"), offers(&st, "b", "Hide from Start")), (false, true));
+        st.cfg.search.pinned = false;
+        assert!(offers(&st, "a", "Hide from Start"));
+        // The way back stays when the pins are there again.
+        st.cfg.search.hidden = vec!["a".into()];
+        st.cfg.search.pinned = true;
+        assert!(offers(&st, "a", "Show again"));
+    }
     #[test]
     fn the_icon_of_one_window_ends_only_its_program() {
         let mut st = crate::ui::tests::state();

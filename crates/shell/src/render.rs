@@ -229,6 +229,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-used" => {
+            let day = st.today();
+            for (i, a) in st.apps.iter().enumerate() {
+                st.screen.add(day, &a.id, 60 * (st.apps.len() - i) as i64);
+            }
+            st.cfg.search.most_used = true;
+            What::Start
+        }
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
             What::Start

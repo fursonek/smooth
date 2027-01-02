@@ -303,6 +303,16 @@ impl ScreenTime {
         v.truncate(n);
         v
     }
+    /// The apps of the last seven days, the one with the most time first.
+    pub fn most_used(&self, today: Date) -> Vec<&str> {
+        let mut all: BTreeMap<&str, i64> = BTreeMap::new();
+        for (app, secs) in (0..7).filter_map(|d| self.days.get(&today.add(-d).key())).flatten() {
+            *all.entry(app).or_default() += secs;
+        }
+        let mut v: Vec<_> = all.into_iter().collect();
+        v.sort_by_key(|(_, secs)| std::cmp::Reverse(*secs));
+        v.into_iter().map(|(app, _)| app).collect()
+    }
 }
 
 /// What Claude Code told, by account; the usual one has no name and comes first.
@@ -576,6 +586,9 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+        s.add(d.add(-6), "Notepad", 60);
+        s.add(d.add(-7), "Paint", 999);
+        assert_eq!(s.most_used(d), ["Notepad", "Edge"]);
     }
     #[test]
     fn own_event_distinguishes_legacy_and_explicit_midnight() {
