@@ -720,9 +720,8 @@ pub fn started(pid: u32) -> Option<SystemTime> {
         UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(t.checked_sub(EPOCH as u64 * 10_000_000)? * 100))
     }
 }
-/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
-/// has windows of its own.
-pub fn ancestry(pid: u32) -> Vec<u32> {
+/// Map of process id to parent process id, omitting Explorer so ancestry stops before it.
+pub(crate) fn process_parents() -> std::collections::HashMap<u32, u32> {
     use windows::Win32::System::Diagnostics::ToolHelp::*;
     let mut all = std::collections::HashMap::new();
     unsafe {
@@ -738,13 +737,24 @@ pub fn ancestry(pid: u32) -> Vec<u32> {
             let _ = CloseHandle(s);
         }
     }
-    // Numbers are used again, so this could go in circles: each is taken out.
+    all
+}
+/// Walk `pid` and its parents in `all`, guarding against cycles from reused process ids.
+pub(crate) fn ancestors_in(all: &std::collections::HashMap<u32, u32>, pid: u32) -> Vec<u32> {
     let (mut out, mut at) = (vec![], pid);
-    while let Some(parent) = all.remove(&at) {
+    while let Some(&parent) = all.get(&at) {
+        if out.contains(&at) {
+            break;
+        }
         out.push(at);
         at = parent;
     }
     out
+}
+/// A process, the one that started it, and so on. Ends before Explorer, which starts most programs and
+/// has windows of its own.
+pub fn ancestry(pid: u32) -> Vec<u32> {
+    ancestors_in(&process_parents(), pid)
 }
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {

@@ -26,6 +26,10 @@ pub struct Session {
     pub volume: f32,
     pub muted: bool,
     pub playing: bool,
+    /// Whether the session is currently outputting non-silent audio.
+    pub loud: bool,
+    /// Executables that started this process, ending before Explorer.
+    pub parents: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
@@ -164,7 +168,7 @@ fn microphones(e: &IMMDeviceEnumerator) -> Result<Vec<(String, IMMDevice)>> {
     }
 }
 
-type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
+type Control = (IAudioSessionControl2, ISimpleAudioVolume, String, u32);
 fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     controls_of(&unsafe { d.Activate(CLSCTX_ALL, None)? })
 }
@@ -177,12 +181,18 @@ fn controls_of(m: &IAudioSessionManager2) -> Result<Vec<Control>> {
             if c.GetState()? == AudioSessionStateExpired {
                 continue;
             }
-            let exe = if c.IsSystemSoundsSession().0 == 0 { String::new() } else { c.GetProcessId().ok().and_then(process_path).unwrap_or_default() };
+            let (exe, pid) = if c.IsSystemSoundsSession().0 == 0 {
+                (String::new(), 0)
+            } else {
+                let pid = c.GetProcessId().unwrap_or(0);
+                let exe = if pid == 0 { String::new() } else { process_path(pid).unwrap_or_default() };
+                (exe, pid)
+            };
             if exe.is_empty() && c.IsSystemSoundsSession().0 != 0 {
                 continue;
             }
             let v = c.cast()?;
-            out.push((c, v, exe));
+            out.push((c, v, exe, pid));
         }
         Ok(out)
     }
@@ -235,17 +245,44 @@ fn same_audio_app(session_exe: &str, target_exe: &str) -> bool {
 
 fn all_sessions(e: &IMMDeviceEnumerator) -> Vec<Session> {
     let mut out: Vec<Session> = vec![];
+    let mut tree = None;
+    let mut paths: std::collections::HashMap<u32, Option<String>> = std::collections::HashMap::new();
     for d in render_devices(e) {
-        for (c, v, exe) in controls(&d).unwrap_or_default() {
+        for (c, v, exe, pid) in controls(&d).unwrap_or_default() {
+            let parents = if exe.is_empty() || pid == 0 {
+                vec![]
+            } else {
+                let tree = tree.get_or_insert_with(crate::util::process_parents);
+                let mut list = vec![];
+                for p in crate::util::ancestors_in(tree, pid).into_iter().skip(1) {
+                    if let Some(path) = paths.entry(p).or_insert_with(|| process_path(p)).as_deref() {
+                        if !list.iter().any(|x: &String| x.eq_ignore_ascii_case(path)) {
+                            list.push(path.to_string());
+                        }
+                    }
+                }
+                list
+            };
             unsafe {
-                let s = Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|st| st == AudioSessionStateActive) };
+                let s = Session {
+                    exe,
+                    volume: v.GetMasterVolume().unwrap_or(1.0),
+                    muted: v.GetMute().is_ok_and(|m| m.as_bool()),
+                    playing: c.GetState().is_ok_and(|st| st == AudioSessionStateActive),
+                    loud: c.cast::<IAudioMeterInformation>().and_then(|m| m.GetPeakValue()).is_ok_and(|p| p > 1e-4),
+                    parents,
+                };
                 match out.iter_mut().find(|o| o.exe.eq_ignore_ascii_case(&s.exe)) {
                     Some(o) => {
-                        if s.playing && !o.playing {
+                        if (s.loud && !o.loud) || (s.playing && !o.playing && !o.loud) {
                             o.volume = s.volume;
                             o.muted = s.muted;
+                            o.parents = s.parents;
+                        } else if o.parents.is_empty() && !s.parents.is_empty() {
+                            o.parents = s.parents;
                         }
                         o.playing |= s.playing;
+                        o.loud |= s.loud;
                     }
                     None => out.push(s),
                 }
@@ -260,8 +297,15 @@ fn device_sessions(d: &IMMDevice) -> Vec<Session> {
     controls(d)
         .unwrap_or_default()
         .into_iter()
-        .map(|(c, v, exe)| unsafe {
-            Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) }
+        .map(|(c, v, exe, _)| unsafe {
+            Session {
+                exe,
+                volume: v.GetMasterVolume().unwrap_or(1.0),
+                muted: v.GetMute().is_ok_and(|m| m.as_bool()),
+                playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive),
+                loud: false,
+                parents: vec![],
+            }
         })
         .collect()
 }
@@ -311,7 +355,7 @@ impl Ears {
                 let _ = m.RegisterSessionNotification(&on_new);
                 // Windows only reports new sessions after the existing ones have been counted, which this does.
                 let list = controls_of(&m).unwrap_or_default();
-                for (c, _, exe) in &list {
+                for (c, _, exe, _) in &list {
                     let _ = c.RegisterAudioSessionNotification(&on_state);
                     if !exe.is_empty() && c.GetState().is_ok_and(|s| s == AudioSessionStateActive) {
                         out.push(exe.clone());
@@ -403,7 +447,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     Cmd::Session(exe, x) => {
                         let x = x.clamp(0.0, 1.0);
                         for dev in render_devices(&e) {
-                            for (_, s, _) in controls(&dev).unwrap_or_default().iter().filter(|c| same_audio_app(&c.2, exe)) {
+                            for (_, s, _, _) in controls(&dev).unwrap_or_default().iter().filter(|c| same_audio_app(&c.2, exe)) {
                                 let _ = s.SetMasterVolume(x, std::ptr::null());
                                 let _ = s.SetMute(x <= 0.001, std::ptr::null());
                             }
@@ -412,7 +456,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     Cmd::SessionStep(exe, n) => {
                         let mut stepped_active = false;
                         for dev in render_devices(&e) {
-                            for (ctrl, s, _) in controls(&dev).unwrap_or_default().iter().filter(|c| same_audio_app(&c.2, exe)) {
+                            for (ctrl, s, _, _) in controls(&dev).unwrap_or_default().iter().filter(|c| same_audio_app(&c.2, exe)) {
                                 let x = ((s.GetMasterVolume().unwrap_or(1.0) * 100.0).round() + *n as f32) / 100.0;
                                 let x = x.clamp(0.0, 1.0);
                                 let _ = s.SetMasterVolume(x, std::ptr::null());
@@ -427,7 +471,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                     Cmd::SessionMute(exe, m) => {
                         for dev in render_devices(&e) {
-                            for (_, s, _) in controls(&dev).unwrap_or_default().iter().filter(|c| same_audio_app(&c.2, exe)) {
+                            for (_, s, _, _) in controls(&dev).unwrap_or_default().iter().filter(|c| same_audio_app(&c.2, exe)) {
                                 let _ = s.SetMute(*m, std::ptr::null());
                             }
                         }
@@ -763,7 +807,7 @@ mod tests {
     }
     #[test]
     fn the_player_decides_which_output() {
-        let s = |exe: &str, playing| Session { exe: exe.into(), volume: 1.0, muted: false, playing };
+        let s = |exe: &str, playing| Session { exe: exe.into(), volume: 1.0, muted: false, playing, loud: false, parents: vec![] };
         let spotify = [s(r"C:\Apps\Spotify\Spotify.exe", true)];
         let game = [s(r"C:\Games\game.exe", true)];
         let app = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify";

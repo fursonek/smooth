@@ -359,7 +359,12 @@ fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
     let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
     let mixer = &st.sound.sessions;
-    let found = smooth_core::tasks::media_audio(source, mixer.iter().map(|s| s.exe.as_str()), programs, app.map_or("", |a| a.place.trim_end_matches('\\')));
+    let found = smooth_core::tasks::media_audio(
+        source,
+        mixer.iter().map(|s| smooth_core::tasks::Audio { exe: &s.exe, playing: s.playing, loud: s.loud, parents: &s.parents }),
+        programs,
+        app.map_or("", |a| a.place.trim_end_matches('\\')),
+    );
     let Some(s) = found.and_then(|exe| mixer.iter().find(|s| s.exe == exe)) else { return };
     let (name, v) = (player_name(st, source), if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) });
     let icon = ui.icon_button(
@@ -749,7 +754,7 @@ mod tests {
             source: None,
             sources: 1,
         });
-        st.sound.sessions = vec![smooth_platform::audio::Session { exe: "player.exe".into(), volume: 0.5, muted: false, playing: true }];
+        st.sound.sessions = vec![smooth_platform::audio::Session { exe: "player.exe".into(), volume: 0.5, muted: false, playing: true, loud: false, parents: vec![] }];
         let ctx = screen(1080.0);
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let sliders: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::Slide(Slide::Seek | Slide::App(_)))).collect();
