@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [contrast] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [contrast] [12h] [many] [old] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
 /// be open beside the whole bar, or what its pill tells.
 pub fn run(args: &[String]) -> Result<()> {
@@ -54,6 +54,16 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if has("many") {
             many(&mut st);
+        }
+        if has("old") {
+            // Nobody has told anything since the session was over.
+            let now = os::util::now();
+            for p in &mut st.accounts {
+                p.seen = now - 30 * 3600;
+                if let Some(w) = p.windows.first_mut() {
+                    w.resets_at = now - 25 * 3600;
+                }
+            }
         }
         for change in args.iter().filter_map(|a| a.strip_prefix("set=")) {
             match st.cfg.with(change) {

@@ -60,7 +60,14 @@ pub fn turn(was: f32, is: f32) -> Option<Turn> {
     }
 }
 
+/// How long a limit counts as just begun when nobody has told anything since. Programs are asked twice in that time.
+const JUST: i64 = 3600;
+
 impl Window {
+    /// Whether there is anything to say about it. Some time after its reset nobody knows how much has been used since.
+    pub fn known(&self, now: i64) -> bool {
+        self.resets_at == 0 || now < self.resets_at + JUST
+    }
     /// The window as of `now`: after its reset nothing is used.
     pub fn current(&self, now: i64) -> Window {
         let over = self.resets_at > 0 && now >= self.resets_at;
@@ -89,17 +96,19 @@ impl Window {
 }
 
 impl Plan {
-    /// The one number that stands for the whole plan.
+    /// The one number that stands for the whole plan, if it is known.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
         let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
         let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().map(|w| w.current(now));
-        match which {
-            Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
+        let from = from.into_iter();
+        // The number of another limit would be taken for this one.
+        let one = match which {
+            Number::Fullest => from.filter(|w| w.known(now)).max_by(|a, b| a.current(now).used.total_cmp(&b.current(now).used)),
             Number::Session => from.min_by_key(|w| w.length),
             Number::Week => from.min_by_key(|w| (w.length - 7 * DAY).abs()),
-        }
+        };
+        one.filter(|w| w.known(now)).map(|w| w.current(now))
     }
     /// What the bar shows of it: that number, or the session and the week. Nothing if there is only a balance.
     pub fn shown(&self, cfg: &Ai, now: i64) -> Vec<Window> {
@@ -302,14 +311,14 @@ pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn
     }
     best
 }
-/// The history the Claude app keeps of the limits of the plan. It does not say when they start over, so a limit counts as over once all
-/// of its time has gone by since.
+/// The history the Claude app keeps of the limits of the plan. It does not say when they start over, but once all of the time
+/// of a limit has gone by since, that has happened, and nobody knows what was used after it.
 pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
     let (seen, last) = v.get("samples")?.as_array()?.iter().filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s.get("u")?))).max_by_key(|s| s.0)?;
     let win = |k: &str, length: i64| {
         let used = num(last, &[k])?.clamp(0.0, 100.0) as f32;
-        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length, worth: None })
+        Some(Window { label: String::new(), used, resets_at: if now - seen >= length { seen.max(1) } else { 0 }, length, worth: None })
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
@@ -506,11 +515,11 @@ mod tests {
     const APP: &str = r#"{"version":2,"samples":[{"t":100000000,"org":"a","u":{"fh":9,"sd":28}},{"t":101000000,"org":"a","u":{"fh":12,"sd":28}},{"t":99000000,"u":{}}]}"#;
     #[test]
     fn reads_the_claude_app() {
-        let used = |now| claude_app(APP, now).unwrap().windows.iter().map(|w| w.used).collect::<Vec<_>>();
+        let used = |now| claude_app(APP, now).unwrap().windows.iter().map(|w| w.known(now).then_some(w.current(now).used)).collect::<Vec<_>>();
         let p = claude_app(APP, 101_000).unwrap();
         assert_eq!((p.id.as_str(), p.seen), ("claude", 101_000));
         assert_eq!(p.windows, [win(12.0, 0, 18000), win(28.0, 0, 7 * DAY)]);
-        assert_eq!((used(101_000 + 17_999), used(101_000 + 18_000), used(101_000 + 7 * DAY)), (vec![12.0, 28.0], vec![0.0, 28.0], vec![0.0, 0.0]));
+        assert_eq!((used(101_000 + 17_999), used(101_000 + 18_000), used(101_000 + 7 * DAY)), (vec![Some(12.0), Some(28.0)], vec![None, Some(28.0)], vec![None, None]));
         for bad in ["", "[]", "{}", r#"{"samples":[]}"#, r#"{"samples":[{"t":1,"u":{}}]}"#, r#"{"samples":[{"t":"x","u":{"fh":1}}]}"#] {
             assert_eq!(claude_app(bad, 0), None, "{bad}");
         }
@@ -703,6 +712,17 @@ mod tests {
         assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Panel, Showing::Bar, Showing::Bar, Showing::Panel]);
         cfg.accounts = [("a".to_string(), Showing::Hidden), ("a2".to_string(), Showing::Bar)].into();
         assert_eq!(seats(&cfg, &all)[..2], [Showing::Hidden, Showing::Bar]);
+    }
+    #[test]
+    fn an_old_reading_does_not_make_a_limit_full_again() {
+        let p = Plan { windows: vec![win(33.0, 18000, 18000), win(42.0, 7 * DAY, 7 * DAY)], ..Default::default() };
+        let main = |which, now| p.main(which, now).map(|w| w.used);
+        assert_eq!((main(Number::Session, 17_999), main(Number::Session, 18_000)), (Some(33.0), Some(0.0)), "it has just begun");
+        assert_eq!((main(Number::Session, 18_000 + JUST), main(Number::Week, 18_000 + JUST)), (None, Some(42.0)), "the week is not taken for the session");
+        assert_eq!((main(Number::Fullest, 18_000 + JUST), main(Number::Fullest, 8 * DAY)), (Some(42.0), None));
+        let both = Ai { both: true, ..Default::default() };
+        assert_eq!(p.shown(&both, 18_000 + JUST).iter().map(|w| w.used).collect::<Vec<_>>(), [42.0]);
+        assert!(win(80.0, 0, 0).known(8 * DAY), "nobody said when it starts over");
     }
     #[test]
     fn predicts() {

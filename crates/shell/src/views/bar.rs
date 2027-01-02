@@ -315,6 +315,8 @@ pub fn words(ai: &Ai) -> &'static str {
         tr("{} used")
     }
 }
+/// In the place of a number nobody knows.
+pub const UNKNOWN: &str = "–";
 /// How far a limit is used, in words.
 pub fn limit(ai: &Ai, used: f32) -> String {
     words(ai).replace("{}", &percent(ai.shown(used / 100.0)))
@@ -845,7 +847,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 (false, both) if quiet || both => (23.5, 2.3, 0.0),
                 _ => (20.0, 3.0, 0.0),
             };
-            let mut all: Vec<_> = on_bar(st).filter(|(p, w)| !w.is_empty() || p.balance.is_some()).map(|(p, w)| (Some(p), w)).collect();
+            let mut all: Vec<_> = on_bar(st).filter(|(p, _)| !p.windows.is_empty() || p.balance.is_some()).map(|(p, w)| (Some(p), w)).collect();
             if cfg.detail == Detail::Rings && !cfg.both {
                 let first: Vec<_> = all.iter().filter_map(|x| x.1.first().cloned()).take(3).collect();
                 all.retain(|x| x.1.is_empty());
@@ -892,6 +894,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 if let Some(b) = p.balance.as_ref().filter(|_| !ringed) {
                     f.text(&b.text(), 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
+                } else if !ringed {
+                    f.text(UNKNOWN, 13.0, 600, c.faint);
                 }
             }
             if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
