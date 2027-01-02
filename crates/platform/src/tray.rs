@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::Memory::{VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, PAGE_READWRITE};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ};
 use windows::Win32::UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
@@ -732,6 +735,127 @@ fn call(owners: Vec<isize>) {
     }
 }
 
+/// On Windows 10, Explorer keeps every registered icon in its `ToolbarWindow32` notification
+/// areas (main tray and `NotifyIconOverflowWindow`). Adopt any live icon that missed our
+/// `WM_COPYDATA` hook (or update its `version` if Smooth missed `NIM_SETVERSION`).
+fn sync_explorer_tray(list: &mut Vec<Icon>) -> bool {
+    const TB_GETBUTTON: u32 = WM_USER + 23;
+    const TB_BUTTONCOUNT: u32 = WM_USER + 24;
+    let shell_pid = explorer().map(crate::wins::pid);
+    let my_pid = std::process::id();
+    let mut toolbars = Vec::new();
+    unsafe {
+        if let Some(bar) = explorer() {
+            if let Ok(tn) = FindWindowExW(Some(bar), None, w!("TrayNotifyWnd"), None) {
+                if let Ok(sp) = FindWindowExW(Some(tn), None, w!("SysPager"), None) {
+                    if let Ok(tb) = FindWindowExW(Some(sp), None, w!("ToolbarWindow32"), None) {
+                        toolbars.push(tb);
+                    }
+                }
+            }
+        }
+        if let Ok(ov) = FindWindowW(w!("NotifyIconOverflowWindow"), None) {
+            if let Ok(tb) = FindWindowExW(Some(ov), None, w!("ToolbarWindow32"), None) {
+                toolbars.push(tb);
+            }
+        }
+    }
+    let mut changed = false;
+    for tb in toolbars {
+        let tb_pid = crate::wins::pid(tb);
+        if tb_pid == 0 {
+            continue;
+        }
+        let count = unsafe { SendMessageW(tb, TB_BUTTONCOUNT, Some(WPARAM(0)), Some(LPARAM(0))).0 };
+        if count <= 0 || count > 256 {
+            continue;
+        }
+        let Ok(hp) = (unsafe { OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ, false, tb_pid) }) else {
+            continue;
+        };
+        let mem = unsafe { VirtualAllocEx(hp, None, 4096, MEM_COMMIT, PAGE_READWRITE) };
+        if mem.is_null() {
+            let _ = unsafe { CloseHandle(hp) };
+            continue;
+        }
+        for i in 0..count {
+            if unsafe { SendMessageW(tb, TB_GETBUTTON, Some(WPARAM(i as usize)), Some(LPARAM(mem as isize))).0 } == 0 {
+                continue;
+            }
+            let mut btn = [0u8; 40];
+            if unsafe { ReadProcessMemory(hp, mem, btn.as_mut_ptr() as _, btn.len(), None) }.is_err() {
+                continue;
+            }
+            let dw_data = u64::from_le_bytes(btn[16..24].try_into().unwrap()) as usize;
+            let i_str = u64::from_le_bytes(btn[24..32].try_into().unwrap()) as usize;
+            if dw_data == 0 {
+                continue;
+            }
+            let mut td = [0u8; 48];
+            if unsafe { ReadProcessMemory(hp, dw_data as *const c_void, td.as_mut_ptr() as _, td.len(), None) }.is_err() {
+                continue;
+            }
+            let icon_hwnd = i64::from_le_bytes(td[0..8].try_into().unwrap()) as isize;
+            let uid = u32::from_le_bytes(td[8..12].try_into().unwrap());
+            let callback = u32::from_le_bytes(td[12..16].try_into().unwrap());
+            let ver_raw = u16::from_le_bytes(td[18..20].try_into().unwrap()) as u32;
+            let version = if matches!(ver_raw, 3 | 4) { ver_raw } else { 0 };
+            let hicon = i64::from_le_bytes(td[24..32].try_into().unwrap()) as isize;
+            if icon_hwnd == 0 || hicon == 0 || !crate::wins::exists(icon_hwnd) {
+                continue;
+            }
+            let owner = window_pid(icon_hwnd);
+            if owner == 0 || owner == my_pid || Some(owner) == shell_pid {
+                continue;
+            }
+            if let Some(existing) = list.iter_mut().find(|x| x.hwnd == icon_hwnd && x.uid == uid) {
+                if existing.version == 0 && version >= 3 {
+                    existing.version = version;
+                    changed = true;
+                }
+                if existing.image.is_none() {
+                    if let Some(p) = image::from_hicon(HICON(hicon as _)) {
+                        existing.image = Some(p.into());
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+            let Some(pixels) = image::from_hicon(HICON(hicon as _)) else {
+                continue;
+            };
+            let mut tip = String::new();
+            if i_str > 0x10000 {
+                let mut wbuf = [0u16; 128];
+                if unsafe { ReadProcessMemory(hp, i_str as *const c_void, wbuf.as_mut_ptr() as _, wbuf.len() * 2, None) }.is_ok() {
+                    tip = text(&wbuf);
+                }
+            }
+            let r = Request {
+                what: ADD,
+                hwnd: icon_hwnd,
+                uid,
+                flags: NIF_MESSAGE.0 | NIF_ICON.0 | NIF_TIP.0,
+                callback,
+                hicon,
+                tip: tip.clone(),
+                state: 0,
+                mask: 0,
+                info: String::new(),
+                version,
+                title: String::new(),
+                guid: 0,
+            };
+            let key = pin_key(&r, false);
+            list.push(Icon { hwnd: icon_hwnd, uid, guid: 0, pin_key: key, tip, image: Some(pixels.into()), hidden: false, callback, version });
+            changed = true;
+        }
+        let _ = unsafe { VirtualFreeEx(hp, mem, 0, MEM_RELEASE) };
+        let _ = unsafe { CloseHandle(hp) };
+    }
+    changed
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
@@ -822,20 +946,34 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 ok
             }
             WM_TIMER if w.0 == CALL => {
-                let ask = HOST.with_borrow_mut(|host| {
-                    let host = host.as_mut()?;
+                let (ask, synced) = HOST.with_borrow_mut(|host| {
+                    let Some(host) = host.as_mut() else { return (vec![], None) };
                     host.calls += 1;
                     let _ = match CALLS.get(host.calls) {
                         Some(s) => SetTimer(Some(h), CALL, s * 1000, None) != 0,
                         None => KillTimer(Some(h), CALL).is_ok(),
                     };
-                    Some(host.missing())
+                    let changed = sync_explorer_tray(&mut host.icons);
+                    let synced = changed.then(|| (host.post.clone(), host.icons.clone()));
+                    (host.missing(), synced)
                 });
-                call(ask.unwrap_or_default());
+                if let Some((p, i)) = synced {
+                    p(Event::Icons(i));
+                }
+                call(ask);
                 LRESULT(0)
             }
             WM_TIMER if w.0 == LOOK => {
-                call(HOST.with_borrow_mut(|host| host.as_mut().map(Host::missing)).unwrap_or_default());
+                let (ask, synced) = HOST.with_borrow_mut(|host| {
+                    let Some(host) = host.as_mut() else { return (vec![], None) };
+                    let changed = sync_explorer_tray(&mut host.icons);
+                    let synced = changed.then(|| (host.post.clone(), host.icons.clone()));
+                    (host.missing(), synced)
+                });
+                if let Some((p, i)) = synced {
+                    p(Event::Icons(i));
+                }
+                call(ask);
                 LRESULT(0)
             }
             WM_TIMER => {
