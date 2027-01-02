@@ -19,6 +19,9 @@ use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
+/// The space at both ends of the pill while it names the language of the keyboard, and the most a name can take.
+const KEYBOARD_PAD: f32 = 20.0;
+const KEYBOARD_NAME: f32 = 320.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
@@ -1264,6 +1267,7 @@ fn behind(f: &Flow) -> f32 {
     29.0 + f.wide("100%", 13.0, 600).ceil()
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
+/// Only the language of the keyboard is as wide as its name.
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
     match what {
@@ -1506,7 +1510,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
-            hint(f, g::KEYBOARD, &l.name, "", wide);
+            let w = f.wide(&l.name, 13.5, 600).min(KEYBOARD_NAME).ceil() + 1.0;
+            f.gap(KEYBOARD_PAD);
+            f.icon(g::KEYBOARD, 16.0, c.dim);
+            f.gap(10.0);
+            f.add(w, |ui, r| ui.text(&l.name, r, 13.5, 600, c.text));
+            f.gap(KEYBOARD_PAD);
         }
         Pill::Hint => {
             let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
@@ -1826,6 +1835,28 @@ mod tests {
             st.cfg.pill.words = name.into();
             check(&mut st, name);
         }
+    }
+    #[test]
+    fn the_pill_is_as_wide_as_the_name_of_the_language() {
+        use super::*;
+        use smooth_core::keyboard::Layout;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        // However much room there was before.
+        st.cfg.pill.words = "A name that takes a good deal more room".into();
+        st.cfg.pill.at_rest = AtRest::Words;
+        st.keyboard.layouts = ["Polish", "Chinese (Traditional)"].iter().enumerate().map(|(n, name)| Layout { id: n as isize + 1, name: name.to_string(), ..Default::default() }).collect();
+        st.keyboard_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let mut at = |id| {
+            st.keyboard.id = id;
+            let text = sh.measure(&st.keyboard.layout().unwrap().name, 13.5, 600, None).0;
+            let wide = size(&st, &sh, crate::ui::tests::screen(1080.0), Island::Pill).0;
+            (wide, wide - text, crate::views::key(&st, &What::Island(Island::Pill), 0))
+        };
+        let (short, long) = (at(1), at(2));
+        assert!(long.0 > short.0 + 40.0, "{} {}", short.0, long.0);
+        assert!((long.1 - short.1).abs() <= 1.0, "the same space around both");
+        assert!(crate::views::change(&short.2, &long.2) == crate::views::Change::Page, "one name fades into the other");
     }
     #[test]
     fn the_island_of_the_desktops_stays_as_wide_whichever_is_shown() {

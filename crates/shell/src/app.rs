@@ -2452,7 +2452,10 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        // A trial takes no keys, but it listens for those that change the language: Windows does not tell in time.
+        let status = &self.st.cfg.status;
+        let listens = self.run.trial && !self.run.hands_off && status.keyboard != Shows::Never && status.names_keyboard(&keyboard::ids());
+        if win_only || alt_tab || listens || on && (g.win_key || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
