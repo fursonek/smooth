@@ -226,7 +226,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
-    matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
+    matches!((a, b), (What::Windows(_), What::Windows(_))) || matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
 }
 /// A tip that names a colour shows it too.
 fn swatch(t: &str) -> Option<smooth_core::color::Color> {

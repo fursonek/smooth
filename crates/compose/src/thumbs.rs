@@ -194,6 +194,13 @@ impl Thumbs {
         let win = self.win;
         let source = HWND(src as _);
         unsafe {
+            // Cloaked (suspended/off-desktop) windows have no live DWM surface; skip them so the app icon shows instead.
+            // Keep minimized (`IsIconic`) windows enabled: DWM retains their last rendered frame just like native Win11.
+            let mut cloaked = 0u32;
+            let is_cloaked = DwmGetWindowAttribute(source, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut c_void, size_of::<u32>() as u32).is_ok() && cloaked != 0;
+            if is_cloaked {
+                return None;
+            }
             let plain = DwmRegisterThumbnail(win, source).ok()?;
             let size = DwmQueryThumbnailSourceSize(plain).unwrap_or_default();
             if size.cx <= 0 || size.cy <= 0 {
@@ -221,6 +228,7 @@ impl Thumbs {
                     if f(win, source, 2, &p, t.dev.as_raw(), &mut v, &mut id).is_ok() && !v.is_null() {
                         let v = IUnknown::from_raw(v);
                         if let Ok(page) = place(t, &v, q, radius) {
+                            let _ = DwmUpdateThumbnailProperties(id, &p);
                             let _ = DwmUnregisterThumbnail(plain);
                             return Some(Pic { source: src, at, fills: q, id, page: Some(page) });
                         }

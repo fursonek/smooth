@@ -983,14 +983,13 @@ impl Overlay {
             self.recover_thumbs();
         }
     }
-    /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand. They
-    /// cannot travel with it: they go when it sets out, and come when it is there.
-    fn pictures(&mut self, motion: Motion) {
-        let list = self.wanted_pictures();
+    /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
+    /// Follow the glass live position while sliding between taskbar icons so previews never flash blank.
+    fn pictures(&mut self, _motion: Motion) {
         let now = Instant::now();
-        let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
-        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
-        match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
+        let list = self.wanted_pictures_at(now);
+        let moving = self.pop.as_ref().is_some_and(|s| !s.glass.settled(now));
+        match plan_thumbs(&list, !moving && self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, Duration::ZERO) {
             ThumbPlan::Clear => {
                 self.thumbs.clear();
                 self.thumbs_at = None;
@@ -1001,19 +1000,30 @@ impl Overlay {
                 self.thumbs_for.clear();
             }
             ThumbPlan::Keep => {}
-            ThumbPlan::Wait(at) => {
-                if !self.thumbs.any(&list) {
-                    // The windows of another app, whose panel this was a moment ago.
-                    self.thumbs.clear();
-                }
-                self.thumbs_for = list;
-                self.thumbs_at = Some(at);
+            ThumbPlan::Wait(_) => {
+                self.thumbs.show(&list, 9.0 * self.scale);
+                self.thumbs_for.clear();
+                self.thumbs_at = moving.then(|| now + Duration::from_millis(8));
             }
         }
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
+        self.wanted_pictures_at(Instant::now())
+    }
+    fn wanted_pictures_at(&self, now: Instant) -> Vec<(isize, Rect)> {
         let k = self.scale;
-        [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
+        [&self.sheet, &self.pop, &self.cargo]
+            .into_iter()
+            .flatten()
+            .flat_map(|s| {
+                let target = px(s.rect, k);
+                let cur = s.glass.shape(now).rect;
+                let (ax, ay) = s.glass.anchor();
+                let ox = cur.x + (cur.w - target.w) * ax;
+                let oy = cur.y + (cur.h - target.h) * ay;
+                s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(*r, k).offset(ox, oy)))
+            })
+            .collect()
     }
 
     /// How thick the part of a hidden bar is that waits for the pointer.
@@ -1495,10 +1505,16 @@ impl Overlay {
             self.freshen();
         }
         if self.thumbs_at.is_some_and(|t| now >= t) {
-            self.thumbs_at = None;
             self.thumbs_for.clear();
-            let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            let list = self.wanted_pictures_at(now);
+            if list.is_empty() {
+                self.thumbs.clear();
+                self.thumbs_at = None;
+            } else {
+                self.thumbs.show(&list, 9.0 * self.scale);
+                let moving = self.pop.as_ref().is_some_and(|s| !s.glass.settled(now));
+                self.thumbs_at = moving.then(|| now + Duration::from_millis(8));
+            }
         }
         soon(self.thumbs_at);
         let panels = &self.panels;

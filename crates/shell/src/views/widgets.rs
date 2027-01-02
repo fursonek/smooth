@@ -744,7 +744,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
                 return;
             }
         }
-        // The window manager keeps the last picture of it, which covers this. One that was never open has none.
+    }
+    // Draw the app icon for off-desktop cloaked windows (whose DWM thumbnails are unavailable).
+    if ui.st.away.contains(&w.hwnd) {
         if let Some(id) = ui.st.owner.get(&w.hwnd) {
             ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
         }
