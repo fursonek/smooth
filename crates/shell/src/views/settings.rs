@@ -586,9 +586,9 @@ fn look(l: &mut List) {
         } else {
             l.note(tr("Transparency effects are switched off in Windows, so the glass is solid."));
         }
-        if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-            l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+        if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 250.0) {
+            l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            l.ui.right(&percent((cfg.look.tint * 100.0).round() as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, l.ui.c.text);
         }
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
