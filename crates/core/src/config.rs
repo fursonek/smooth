@@ -908,6 +908,37 @@ pub struct PillCfg {
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
     pub lyrics: bool,
+    /// The widest the pill may grow, in units of the interface; 0 leaves it to its contents.
+    pub max_width: f32,
+}
+
+impl PillCfg {
+    pub const MAX_WIDTH_MIN: f32 = 160.0;
+    pub const MAX_WIDTH_MAX: f32 = 500.0;
+    pub const MAX_WIDTH_STEP: f32 = 10.0;
+    const MAX_WIDTH_STEPS: f32 = (Self::MAX_WIDTH_MAX - Self::MAX_WIDTH_MIN) / Self::MAX_WIDTH_STEP + 1.0;
+
+    /// The maximum width for a place on the slider: 0 for no limit of one's own, then in steps from `MAX_WIDTH_MIN`.
+    pub fn max_width_at(v: f32) -> f32 {
+        let n = (v.clamp(0.0, 1.0) * Self::MAX_WIDTH_STEPS).round();
+        if n <= 0.0 {
+            0.0
+        } else {
+            Self::MAX_WIDTH_MIN + (n - 1.0) * Self::MAX_WIDTH_STEP
+        }
+    }
+    /// Where the slider stands for the current maximum width.
+    pub fn max_width_pos(&self) -> f32 {
+        if self.max_width <= 0.0 {
+            0.0
+        } else {
+            (((self.max_width - Self::MAX_WIDTH_MIN) / Self::MAX_WIDTH_STEP) + 1.0).clamp(1.0, Self::MAX_WIDTH_STEPS) / Self::MAX_WIDTH_STEPS
+        }
+    }
+    /// The cap that is in force, if any.
+    pub fn cap(&self) -> Option<f32> {
+        (self.max_width > 0.0).then_some(self.max_width)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1222,7 +1253,19 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+            max_width: 0.0,
+        }
     }
 }
 impl Default for Home {
@@ -1436,6 +1479,8 @@ impl Config {
             let mut seen = std::collections::HashSet::new();
             ids.retain(|id| seen.insert(id.clone()));
         }
+        let max_w = &mut self.pill.max_width;
+        *max_w = if !max_w.is_finite() || *max_w <= 0.0 { 0.0 } else { max_w.clamp(PillCfg::MAX_WIDTH_MIN, PillCfg::MAX_WIDTH_MAX).round() };
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
@@ -1890,6 +1935,20 @@ mod tests {
     fn the_distance_stays_sane() {
         for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 8.0)] {
             assert_eq!(Config::parse(&format!("[bar]\ndistance = {raw}")).bar.distance, is, "distance = {raw}");
+        }
+    }
+    #[test]
+    fn the_pill_max_width_stays_sane() {
+        for (raw, is) in [("0", 0.0), ("-20", 0.0), ("80", 160.0), ("240.4", 240.0), ("900", 500.0), ("nan", 0.0), ("'wide'", 0.0)] {
+            assert_eq!(Config::parse(&format!("[pill]\nmax_width = {raw}")).pill.max_width, is, "max_width = {raw}");
+        }
+        assert_eq!(PillCfg::default().cap(), None);
+        assert_eq!(PillCfg { max_width: 240.0, ..Default::default() }.cap(), Some(240.0));
+        assert_eq!(PillCfg::max_width_at(0.0), 0.0);
+        assert_eq!(PillCfg::max_width_at(1.0), PillCfg::MAX_WIDTH_MAX);
+        for w in [0.0, PillCfg::MAX_WIDTH_MIN, 220.0, 350.0, PillCfg::MAX_WIDTH_MAX] {
+            let p = PillCfg { max_width: w, ..Default::default() };
+            assert_eq!(PillCfg::max_width_at(p.max_width_pos()), w, "round-trip {w}");
         }
     }
     #[test]

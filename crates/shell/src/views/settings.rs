@@ -403,6 +403,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard",
             "status.keyboard_pill",
             "pill.at_rest",
+            "pill.max_width",
             "pill.brightness",
             "pill.changes",
             "pill.music",
@@ -889,6 +890,9 @@ fn pill(l: &mut List) {
         AtRest::Weather if cfg.weather.town.is_none() => l.button(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), tr("Choose"), Act::Open(What::Settings(Page::Feeds))),
         _ => {}
     }
+    let max_w = cfg.pill.max_width;
+    let max_label = if max_w > 0.0 { format!("{} px", max_w as u32) } else { tr("Off").into() };
+    l.amount(tr("Maximum width"), &max_label, cfg.pill.max_width_pos(), Slide::PillMaxWidth);
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
         let mut all: Vec<&String> = cfg.pill.quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();

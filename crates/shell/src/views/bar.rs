@@ -80,6 +80,15 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
+    /// Like `text`, but no wider than `max`.
+    fn text_max(&mut self, s: &str, max: f32, size: f32, weight: u16, col: Color) {
+        let w = (self.wide(s, size, weight).ceil() + 1.0).min(max);
+        let sh = self.sh;
+        self.add(w, |ui, r| {
+            let up = if size < 14.0 { sh.baseline(s, size, weight) - sh.baseline("0", 13.0, 400) } else { 0.0 };
+            ui.text(s, r.offset(0.0, -up), size, weight, col)
+        });
+    }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
     fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         if self.down {
@@ -1263,6 +1272,14 @@ const LINE: f32 = 40.0;
 fn behind(f: &Flow) -> f32 {
     29.0 + f.wide("100%", 13.0, 600).ceil()
 }
+/// How much horizontal room text in the pill may take when the rest takes `fixed`,
+/// falling back to `default` when no maximum width is set.
+fn pill_room(st: &State, fixed: f32, default: f32) -> f32 {
+    match st.cfg.pill.cap() {
+        Some(cap) => (cap - fixed).max(40.0),
+        None => default,
+    }
+}
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
@@ -1275,17 +1292,30 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
                 f.gap(8.0);
                 f.text(&degrees(st, w.temp), 13.5, 600, c.text);
-                f.gap(8.0);
-                f.text(super::widgets::sky_name(w.sky), 12.5, 400, c.dim);
+                let sky = super::widgets::sky_name(w.sky);
+                match st.cfg.pill.cap() {
+                    Some(cap) => {
+                        let avail = cap - f.x - 8.0 - 18.0;
+                        if avail >= 20.0 {
+                            f.gap(8.0);
+                            f.text_max(sky, avail, 12.5, 400, c.dim);
+                        }
+                    }
+                    None => {
+                        f.gap(8.0);
+                        f.text(sky, 12.5, 400, c.dim);
+                    }
+                }
                 f.gap(18.0);
             }
             _ => {
                 let words = resting(st);
                 let w = f.sh.measure(&words, 13.5, 600, None).0.ceil() + 1.0;
+                let max = pill_room(st, 55.0, WORDS_W);
                 f.gap(18.0);
                 f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
                 f.gap(9.0);
-                f.add(w.min(WORDS_W), |ui, r| ui.text(&words, r, 13.5, 600, c.text));
+                f.add(w.min(max), |ui, r| ui.text(&words, r, 13.5, 600, c.text));
                 f.gap(20.0);
             }
         },
@@ -1307,7 +1337,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 _ => plural(n, "agent at work", "agents at work"),
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
-            f.add(w.clamp(60.0, 230.0), |ui, r| {
+            let max = pill_room(st, 65.0, 230.0);
+            f.add(w.clamp(60.0_f32.min(max), max), |ui, r| {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
@@ -1337,10 +1368,15 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            let max = pill_room(st, 104.0, 210.0);
+            let shown = w.clamp(60.0_f32.min(max), max);
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
                 if lyric_room(st) {
-                    f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
+                    let lyric_w = match st.cfg.pill.cap() {
+                        Some(_) => max.min((ctx.w * 0.45).max(40.0)),
+                        None => LYRIC.min(ctx.w * 0.16),
+                    };
+                    f.add(lyric_w, |ui, r| sung(ui, st, t, r));
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
@@ -1350,7 +1386,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
+            let target = st.cfg.pill.cap().map_or(keys.width, |cap| keys.width.min(cap));
+            let room = target - COVER;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
                 f.add(left, |ui, r| song(ui, st, t, r));
@@ -1379,7 +1416,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     }
                 });
             }
-            f.x = keys.width;
+            f.x = target;
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -1392,21 +1429,28 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(10.0);
             let like = if t.counts_up() { time.replace(|c: char| c.is_ascii_digit(), "0") } else { countdown(t.total) };
             f.sized(&time, &like, 15.0, 600, c.text);
-            f.gap(8.0);
-            f.text(
-                if t.paused.is_some() {
-                    tr("Paused")
-                } else if t.focus {
-                    tr("Focus")
-                } else if t.counts_up() {
-                    tr("Stopwatch")
-                } else {
-                    tr("Timer")
-                },
-                12.5,
-                400,
-                c.dim,
-            );
+            let label = if t.paused.is_some() {
+                tr("Paused")
+            } else if t.focus {
+                tr("Focus")
+            } else if t.counts_up() {
+                tr("Stopwatch")
+            } else {
+                tr("Timer")
+            };
+            match st.cfg.pill.cap() {
+                Some(cap) => {
+                    let avail = cap - f.x - 8.0 - 48.0;
+                    if avail >= 24.0 {
+                        f.gap(8.0);
+                        f.text_max(label, avail, 12.5, 400, c.dim);
+                    }
+                }
+                None => {
+                    f.gap(8.0);
+                    f.text(label, 12.5, 400, c.dim);
+                }
+            }
             f.gap(10.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
@@ -1418,12 +1462,17 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         Pill::Toast => {
             let Some(t @ Toast { note: n, to, .. }) = &st.toast else { return };
             let file = if let To::File(p) = to { Some(p) } else { None };
+            let extra = super::note::extra(f.sh, t);
+            let chrome = 111.0 + if file.is_some() { 30.0 } else { 0.0 } + extra.as_ref().map_or(0.0, |e| e.3 + 6.0);
+            let max = pill_room(st, chrome, 332.0);
             f.gap(16.0);
             f.add(32.0, |ui, r| super::note::face(ui, t, r));
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
-            let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
-            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let site_max = if st.cfg.pill.cap().is_some() { (max * 0.5).min(165.0) } else { 165.0 };
+            let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(site_max));
+            let raw = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).ceil() + 2.0;
+            let w = raw.clamp(152.0_f32.min(max), max);
             f.add(w, |ui, r| {
                 ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
@@ -1434,7 +1483,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
                 });
             }
-            if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
+            if let Some((label, name, act, w)) = extra {
                 f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
                 f.gap(6.0);
             }
@@ -1460,7 +1509,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(11.0);
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
-            f.add(w, |ui, r| {
+            let max = pill_room(st, SHOT_GAP + place.w + 11.0 + 20.0, f32::INFINITY);
+            f.add(w.min(max), |ui, r| {
                 ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });
@@ -1495,37 +1545,42 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 }
             };
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, st, v, wide);
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
             f.gap(16.0);
             f.icon(g::SUN, 16.0, c.text);
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, st, v, wide);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
-            hint(f, g::KEYBOARD, &l.name, "", wide);
+            hint(f, st, g::KEYBOARD, &l.name, "", wide);
         }
         Pill::Hint => {
             let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
-            hint(f, *glyph, what, how, wide);
+            hint(f, st, *glyph, what, how, wide);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
+            let when = if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() };
+            let call = st.call(start);
+            let when_w = f.wide(&when, 12.5, 400).ceil() + 1.0;
+            let join_w = call.as_ref().map_or(0.0, |_| f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 24.0);
+            let tail = 8.0 + when_w + if call.is_some() { 10.0 + join_w + 8.0 } else { 18.0 };
+            let max = pill_room(st, 43.0 + tail, 211.0);
             f.gap(16.0);
             f.icon(g::CALENDAR, 15.0, c.accent);
             f.gap(10.0);
-            let w = f.sh.measure(&title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
+            let w = (f.sh.measure(&title, 13.0, 600, None).0.ceil() + 1.0).min(max);
             f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
             f.gap(8.0);
-            f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            if let Some(link) = st.call(start) {
-                let w = f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 24.0;
+            f.text(&when, 12.5, 400, c.dim);
+            if let Some(link) = call {
                 f.gap(10.0);
-                f.add(w, |ui, r| {
-                    ui.button(r.center(w, 28.0), None, tr("Join"), Kind::Primary, Act::Join(link.clone()));
+                f.add(join_w, |ui, r| {
+                    ui.button(r.center(join_w, 28.0), None, tr("Join"), Kind::Primary, Act::Join(link.clone()));
                 });
                 f.gap(8.0);
             } else {
@@ -1664,10 +1719,11 @@ fn lines(f: &mut Flow, time: &str, date: &str) {
 }
 
 /// What has changed, in the middle of the pill.
-fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
+fn hint(f: &mut Flow, st: &State, glyph: char, what: &str, how: &str, wide: f32) {
     let c = f.c;
-    let w = f.wide(what, 13.5, 600).min(230.0).ceil() + 1.0;
     let more = if how.is_empty() { 0.0 } else { 9.0 + f.wide(how, 12.5, 400).ceil() };
+    let max = pill_room(st, 63.0 + more, 231.0);
+    let w = (f.wide(what, 13.5, 600).ceil() + 1.0).min(max);
     let side = ((wide - 63.0 - w - more) / 2.0).max(0.0);
     f.gap(16.0 + side);
     f.icon(glyph, 16.0, c.dim);
@@ -1680,10 +1736,14 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
     f.gap(18.0 + side);
 }
 /// A line that shows how much, and the number.
-fn level(f: &mut Flow, v: f32, wide: f32) {
+fn level(f: &mut Flow, st: &State, v: f32, wide: f32) {
     let c = f.c;
+    let bar = match st.cfg.pill.cap() {
+        Some(cap) => (cap - f.x - behind(f)).clamp(LINE, 130.0),
+        None => 130.0,
+    };
     let room = wide - f.x - behind(f);
-    f.add(if room < LINE { 130.0 } else { room }, |ui, r| {
+    f.add(if room < LINE { bar } else { room }, |ui, r| {
         let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
@@ -2054,5 +2114,117 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn the_pill_respects_max_width() {
+        use super::*;
+        use smooth_core::agents::{Agent, Maker, Phase};
+        use smooth_core::feeds::{Sky, Weather};
+        use smooth_core::lyrics::Line;
+        use smooth_platform::media::Track;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let width = |st: &State| size(st, &sh, ctx, Island::Pill).0;
+        let long = "A very long title that would otherwise stretch the pill much wider than wanted";
+
+        // Resting words: capped when set small, allowed to grow wider when set large.
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.at_rest = AtRest::Words;
+        st.cfg.pill.words = long.into();
+        let default_w = width(&st);
+        st.cfg.pill.max_width = 200.0;
+        assert!(width(&st) <= 200.0, "words capped: {}", width(&st));
+        st.cfg.pill.max_width = 460.0;
+        assert!(width(&st) > default_w && width(&st) <= 460.0, "words wider: {} vs {default_w}", width(&st));
+
+        // Weather at rest.
+        st.cfg.pill.at_rest = AtRest::Weather;
+        st.cfg.pill.max_width = 160.0;
+        st.weather = Some(Weather { at: (Date::new(2026, 5, 14), 989), temp: -12.0, feels: -15.0, wind: 14.0, humidity: 62.0, sky: Sky::Partly, day: true, air: None, hours: vec![], days: vec![] });
+        assert!(width(&st) <= 160.0, "weather capped: {}", width(&st));
+
+        // Media title, lyrics, and hover keys.
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(Track {
+            app: "player".into(),
+            title: long.into(),
+            artist: "An Equally Long Artist Name".into(),
+            cover: None,
+            playing: true,
+            position: 10.0,
+            duration: 180.0,
+            at: std::time::Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            source: None,
+            sources: 1,
+        });
+        st.cfg.pill.max_width = 200.0;
+        let media_w = width(&st);
+        assert!(media_w <= 200.0, "media capped: {media_w}");
+        st.keys = Some(Keys { monitor: 0, width: pill_width(&st, &sh, ctx), hold: false });
+        assert!(width(&st) <= 200.0, "media hover keys capped: {}", width(&st));
+        st.keys = None;
+
+        // Lyrics stay fixed while loading and playing, bounded by max_width.
+        st.cfg.pill.lyrics = true;
+        let waiting_w = width(&st);
+        assert!(waiting_w <= 200.0, "loading lyrics capped: {waiting_w}");
+        st.lyrics = Some(vec![Line { at: 1.0, text: long.into() }].into());
+        assert_eq!(width(&st), waiting_w, "playing lyrics keep the same capped width");
+
+        // Agents.
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.max_width = 180.0;
+        st.agents = Some(vec![Agent { by: Maker::T3, id: "1".into(), title: long.into(), project: String::new(), run: String::new(), phase: Phase::Working, within: vec![] }]);
+        assert!(width(&st) <= 180.0, "agents capped: {}", width(&st));
+
+        // Notification toast.
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.max_width = 220.0;
+        let soon = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        st.toast = Some(Toast {
+            note: smooth_platform::notify::Note {
+                id: 1,
+                app: "Chat".into(),
+                aumid: String::new(),
+                title: long.into(),
+                body: long.into(),
+                at: 0,
+                face: None,
+                click: None,
+                source: Some("example.com".into()),
+                tray: None,
+                asks: false,
+            },
+            until: soon,
+            to: To::Sender,
+        });
+        assert!(width(&st) <= 220.0, "toast capped: {}", width(&st));
+
+        // Upcoming calendar event.
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.max_width = 200.0;
+        st.now = 1000;
+        st.own.push(smooth_core::store::OwnEvent { title: long.into(), start: 1300, all_day: Some(false) });
+        assert!(width(&st) <= 200.0, "next event capped: {}", width(&st));
+
+        // Standalone volume & hint.
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        st.cfg.pill.max_width = 180.0;
+        st.volume_until = Some(soon);
+        assert!(width(&st) <= 180.0, "volume capped: {}", width(&st));
+        st.volume_until = None;
+        st.hint = Some(Hint { glyph: g::SPEAKER, what: long.into(), how: "On", until: soon });
+        assert!(width(&st) <= 180.0, "hint capped: {}", width(&st));
+
+        // Timer at minimum cap.
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.max_width = 160.0;
+        st.timer = Some(Timer { total: 600, ends: soon, paused: None, focus: false });
+        assert!(width(&st) <= 160.0, "timer capped: {}", width(&st));
     }
 }
