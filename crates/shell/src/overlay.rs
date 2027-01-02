@@ -9,9 +9,9 @@ use crate::win;
 use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Picture, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, Corner, Edge, Fills, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -245,6 +245,17 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    /// What lies in the glass of the bar, if anything does.
+    pub art: Option<CompositionBrush>,
+    /// The same for every piece of glass, and how it lies in there.
+    lies: Option<Picture>,
+    /// Where that is while it is one picture behind all of them.
+    art_at: Option<Seat>,
+    /// The same as a place in pixels, as it is now. `None`: each island has a picture for itself.
+    art_place: Option<Rect>,
+    /// What is in the tile that has only the picture. `art_tile`: it is shown nowhere else.
+    tile: Option<Picture>,
+    art_tile: bool,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
@@ -342,6 +353,12 @@ impl Overlay {
             panels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge.inward(-1.0))?,
+            art: None,
+            lies: None,
+            art_at: None,
+            art_place: None,
+            tile: None,
+            art_tile: false,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -552,11 +569,78 @@ impl Overlay {
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
-                let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
+                let flat = self.is_flat(s) && held != Some(*i);
                 s.glass.bare(whole && flat, time)?;
             }
         }
         Ok(())
+    }
+
+    /// What lies in the glass of the bar, and where.
+    fn picture(&mut self, st: &State, places: &[(Island, Rect)], held: bool) -> Option<Picture> {
+        let b = &st.cfg.bar;
+        let fills = b.fills();
+        self.art_tile = fills == Fills::Tile;
+        self.tile = self.art.clone().filter(|_| self.art_tile).map(|brush| Picture { brush, light: b.picture_tile_light / 100.0, place: None, alone: true });
+        self.art_place = if fills == Fills::Bar { self.across(st, places, held) } else { None };
+        let (brush, light) = (self.art.clone()?, b.picture_light / 100.0);
+        match fills {
+            Fills::Bar => Some(Picture { brush, light, place: Some(self.art_place?), alone: false }),
+            Fills::Each => Some(Picture { brush, light, place: None, alone: false }),
+            Fills::Tile => None,
+        }
+    }
+    /// From one end of the bar to the other, in pixels.
+    fn across(&mut self, st: &State, places: &[(Island, Rect)], held: bool) -> Option<Rect> {
+        if self.whole(st) {
+            return Some(self.band_place(st, 0.0));
+        }
+        // One picture from the first island to the last, as deep as the bar. What is on the pointer moves in front of it.
+        if !held {
+            let ends = places.iter().map(|p| self.seat(p.1)).map(|s| (s.at, s.end())).reduce(|a, s| (a.0.min(s.0), a.1.max(s.1)))?;
+            self.art_at = Some(Seat { at: ends.0, len: ends.1 - ends.0, off: st.cfg.bar.distance, deep: views::bar::PILL_H });
+        }
+        let r = self.edge.place((self.ctx.w, self.ctx.h), self.art_at?);
+        Some(px(r, self.scale))
+    }
+    /// A panel, or a message that reaches out of the bar, has to be read and goes without the picture.
+    fn is_flat(&self, s: &Surface) -> bool {
+        matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H
+    }
+    /// Put it into every piece of glass the bar is made of.
+    fn hang(&self, motion: Motion) -> Result<()> {
+        let (p, on, time) = (self.lies.as_ref(), motion.panel(), motion.popover());
+        for (i, s) in &self.bar {
+            let p = if *i == Island::Picture { self.tile.as_ref() } else { p };
+            s.glass.picture(p.filter(|_| self.is_flat(s)), on, time)?;
+        }
+        self.band.iter().try_for_each(|g| g.picture(p, on, time))
+    }
+    /// The narrowest and the widest piece of glass it lies in, as width by height.
+    pub fn art_shapes(&self) -> Option<(f32, f32)> {
+        self.lies.as_ref().or(self.tile.as_ref())?;
+        let all = self.art_places().into_iter().map(|r| r.w / r.h);
+        all.fold(None, |m: Option<(f32, f32)>, a| Some(m.map_or((a, a), |(n, w)| (n.min(a), w.max(a)))))
+    }
+    /// How large a picture is in the longest of them, whether there is one or not.
+    pub fn art_room(&self) -> Option<(f32, f32)> {
+        self.art_places().into_iter().map(|r| (r.w.round(), r.h.round())).max_by(|a, b| a.0.max(a.1).total_cmp(&b.0.max(b.1)))
+    }
+    /// The width of the widest and the height of the highest of them.
+    pub fn art_most(&self) -> (f32, f32) {
+        self.art_places().iter().fold((0.0, 0.0), |m, r| (m.0.max(r.w), m.1.max(r.h)))
+    }
+    fn art_places(&self) -> Vec<Rect> {
+        let mut places: Vec<Rect> = match self.art_place {
+            Some(r) => vec![r],
+            None => {
+                let single = self.bar.iter().filter(|b| if self.art_tile { b.0 == Island::Picture } else { self.is_flat(&b.1) }).map(|b| px(b.1.rect, self.scale));
+                let band = self.band.as_ref().filter(|b| b.visible() && !self.art_tile).map(|b| b.target().rect);
+                single.chain(band).collect()
+            }
+        };
+        places.retain(|r| r.w > 0.0 && r.h > 0.0);
+        places
     }
 
     /// Leave a thin line where the bar went, or take it away. The window stays with it.
@@ -730,7 +814,9 @@ impl Overlay {
             self.leaving.push((s, c));
         }
 
+        self.lies = self.picture(st, &places, held.is_some());
         self.unite(st, motion, held.map(|h| h.0))?;
+        self.hang(motion)?;
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
@@ -1529,6 +1615,8 @@ impl Overlay {
     fn lift_up(&self, h: isize) {
         if smooth_platform::wins::captures(self.capture, self.m.id) {
             win::behind(h, self.capture);
+        } else if let Some(d) = crate::pick::above() {
+            win::behind(h, d);
         } else if self.guest != 0 && smooth_platform::wins::exists(self.guest) {
             win::below(h, self.guest);
         } else {
@@ -1593,6 +1681,88 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A screen far away from all others, so that nobody sees anything of it. `play` gets it with something to show.
+    fn far_away(edge: Edge, play: impl FnOnce(&mut Overlay, &mut State)) {
+        let easel = crate::ui::tests::Easel::new();
+        let _ = win::register();
+        let mut st = crate::render::demo(true, None, None);
+        st.cfg.bar.edge = edge;
+        let m = Monitor { id: 0, name: String::new(), x: -31000, y: -31000, w: 1920, h: 1080, scale: 1.0, primary: false };
+        let mut o = Overlay::new(&easel.gfx, &st, &m, false, false).unwrap();
+        play(&mut o, &mut st);
+    }
+    /// Red on the left and blue on the right, with a green line along the top.
+    fn two_halves(gfx: &Rc<Gfx>) -> smooth_compose::Art {
+        let art = smooth_compose::Art::new(gfx).unwrap();
+        let (w, h) = (600, 40);
+        let bgra: Vec<u8> = (0..w * h)
+            .flat_map(|n| {
+                if n / w < 4 {
+                    [0, 255, 0, 255]
+                } else if n % w < w / 2 {
+                    [0, 0, 255, 255]
+                } else {
+                    [255, 0, 0, 255]
+                }
+            })
+            .collect();
+        art.paint(w, h, &bgra, (0.5, 0.5)).unwrap();
+        art
+    }
+    #[test]
+    fn a_picture_lies_in_all_the_glass_of_the_bar() {
+        use Island::*;
+        let motion = Motion { style: smooth_motion::Style::Springy, speed: smooth_motion::Speed::Normal, reduced: true };
+        for edge in [Edge::Top, Edge::Left] {
+            far_away(edge, |o, st| {
+                st.cfg.bar.picture = "here.png".into();
+                let art = two_halves(&o.gfx);
+                let show = |o: &mut Overlay, st: &State, shown: &Shown| o.refresh(st, motion, shown, views::topic::ALL).unwrap();
+                show(o, st, &Shown::default());
+                assert!(o.lies.is_none() && o.art_shapes().is_none());
+                o.art = Some(art.brush().unwrap());
+                show(o, st, &Shown::default());
+                // It begins with the first island and ends with the last.
+                let seats: Vec<_> = o.bar.iter().map(|b| o.seat(b.1.rect)).collect();
+                let (from, to) = (seats.iter().map(|s| s.at).fold(f32::MAX, f32::min), seats.iter().map(|s| s.end()).fold(0.0, f32::max));
+                let place = o.lies.as_ref().unwrap().place.unwrap();
+                let len = edge.turn((place.w, place.h)).0;
+                assert!((len - (to - from)).abs() < 2.0, "{edge:?}: {place:?}, {from} to {to}");
+                let (a, b) = o.art_shapes().unwrap();
+                assert!(a == b && (a - place.w / place.h).abs() < 0.01);
+                // A panel that grows out of the bar makes it longer, but not deeper.
+                let panel = Shown { panel: Some(Panel { what: What::Home, monitor: 0, from: Rect::default() }), ..Default::default() };
+                show(o, st, &panel);
+                let now = o.lies.as_ref().unwrap().place.unwrap();
+                assert!((edge.turn((now.w, now.h)).1 - edge.turn((place.w, place.h)).1).abs() < 2.0, "{edge:?}: {now:?} was {place:?}");
+                st.cfg.bar.picture_each = true;
+                show(o, st, &Shown::default());
+                let (a, b) = o.art_shapes().unwrap();
+                assert!(a < b && o.lies.as_ref().unwrap().place.is_none());
+                st.cfg.bar.backing = Backing::Always;
+                st.cfg.bar.picture_each = false;
+                show(o, st, &Shown::default());
+                assert_eq!(o.lies.as_ref().unwrap().place, Some(o.band_place(st, 0.0)));
+                st.cfg.bar.backing = Backing::Off;
+                // A tile of its own: nothing else has it. An upright bar is full without it.
+                st.cfg.bar.put(Github, None);
+                st.cfg.bar.put(Disk, None);
+                st.cfg.bar.fill(Fills::Tile);
+                show(o, st, &Shown::default());
+                let lit: Vec<_> = o.bar.iter().filter(|b| b.1.glass.has_picture()).map(|b| b.0).collect();
+                assert!(o.lies.is_none() && lit == [Picture], "{edge:?}");
+                let (a, b) = o.art_shapes().unwrap();
+                let (long, deep) = edge.turn(o.art_room().unwrap());
+                assert!(a == b && (long / deep - st.cfg.bar.picture_tile_length / views::bar::H).abs() < 0.1, "{edge:?}: {long} x {deep}");
+                st.cfg.bar.picture_on = false;
+                show(o, st, &Shown::default());
+                assert!(o.island(Picture).is_none() && layout::no_room(st, &o.gfx.shared, o.ctx).is_empty(), "{edge:?}");
+                o.art = None;
+                show(o, st, &Shown::default());
+                assert!(o.lies.is_none() && o.art_shapes().is_none());
+            });
+        }
+    }
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);

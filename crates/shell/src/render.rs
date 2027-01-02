@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Fills, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -61,6 +61,11 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
+        // For the preview in the settings.
+        if let Ok(p) = smooth_platform::image::load(&st.cfg.bar.picture, 640) {
+            st.picture = smooth_platform::image::size(&st.cfg.bar.picture).ok().map(|size| (Bitmap::new(p.w, p.h, p.bgra), size));
+        }
+        st.picture_rooms = vec![(0, if st.cfg.bar.fills() == Fills::Tile { (st.cfg.bar.picture_tile_length * 1.5, 69.0) } else { (1275.0, 69.0) })];
         if has("contrast") {
             // Two that come with Windows: Desert and Night sky.
             let [window, text, highlight, highlight_text, link] =
@@ -940,7 +945,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];

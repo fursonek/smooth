@@ -10,12 +10,13 @@ use crate::ui::g;
 use crate::update::Answer;
 use crate::views::{self, bar, topic};
 use crate::win::{self, Call, Ev};
-use smooth_compose::{Bitmap, Gfx};
+use smooth_compose::{Art, Bitmap, Gfx};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Fills, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme,
+    Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -29,6 +30,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
+use smooth_platform::reel::{Cut, Reel};
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -397,6 +399,11 @@ pub struct App {
     looks: u32,
     /// The player whose sound moves the bars.
     listening: Option<String>,
+    /// What lies in the glass of the bar, and who brings its pictures.
+    art: Option<Art>,
+    reel: Option<(String, Reel)>,
+    /// Something has been painted on that.
+    painted: bool,
     /// Whether the volume of single programs can be seen.
     mixing: bool,
     /// Songs whose words were asked for, `None` until there is an answer.
@@ -600,6 +607,9 @@ impl App {
             visible: true,
             looks: 0,
             listening: None,
+            art: None,
+            reel: None,
+            painted: false,
             mixing: false,
             songs: HashMap::new(),
             wish: String::new(),
@@ -792,6 +802,7 @@ impl App {
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
+        self.hang_picture();
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
@@ -815,6 +826,13 @@ impl App {
             // What has changed is forgotten by now, and a page may be half done, so everything starts over.
             self.after(Tick::Restyle, 250 << self.unpainted);
             self.unpainted += 1;
+        }
+        let rooms: Vec<_> = self.screens.iter().filter_map(|s| Some((s.m.id, s.art_room()?))).collect();
+        if !rooms.is_empty() && rooms != self.st.picture_rooms {
+            self.st.picture_rooms = rooms;
+            if matches!(self.panel(), Some(What::Settings(_))) {
+                self.dirty |= topic::VIEW;
+            }
         }
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -870,9 +888,60 @@ impl App {
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
     }
+    /// Get what lies in the glass of the bar going, or let go of it.
+    fn hang_picture(&mut self) {
+        let b = &self.st.cfg.bar;
+        // The colours of a contrast theme have to be seen.
+        let wanted = Some(&b.picture).filter(|p| b.picture_on && !p.is_empty() && self.st.contrast.is_none()).cloned();
+        if self.reel.as_ref().map(|r| &r.0) != wanted.as_ref() {
+            self.reel = None;
+            (self.st.picture_lost, self.st.picture) = (false, None);
+        }
+        if self.reel.is_none() && self.art.is_none() && wanted.is_some() {
+            self.art = Art::new(&self.gfx).ok();
+        }
+        let art = self.art.as_ref().filter(|_| wanted.is_some() && !self.st.picture_lost).and_then(|a| a.brush().ok());
+        for s in &mut self.screens {
+            s.art.clone_from(&art);
+        }
+        if let (None, Some(path)) = (&self.reel, wanted) {
+            let reel = Reel::play(&path, self.cut(), !self.moving_picture(), self.link.post(Msg::Reel));
+            self.reel = Some((path, reel));
+        }
+    }
+    /// What of it can be seen. In steps, or it would be cut anew whenever an island grows a little.
+    fn cut(&self) -> Cut {
+        let all = self.screens.iter().filter_map(|s| s.art_shapes()).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((8.0, 32.0));
+        let step = |v: f32, to: fn(f32) -> f32| (to(v.log2() * 3.0) / 3.0).exp2();
+        let most = self.screens.iter().map(|s| s.art_most()).fold((1.0f32, 1.0f32), |m, r| (m.0.max(r.0), m.1.max(r.1)));
+        let room = (step(most.0, f32::ceil), step(most.1, f32::ceil));
+        Cut { narrow: step(all.0, f32::floor), wide: step(all.1, f32::ceil), room, ..self.part(all.1) }
+    }
+    /// What the settings say, for a place of that shape.
+    pub fn part(&self, shape: f32) -> Cut {
+        views::settings::part(&self.st, shape)
+    }
+    /// Whether it may move: somebody can see it, and nobody needs the power for something else.
+    fn moving_picture(&self) -> bool {
+        // A tile of its own does not come out with the pill, and may have no room.
+        let tile = self.st.cfg.bar.fills() == Fills::Tile;
+        let seen = |s: &Overlay| if tile { s.side == Side::Here && s.art_shapes().is_some() } else { matches!(s.side, Side::Here | Side::Pill) };
+        // Dragging is smoother without new pictures, so it waits while something is on the pointer.
+        let held = self.shown.held.is_some();
+        self.visible && !held && !self.game && !self.motion.reduced && !self.st.saving() && self.screens.iter().any(seen)
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
+        // A new device knows nothing of what was painted with the one before.
+        if self.art.as_ref().is_some_and(|a| a.stale()) && self.painted {
+            (self.reel, self.painted) = (None, false);
+            self.hang_picture();
+        }
+        if let Some((_, r)) = &self.reel {
+            r.aim(self.cut());
+            r.rest(!self.moving_picture());
+        }
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -1768,6 +1837,27 @@ impl App {
                     s.levels(&v, Duration::from_millis(60));
                 }
             }
+            Msg::Reel(()) if self.reel.is_none() => {}
+            Msg::Reel(()) => {
+                let r = &self.reel.as_ref().unwrap().1;
+                if let Some(w) = r.whole().filter(|w| w.small.w > 0) {
+                    self.st.picture = Some((Bitmap::new(w.small.w, w.small.h, w.small.bgra), w.size));
+                    self.dirty |= topic::VIEW;
+                }
+                match r.take() {
+                    Some(Ok(p)) => {
+                        let at = self.part(1.0).at;
+                        if let Some(a) = &self.art {
+                            self.painted |= a.paint(p.w, p.h, &p.bgra, at).is_ok();
+                        }
+                    }
+                    Some(Err(_)) => {
+                        self.st.picture_lost = true;
+                        self.dirty = topic::ALL;
+                    }
+                    None => {}
+                }
+            }
             Msg::Sound(mut s) => {
                 let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
                 // While a slider is being dragged it knows better.
@@ -2125,6 +2215,12 @@ impl App {
                     c.bar.start_button = StartButton::Picture;
                 }
             }),
+            Msg::ChosenPicture(path) => {
+                // The same file may be another one by now.
+                self.reel = None;
+                self.set(move |c| (c.bar.picture, c.bar.picture_on) = (path, true));
+                self.dirty = topic::ALL;
+            }
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
             Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),

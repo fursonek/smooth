@@ -277,6 +277,8 @@ impl App {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
             }
+            // What is chosen is looked at right here, so this stays open.
+            Act::ChoosePicture => jobs::choose_picture(&self.link),
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),

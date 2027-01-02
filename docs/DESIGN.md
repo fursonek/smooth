@@ -67,6 +67,12 @@ blur between backdrop and tint that takes care of those (`Glass::over`).
 Windows draws a live backdrop again only where something in front of it changes. After a panel has closed, the islands could stay grey until the
 pointer passed over them, so they get a veil too faint to see for a moment (`Glass::freshen`).
 
+A picture, a GIF or a video can lie in the glass of the bar, between the tint and the icons (`bar.picture`). `platform/reel.rs` decodes it on
+a thread of its own, no larger than it is seen, and `compose/art.rs` paints it on one surface that all the glass uses as a brush. So there is
+one picture to draw, however many islands show a part of it. Panels are read and go without it. It waits while the bar cannot be seen, a
+full-screen game runs, power is saved, animations are off, or an island is being dragged, which is smoother without new pictures. A still one costs
+nothing once it is painted.
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is

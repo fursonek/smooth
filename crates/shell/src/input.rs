@@ -47,6 +47,8 @@ pub enum Grab {
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
+    /// The part of a picture that is wanted, in the box of the whole, and where in it the pointer is.
+    Part(Rect, (f32, f32)),
     Text(Field, Slot),
     /// A list by the mark at its edge, and how far down the mark.
     Scroll(Slot, f32),
@@ -273,6 +275,10 @@ impl App {
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
                 self.slide(&s, r, thick, x);
+            }
+            Grab::Part(r, grip) => {
+                let (r, grip) = (*r, *grip);
+                self.move_part(n, r, grip, x, y);
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
@@ -737,6 +743,11 @@ impl App {
         }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
+            (Act::Slide(Slide::PictureAt), Button::Left) => {
+                let grip = crate::views::settings::grip(self.seen(n), ((x - r.x) / r.w, (y - r.y) / r.h));
+                self.move_part(n, r, grip, x, y);
+                Grab::Part(r, grip)
+            }
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
                 self.slide(s, r, thick, x);
@@ -906,7 +917,26 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside | Grab::Part(..) => {}
+        }
+    }
+
+    /// What the bar of that screen shows of the picture, in parts of it.
+    fn seen(&self, n: usize) -> (f32, f32, f32, f32) {
+        crate::views::settings::seen(&self.st, self.screens[n].m.id).unwrap_or((0.0, 0.0, 1.0, 1.0))
+    }
+    fn move_part(&mut self, n: usize, r: Rect, grip: (f32, f32), x: f32, y: f32) {
+        let (_, _, w, h) = self.seen(n);
+        let at = |p: f32, size: f32| (size < 0.999).then(|| (p / (1.0 - size)).clamp(0.0, 1.0));
+        self.set_part(at((x - r.x) / r.w - grip.0, w), at((y - r.y) / r.h - grip.1, h));
+    }
+    /// From 0 to 1. `None`: as it is.
+    fn set_part(&mut self, x: Option<f32>, y: Option<f32>) {
+        let b = &self.st.cfg.bar;
+        let part = |v: Option<f32>, old: f32| v.map_or(old, |v| (v * 1000.0).round() / 10.0);
+        let to = (part(x, b.picture_x), part(y, b.picture_y));
+        if to != (b.picture_x, b.picture_y) {
+            self.set(move |c| (c.bar.picture_x, c.bar.picture_y) = to);
         }
     }
 
@@ -960,6 +990,10 @@ impl App {
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
+            Slide::PictureLight => self.set(|c| *c.bar.picture_bright() = (v * 20.0).round() * 5.0),
+            Slide::PictureAt => self.set_part(None, Some(v)),
+            Slide::PictureZoom => self.set(|c| c.bar.picture_zoom = ((100.0 + (Bar::PICTURE_ZOOM_MAX - 100.0) * v) / 10.0).round() * 10.0),
+            Slide::PictureTile => self.set(|c| c.bar.picture_tile_length = ((Bar::PICTURE_TILE_MIN + (Bar::PICTURE_TILE_MAX - Bar::PICTURE_TILE_MIN) * v) / 10.0).round() * 10.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
@@ -1536,6 +1570,7 @@ impl App {
         }
         match k {
             VK_LEFT | VK_RIGHT if self.nudge(if k == VK_LEFT { -0.05 } else { 0.05 }) => {}
+            VK_UP | VK_DOWN if ctrl && self.raise_part(if k == VK_UP { -0.05 } else { 0.05 }) => {}
             VK_LEFT => self.go(-1.0, 0.0),
             VK_RIGHT => self.go(1.0, 0.0),
             VK_UP => self.go(0.0, -1.0),
@@ -1719,11 +1754,30 @@ impl App {
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { self.below(slot, r) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
+    /// Ctrl and up or down, on the frame in the picture.
+    fn raise_part(&mut self, by: f32) -> bool {
+        let on = self.focus.and_then(|(w, slot, p)| Some(self.screens[self.index(w)?].spot(slot, p)?.0.act.clone()));
+        let here = matches!(on, Some(Act::Slide(Slide::PictureAt)));
+        if here {
+            self.set_part(None, Some((self.st.cfg.bar.picture_y / 100.0 + by).clamp(0.0, 1.0)));
+        }
+        here
+    }
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
+        // The frame in the picture goes both ways. Where there is no way to the side, left is up.
+        if s == Slide::PictureAt {
+            let x = self.st.cfg.bar.picture_x / 100.0;
+            if self.seen(n).2 < 0.999 {
+                self.set_part(Some((x + by).clamp(0.0, 1.0)), None);
+            } else {
+                self.set_part(None, Some((v + by).clamp(0.0, 1.0)));
+            }
+            return true;
+        }
         self.slide_to(&s, (v + if self.leftward(&s) { -by } else { by }).clamp(0.0, 1.0));
         self.slide_end(&s);
         true

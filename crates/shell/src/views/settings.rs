@@ -13,6 +13,7 @@ use smooth_core::stash::Stash;
 use smooth_core::tasks::Aside;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
+use smooth_platform::reel::Cut;
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
@@ -328,6 +329,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Picture => tr("Picture"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -363,6 +365,15 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.marquee",
             "look.saving",
             "look.album_colour",
+            "bar.picture",
+            "bar.picture_on",
+            "bar.picture_light",
+            "bar.picture_x",
+            "bar.picture_y",
+            "bar.picture_zoom",
+            "bar.picture_each",
+            "bar.picture_tile_light",
+            "bar.picture_tile_length",
         ],
         Page::Bar => &[
             "bar.edge",
@@ -608,6 +619,7 @@ fn look(l: &mut List) {
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
     l.select(tr("Typeface"), "", font, wide, Menu::Fonts);
+    picture(l);
     l.section(tr("Motion"));
     l.pick(tr("Animations"), "", picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off));
     if !st.moves() {
@@ -707,6 +719,116 @@ fn bar(l: &mut List) {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
     }
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
+}
+
+/// What lies in the glass, under the icons.
+fn picture(l: &mut List) {
+    let st = l.ui.st;
+    let b = &st.cfg.bar;
+    if st.contrast.is_some() {
+        return;
+    }
+    l.section(tr("Picture behind the icons"));
+    let name = std::path::Path::new(&b.picture).file_name().map(|n| n.to_string_lossy().into_owned());
+    let sub = match (&name, &st.picture) {
+        (Some(n), Some((_, (w, h)))) => format!("{w} × {h} · {n}"),
+        (Some(n), None) => n.clone(),
+        (None, _) => tr("Up to Full HD, without sound").into(),
+    };
+    l.button(tr("Picture, GIF or video"), &sub, tr("Choose"), Act::ChoosePicture);
+    if let Some((w, h)) = room(st, l.ui.ctx.monitor) {
+        // It gets longer with every program that is started.
+        let up = |v: f32| (v / 50.0).ceil() as u32 * 50;
+        let (w, h) = if b.fills() == Fills::Tile {
+            (w as u32, h as u32)
+        } else if w >= h {
+            (up(w), h as u32)
+        } else {
+            (w as u32, up(h))
+        };
+        l.note(&tr("Best size for your bar: {} pixels").replace("{}", &format!("{w} × {h}")));
+    }
+    if name.is_none() {
+        return;
+    }
+    l.toggle(tr("Show the picture"), "", b.picture_on, |c| c.bar.picture_on ^= true);
+    if !b.picture_on {
+        return;
+    }
+    if st.picture_lost {
+        l.note(tr("This file is gone or cannot be played."));
+        return;
+    }
+    let fills = [(tr("The whole bar"), Fills::Bar), (tr("Each island"), Fills::Each), (tr("A tile of its own"), Fills::Tile)];
+    l.pick(tr("The picture fills"), "", &fills.map(|(name, f)| (name, b.fills() == f, Rc::new(move |c: &mut Config| c.bar.fill(f)) as Change)));
+    if b.fills() == Fills::Tile {
+        let (long, least) = (b.picture_tile_length, Bar::PICTURE_TILE_MIN);
+        l.amount(tr("Length of the tile"), &format!("{long} px"), (long - least) / (Bar::PICTURE_TILE_MAX - least), Slide::PictureTile);
+    }
+    let light = if b.fills() == Fills::Tile { b.picture_tile_light } else { b.picture_light };
+    l.amount(tr("Brightness"), &percent(light), light / 100.0, Slide::PictureLight);
+    preview(l);
+    l.amount(tr("Zoom"), &percent(b.picture_zoom), (b.picture_zoom - 100.0) / (Bar::PICTURE_ZOOM_MAX - 100.0), Slide::PictureZoom);
+    if !st.moves() || st.saving() {
+        l.note(tr("It stands still while animations are off or power is being saved."));
+    }
+}
+
+/// The whole picture, and in it what the bar shows.
+fn preview(l: &mut List) {
+    const TALL: f32 = 260.0;
+    let st = l.ui.st;
+    let (Some((b, _)), Some(seen)) = (&st.picture, seen(st, l.ui.ctx.monitor)) else { return };
+    let (title, sub) = (tr("Part of the picture"), tr("Drag the frame to what the bar should show"));
+    if !l.wanted(title, sub) {
+        return;
+    }
+    let wide = l.a.w - 2.0 * ROW_PAD;
+    let k = (wide / b.w as f32).min(TALL / b.h as f32);
+    let (w, h) = (b.w as f32 * k, b.h as f32 * k);
+    let r = l.a.cut_top(h + 76.0).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let c = l.ui.c;
+    l.ui.plate(r, ROW_RADIUS, c.card);
+    l.ui.text(title, rect(r.x + ROW_PAD, r.y + 9.0, wide, 20.0), 13.5, 400, c.text);
+    l.ui.text(sub, rect(r.x + ROW_PAD, r.y + 29.0, wide, 18.0), 12.0, 400, c.faint);
+    let all = rect(r.cx() - w / 2.0, r.y + 56.0, w, h);
+    // Pictures are never turned around, so neither is this, where everything else runs from right to left.
+    let x = if st.rtl { 1.0 - seen.0 - seen.2 } else { seen.0 };
+    let part = rect(all.x + x * w, all.y + seen.1 * h, seen.2 * w, seen.3 * h);
+    l.ui.p.image(b, all, 6.0, 0.35);
+    l.ui.p.clip(part);
+    l.ui.p.image(b, all, 6.0, 1.0);
+    l.ui.p.unclip();
+    l.ui.p.stroke(part.inset(-1.0, -1.0), 3.0, 2.0, c.accent);
+    let s = l.ui.spot(all, title, 6.0, Act::Slide(Slide::PictureAt));
+    (s.role, s.glow, s.value, s.detail) = (Role::Slider, None, st.cfg.bar.picture_y / 100.0, sub.into());
+}
+fn room(st: &State, monitor: isize) -> Option<(f32, f32)> {
+    let all = &st.picture_rooms;
+    all.iter().find(|r| r.0 == monitor).or(all.first()).map(|r| r.1)
+}
+/// What is wanted of the picture, for a place of that shape.
+pub fn part(st: &State, shape: f32) -> Cut {
+    let b = &st.cfg.bar;
+    Cut { narrow: shape, wide: shape, at: (b.picture_x / 100.0, b.picture_y / 100.0), zoom: b.picture_zoom / 100.0, room: (f32::MAX, f32::MAX) }
+}
+/// What the bar of that monitor shows of it, in parts of the whole: x, y, width and height.
+pub fn seen(st: &State, monitor: isize) -> Option<(f32, f32, f32, f32)> {
+    let (_, (w, h)) = st.picture.as_ref()?;
+    let (rw, rh) = room(st, monitor)?;
+    Some(part(st, rw / rh).seen(*w as f32 / *h as f32))
+}
+/// Where the frame is taken. Beside it, it comes with its middle.
+pub fn grip((x, y, w, h): (f32, f32, f32, f32), p: (f32, f32)) -> (f32, f32) {
+    let at = (p.0 - x, p.1 - y);
+    if (0.0..=w).contains(&at.0) && (0.0..=h).contains(&at.1) {
+        at
+    } else {
+        (w / 2.0, h / 2.0)
+    }
 }
 
 fn islands(l: &mut List) {
@@ -1443,6 +1565,26 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_frame_in_the_picture_is_what_the_bar_shows() {
+        let mut st = crate::render::demo(true, None, None);
+        assert!(seen(&st, 1).is_none());
+        // A photo four by three behind a bar twenty by one.
+        st.picture = Some((smooth_compose::Bitmap::new(1, 1, vec![0; 4]), (2000, 1500)));
+        st.picture_rooms = vec![(1, (1000.0, 50.0)), (2, (500.0, 50.0))];
+        st.cfg.bar.picture_y = 100.0;
+        let near = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3].iter().all(|d| d.abs() < 1e-4);
+        let high = 4.0 / 3.0 / 20.0;
+        assert!(near(seen(&st, 1).unwrap(), (0.0, 1.0 - high, 1.0, high)));
+        assert!(near(seen(&st, 2).unwrap(), (0.0, 1.0 - 2.0 * high, 1.0, 2.0 * high)), "the bar of each screen has its own shape");
+        (st.cfg.bar.picture_x, st.cfg.bar.picture_zoom) = (100.0, 200.0);
+        let part = seen(&st, 1).unwrap();
+        assert!(near(part, (0.5, 1.0 - high / 2.0, 0.5, high / 2.0)));
+        // Taken where the pointer is, and by its middle from elsewhere.
+        let g = grip(part, (0.6, part.1 + high / 4.0));
+        assert!((g.0 - 0.1).abs() < 1e-4 && (g.1 - high / 4.0).abs() < 1e-4);
+        assert_eq!(grip(part, (0.1, 0.1)), (part.2 / 2.0, part.3 / 2.0));
+    }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
