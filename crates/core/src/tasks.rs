@@ -342,21 +342,63 @@ pub fn media_app(source: &str, apps: &[(&str, &str)]) -> Option<usize> {
     apps.iter().filter(|a| of_source(a)).all(|a| a.1.eq_ignore_ascii_case(apps[first].1)).then_some(first)
 }
 
-/// Which program in the mixer is the one that plays? `apps` are (id, program), `place` the folder of its package. When more
-/// than one could be meant it is none, rather than turning down the wrong one.
-pub fn media_audio<'a>(source: &str, mixer: impl Iterator<Item = &'a str>, apps: impl Iterator<Item = (&'a str, &'a str)> + Clone, place: &str) -> Option<&'a str> {
+/// An audio session in the mixer, with whether it plays, outputs sound, and the executables that started it (before Explorer).
+#[derive(Clone, Copy, Debug)]
+pub struct Audio<'a> {
+    pub exe: &'a str,
+    pub playing: bool,
+    pub loud: bool,
+    pub parents: &'a [String],
+}
+
+/// Which program in the mixer is the one that plays? `apps` are (id, program) for the open windows and source app, `place` the folder of its package.
+/// A headless session started by the player (a child process such as a separate audio daemon) also belongs to it;
+/// descendants that appear in `apps` (for example a game with its own window launched by a store client) are excluded.
+/// When more than one could be meant, an audible session wins (then a playing one); otherwise it is none, rather than turning down the wrong one.
+pub fn media_audio<'a>(source: &str, mixer: impl Iterator<Item = Audio<'a>>, apps: impl Iterator<Item = (&'a str, &'a str)> + Clone, place: &str) -> Option<&'a str> {
     if source.is_empty() {
         return None;
     }
     let same = |s: &str| source.eq_ignore_ascii_case(s);
     let file = source.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"));
+    let is_source = |exe: &str| same(exe) || file && exe.rsplit('\\').next().is_some_and(same) || apps.clone().any(|(id, program)| same(id) && exe.eq_ignore_ascii_case(program));
+    let is_other_app = |exe: &str| apps.clone().any(|(_, program)| !program.is_empty() && exe.eq_ignore_ascii_case(program));
     let inside = |exe: &str| !place.is_empty() && exe.split_at_checked(place.len()).is_some_and(|(dir, rest)| dir.eq_ignore_ascii_case(place) && rest.starts_with('\\'));
-    let mut all = mixer
-        .filter(|exe| !exe.is_empty())
-        .filter(|exe| same(exe) || file && exe.rsplit('\\').next().is_some_and(same) || apps.clone().any(|(id, program)| same(id) && exe.eq_ignore_ascii_case(program)) || inside(exe));
-    let first = all.next()?;
-    let Some(second) = all.next() else { return Some(first) };
-    (inside(first) && inside(second) && all.all(inside)).then_some(first)
+    let (mut direct, mut children) = (vec![], vec![]);
+    for s in mixer.filter(|s| !s.exe.is_empty()) {
+        if is_source(s.exe) || inside(s.exe) {
+            direct.push(s);
+        } else if !is_other_app(s.exe) && s.parents.iter().any(|p| is_source(p) || inside(p)) {
+            children.push(s);
+        }
+    }
+    let pick = |list: &[Audio<'a>]| -> Option<&'a str> {
+        let first = list.first()?;
+        (list.len() == 1 || list.iter().all(|s| inside(s.exe))).then_some(first.exe)
+    };
+    // Prefer an audible child daemon over its parent (e.g. Spotifast mirrors audio alongside Soloist).
+    let loud_children: Vec<_> = children.iter().copied().filter(|s| s.loud).collect();
+    if !loud_children.is_empty() {
+        return pick(&loud_children);
+    }
+    let loud_direct: Vec<_> = direct.iter().copied().filter(|s| s.loud).collect();
+    if !loud_direct.is_empty() {
+        return pick(&loud_direct);
+    }
+    // Some players keep a silent audio session Active even while a child daemon outputs the audio.
+    if !children.is_empty() {
+        let playing_children: Vec<_> = children.iter().copied().filter(|s| s.playing).collect();
+        if let Some(exe) = pick(&playing_children) {
+            return Some(exe);
+        }
+        if direct.is_empty() || !direct.iter().all(|s| inside(s.exe)) {
+            if let Some(exe) = pick(&children) {
+                return Some(exe);
+            }
+        }
+    }
+    let playing_direct: Vec<_> = direct.iter().copied().filter(|s| s.playing).collect();
+    pick(&playing_direct).or_else(|| pick(&direct))
 }
 
 /// Something pinned to the Windows taskbar.
@@ -788,20 +830,117 @@ mod tests {
     #[test]
     fn only_the_volume_of_the_player_itself() {
         let (player, other) = (r"C:\Apps\Player.exe", r"D:\Tools\Player.exe");
-        let mixer = ["", player, other, r"C:\Apps2\Game.exe"];
+        let ses = |exe| Audio { exe, playing: false, loud: false, parents: &[] };
+        let mixer = ["", player, other, r"C:\Apps2\Game.exe"].map(ses);
         let apps = [("Music.App", player), ("Browser", other)];
         let find = |source, place| media_audio(source, mixer.into_iter(), apps.into_iter(), place);
         assert_eq!((find("music.app", ""), find(other, "")), (Some(player), Some(other)));
         assert_eq!(find("Store!Music", r"C:\Apps"), Some(player));
         assert_eq!((find("player.exe", ""), find("", ""), find("Unknown", "")), (None, None, None));
-        assert_eq!(media_audio("PLAYER.EXE", ["", player].into_iter(), apps.into_iter(), ""), Some(player));
+        assert_eq!(media_audio("PLAYER.EXE", ["", player].map(ses).into_iter(), apps.into_iter(), ""), Some(player));
         let pkg = r"C:\Program Files\WindowsApps\AppleInc.AppleMusicWin_1.5.0.0_x64__nzyj5cx40ttqa";
         let (agent, ui) = (
             r"C:\Program Files\WindowsApps\AppleInc.AppleMusicWin_1.5.0.0_x64__nzyj5cx40ttqa\AMPLibraryAgent.exe",
             r"C:\Program Files\WindowsApps\AppleInc.AppleMusicWin_1.5.0.0_x64__nzyj5cx40ttqa\AppleMusic.exe",
         );
-        assert_eq!(media_audio("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", [agent, ui].into_iter(), [].into_iter(), pkg), Some(agent));
-        assert_eq!(media_audio("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", [agent, other].into_iter(), [("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", other)].into_iter(), pkg), None);
+        assert_eq!(media_audio("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", [agent, ui].map(ses).into_iter(), [].into_iter(), pkg), Some(agent));
+        assert_eq!(media_audio("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", [agent, other].map(ses).into_iter(), [("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", other)].into_iter(), pkg), None);
+        // A child daemon started from inside the package also belongs to the app, even outside its folder.
+        let from_pkg = [agent.to_string()];
+        let daemon = Audio { exe: r"C:\Users\u\AppData\Local\daemon.exe", playing: true, loud: true, parents: &from_pkg };
+        assert_eq!(media_audio("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", [daemon].into_iter(), [].into_iter(), pkg), Some(daemon.exe));
+        // When two unrelated binaries share a filename, the one actively playing wins.
+        let one_playing = [Audio { exe: player, playing: false, loud: false, parents: &[] }, Audio { exe: other, playing: true, loud: false, parents: &[] }];
+        assert_eq!(media_audio("player.exe", one_playing.into_iter(), apps.into_iter(), ""), Some(other));
+    }
+    #[test]
+    fn a_player_matches_a_child_audio_daemon() {
+        let spotifast = r"C:\Apps\Spotifast\Spotifast.exe";
+        let soloist = r"C:\Users\u\AppData\Local\soloist\builds\1\soloist.exe";
+        let shell = r"C:\Windows\System32\pwsh.exe";
+        let sibling = r"C:\Games\game.exe";
+        let helper = r"C:\Apps\Spotifast\helper.exe";
+        let apps = [("Spotifast", spotifast)];
+        let from_shell = [shell.to_string()];
+        let from_spotifast = [spotifast.to_string(), shell.to_string()];
+        let from_grandchild = [helper.to_string(), spotifast.to_string()];
+        fn find<'a>(mixer: &[Audio<'a>], apps: &[(&'a str, &'a str)]) -> Option<&'a str> {
+            media_audio("Spotifast", mixer.iter().copied(), apps.iter().copied(), "")
+        }
+
+        // Soloist playing while Spotifast keeps an Active silent session: follow Soloist.
+        assert_eq!(
+            find(
+                &[
+                    Audio { exe: spotifast, playing: true, loud: false, parents: &from_shell },
+                    Audio { exe: soloist, playing: true, loud: true, parents: &from_spotifast },
+                    Audio { exe: sibling, playing: true, loud: true, parents: &from_shell },
+                ],
+                &apps,
+            ),
+            Some(soloist)
+        );
+        // Built-in player outputting audio while Soloist is idle: follow Spotifast.
+        assert_eq!(
+            find(&[Audio { exe: spotifast, playing: true, loud: true, parents: &from_shell }, Audio { exe: soloist, playing: false, loud: false, parents: &from_spotifast }], &apps),
+            Some(spotifast)
+        );
+        // Paused (Spotifast still Active but silent, Soloist Inactive): stay on Soloist.
+        assert_eq!(
+            find(&[Audio { exe: spotifast, playing: true, loud: false, parents: &from_shell }, Audio { exe: soloist, playing: false, loud: false, parents: &from_spotifast }], &apps),
+            Some(soloist)
+        );
+        // Both outputting audio (Spotifast mirrors Soloist's meter): follow the child daemon.
+        assert_eq!(
+            find(&[Audio { exe: spotifast, playing: true, loud: true, parents: &from_shell }, Audio { exe: soloist, playing: true, loud: true, parents: &from_spotifast }], &apps),
+            Some(soloist)
+        );
+        // A child app with its own window (Steam, Epic, itch.io, etc.) is not the launcher's audio daemon.
+        let launcher = r"C:\Apps\Launcher\launcher.exe";
+        let game = r"D:\Games\SomeGame\Game.exe";
+        let from_launcher = [launcher.to_string()];
+        assert_eq!(
+            media_audio(
+                launcher,
+                [Audio { exe: launcher, playing: true, loud: true, parents: &[] }, Audio { exe: game, playing: true, loud: true, parents: &from_launcher }].into_iter(),
+                [("", game)].into_iter(),
+                "",
+            ),
+            Some(launcher)
+        );
+        // Only the child (or grandchild) session exists.
+        assert_eq!(find(&[Audio { exe: soloist, playing: true, loud: true, parents: &from_spotifast }], &apps), Some(soloist));
+        assert_eq!(find(&[Audio { exe: soloist, playing: true, loud: true, parents: &from_grandchild }], &apps), Some(soloist));
+        // An unrelated sibling launched from the same shell never matches.
+        assert_eq!(find(&[Audio { exe: sibling, playing: true, loud: true, parents: &from_shell }], &apps), None);
+        // Two audible children are ambiguous.
+        assert_eq!(find(&[Audio { exe: soloist, playing: true, loud: true, parents: &from_spotifast }, Audio { exe: helper, playing: true, loud: true, parents: &from_spotifast }], &apps), None);
+        // Native player alone (no child daemon) always matches even when silent.
+        assert_eq!(find(&[Audio { exe: spotifast, playing: true, loud: false, parents: &from_shell }], &apps), Some(spotifast));
+    }
+    #[test]
+    fn a_playing_package_child_daemon_wins_over_an_idle_package_session() {
+        let pkg = r"C:\Program Files\WindowsApps\AppleInc.AppleMusicWin_1.5.0.0_x64__nzyj5cx40ttqa";
+        let agent = r"C:\Program Files\WindowsApps\AppleInc.AppleMusicWin_1.5.0.0_x64__nzyj5cx40ttqa\AMPLibraryAgent.exe";
+        let daemon = r"C:\Users\u\AppData\Local\daemon.exe";
+        let from_pkg = [agent.to_string()];
+        assert_eq!(
+            media_audio(
+                "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App",
+                [Audio { exe: agent, playing: false, loud: false, parents: &[] }, Audio { exe: daemon, playing: true, loud: false, parents: &from_pkg },].into_iter(),
+                [].into_iter(),
+                pkg,
+            ),
+            Some(daemon)
+        );
+    }
+    #[test]
+    fn a_child_daemon_in_a_steam_library_is_not_steam() {
+        let player = r"D:\SteamLibrary\steamapps\common\Player\Player.exe";
+        let daemon = r"D:\SteamLibrary\steamapps\common\Player\daemon.exe";
+        let apps = [("Player", player)];
+        let parents = [player.to_string()];
+        assert_eq!(media_audio("Player", [Audio { exe: daemon, playing: true, loud: true, parents: &parents }].into_iter(), apps.into_iter(), "",), Some(daemon));
     }
     #[test]
     fn the_window_with_the_song_in_its_title() {
