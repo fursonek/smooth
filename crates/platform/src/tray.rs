@@ -1,6 +1,7 @@
 //! Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
 use crate::image::{self, Pixels};
+use crate::kept::Kept;
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use smooth_core::config::tray_key;
@@ -28,6 +29,8 @@ pub struct Icon {
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
+    /// Known from Explorer only, and there as long as Explorer has it.
+    lent: bool,
     callback: u32,
     version: u32,
 }
@@ -235,6 +238,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             });
             let before = list[i].clone();
             let o = &mut list[i];
+            o.lent = false;
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
@@ -305,6 +309,53 @@ fn reuse_icon(retired: &[Icon], icon: &mut Icon) -> bool {
 fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, alive: impl Fn(isize) -> bool) -> bool {
     let all = NIF_MESSAGE.0 | NIF_ICON.0;
     r.hwnd != 0 && r.flags & all == all && apply(list, &Request { what: ADD, ..r.clone() }, image, alive, drop) == Some(true)
+}
+
+/// Add the icons Explorer has and nobody told us about, and take away those it has no longer. Of the icons programs sent
+/// us, some words may have gone to Explorer only: Windows Security adds its icon hidden and shows it a moment later.
+/// Returns whether the list changed.
+fn take_over(list: &mut Vec<Icon>, kept: &[Kept], image: impl Fn(isize) -> Option<Pixels>) -> bool {
+    let same = |i: &Icon, k: &Kept| if i.guid != 0 && k.guid != 0 { i.guid == k.guid } else { (i.hwnd, i.uid) == (k.hwnd, k.uid) };
+    let n = list.len();
+    list.retain(|i| !i.lent || kept.iter().any(|k| same(i, k)));
+    let mut changed = n != list.len();
+    for k in kept {
+        let at = list.iter().position(|i| same(i, k));
+        if let Some(i) = at.filter(|&i| list[i].image.is_some() || k.hidden) {
+            // Explorer hears everything we hear, and more.
+            let i = &mut list[i];
+            changed |= i.hidden != k.hidden;
+            (i.hidden, i.callback, i.version) = (k.hidden, k.callback, k.version);
+            continue;
+        }
+        // As if the program had sent it.
+        let guid = at.map_or(k.guid, |i| list[i].guid);
+        let flags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_STATE | if guid != 0 { NIF_GUID } else { Default::default() };
+        let r = Request {
+            what: ADD,
+            hwnd: k.hwnd,
+            uid: k.uid,
+            flags: flags.0,
+            callback: k.callback,
+            hicon: k.hicon,
+            tip: k.tip.clone(),
+            state: if k.hidden { NIS_HIDDEN.0 } else { 0 },
+            mask: NIS_HIDDEN.0,
+            info: String::new(),
+            version: k.version,
+            title: String::new(),
+            guid,
+        };
+        // Whoever is gone has just been taken out.
+        changed |= apply(list, &r, &image, |_| true, drop) == Some(true);
+        apply(list, &Request { what: SETVERSION, ..r }, &image, |_| true, drop);
+        if at.is_none() {
+            if let Some(i) = list.last_mut() {
+                i.lent = true;
+            }
+        }
+    }
+    changed
 }
 
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
@@ -856,11 +907,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                     back = first == Some(h);
                 }
+                // Before the list is borrowed: while Explorer answers, programs go on sending.
+                let kept = crate::kept::news(hwnd(bar));
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    let mut changed = n != host.icons.len();
+                    if let Some(kept) = kept {
+                        changed |= take_over(&mut host.icons, &kept, |i| image::from_hicon(HICON(i as _)));
+                    }
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
                     }
@@ -871,7 +928,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         let more = host.missing();
                         ask = smooth_core::tray_refresh::after_raise(std::mem::take(&mut ask), more, host.icons.iter().map(|i| i.hwnd), std::process::id(), window_pid(bar), window_pid);
                     }
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    changed.then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
@@ -909,6 +966,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
+        crate::kept::forget();
         HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), retired: vec![], calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
@@ -1173,6 +1231,41 @@ mod tests {
         let icon = |version| Icon { uid: 7, version, ..Default::default() };
         assert_eq!(wording(&icon(3), NIN_BALLOONUSERCLICK, 5, 6), (WPARAM(7), LPARAM(0x405)));
         assert_eq!(wording(&icon(4), NIN_BALLOONUSERCLICK, 5, -1), (WPARAM(0xFFFF_0005), LPARAM(0x7_0405)));
+    }
+    #[test]
+    fn icons_explorer_kept_for_itself_are_taken_over() {
+        let pic = |i: isize| (i != 0).then(|| Pixels { w: 1, h: 1, bgra: vec![i as u8; 4] });
+        let one = |uid: u32, guid: u128| Kept { hwnd: -256, uid, guid, callback: 1234, version: 4, hicon: 9, tip: "Kept".into(), hidden: false };
+        let mut l = vec![];
+        apply(&mut l, &parse(&wire(ADD, 1, NIF_TIP.0 | NIF_ICON.0, "Ours")).unwrap(), |_| pic(5), |_| true, drop);
+        let kept = [one(1, 0), one(2, 0), one(0, 77), Kept { hidden: true, ..one(3, 0) }];
+        assert!(take_over(&mut l, &kept, pic));
+        assert_eq!(l.iter().map(|i| (i.uid, i.tip.as_str(), i.available())).collect::<Vec<_>>(), [(1, "Ours", true), (2, "Kept", true), (0, "Kept", true), (3, "Kept", false)]);
+        assert_eq!((l[1].version, l[1].callback, l[2].guid), (4, 1234, 77));
+        assert_eq!(l[2].pin_key, format!("guid:{:032x}", 77));
+        assert!(!take_over(&mut l, &kept, pic), "nothing new");
+        // One program speaks up, the other icon goes away with Explorer's.
+        assert_eq!(apply(&mut l, &parse(&wire(MODIFY, 2, NIF_TIP.0, "Now ours")).unwrap(), |_| None, |_| true, drop), Some(true));
+        assert!(take_over(&mut l, &[], pic));
+        assert_eq!(l.iter().map(|i| i.tip.as_str()).collect::<Vec<_>>(), ["Ours", "Now ours"]);
+    }
+    #[test]
+    fn an_icon_shown_behind_our_back_is_shown() {
+        let mut l = vec![Icon { hwnd: 42, guid: 5, hidden: true, image: Some(Pixels { w: 1, h: 1, bgra: vec![1; 4] }.into()), ..Default::default() }];
+        let mut kept = [Kept { hwnd: 42, uid: 100, guid: 5, callback: 7, version: 4, ..Default::default() }];
+        assert!(take_over(&mut l, &kept, |_| None));
+        assert_eq!((l.len(), l[0].available(), l[0].callback, l[0].version), (1, true, 7, 4));
+        assert!(!take_over(&mut l, &kept, |_| None));
+        kept[0].hidden = true;
+        assert!(take_over(&mut l, &kept, |_| None) && !l[0].available());
+    }
+    #[test]
+    fn an_icon_without_a_picture_gets_explorers() {
+        let mut l = vec![];
+        apply(&mut l, &parse(&wire(ADD, 1, NIF_TIP.0, "x")).unwrap(), |_| None, |_| true, drop);
+        let kept = [Kept { hwnd: -256, uid: 1, guid: 5, hicon: 9, tip: "x".into(), ..Default::default() }];
+        assert!(take_over(&mut l, &kept, |_| Some(Pixels { w: 1, h: 1, bgra: vec![1; 4] })));
+        assert_eq!((l.len(), l[0].available(), l[0].guid), (1, true, 0));
     }
     /// As Proton VPN does it: the window comes with the icon and is left out afterwards.
     #[test]
