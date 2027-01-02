@@ -40,6 +40,8 @@ pub struct Asked {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
     pub online: bool,
+    /// Not online before somebody has signed in on a page, as in hotels.
+    pub portal: bool,
     /// Name of the connection; the network's name on Wi-Fi.
     pub name: String,
     /// Name of the active Wi-Fi network even when a virtual or TUN adapter carries the default route.
@@ -236,9 +238,11 @@ fn watch_airplane(tx: Sender<Cmd>) {
 }
 
 fn status(n: &mut Net) {
-    (n.online, n.name, n.wifi_name, n.wireless, n.bars) = (false, String::new(), None, false, 0);
+    (n.online, n.portal, n.name, n.wifi_name, n.wireless, n.bars) = (false, false, String::new(), None, false, 0);
     if let Ok(p) = NetworkInformation::GetInternetConnectionProfile() {
-        n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
+        let level = p.GetNetworkConnectivityLevel().unwrap_or_default();
+        n.online = level == NetworkConnectivityLevel::InternetAccess;
+        n.portal = level == NetworkConnectivityLevel::ConstrainedInternetAccess;
         n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
         n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
         n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
@@ -251,10 +255,15 @@ fn status(n: &mut Net) {
                 if let Ok(name) = p.ProfileName() {
                     let s = name.to_string();
                     if !s.is_empty() {
-                        n.wifi_name = Some(s);
                         if !n.wireless {
                             n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
                         }
+                        // None leads to the internet, and this one may say why.
+                        if n.name.is_empty() {
+                            n.portal = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::ConstrainedInternetAccess);
+                            (n.name, n.wireless) = (s.clone(), true);
+                        }
+                        n.wifi_name = Some(s);
                         break;
                     }
                 }

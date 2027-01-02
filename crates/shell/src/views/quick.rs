@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, cut_off, device_color, device_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
@@ -16,6 +16,8 @@ const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 /// Where Windows has its Bluetooth devices, and pairs new ones.
 const DEVICES: &str = "ms-settings:bluetooth";
+/// Where Windows itself goes to sign in to a network, which answers with its own page.
+const PORTAL: &str = "http://www.msftconnecttest.com/redirect";
 
 /// The icons in the quick settings themselves.
 fn tray(st: &State) -> Vec<usize> {
@@ -348,6 +350,18 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
+/// What the tile says about the network: its name, unless it asks for a sign-in. Why there is no internet is in the list, here is
+/// little room for it, and where the check of Windows is blocked every network would seem to have none. A connection that goes
+/// through the Wi-Fi, such as a VPN, says nothing about the Wi-Fi itself.
+fn network(st: &State) -> &str {
+    let n = &st.net;
+    let wifi = n.wifi_name.as_deref().filter(|s| !s.is_empty());
+    match wifi {
+        Some(name) if !n.wireless => name,
+        _ if n.portal => tr("No internet"),
+        _ => wifi.or(Some(n.name.as_str()).filter(|s| !s.is_empty())).unwrap_or(tr("Not connected")),
+    }
+}
 fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let st = ui.st;
     let n = &st.net;
@@ -355,7 +369,7 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
     match t {
         Tile::Network => {
             let wifi_name = n.wifi_name.as_deref().filter(|s| !s.is_empty());
-            let name = wifi_name.or_else(|| (!n.name.is_empty()).then_some(n.name.as_str())).unwrap_or(tr("Not connected"));
+            let name = network(st);
             match n.wifi {
                 Some(on) if n.wireless || wifi_name.is_some() || n.name.is_empty() => {
                     let glyph = if on {
@@ -744,8 +758,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let act = click(st, w);
                 let joining = act.is_none();
+                // With a cable in, that is what leads to the internet or not.
+                let why = cut_off(st).filter(|_| w.connected && st.net.wireless);
                 if let Some(act) = act {
-                    ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
+                    let s = ui.spot(r, &w.ssid, 12.0, act);
+                    (s.role, s.detail) = (Role::Radio(w.connected), why.unwrap_or_default().into());
                 }
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
@@ -757,8 +774,13 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                     ui.text(tr("Connecting…"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
                 } else if w.connected {
+                    if why.is_some() && st.net.portal {
+                        let b = r.cut_right(ui.p.measure(tr("Sign in"), 13.0, 600) + 28.0);
+                        ui.button(b.center(b.w, 30.0), None, tr("Sign in"), Kind::Primary, Act::Url(PORTAL.into()));
+                        r.cut_right(8.0);
+                    }
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                    ui.text(why.unwrap_or(tr("Connected")), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, if why.is_some() && st.net.portal { c.warn } else { c.dim });
                 } else if st.net.failed.as_deref() == Some(&w.ssid) {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
                     ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
@@ -941,6 +963,37 @@ mod tests {
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);
         assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
+    }
+    #[test]
+    fn the_tile_speaks_of_the_wifi_and_not_of_what_goes_through_it() {
+        let mut st = crate::ui::tests::state();
+        let mut says = |portal, name: &str, wifi: Option<&str>, wireless| {
+            (st.net.portal, st.net.name, st.net.wifi_name, st.net.wireless) = (portal, name.into(), wifi.map(Into::into), wireless);
+            network(&st).to_string()
+        };
+        assert_eq!(says(false, "Home", Some("Home"), true), "Home");
+        assert_eq!(says(true, "Home", Some("Home"), true), "No internet");
+        assert_eq!(says(true, "Tunnel", Some("Home"), false), "Home");
+        assert_eq!(says(true, "Cable", None, false), "No internet");
+        assert_eq!(says(false, "Cable", None, false), "Cable");
+        assert_eq!(says(false, "", None, false), "Not connected");
+    }
+    #[test]
+    fn only_a_network_that_asks_for_it_has_a_button_to_sign_in() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        st.net.wifi = Some(true);
+        st.net.name = "Hotel".into();
+        st.net.networks = vec![Wifi { ssid: "Hotel".into(), connected: true, ..Default::default() }, Wifi { ssid: "Other".into(), ..Default::default() }];
+        let mut buttons = |online, portal, wireless| {
+            (st.net.online, st.net.portal, st.net.wireless) = (online, portal, wireless);
+            let out = easel.draw(&st, screen(1080.0), (320.0, 96.0), |ui| body(ui, Quick::Wifi));
+            (out.spots[0].detail.clone(), out.spots.iter().filter(|s| matches!(&s.act, Act::Url(u) if u == PORTAL)).count())
+        };
+        assert_eq!(buttons(false, true, true), ("Sign-in needed".into(), 1));
+        assert_eq!(buttons(false, false, true), ("No internet".into(), 0));
+        assert_eq!([buttons(true, false, true), buttons(false, true, false)], [(String::new(), 0), (String::new(), 0)]);
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {

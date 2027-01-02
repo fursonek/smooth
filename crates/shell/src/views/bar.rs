@@ -401,6 +401,11 @@ pub fn net_glyph(st: &State) -> char {
         g::ETHERNET
     }
 }
+/// What keeps a connection from the internet.
+pub fn cut_off(st: &State) -> Option<&'static str> {
+    let n = &st.net;
+    (!n.online && !n.name.is_empty()).then(|| if n.portal { tr("Sign-in needed") } else { tr("No internet") })
+}
 pub fn volume_glyph(st: &State) -> char {
     if st.sound.muted {
         g::MUTE
@@ -477,10 +482,12 @@ pub fn opens_quick(st: &State) -> bool {
 }
 /// What they say, in words.
 pub fn status(st: &State) -> Vec<String> {
+    let net = || st.net.name.clone() + &cut_off(st).map_or(String::new(), |why| comma().to_string() + why);
     let words = |s: &Symbol| match s {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
-        Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
+        Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &net()].join(" ").trim_end().to_string()),
+        Symbol::Network if cut_off(st).is_some() => Some(net()),
         Symbol::Network if st.net.name.is_empty() => Some(tr("Not connected").to_string()),
         Symbol::Network => Some(st.net.name.clone()),
         Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
@@ -1993,7 +2000,7 @@ mod tests {
         assert_eq!(says(&st), "Not connected · Volume 40% · 78%, 2h 5m left");
         (st.battery, st.sound.muted) = (None, true);
         assert_eq!(says(&st), "Not connected · Muted");
-        st.net.name = "Lighthouse".into();
+        (st.net.name, st.net.online) = ("Lighthouse".into(), true);
         st.cfg.status.show(Symbol::Sound, false);
         assert_eq!((says(&st), opens_quick(&st)), ("Lighthouse".into(), true));
         st.net.flight = true;
@@ -2011,6 +2018,21 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn a_network_says_when_it_does_not_lead_to_the_internet() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        let mut says = |online, portal| {
+            (st.net.name, st.net.online, st.net.portal) = ("Lighthouse".into(), online, portal);
+            status(&st).into_iter().find(|s| s.starts_with("Lighthouse")).unwrap()
+        };
+        assert_eq!([says(true, false), says(false, false), says(false, true)], ["Lighthouse", "Lighthouse, No internet", "Lighthouse, Sign-in needed"]);
+        // As on a plane.
+        st.net.flight = true;
+        assert!(status(&st).contains(&"Airplane mode Lighthouse, Sign-in needed".into()));
+        st.net.name.clear();
+        assert_eq!(cut_off(&st), None, "without a connection nothing keeps it from the internet");
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

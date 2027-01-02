@@ -397,6 +397,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
+        "wifi-offline" | "wifi-sign-in" => {
+            (st.net.online, st.net.portal) = (false, name == "wifi-sign-in");
+            st.wifi_ask = None;
+            What::Quick(Quick::Wifi)
+        }
         "wifi-password" => {
             st.drafts.insert(Field::WifiPassword, TextBox::new("correct horse battery"));
             (st.field, st.wifi_show) = (Some(Field::WifiPassword), true);
