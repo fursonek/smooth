@@ -1301,7 +1301,6 @@ impl Overlay {
             self.alone = alone;
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
-        self.sync_glass(st);
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -1311,6 +1310,7 @@ impl Overlay {
         } else if was == Side::Gone {
             self.wake();
         }
+        self.sync_glass(st);
         self.mask(st);
     }
     fn wake(&mut self) {

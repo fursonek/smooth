@@ -255,14 +255,15 @@ fn attach(p: &mut Pane, scale: f32, first: bool) {
         p.stage = (nl, nt, nr - nl, nb - nt);
         crate::win::place(p.window, nl, nt, nr - nl, nb - nt);
     }
-    if first {
-        crate::win::visible(p.window, true);
-        crate::win::behind(p.window, w.front);
-    }
     let options = engine::GlassOptions { dark: w.dark, radius_px: Some(w.radius), cut_corners: true, shape: Some([(x - p.stage.0) as f32, (y - p.stage.1) as f32, width as f32, height as f32]), shadow, notch_ear: None };
     // The strip ends at the edges of the screen, where a rim would only be a line.
     let rim_edges = if w.key == GlassSpot::Strip { [0.0; 4] } else { [1.0; 4] };
     engine::attach_with(p.window, options);
     // Only a window that is attached takes effects.
     engine::set_effects(p.window, engine::GlassEffects { rim_edges, opacity: w.opacity, ..Default::default() });
+    // Shown last, or a window used before would flash its old glass.
+    if first {
+        crate::win::visible(p.window, true);
+        crate::win::behind(p.window, w.front);
+    }
 }
