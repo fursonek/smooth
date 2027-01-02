@@ -33,8 +33,9 @@ pub struct Event {
 
 /// The address of a video call in a text. Any other address is somebody's guess at what one might want to read.
 pub fn meeting(text: &str) -> Option<&str> {
-    const HOSTS: [&str; 12] = [
+    const HOSTS: [&str; 15] = [
         "zoom.us",
+        "zoomgov.com",
         "meet.google.com",
         "teams.microsoft.com",
         "teams.live.com",
@@ -42,6 +43,8 @@ pub fn meeting(text: &str) -> Option<&str> {
         "whereby.com",
         "meet.jit.si",
         "gotomeeting.com",
+        "meet.goto.com",
+        "facetime.apple.com",
         "discord.gg",
         "telemost.yandex.ru",
         "meeting.tencent.com",
@@ -645,6 +648,9 @@ mod tests {
     fn finds_the_address_of_a_video_call() {
         assert_eq!(meeting("Join: https://us02web.zoom.us/j/123?pwd=a, or call"), Some("https://us02web.zoom.us/j/123?pwd=a"));
         assert_eq!(meeting("https://example.com <https://meet.google.com/abc-defg-hij>"), Some("https://meet.google.com/abc-defg-hij"));
+        for yes in ["https://meet.goto.com/123456789", "https://agency.zoomgov.com/j/123?pwd=a", "https://facetime.apple.com/join#v=1&p=a&k=b"] {
+            assert_eq!(meeting(&format!("Join ({yes})")), Some(yes));
+        }
         for no in ["https://example.com/zoom.us", "https://zoom.us.example.com/j/1", "https://notzoom.us/j/1", "https://a@zoom.us@example.com", "https://x@.zoom.us/", "http://zoom.us/j/1", "https://"]
         {
             assert_eq!(meeting(no), None, "{no}");
