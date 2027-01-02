@@ -76,15 +76,16 @@ fn stills(dir: &Path) -> Vec<(PathBuf, SystemTime, u64)> {
     files
 }
 
-/// Keep both handles on the desktop worker. No polling or player launch.
-pub(super) fn watch(post: Post<()>) -> [Option<files::Watch>; 2] {
-    let Some(dir) = engine_directory() else { return [None, None] };
+/// Keep the handles on the desktop worker. No polling or player launch.
+pub(super) fn watch(post: Post<()>) -> [Option<files::Watch>; 3] {
+    let Some(dir) = engine_directory() else { return [None, None, None] };
     let config = watch_files(&dir, |d| stamp(&d.join("config.json")), post.clone());
+    let playlist = watch_files(&dir.join("bin"), |d| stamp(&d.join("playliststate.bin")), post.clone());
     let photos = std::env::var_os("APPDATA").and_then(|roaming| {
         let themes = PathBuf::from(roaming).join(r"Microsoft\Windows\Themes");
         watch_files(&themes, stills, post)
     });
-    [config, photos]
+    [config, playlist, photos]
 }
 
 fn read(path: &Path) -> Option<Vec<u8>> {
@@ -104,11 +105,14 @@ pub fn preview_accent(picture: &Picture, monitor: isize) -> Option<Color> {
     }
     let dir = engine_directory()?;
     let config = dir.join("config.json");
-    let changed = stamp(&config)?.0;
+    let saved = stamp(&config)?.0;
+    let state = dir.join("bin/playliststate.bin");
+    let latest = stamp(&state).map(|s| s.0).filter(|t| *t > saved);
+    let bytes = latest.and_then(|_| read(&state));
     let main = util::monitors().into_iter().find(|m| m.id == monitor && m.primary)?;
     let names = util::monitor_names();
     let device = names.get(&main.name).map_or("", |n| n.path.as_str());
-    let file = project(&read(&config)?, device, &main.name)?;
+    let (file, changed) = project(&read(&config)?, device, &main.name, saved, bytes.as_deref().zip(latest))?;
     if !local(&file) || !SELECTED.lock().ok()?.needs_preview(&file, changed, stamp(still)?.0) || !engine_running(&dir) {
         return None;
     }
