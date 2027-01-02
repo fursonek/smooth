@@ -302,7 +302,9 @@ pub fn as_url(q: &str) -> Option<String> {
         "cl", "cn", "cr", "cu", "cz", "dk", "ec", "ee", "es", "fi", "fr", "gh", "gr", "gt", "hk", "hn", "hr", "hu", "id", "ie", "in", "it", "jp", "ke", "kr", "kz", "lt", "lu", "lv", "mx", "ng", "ni",
         "nl", "no", "nz", "pa", "pe", "pt", "ro", "ru", "se", "si", "sk", "sv", "th", "tr", "tw", "ua", "us", "uy", "ve", "vn", "za",
     ];
-    (host.contains('.') && !host.starts_with('.') && !host.contains('@') && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
+    // Nobody calls a file `www.something`, so there the ending does not matter.
+    let site = host.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("www.")) && host[4..].contains('.') && !tld.is_empty();
+    (host.contains('.') && !host.starts_with('.') && !host.contains('@') && (site || known.contains(&tld.as_str()))).then(|| format!("https://{q}"))
 }
 
 #[cfg(test)]
@@ -461,7 +463,10 @@ mod tests {
         for q in ["sat.gob.mx", "mercadolibre.com.mx/ofertas", "rae.es", "allegro.cz", "www.gov.br", "amazon.nl", "svt.se", "abc.net.au", "canada.ca", "gov.ie/en", "amazon.in"] {
             assert_eq!(as_url(q), Some(format!("https://{q}")));
         }
-        for q in ["main.py", "run.sh", "README.md", "a.mxl"] {
+        for q in ["www.gov.il", "WWW.example.info/a?b", "www.почта.рф"] {
+            assert_eq!(as_url(q), Some(format!("https://{q}")));
+        }
+        for q in ["main.py", "run.sh", "README.md", "a.mxl", "www.", "www.example", "www.example.", "www.a@b.info"] {
             assert_eq!(as_url(q), None, "{q}");
         }
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
