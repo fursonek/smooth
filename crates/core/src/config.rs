@@ -132,7 +132,7 @@ choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Wallpaper, Solid, Hyperglass });
 choice!(
     /// The thin line around the glass.
     Border { Normal, Clear, Off }
@@ -374,7 +374,8 @@ impl Tool {
     pub fn of(target: &str, folder: bool) -> Option<(Tool, String)> {
         let low = target.to_lowercase();
         if low.starts_with("ms-settings:") {
-            return Some((Tool::Settings, target.to_owned()));
+            // A notification may have written it. After a space or a quote the program would take the rest for options of its own.
+            return (!target.contains(|c: char| c.is_whitespace() || c == '"')).then(|| (Tool::Settings, target.to_owned()));
         }
         match low.rsplit('\\').next() {
             Some("taskmgr.exe") => Some((Tool::TaskManager, String::new())),
@@ -465,7 +466,31 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
+    /// What HyperGlass looks like, each from 0 to 100.
+    pub hg_frost: f32,
+    pub hg_refraction: f32,
+    pub hg_tint: f32,
+    pub hg_saturation: f32,
+    pub hg_lighting: f32,
 }
+
+impl Look {
+    /// The HyperGlass settings, in the order they are listed.
+    pub fn hg_mut(&mut self) -> [&mut f32; 5] {
+        [&mut self.hg_frost, &mut self.hg_refraction, &mut self.hg_tint, &mut self.hg_saturation, &mut self.hg_lighting]
+    }
+    pub fn hg(&self) -> [f32; 5] {
+        [self.hg_frost, self.hg_refraction, self.hg_tint, self.hg_saturation, self.hg_lighting]
+    }
+    /// Whether nothing but the HyperGlass settings differs, which the engine applies by itself.
+    pub fn only_hg_differs(&self, was: &Look) -> bool {
+        let mut same = was.clone();
+        same.hg_mut().into_iter().zip(self.hg()).for_each(|(a, b)| *a = b);
+        self != was && *self == same
+    }
+}
+
+const HG_DEFAULT: [f32; 5] = [52.0, 67.0, 50.0, 62.0, 50.0];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -670,8 +695,9 @@ impl Bar {
         if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
             return Some(Layout::Middle);
         }
-        let at = [Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
-        (at == [Some(Zone::Left), Some(Zone::Middle), Some(Zone::Right)]).then_some(Layout::Windows)
+        let at = [(Island::Apps, Zone::Left), (Island::Pill, Zone::Middle), (Island::Status, Zone::Right)];
+        let windows = self.left.iter().all(|i| *i == Island::Apps) && at.iter().any(|(i, _)| self.zone(*i).is_some()) && at.iter().all(|(i, z)| self.zone(*i).is_none_or(|x| x == *z));
+        windows.then_some(Layout::Windows)
     }
     /// Put the islands that are there into the places of a ready-made layout. Nothing changes if it is this one already.
     pub fn arrange(&mut self, to: Layout) {
@@ -685,10 +711,10 @@ impl Bar {
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
-                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
+                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps].into_iter().filter(is)).chain(widgets().filter(|i| *i == Ai));
                 (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
+            Layout::Windows => ([Apps].into_iter().filter(is).collect(), [Pill].into_iter().filter(is).collect(), widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
@@ -762,6 +788,10 @@ impl Bar {
         for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
             let mut seen = std::collections::HashSet::new();
             *keys = keys.iter().map(|k| lasting(k)).filter(|k| seen.insert(k.clone())).collect();
+        }
+        for ids in [&mut self.hidden_apps, &mut self.always_show] {
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| seen.insert(id.clone()));
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
@@ -1123,6 +1153,11 @@ impl Default for Look {
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
+            hg_frost: HG_DEFAULT[0],
+            hg_refraction: HG_DEFAULT[1],
+            hg_tint: HG_DEFAULT[2],
+            hg_saturation: HG_DEFAULT[3],
+            hg_lighting: HG_DEFAULT[4],
         }
     }
 }
@@ -1404,6 +1439,9 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        for (v, d) in self.look.hg_mut().into_iter().zip(HG_DEFAULT) {
+            *v = if v.is_finite() { v.clamp(0.0, 100.0) } else { d };
+        }
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
@@ -1425,6 +1463,10 @@ impl Config {
         }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
+        }
+        for ids in [&mut self.alerts.muted, &mut self.alerts.no_flash] {
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| seen.insert(id.clone()));
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -1565,6 +1607,14 @@ mod tests {
         }
     }
     #[test]
+    fn an_address_brings_no_options_along() {
+        for more in ["ms-settings:display --run=x", "ms-settings:display\" --run=x \"", "MS-SETTINGS:display\t/x", "ms-settings:\"display\""] {
+            assert_eq!(Tool::of(more, false), None, "{more}");
+        }
+        let page = "ms-settings:appsfeatures-app?Some.App_8wekyb3d8bbwe";
+        assert_eq!(Tool::of(page, false), Some((Tool::Settings, page.into())));
+    }
+    #[test]
     fn one_thing_is_changed_and_the_rest_stays() {
         let c = Config::default().with("status.date = \"full\"").unwrap();
         assert_eq!(c.status, Status { date: DateShows::Full, ..Default::default() });
@@ -1690,6 +1740,16 @@ mod tests {
         assert_eq!(c.bar.tray_order, ["app:chat:2", "class:Some:Window:any"]);
         assert_eq!(c.bar.tray_hidden, ["app:chat:2", "app:old:any"], "what is pinned is not hidden");
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // Separate slots for multiple icons from one app stay distinct through parse and save.
+        let multi = Config::parse(
+            r#"[bar]
+            tray_pins = ["app:hwinfo64:any#2", "app:chat:1#2"]
+            tray_order = ["app:hwinfo64:any", "app:hwinfo64:any#2"]
+            tray_hidden = ["app:hwinfo64:any", "app:chat:1"]"#,
+        );
+        assert_eq!(multi.bar.tray_pins, ["app:hwinfo64:any#2", "app:chat:1#2"]);
+        assert_eq!(multi.bar.tray_hidden, ["app:hwinfo64:any", "app:chat:1"]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&multi).unwrap()), multi);
     }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
@@ -1748,6 +1808,7 @@ mod tests {
         let mut b = Bar::default();
         assert_eq!(b.layout(), Some(Layout::Middle));
         b.put(Github, Some(Zone::Middle));
+        b.put(ShowDesktop, Some(Zone::Right));
         b.toggle_tray_pin("app:chat:1");
         b.arrange(Layout::Windows);
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
@@ -1761,6 +1822,56 @@ mod tests {
         assert_eq!(b.layout(), None);
         b.reset_layout();
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+    }
+    #[test]
+    fn arranging_a_layout_keeps_hidden_islands_hidden() {
+        use Island::*;
+        // Default bar has ShowDesktop, Tray, and extra widgets hidden: Middle -> Windows -> Middle keeps them hidden.
+        let mut b = Bar::default();
+        b.arrange(Layout::Windows);
+        assert_eq!(b.layout(), Some(Layout::Windows));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Status][..]));
+        b.arrange(Layout::Middle);
+        assert_eq!(b.layout(), Some(Layout::Middle));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Status, Pill, Apps, Ai][..], &[][..]));
+
+        // Windows -> Middle -> Windows preserves hidden islands as well.
+        b.arrange(Layout::Windows);
+        b.put(Disk, None);
+        b.put(Ai, None);
+        b.arrange(Layout::Middle);
+        assert_eq!((b.layout(), &b.left[..], &b.order[..], &b.right[..]), (Some(Layout::Middle), &[][..], &[Memory, Cpu, Status, Pill, Apps][..], &[][..]));
+        b.arrange(Layout::Windows);
+        assert_eq!((b.layout(), &b.left[..], &b.order[..], &b.right[..]), (Some(Layout::Windows), &[Apps][..], &[Pill][..], &[Memory, Cpu, Status][..]));
+
+        // Hiding Apps, Pill, Status, Tray, ShowDesktop, or widgets keeps them hidden and preserves layout classification.
+        for hidden in [Apps, Pill, Status] {
+            let mut b = Bar::default();
+            b.put(hidden, None);
+            assert_eq!(b.layout(), Some(Layout::Middle), "{hidden:?}");
+            b.arrange(Layout::Windows);
+            assert_eq!((b.layout(), b.zone(hidden), b.zone(ShowDesktop), b.zone(Tray)), (Some(Layout::Windows), None, None, None), "{hidden:?}");
+            b.arrange(Layout::Middle);
+            assert_eq!((b.layout(), b.zone(hidden), b.zone(ShowDesktop), b.zone(Tray)), (Some(Layout::Middle), None, None, None), "{hidden:?}");
+            b.arrange(Layout::Windows);
+            assert_eq!((b.layout(), b.zone(hidden)), (Some(Layout::Windows), None), "{hidden:?}");
+        }
+
+        // Custom layouts still report None.
+        let mut custom = Bar::default();
+        custom.put(Apps, Some(Zone::Left));
+        assert_eq!(custom.layout(), None);
+        let mut custom = Bar::default();
+        custom.put(Apps, None);
+        custom.put(Status, Some(Zone::Right));
+        custom.put(Disk, Some(Zone::Left));
+        assert_eq!(custom.layout(), None);
+        let mut custom = Bar::default();
+        for fixed in [Apps, Pill, Status] {
+            custom.put(fixed, None);
+        }
+        custom.put(Disk, Some(Zone::Left));
+        assert_eq!(custom.layout(), None);
     }
     #[test]
     fn a_bar_on_some_screens() {
@@ -1902,5 +2013,38 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+}
+
+#[cfg(test)]
+mod hyperglass_tests {
+    use super::*;
+
+    #[test]
+    fn live_stays_the_default_and_the_settings_survive_a_round_trip_and_a_switch() {
+        let mut c = Config::default();
+        assert_eq!(c.look.glass, Glass::Live);
+        assert_eq!(c.look.hg(), HG_DEFAULT);
+        c.look.glass = Glass::Hyperglass;
+        c.look.hg_frost = 10.0;
+        c.look.hg_lighting = 400.0;
+        c.repair();
+        let text = toml::to_string(&c.look).unwrap();
+        assert!(text.contains("glass = \"hyperglass\""));
+        let mut back: Look = toml::from_str(&text).unwrap();
+        assert_eq!((back.glass, back.hg_frost, back.hg_lighting), (Glass::Hyperglass, 10.0, 100.0));
+        back.glass = Glass::Solid;
+        assert_eq!(back.hg_frost, 10.0);
+    }
+
+    #[test]
+    fn a_dragged_slider_is_told_from_other_changes() {
+        let was = Look::default();
+        let mut now = was.clone();
+        assert!(!now.only_hg_differs(&was));
+        now.hg_tint = 3.0;
+        assert!(now.only_hg_differs(&was));
+        now.corners = 3.0;
+        assert!(!now.only_hg_differs(&was));
     }
 }
