@@ -52,7 +52,7 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
     let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (a.name.as_str(), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
-    applist::rows(&apps, &st.open_folders)
+    applist::rows(&apps, &st.open_folders, &st.initials)
 }
 fn row_height(r: &Row) -> f32 {
     if matches!(r, Row::Letter(_)) {
@@ -65,7 +65,7 @@ fn row_height(r: &Row) -> f32 {
 pub fn letters(st: &State) -> Vec<(char, f32)> {
     let mut y = pins_height(st, usize::MAX) + files_height(st) + HEADING;
     match st.cfg.search.apps_as {
-        AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
+        AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str()), &st.initials).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
         AppsAs::List => {
             let mut out = vec![];
             for r in rows(st) {

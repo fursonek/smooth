@@ -350,7 +350,6 @@ pub fn apps(link: &Link, folders: bool) {
                 v.push(g);
             }
         }
-        v.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));

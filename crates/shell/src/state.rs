@@ -2,6 +2,7 @@
 use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::applist::{self, Initials};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
@@ -621,6 +622,8 @@ pub struct State {
     pub user_picture: Option<String>,
 
     pub apps: Vec<os::apps::App>,
+    /// What their names are found under that are written without letters.
+    pub initials: Initials,
     pub wins: Vec<os::wins::Win>,
     /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
     pub away: Vec<isize>,
@@ -840,6 +843,17 @@ pub struct NoteRow {
     /// All of that sender are listed.
     pub open: bool,
 }
+/// All apps in the order of the language in use, and the letters it takes for that.
+pub fn in_order(apps: Vec<os::apps::App>) -> (Vec<os::apps::App>, Initials) {
+    let signs = apps.iter().flat_map(|a| [&a.name, &a.folder]).filter_map(|n| applist::eastern(n));
+    let initials = os::util::initials(smooth_core::i18n::tag(), signs);
+    (sorted(apps, &initials), initials)
+}
+pub fn sorted(mut apps: Vec<os::apps::App>, initials: &Initials) -> Vec<os::apps::App> {
+    apps.sort_by_cached_key(|a| applist::order(&a.name, initials));
+    apps
+}
+
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
@@ -857,6 +871,7 @@ impl State {
             fonts: vec![],
             user_picture: None,
             apps: vec![],
+            initials: Default::default(),
             wins: vec![],
             away: vec![],
             owner: Default::default(),

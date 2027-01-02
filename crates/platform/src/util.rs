@@ -227,6 +227,16 @@ pub fn zero_digit(language: &str) -> Option<char> {
     region(LOCALE_SNATIVEDIGITS).chars().next().map(|c| if plain { '0' } else { c })
 }
 
+/// The letters Windows puts names under that begin with these signs, in the order a language has for them.
+pub fn initials(language: &str, signs: impl Iterator<Item = char>) -> smooth_core::applist::Initials {
+    let mut signs = signs.peekable();
+    // Most people have none of them.
+    let groups = signs.peek().and_then(|_| windows::Globalization::Collation::CharacterGroupings::Create(&HSTRING::from(language)).ok());
+    let Some(groups) = groups else { return Default::default() };
+    let find = |c: char| smooth_core::applist::initial(c, &groups.Lookup(&HSTRING::from(c.to_string())).ok()?.to_string_lossy());
+    signs.filter_map(|c| Some((c, find(c)?))).collect()
+}
+
 /// The day a week begins with where the user is: 0 = Monday … 6 = Sunday.
 pub fn first_day() -> usize {
     region(LOCALE_IFIRSTDAYOFWEEK).parse().unwrap_or(0)
@@ -940,6 +950,14 @@ mod tests {
         let (say, q) = question(Duration::ZERO);
         say.send(1).unwrap();
         assert_eq!([q.ask(long), q.ask(moment)], [1, 0], "but not for ever");
+    }
+
+    #[test]
+    fn windows_knows_the_letters_of_writing_without_them() {
+        let of = |language: &str, signs: &str| signs.chars().filter_map(|c| super::initials(language, [c].into_iter()).get(&c).copied()).collect::<String>();
+        assert_eq!(of("zh-CN", "微网百腾哔"), "WWBTB");
+        assert_eq!((of("ja", "アグ東"), of("ko", "메가")), ("あく".into(), "ㅁㄱ".into()));
+        assert_eq!((of("en", "微"), of("zh-CN", "메"), of("no language", "微")), Default::default());
     }
     #[test]
     fn no_whole_drive_goes_to_the_recycle_bin() {
