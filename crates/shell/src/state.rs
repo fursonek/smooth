@@ -1216,6 +1216,10 @@ impl State {
         let key = self.key(monitor);
         self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
     }
+    /// Those of them that stay when the bar hides.
+    pub fn stays_on(&self, monitor: isize) -> Vec<Island> {
+        self.islands_on(monitor).filter(|i| self.cfg.bar.stay.contains(i)).collect()
+    }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         let all = self.apps_on(monitor);
@@ -1633,6 +1637,9 @@ pub mod tests {
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
         assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        // Who stays does so in the order of the bar, and not where it was left out.
+        st.cfg.bar.stay = vec![Island::Pill, Island::Status];
+        assert_eq!((st.stays_on(1), st.stays_on(2)), (vec![Island::Status, Island::Pill], vec![Island::Pill]));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
         assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));

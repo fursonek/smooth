@@ -868,7 +868,7 @@ impl App {
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
     /// another screen.
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
+        self.visible && self.screens.iter().any(|s| s.bar.iter().any(|b| s.shows(b.0) && which(b.0)))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
@@ -1644,7 +1644,7 @@ impl App {
     pub fn poke(&mut self, id: &str, p: Poke) {
         // It was pressed, so at least it has to come back.
         let p = if self.st.cfg.bar.hop { p } else { Poke::Up };
-        for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
+        for s in self.screens.iter_mut().filter(|s| s.shows(Island::Apps)) {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
     }
@@ -2383,7 +2383,7 @@ impl App {
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill) && self.st.pill(s.m.id) == Pill::Media)
+        self.visible && self.screens.iter().any(|s| s.shows(Island::Pill) && self.st.pill(s.m.id) == Pill::Media)
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
@@ -2776,16 +2776,19 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            // Where something is full screen, everybody leaves. The buttons of a window come first, too.
+            let mut stays = if away && !full { self.st.stays_on(id) } else { vec![] };
+            stays.retain(|i| !s.in_the_way(&self.st, *i));
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: called || panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: !stays.is_empty() || panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
             });
-            if s.side != side {
+            if s.side != side || s.stays != stays {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                self.screens[n].step_aside(&self.st, self.motion, side, stays, from);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -3768,6 +3771,9 @@ impl App {
         if other_room(&was, &now) {
             // A slider changes it many times in a row.
             self.later(Tick::Settled, 300);
+        }
+        if was.bar.stay != now.bar.stay {
+            self.aside();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

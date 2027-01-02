@@ -37,6 +37,11 @@ fn buttons(edge: Edge, scale: f32, whole: i32) -> i32 {
     ((if edge.upright() { BUTTONS_HIGH } else { BUTTONS } * scale).round() as i32).min(whole)
 }
 
+/// Does this part of a screen that is `wide`, in its pixels, reach them where they are on a maximised window?
+fn over_buttons(r: Rect, wide: f32, scale: f32) -> bool {
+    r.right() > wide - BUTTONS * scale && r.y < BUTTONS_HIGH * scale
+}
+
 /// Something open on a screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panel {
@@ -272,6 +277,8 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
+    /// The islands that are out although the bar is not.
+    pub stays: Vec<Island>,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
@@ -364,6 +371,7 @@ impl Overlay {
             held: None,
             region: vec![],
             side: if covered { Side::Gone } else { Side::Here },
+            stays: vec![],
             alone: false,
             unseen: false,
             kept_off: covered,
@@ -384,9 +392,13 @@ impl Overlay {
     }
     /// Where the icon of an app rests, in pixels of the desktop.
     pub fn icon(&self, id: &str) -> Option<[i16; 4]> {
-        let bar = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.side.shows(Island::Apps))?;
+        let bar = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.shows(Island::Apps))?;
         let r = bar.page.out.sprites.iter().find(|s| s.key == id)?.r.offset(bar.rect.x, bar.rect.y);
         pixels(r, self.scale, (self.m.x, self.m.y))
+    }
+    /// Whether an island is out now: with the bar, alone, or because it stays when the others leave.
+    pub fn shows(&self, i: Island) -> bool {
+        self.side.shows(i) || self.stays.contains(&i)
     }
     /// How strong the shadows are, and how round.
     fn shadow(st: &State) -> (f32, f32) {
@@ -518,7 +530,7 @@ impl Overlay {
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
     fn feel(&self, st: &State) -> Result<()> {
-        let live = matches!(self.style.backdrop, Backdrop::Live) && self.side == Side::Here;
+        let live = matches!(self.style.backdrop, Backdrop::Live) && (self.side == Side::Here || !self.stays.is_empty());
         if live {
             let (all, off) = (self.whole_screen(), (layout::strip(st) + REACH - 2.0) * self.scale);
             let r = self.edge.place(all, Seat { at: self.edge.turn(all).0 / 2.0, off, ..Default::default() });
@@ -631,9 +643,9 @@ impl Overlay {
         let grow = edge.anchor();
         let foot = |r: Rect| (r.x + r.w * grow.0, r.y + r.h * grow.1);
         // Beside an upright bar a panel comes out of its island and goes back into it.
-        let (side, scale) = (self.side, self.scale);
+        let (out, scale) = (self.bar.iter().map(|b| b.0).filter(|i| self.shows(*i)).collect::<Vec<_>>(), self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && out.contains(i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -696,10 +708,10 @@ impl Overlay {
                         Ok((s, c))
                     };
                     let enter = |s: &Surface, c: &Carrier| -> Result<()> {
-                        if first || slides || !self.side.shows(*i) {
+                        if first || slides || !self.shows(*i) {
                             c.stow()?;
                             s.glass.show()?;
-                            if !first && self.side.shows(*i) {
+                            if !first && self.shows(*i) {
                                 c.enter(self.away(st, *r, 0.0, 0.5), motion.emerge(0.4), motion.content_out(), motion.content_out())?;
                             }
                             return Ok(());
@@ -734,7 +746,7 @@ impl Overlay {
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, None, |i| self.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -1040,12 +1052,19 @@ impl Overlay {
             let r = self.band_place(st, 0.0);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
+        let resting: Vec<Rect> = self
+            .bar
+            .iter()
+            .filter(|b| self.shows(b.0) && matches!(b.1.what, What::Island(_)))
+            .map(|b| (self.to_the_edge(st, b.0, b.1.rect), b.1.rect))
+            .filter(|(all, own)| all != own)
+            .map(|r| r.0)
+            .collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
         }
@@ -1064,6 +1083,10 @@ impl Overlay {
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The first and the last one
     /// have all of their corner.
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
+        // While the bar is away the edge belongs to the thread, and the corner to the buttons of a window.
+        if self.side != Side::Here && self.stays.contains(&i) && !(i == Island::Pill && self.edge.upright()) {
+            return r;
+        }
         let (screen, margin) = ((self.ctx.w, self.ctx.h), st.cfg.bar.distance + 1.0);
         let (s, whole) = (self.seat(r), self.edge.turn(screen).0);
         let (mut from, mut to, mut deep) = (s.at, s.end(), s.off + s.deep / 2.0);
@@ -1130,7 +1153,7 @@ impl Overlay {
             let over = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).offset(s.rect.x, s.rect.y).contains(x, y));
             return over.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
         }
-        let islands = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect);
+        let islands = self.bar.iter().filter(|b| self.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect);
         let Some(all) = islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y))) else { return TrayDrop::Keep };
         if !all.inset(-12.0, -12.0).contains(x, y) {
             return if pinned { TrayDrop::Out } else { TrayDrop::Keep };
@@ -1150,7 +1173,7 @@ impl Overlay {
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note];
         // An open panel covers its neighbours.
-        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
+        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
@@ -1211,7 +1234,7 @@ impl Overlay {
         }
     }
     pub fn has_wave(&self) -> bool {
-        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
+        self.bar.iter().any(|b| self.shows(b.0) && b.1.page.has_wave())
     }
 
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
@@ -1256,18 +1279,21 @@ impl Overlay {
         longest + motion.sinking()
     }
 
-    /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
-    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) {
-        let was = std::mem::replace(&mut self.side, side);
-        if was == side {
+    /// Step aside, or come back. `stays`: who does not leave with the others. `from`: where along the bar the pointer is,
+    /// if it is on this screen.
+    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, stays: Vec<Island>, from: Option<f32>) {
+        if self.side == side && self.stays == stays {
             return;
         }
-        if side.shows(Island::Pill) {
-            let alone = side == Side::Pill;
-            self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
+        let (was, stayed) = (std::mem::replace(&mut self.side, side), std::mem::replace(&mut self.stays, stays));
+        let shown = |i: Island| was.shows(i) || stayed.contains(&i);
+        if self.shows(Island::Pill) {
+            // With others around it, it has its place in the row, or it might lie on one of them.
+            let alone = side == Side::Pill && self.stays.is_empty();
+            self.unseen |= !shown(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        let time = self.carry(st, motion, from, |i| Some(self.shows(i)).filter(|on| *on != shown(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -1319,6 +1345,12 @@ impl Overlay {
         if std::mem::replace(&mut self.spared, w) != w {
             self.mask(st);
         }
+    }
+    /// Would an island that stays lie over the buttons of a window there?
+    pub fn in_the_way(&self, st: &State, i: Island) -> bool {
+        // A pill that is out alone is somewhere else, and would come and go by turns.
+        let place = || if self.alone && i == Island::Pill { self.resting_island(st, i) } else { self.island(i) };
+        self.spared > 0 && place().is_some_and(|r| over_buttons(px(r, self.scale), self.m.w as f32, self.m.scale))
     }
     /// Is this point of the desktop in a corner that was left? A bar that is out has all of its edge.
     pub fn spares(&self, (x, y): (i32, i32)) -> bool {
@@ -1393,7 +1425,7 @@ impl Overlay {
         let (b, at) = (&f.picture, f.at);
         let time = motion.flight();
         let k = self.scale;
-        let pill = self.surface(Slot::Bar(Island::Pill)).filter(|s| !time.is_zero() && self.side.shows(Island::Pill) && matches!(s.what, What::Island(_)))?.rect;
+        let pill = self.surface(Slot::Bar(Island::Pill)).filter(|s| !time.is_zero() && self.shows(Island::Pill) && matches!(s.what, What::Island(_)))?.rect;
         let place = views::bar::shot_place(st)?;
         let to = px(if st.rtl { place.mirror(pill.w) } else { place }.offset(pill.x, pill.y), k);
         // As large as the pointer can hold, and all of it on the screen.
@@ -1408,7 +1440,7 @@ impl Overlay {
     }
     /// Something has landed in an island: it gives way for a moment.
     pub fn land(&self, i: Island, motion: Motion) {
-        if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.side.shows(i)) {
+        if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.shows(i)) {
             let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
         }
     }
@@ -1615,6 +1647,8 @@ mod tests {
         assert_eq!([1.0, 1.25, 1.5, 2.0].map(|k| buttons(Edge::Top, k, 3840)), [138, 173, 207, 276]);
         assert_eq!(buttons(Edge::Top, 2.0, 200), 200);
         assert_eq!(buttons(Edge::Right, 1.5, 2160), 72, "an upright bar only leaves their height");
+        let over = |x, y| over_buttons(rect(x, y, 200.0, 69.0), 3840.0, 1.5);
+        assert!(over(3628.0, 12.0) && !over(3400.0, 12.0) && !over(3628.0, 72.0));
     }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {

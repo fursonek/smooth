@@ -334,6 +334,9 @@ reaches it), whether the pointer called it back, whether something of it is open
   rest of the bar follows.
 - Told to show nothing at rest, the pill is not in the row at all (`State::pill_away`). It comes over the edge like one that comes out alone,
   once its neighbours have begun to make room, and a panel that grows out of it brings it back for as long as it is open.
+- Islands can be told to stay (`bar.stay`). They keep their places in the row and count as something in the middle of the screen, so the window
+  stays too; the pill then comes out at its own place and not in the middle, where it could lie on one of them. Next to something full screen
+  they leave like all the others.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
   The thin line that can be left in its place keeps the window there, though never next to something full screen.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out

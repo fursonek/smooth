@@ -486,6 +486,8 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// Islands that do not leave with the others when the bar hides.
+    pub stay: Vec<Island>,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
     /// A thin line stays at the edge while the bar is hidden.
@@ -615,6 +617,14 @@ impl Bar {
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    /// Let an island stay when the bar hides, or leave with the others again.
+    pub fn toggle_stay(&mut self, i: Island) {
+        let n = self.stay.len();
+        self.stay.retain(|x| *x != i);
+        if self.stay.len() == n {
+            self.stay.push(i);
+        }
     }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
@@ -1149,6 +1159,7 @@ impl Default for Bar {
             edge_glow: true,
             line: false,
             on_alert: false,
+            stay: vec![],
             reserve_space: true,
             distance: 8.0,
             backing: Backing::Off,
@@ -1858,6 +1869,14 @@ mod tests {
         b.all_screens = false;
         assert_eq!(b.bars(&all), [0]);
         assert!(b.bars(&[]).is_empty());
+    }
+    #[test]
+    fn an_island_stays_until_it_is_told_to_leave() {
+        let mut c = Config::parse("[bar]\nstay = ['status', 'cpu']");
+        c.bar.toggle_stay(Island::Status);
+        c.bar.toggle_stay(Island::Pill);
+        assert_eq!((&c.bar.stay[..], Bar::default().stay.len()), (&[Island::Cpu, Island::Pill][..], 0));
+        assert_eq!(Config::parse(&c.text().unwrap()).bar.stay, c.bar.stay);
     }
     #[test]
     fn a_screen_differs_only_where_it_was_told_to() {

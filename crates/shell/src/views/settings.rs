@@ -384,6 +384,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.stay",
             "bar.meters",
             "bar.disk",
             "bar.drive",
@@ -647,6 +648,11 @@ fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
     let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
     l.pick(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items.map(|(name, h)| (name, now == h, set(h))));
 }
+/// Whether the bar hides on any screen.
+fn hides(st: &State) -> bool {
+    let bar = &st.cfg.bar;
+    bar.hide != Hide::Never || st.choice().iter().any(|d| bar.hide_on(&d.key) != Hide::Never)
+}
 fn hiding_note(l: &mut List, now: Hide) {
     match now {
         Hide::Never => {}
@@ -687,7 +693,7 @@ fn bar(l: &mut List) {
         l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
     }
     hiding_note(l, cfg.bar.hide);
-    if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+    if hides(st) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
@@ -825,6 +831,13 @@ fn islands(l: &mut List) {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();
     });
+    if hides(st) {
+        l.section(tr("Stay when the bar hides"));
+        l.note(tr("They only leave for what is full screen."));
+        for i in cfg.bar.islands().filter(|i| *i != Island::Tray || cfg.bar.has_tray()) {
+            l.switch(island_name(i), "", cfg.bar.stay.contains(&i), Act::Set(Rc::new(move |c: &mut Config| c.bar.toggle_stay(i))));
+        }
+    }
     l.section(island_name(Island::Status));
     let symbol = |l: &mut List, name: &str, s: Symbol| {
         let on = cfg.status.shows(s);
