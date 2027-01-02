@@ -19,7 +19,8 @@ pub struct Retries(HashMap<String, Entry>);
 impl Retries {
     /// Whether this key can ever succeed on a retry.
     pub fn retryable(key: &str) -> bool {
-        !key.is_empty() && !key.starts_with("tray:")
+        // The pictures of a jump list come along with it.
+        !key.is_empty() && !["tray:", "jump:"].iter().any(|p| key.starts_with(p))
     }
 
     /// Record a failed load at `now`. Returns when to try again, or `None` when retries are exhausted or not applicable.

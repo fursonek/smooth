@@ -123,7 +123,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(Menu::Desktops) => VIEW | APPS,
-        What::Menu(_) => VIEW,
+        What::Menu(_) => VIEW | ICONS,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,

@@ -448,6 +448,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-jump" => {
+            use os::jump::{Group, Item, Name};
+            let group = |name, items: &[&str]| Group { name, items: items.iter().map(|t| Item::new(t, "")).collect() };
+            st.jumps.clear();
+            st.jump_list.of = "Notes".into();
+            st.jump_list.groups = vec![
+                group(Name::Pinned, &["Groceries"]),
+                group(Name::Own("Recently closed".into()), &["Ideas for the garden", "Trip to the mountains", "A note with a name that is much too long to fit into a menu"]),
+                group(Name::Tasks, &["New note", "New window"]),
+            ];
+            What::Menu(Menu::App("Notes".into()))
+        }
         "menu-recent" => {
             let files = [r"C:\Work\Garden.txt", r"C:\One\Letter.txt", r"C:\Two\Letter.txt"].map(String::from).to_vec();
             st.jumps = vec![smooth_core::jumps::Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }];

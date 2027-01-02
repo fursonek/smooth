@@ -101,6 +101,8 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    /// The jump list for the menu with this number.
+    Jump(u64, Vec<os::jump::Group>),
     /// The last files of the app whose menu was opened.
     Documents(u64, Vec<String>),
     Files(String, Vec<os::files::Hit>),
@@ -415,6 +417,24 @@ pub fn recent(link: &Link) {
 pub fn documents(link: &Link, id: String) {
     let (link, turn) = (link.clone(), DOCUMENTS.next());
     thread("documents", move || link.send(Msg::Documents(turn, os::jumps::recent(&id))));
+}
+/// Look for the jump list under the first of these names that has one. The menu waits for it, but not for long.
+pub fn jump(link: &Link, turn: u64, names: Vec<String>) {
+    const PATIENCE: Duration = Duration::from_millis(400);
+    let (link, late) = (link.clone(), link.clone());
+    let (to, from) = channel();
+    thread("jump list", move || {
+        let groups = os::jump::list(&names);
+        if to.send(groups.clone()).is_err() {
+            return;
+        }
+        for (g, group) in groups.iter().enumerate() {
+            for (i, item) in group.items.iter().enumerate() {
+                late.send(Msg::Icon(crate::jump::picture(turn, g, i), os::jump::icon(item)));
+            }
+        }
+    });
+    thread("jump", move || link.send(Msg::Jump(turn, from.recv_timeout(PATIENCE).unwrap_or_default())));
 }
 /// Without this one, and with the next in its place.
 pub fn forget_recent(link: &Link, path: String) {

@@ -253,6 +253,8 @@ pub enum Act {
     Admin(String),
     /// Something the app itself offers in its menu: a program and what it is given.
     Jump(String, String),
+    /// An entry of the jump list in the menu: its group and its place there.
+    Listed(usize, usize),
     /// A file, to be opened by the app whose menu it was in.
     Document(String, String),
     NewWindow(String),
@@ -648,6 +650,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
+    /// The same with pictures, as Windows shows it. It comes first.
+    pub jump_list: crate::jump::Jump,
     /// It runs without a window, but with an icon in the notification area.
     pub in_tray: bool,
     pub order: Vec<String>,
@@ -874,6 +878,7 @@ impl State {
             agents: None,
             tasks: vec![],
             jumps: vec![],
+            jump_list: Default::default(),
             in_tray: false,
             order: vec![],
             taskbar_pins: vec![],

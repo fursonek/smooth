@@ -128,6 +128,7 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        self.waiting_jump = None;
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
         if chosen {
@@ -151,7 +152,9 @@ impl App {
                         }
                     }
                 }
-                self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
+                if !self.wait_for_jump(&m, at.monitor, point.0, point.1) {
+                    self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
+                }
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -201,6 +204,7 @@ impl App {
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
+            Act::Listed(group, item) => self.listed(group, item, at),
             Act::Jump(exe, args) => {
                 self.expect();
                 self.close(false);

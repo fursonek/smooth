@@ -424,25 +424,32 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(p) = bare(id, px, light) {
         return Some(image::trim(p));
     }
-    unsafe {
-        let it = item(id).ok()?;
-        let own = match drawn(&it, px, false) {
-            // Shortcuts to an address do this. Many games have one.
-            Err(e) if e.code() == E_NOINTERFACE => {
-                let id = id.to_string();
-                apart(move || drawn(&item(&id).ok()?, px, true).ok()?).flatten()
-            }
-            p => p.ok().flatten(),
-        };
-        if let Some(p) = own {
+    let it = item(id).ok()?;
+    let own = match drawn(&it, px, false) {
+        // Shortcuts to an address do this. Many games have one.
+        Err(e) if e.code() == E_NOINTERFACE => {
+            let id = id.to_string();
+            apart(move || drawn(&item(&id).ok()?, px, true).ok()?).flatten()
+        }
+        p => p.ok().flatten(),
+    };
+    if let Some(p) = own {
+        return Some(image::trim(p));
+    }
+    // A stale icon location on a shortcut can leave only the generic shell picture.
+    if Path::new(id).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
+        if let Some(p) = target_icon(&it, px) {
             return Some(image::trim(p));
         }
-        // A stale icon location on a shortcut can leave only the generic shell picture.
-        if Path::new(id).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
-            if let Some(p) = target_icon(&it, px) {
-                return Some(image::trim(p));
-            }
-        }
+    }
+    usual(&it, px)
+}
+/// The same for something that is no app or file of its own, such as a line in a jump list.
+pub(crate) fn icon_of(it: &IShellItem, px: i32) -> Option<Pixels> {
+    drawn(it, px, false).ok().flatten().map(image::trim).or_else(|| usual(it, px))
+}
+fn usual(it: &IShellItem, px: i32) -> Option<Pixels> {
+    unsafe {
         let f: IShellItemImageFactory = it.cast().ok()?;
         let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY).ok()?;
         let p = image::from_hbitmap(b);
