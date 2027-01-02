@@ -159,7 +159,7 @@ impl App {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
-            Act::Toggle(What::Start) if self.st.cfg.search.windows_start => {
+            Act::Toggle(What::Start) if uses_windows_start(self.st.cfg.search.windows_start, self.st.cfg.general.win_key) => {
                 self.close(false);
                 taskbar::open_start();
             }
@@ -1153,9 +1153,21 @@ impl App {
     }
 }
 
+/// Whether clicking the Start button on the bar should open the Windows Start menu.
+fn uses_windows_start(windows_start: bool, win_key: bool) -> bool {
+    windows_start || !win_key
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{after, named};
+    use super::{after, named, uses_windows_start};
+    #[test]
+    fn start_button_follows_windows_key_setting() {
+        assert!(!uses_windows_start(false, true));
+        assert!(uses_windows_start(true, true));
+        assert!(uses_windows_start(false, false));
+        assert!(uses_windows_start(true, false));
+    }
     #[test]
     fn a_click_goes_to_another_window() {
         assert_eq!(after(&[1, 2, 3], 1), 3, "the one at the back");
