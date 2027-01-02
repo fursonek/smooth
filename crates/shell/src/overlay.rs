@@ -531,7 +531,7 @@ impl Overlay {
             j.glass.style(&self.style, &st.pal)?;
         }
         // What still flows does so in the new look from the next time on.
-        self.freeze()?;
+        self.freeze(st)?;
         self.target = None;
         if let Some((l, _)) = self.line.take() {
             self.bars.Children()?.Remove(&l.visual)?;
@@ -564,7 +564,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
+        let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::pill_h(st)) * self.scale).round() as i32);
         (r.left, r.top, r.right, r.bottom)
     }
     pub fn forget_strip(&mut self) {
@@ -627,7 +627,7 @@ impl Overlay {
         // Islands that are leaving stay as they are.
         if self.side != Side::Gone || st.cfg.bar.backing == Backing::Off {
             self.united = whole;
-            self.dress(if first { Duration::ZERO } else { time })?;
+            self.dress(st, if first { Duration::ZERO } else { time })?;
         }
         Ok(())
     }
@@ -746,7 +746,7 @@ impl Overlay {
     /// Begin and end what flows: what is held flows together with what it is joined to or touches, and comes off it again.
     fn flow(&mut self, st: &State, motion: Motion, pieces: &[Vec<Island>], held: &[Island], jump: bool) -> Result<()> {
         if jump || self.side != Side::Here || self.whole(st) {
-            return self.freeze();
+            return self.freeze(st);
         }
         let touch = |a: &[Island], b: &[Island]| a.iter().any(|i| b.contains(i));
         let rest = pieces.iter().find(|p| p.len() > held.len() && touch(p, held)).map(|p| p.iter().copied().filter(|i| !held.contains(i)).collect::<Vec<_>>());
@@ -822,14 +822,14 @@ impl Overlay {
         Ok(f.who)
     }
     /// Nothing flows any more, at once.
-    fn freeze(&mut self) -> Result<()> {
+    fn freeze(&mut self, st: &State) -> Result<()> {
         if self.flows.is_empty() {
             return Ok(());
         }
         while !self.flows.is_empty() {
             self.dry(0)?;
         }
-        self.dress(Duration::ZERO)
+        self.dress(st, Duration::ZERO)
     }
     /// What is under all that flows comes first, then what is in it, then its rim.
     fn stack(&self) -> Result<()> {
@@ -866,7 +866,7 @@ impl Overlay {
         Ok(())
     }
     /// Who has glass of its own, who only a body, and who lies on something else.
-    fn dress(&self, time: Duration) -> Result<()> {
+    fn dress(&self, st: &State, time: Duration) -> Result<()> {
         // `None`: nothing flows around them.
         let flowing = |who: &[Island]| {
             let has = |a: &[Island]| who.iter().all(|i| a.contains(i));
@@ -881,7 +881,7 @@ impl Overlay {
         }
         for (i, s) in &self.bar {
             // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
-            let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && !self.on_pointer.contains(i);
+            let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::pill_h(st) && !self.on_pointer.contains(i);
             let (joined, flow) = (self.joints.iter().any(|j| j.who.contains(i)), flowing(&[*i]));
             // What was held still covers the others while they make room for it.
             let lands = self.flows.iter().any(|f| matches!(&f.what, Flows::With { with, open: false, one: true, .. } if with.contains(i)));
@@ -894,7 +894,7 @@ impl Overlay {
         Ok(())
     }
     /// Draw what flows the way it is now.
-    fn stream(&mut self, now: Instant) -> Result<()> {
+    fn stream(&mut self, st: &State, now: Instant) -> Result<()> {
         self.streams = false;
         let upright = self.edge.upright();
         let turn = |r: Rect| if upright { rect(r.y, r.x, r.h, r.w) } else { r };
@@ -937,7 +937,7 @@ impl Overlay {
         for n in done.into_iter().rev() {
             self.dry(n)?;
         }
-        self.dress(Duration::ZERO)
+        self.dress(st, Duration::ZERO)
     }
     /// Does it need to be asked for every picture on the screen?
     pub fn flowing(&self) -> bool {
@@ -1034,7 +1034,7 @@ impl Overlay {
         self.depth = layout::strip(st);
         if self.whole(st) {
             let (x, y) = edge.inward(-layout::sink(st));
-            for (_, r) in places.iter_mut().filter(|p| !held.contains(&p.0) && (edge.upright() || p.1.h <= views::bar::PILL_H)) {
+            for (_, r) in places.iter_mut().filter(|p| !held.contains(&p.0) && (edge.upright() || p.1.h <= views::bar::pill_h(st))) {
                 *r = r.offset(x, y);
             }
         }
@@ -1572,7 +1572,7 @@ impl Overlay {
         if i == Island::Pill && self.edge.upright() {
             // All of its place in the column, or the pill would lie down and get up again under a pointer that is still.
             let half = views::bar::pill_slot(st, &self.gfx.shared) / 2.0;
-            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
+            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::pill_h(st));
         }
         if from < margin {
             from = 0.0;
@@ -1667,7 +1667,7 @@ impl Overlay {
                 }
                 // Out in the corner it is the button next to it that is meant.
                 let ((at, _), (len, deep)) = (self.edge.turn((x - page.x, y - page.y)), self.edge.turn((page.w, page.h)));
-                let inside = if self.edge.upright() { deep.min(views::bar::PILL_H) } else { deep } / 2.0;
+                let inside = if self.edge.upright() { deep.min(views::bar::pill_h(st)) } else { deep } / 2.0;
                 let at = if (0.0..len).contains(&at) { at } else { at.clamp(inside, (len - inside).max(inside)) };
                 let r = self.edge.place((f.rect.w, f.rect.h), Seat { at, off: inside, ..Default::default() });
                 Some((r.x, r.y))
@@ -1755,7 +1755,7 @@ impl Overlay {
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
     /// is deeper than all others.
     fn away(&self, st: &State, r: Rect, pull: f32, scale: f32) -> Away {
-        let far = if self.edge.upright() { r.w.max(views::bar::PILL_H) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
+        let far = if self.edge.upright() { r.w.max(views::bar::pill_h(st)) + 22.0 } else { 68.0 } + st.cfg.bar.distance;
         let ((x, y), (dx, dy)) = (self.edge.inward(-far * self.scale), self.edge.turn((pull, 0.0)));
         Away { x: x + dx, y: y + dy, scale }
     }
@@ -1805,7 +1805,7 @@ impl Overlay {
         if was == side {
             return;
         }
-        let _ = self.freeze();
+        let _ = self.freeze(st);
         if side.shows(Island::Pill) {
             let alone = side == Side::Pill;
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
@@ -2018,9 +2018,9 @@ impl Overlay {
         }
     }
     /// Finish what was scheduled. Returns when to look again.
-    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick(&mut self, st: &State, now: Instant) -> Option<Instant> {
         if !self.flows.is_empty() {
-            let _ = self.stream(now);
+            let _ = self.stream(st, now);
         }
         let mut next: Option<Instant> = None;
         let mut soon = |t: Option<Instant>| {
@@ -2309,14 +2309,14 @@ pub(crate) mod tests {
                     o.refresh(st, motion, &shown, views::topic::ALL).unwrap();
                     let start = Instant::now();
                     while start.elapsed() < Duration::from_millis(40) {
-                        o.tick(Instant::now());
+                        o.tick(st, Instant::now());
                         frame();
                     }
                 };
-                let settle = |o: &mut Overlay| {
+                let settle = |o: &mut Overlay, st: &State| {
                     let start = Instant::now();
                     while o.flowing() {
-                        o.tick(Instant::now());
+                        o.tick(st, Instant::now());
                         frame();
                         assert!(start.elapsed() < Duration::from_secs(4), "it never comes to rest");
                     }
@@ -2330,18 +2330,18 @@ pub(crate) mod tests {
                 show(o, st, Some((Memory, at + 14.0)));
                 show(o, st, Some((Memory, at + 26.0)));
                 // Held still, nothing is drawn any more, and it stays as it is.
-                settle(o);
+                settle(o, st);
                 assert!(matches!(&o.flows[..], [Flow { what: Flows::With { open: true, .. }, .. }]) && !dress(o, Memory) && dress(o, Cpu));
                 st.cfg.bar.part(&[Memory], true);
                 show(o, st, Some((Memory, at + 32.0)));
                 assert!(o.flows.len() == 2 && o.flowing() && o.joints.is_empty());
                 show(o, st, Some((Memory, at + 32.0)));
-                settle(o);
+                settle(o, st);
                 // What it came off has swung back, and it touches the next one by now.
                 assert!(matches!(&o.flows[..], [Flow { what: Flows::With { one: false, .. }, .. }]) && !dress(o, Cpu) && dress(o, Status));
                 let place = o.seat(o.island(Status).unwrap()).at - 8.0 - o.seat(o.island(Memory).unwrap()).len / 2.0;
                 show(o, st, Some((Memory, place)));
-                settle(o);
+                settle(o, st);
                 assert!(o.flows.is_empty() && !dress(o, Memory) && !dress(o, Cpu) && !dress(o, Status));
                 // Into the next one, and let go there.
                 let to = o.seat(o.island(Status).unwrap());
@@ -2355,12 +2355,12 @@ pub(crate) mod tests {
                 assert_eq!(o.flows.len(), 1);
                 show(o, st, Some((Memory, to.at - len / 2.0 - 8.0)));
                 assert!(matches!(&o.flows[..], [Flow { what: Flows::Drop { .. }, .. }, Flow { what: Flows::Drop { .. }, .. }]));
-                settle(o);
+                settle(o, st);
                 // Let go while they touch, but beside it.
                 show(o, st, Some((Memory, to.at - len / 2.0 + 10.0)));
                 show(o, st, None);
                 assert!(!dress(o, Memory) || !o.flows.is_empty());
-                settle(o);
+                settle(o, st);
                 assert!(o.flows.is_empty() && o.joints.is_empty() && !dress(o, Memory) && !dress(o, Status));
                 let to = o.seat(o.island(Status).unwrap());
                 show(o, st, Some((Memory, to.at - len / 2.0 + 20.0)));
@@ -2368,7 +2368,7 @@ pub(crate) mod tests {
                 show(o, st, Some((Memory, to.at - len / 2.0 + 34.0)));
                 assert!(o.flows.len() == 1 && dress(o, Status) && !dress(o, Memory));
                 show(o, st, None);
-                settle(o);
+                settle(o, st);
                 show(o, st, None);
                 assert!(o.flows.is_empty() && o.joints.len() == 1 && dress(o, Memory) && dress(o, Status) && !dress(o, Cpu));
                 // Hidden in the middle of it, nothing is left over.
@@ -2466,7 +2466,7 @@ pub(crate) mod tests {
             st.volume_until = Some(Instant::now() + Duration::from_secs(60));
             let place = |all: &[(Island, Rect)], i: Island| all.iter().find(|p| p.0 == i).map(|p| p.1).unwrap();
             let free = arrange(&st, &sh, &mut ctx, None, None);
-            assert!(st.pill_lies(0) && place(&free, Island::Pill).w > views::bar::PILL_H, "it has room");
+            assert!(st.pill_lies(0) && place(&free, Island::Pill).w > views::bar::pill_h(&st), "it has room");
             for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
                 let open = Panel { what, monitor: 0, from: place(&free, i) };
                 let now = arrange(&st, &sh, &mut ctx, Some(&open), None);

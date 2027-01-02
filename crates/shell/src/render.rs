@@ -927,7 +927,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 }
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !one.iter().any(|p| p.0.contains(i)) && (!whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H) {
+                    if !one.iter().any(|p| p.0.contains(i)) && (!whole || edge.turn((r.w, r.h)).1 > views::bar::pill_h(st)) {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);
