@@ -97,6 +97,8 @@ pub fn follow_room(window: Sides, old: Sides, new: Sides, most: i32) -> Option<S
 pub struct Item<K> {
     pub kind: K,
     pub w: f32,
+    /// Right behind the one before it in its row, without a gap: both are on one piece of glass.
+    pub near: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,76 +106,103 @@ pub struct Placed<K> {
     pub kind: K,
     pub x: f32,
     pub w: f32,
+    pub near: bool,
 }
 
 /// The three rows of a bar, from left to right: one at each end, and one in the middle of the screen, which steps aside
 /// only when one of the others needs the room. When nothing helps they are one long row, and never lie on each other.
-pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+/// `margin` says how far an island of that kind stays from the edge at the ends of the bar.
+pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: impl Fn(K) -> f32) -> Vec<Placed<K>> {
     // Each with the gap behind it.
-    let [left, middle, right] = parts.map(|v| v.iter().map(|i| i.w + gap).sum::<f32>());
+    let behind = |v: &[Item<K>], n: usize| if v.get(n + 1).is_some_and(|i| i.near) { 0.0 } else { gap };
+    let [left, middle, right] = parts.map(|v| (0..v.len()).map(|n| v[n].w + behind(v, n)).sum::<f32>());
     let centred = |w: f32| ((width - w + gap) / 2.0).round();
-    let (from, to) = (margin + left, (width - margin + gap - right).floor());
+    let first = parts.iter().find_map(|p| p.first()).map_or(0.0, |i| margin(i.kind));
+    let last = parts.iter().rev().find_map(|p| p.last()).map_or(0.0, |i| margin(i.kind));
+    let (from, to) = (first + left, (width - last + gap - right).floor());
     let starts = if from + middle <= to {
-        [margin, centred(middle).min(to - middle).max(from), to]
+        [first, centred(middle).min(to - middle).max(from), to]
     } else {
         let x = centred(left + middle + right);
         [x, x + left, x + left + middle]
     };
     let mut out = Vec::with_capacity(parts.iter().map(|p| p.len()).sum());
     for (v, mut x) in parts.into_iter().zip(starts) {
-        for i in v {
-            out.push(Placed { kind: i.kind, x, w: i.w });
-            x += i.w + gap;
+        for (n, i) in v.iter().enumerate() {
+            out.push(Placed { kind: i.kind, x, w: i.w, near: n > 0 && i.near });
+            x += i.w + behind(v, n);
         }
     }
     out
 }
 
-/// Where a dragged island belongs, held with its middle at `x`: of all the places it could have, the one closest to
-/// that. `parts` are the rows without it, `now` is where it was, and so is the answer: which row, and which number in it.
-/// What the bar looks like in the meantime plays no part, so nothing can jump to and fro.
-pub fn drop_at<K: Copy>(parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usize, usize), width: f32, gap: f32, margin: f32) -> (usize, usize) {
+/// Where a dragged island belongs, held with its middle at `x`. It passes another one only once it is past all of that, or
+/// it could never be let go on it. Between two of them it is the place closest to `x`: in one row or in the next. `parts` are
+/// the rows without it and `seen` where they are now, `now` is where it was, and so is the answer: which row, and which
+/// number in it.
+pub fn drop_at<K: Copy>(parts: [&[Item<K>]; 3], seen: &[Placed<K>], held: Item<K>, x: f32, now: (usize, usize), width: f32, gap: f32, margin: impl Fn(K) -> f32) -> (usize, usize) {
+    if seen.iter().any(|p| (p.x..p.x + p.w).contains(&x)) {
+        return now;
+    }
+    let passed = seen.iter().filter(|p| p.x + p.w <= x).count();
     let away = |(z, n): (usize, usize)| {
         let mut all = parts.map(<[_]>::to_vec);
         all[z].insert(n, held);
         let before: usize = all[..z].iter().map(Vec::len).sum();
-        let p = rows([&all[0], &all[1], &all[2]], width, gap, margin)[before + n];
+        let p = rows([&all[0], &all[1], &all[2]], width, gap, &margin)[before + n];
         (p.x + p.w / 2.0 - x).abs()
     };
-    let places = (0..3).flat_map(|z| (0..=parts[z].len()).map(move |n| (z, n)));
+    let before = |z: usize| parts[..z].iter().map(|p| p.len()).sum::<usize>();
+    let places = (0..3).flat_map(|z| (0..=parts[z].len()).map(move |n| (z, n))).filter(|(z, n)| before(*z) + n == passed);
     // On a full bar the end of one row and the beginning of the next are the same place.
     let least = |p: &(usize, usize)| away(*p) - if *p == now { 1.0 } else { 0.0 };
     places.min_by(|a, b| least(a).total_cmp(&least(b))).unwrap_or(now)
 }
 
+/// How far an island is pulled out of what it is one piece with when it comes off.
+pub const TEAR: f32 = 20.0;
+/// How far apart two that touch without being one piece are when they let go of each other. Less than the gap between two
+/// islands, or one in its place would hang on its neighbours.
+pub const CLING: f32 = 6.0;
+/// Whether one on the pointer is so far inside another one that they can become one piece: from where to where each of them
+/// is. Right after it came off, one that lies on the next one already is not that far.
+pub fn sinks(held: (f32, f32), other: (f32, f32)) -> bool {
+    let enough = (0.8 * (held.1 - held.0).min(other.1 - other.0)).min(30.0);
+    held.1.min(other.1) - held.0.max(other.0) > enough
+}
+
 /// One island of a bar takes a different width, and those it would touch make room. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
-pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: impl Fn(K) -> f32) -> Vec<Placed<K>> {
     let Some(p) = row.iter().find(|p| p.kind == who) else { return row.to_vec() };
-    let last = (width - margin - w).max(margin);
-    make_room(row, Placed { x: (p.x + (p.w - w) * hold).round().clamp(margin, last), w, ..*p }, width, gap, margin)
+    let edge = margin(who);
+    let last = (width - edge - w).max(edge);
+    make_room(row, Placed { x: (p.x + (p.w - w) * hold).round().clamp(edge, last), w, ..*p }, width, gap, margin)
 }
 
 /// One island of a bar is somewhere else now, or larger, and the others give way as far as it touches them.
-pub fn make_room<K: Copy + PartialEq>(row: &[Placed<K>], new: Placed<K>, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+pub fn make_room<K: Copy + PartialEq>(row: &[Placed<K>], new: Placed<K>, width: f32, gap: f32, margin: impl Fn(K) -> f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == new.kind) else { return row.to_vec() };
+    // It keeps its distance from its neighbours, also from those it was one piece with.
+    let new = Placed { near: false, ..new };
+    let behind = |n: usize| if n != at + 1 && n != at && row.get(n).is_some_and(|p| p.near) { 0.0 } else { gap };
     let mut out = vec![new];
     let mut x = new.x;
-    for p in row[..at].iter().rev() {
-        x = (x - gap - p.w).min(p.x);
-        if x < margin {
+    for (n, p) in row[..at].iter().enumerate().rev() {
+        x = (x - behind(n + 1) - p.w).min(p.x);
+        if x < margin(p.kind) {
             break;
         }
         out.insert(0, Placed { x, ..*p });
     }
     let mut x = new.x + new.w + gap;
-    for p in &row[at + 1..] {
+    for (n, p) in row.iter().enumerate().skip(at + 1) {
         x = x.max(p.x);
-        if x + p.w > width - margin {
+        if x + p.w > width - margin(p.kind) {
             break;
         }
-        out.push(Placed { x, ..*p });
-        x += p.w + gap;
+        out.push(Placed { x, near: p.near && n != at + 1, ..*p });
+        x += p.w + behind(n + 1);
     }
     out
 }
@@ -378,13 +407,13 @@ mod tests {
         assert_eq!(land((2560.0, 1400.0), (-5.0, 900.0), work), work);
     }
     fn it(k: char, w: f32) -> Item<char> {
-        Item { kind: k, w }
+        Item { kind: k, w, near: false }
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)
     }
     fn row(items: &[Item<char>], width: f32) -> Vec<Placed<char>> {
-        rows([&[], items, &[]], width, 8.0, 8.0)
+        rows([&[], items, &[]], width, 8.0, |_| 8.0)
     }
     fn names(p: &[Placed<char>]) -> String {
         p.iter().map(|p| p.kind).collect()
@@ -404,14 +433,14 @@ mod tests {
     #[test]
     fn the_rows_at_the_ends_stay_there() {
         let (l, m, r) = ([it('d', 100.0)], [it('p', 200.0), it('a', 300.0)], [it('t', 60.0), it('s', 140.0)]);
-        let p = rows([&l, &m, &r], 1920.4, 8.0, 8.0);
+        let p = rows([&l, &m, &r], 1920.4, 8.0, |_| 8.0);
         assert_eq!((names(&p).as_str(), p[0].x, p[1].x, p[4].x + p[4].w), ("dpats", 8.0, 706.0, 1912.0));
         // Too little room for the middle to be in the middle: it goes as far aside as it has to.
-        let p = rows([&l, &m, &r], 900.0, 8.0, 8.0);
+        let p = rows([&l, &m, &r], 900.0, 8.0, |_| 8.0);
         assert_eq!((p[0].x, p[1].x, p[3].x, p[2].x + p[2].w), (8.0, 168.0, 684.0, 676.0));
         for w in (300..2000).step_by(7) {
             for parts in [[&l[..], &m, &r], [&l, &m, &[]], [&[], &m, &r], [&m, &[], &l], [&[], &[], &m]] {
-                let p = rows(parts, w as f32, 8.0, 8.0);
+                let p = rows(parts, w as f32, 8.0, |_| 8.0);
                 assert!(p.windows(2).all(|w| w[1].x - w[0].x - w[0].w >= 8.0), "{p:?} on {w}");
                 let all: f32 = p.iter().map(|p| p.w + 8.0).sum::<f32>() + 8.0;
                 assert!(all > w as f32 || p[0].x >= 8.0 && p.iter().all(|p| p.x + p.w <= w as f32 - 8.0), "{p:?} on {w}");
@@ -421,45 +450,94 @@ mod tests {
     #[test]
     fn a_dragged_island_takes_the_place_closest_to_the_hand() {
         let (l, m, r) = ([it('d', 100.0)], [it('p', 200.0), it('a', 300.0)], [it('s', 140.0)]);
-        let at = |held, parts, x, now| drop_at(parts, held, x, now, 1920.0, 8.0, 8.0);
-        let c = |x| at(it('c', 120.0), [&l, &m, &r], x, (1, 2));
-        // From one end of the bar to the other.
-        let mut way: Vec<_> = (0..1920).map(|x| c(x as f32)).collect();
-        way.dedup();
-        assert_eq!(way, [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1)]);
+        // Where the others are while it has that place.
+        let seen = |parts: [&[Item<char>]; 3], held: Item<char>, now: (usize, usize), width: f32| {
+            let mut all = parts.map(<[_]>::to_vec);
+            all[now.0].insert(now.1, held);
+            let mut p = rows([&all[0], &all[1], &all[2]], width, 8.0, |_| 8.0);
+            p.retain(|p| p.kind != held.kind);
+            p
+        };
+        let on = |width: f32, held, parts, x, now| drop_at(parts, &seen(parts, held, now, width), held, x, now, width, 8.0, |_| 8.0);
+        let at = |held, parts, x, now| on(1920.0, held, parts, x, now);
+        // From one end of the bar to the other and back, a narrow one and one that is wider than all it passes.
+        for w in [40.0, 120.0, 500.0] {
+            let mut now = (0, 0);
+            let mut way = vec![now];
+            for x in (0..1920).chain((0..1920).rev()) {
+                now = at(it('c', w), [&l, &m, &r], x as f32, now);
+                // Whoever holds still gets the same answer again.
+                assert_eq!(at(it('c', w), [&l, &m, &r], x as f32, now), now, "{w} at {x}");
+                way.push(now);
+            }
+            way.dedup();
+            let there = [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1)];
+            let mut both = there.into_iter().chain(there.into_iter().rev().skip(1));
+            // A wide one can skip the end of a row, but never goes back and always gets there.
+            assert!(way.contains(&(2, 1)) && way.last() == Some(&(0, 0)) && way.iter().all(|p| both.any(|b| b == *p)), "{w}: {way:?}");
+            assert!(w > 200.0 || way.len() == 13, "{w}: {way:?}");
+        }
+        // Over another one it can be let go there, so that one does not give way yet.
+        let (p, all) = (it('p', 200.0), [it('s', 40.0), it('a', 300.0)]);
+        let s = seen([&[], &all, &[]], p, (1, 0), 1920.0)[0];
+        assert_eq!([s.x - 1.0, s.x + 20.0, s.x + 41.0].map(|x| at(p, [&[], &all, &[]], x, (1, 0))), [(1, 0), (1, 0), (1, 1)]);
         // With nothing at the end yet, it is enough to come closer to that than to the row in the middle.
         assert_eq!(at(it('p', 200.0), [&[], &m[1..], &[]], 350.0, (1, 0)), (0, 0));
         assert_eq!(at(it('p', 200.0), [&[], &m[1..], &[]], 600.0, (1, 0)), (1, 0));
         // What is held at its far end can still be pushed into the corner of a narrow screen.
-        let wide = |x, now| drop_at([&[], &[it('s', 230.0), it('p', 230.0)], &[]], it('a', 700.0), x, now, 1366.0, 8.0, 8.0);
-        assert_eq!((wide(445.0, (1, 0)), wide(370.0, (1, 0)), wide(1000.0, (1, 0))), ((1, 0), (0, 0), (2, 0)));
+        let (two, one, other) = ([it('s', 230.0), it('p', 230.0)], [it('d', 400.0)], [it('p', 392.0)]);
+        let wide = |x, now| on(1366.0, it('a', 700.0), [&[], &two, &[]], x, now);
+        assert_eq!((wide(445.0, (1, 0)), wide(370.0, (1, 0)), wide(1016.0, (1, 2))), ((1, 0), (0, 0), (2, 0)));
         // Where two places are the same nobody moves for nothing.
-        let full = |now| drop_at([&[it('d', 400.0)], &[it('p', 392.0)], &[]], it('c', 176.0), 504.0, now, 1000.0, 8.0, 8.0);
+        let full = |now| on(1000.0, it('c', 176.0), [&one, &other, &[]], 504.0, now);
         assert_eq!((full((0, 1)), full((1, 0))), ((0, 1), (1, 0)));
     }
     #[test]
     fn neighbours_step_back_from_the_one_that_grows() {
         let r = row(&[it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1200.0);
-        let p = grow(&r, 'p', 400.0, 0.5, 1200.0, 8.0, 8.0);
+        let p = grow(&r, 'p', 400.0, 0.5, 1200.0, 8.0, |_| 8.0);
         assert!(even(&p) && p.len() == 3);
         assert_eq!(p[1].x + 200.0, r[1].x + 100.0, "it stays over the same place");
         // The one at the end grows outwards and nobody has to move.
-        let p = grow(&r, 's', 300.0, 1.0, 1200.0, 8.0, 8.0);
+        let p = grow(&r, 's', 300.0, 1.0, 1200.0, 8.0, |_| 8.0);
         assert_eq!((p[0].x + p[0].w, p[1], p[2]), (r[0].x + r[0].w, r[1], r[2]));
     }
     #[test]
     fn a_panel_at_one_end_leaves_the_others_alone_until_it_touches_them() {
-        let r = rows([&[it('d', 100.0)], &[it('p', 200.0)], &[it('t', 60.0), it('s', 140.0)]], 1920.0, 8.0, 8.0);
-        let p = grow(&r, 's', 400.0, 1.0, 1920.0, 8.0, 8.0);
+        let r = rows([&[it('d', 100.0)], &[it('p', 200.0)], &[it('t', 60.0), it('s', 140.0)]], 1920.0, 8.0, |_| 8.0);
+        let p = grow(&r, 's', 400.0, 1.0, 1920.0, 8.0, |_| 8.0);
         assert_eq!((&p[..2], p[2].x, p[3].x), (&r[..2], 1444.0, 1512.0));
-        let p = grow(&r, 'd', 1000.0, 0.0, 1920.0, 8.0, 8.0);
+        let p = grow(&r, 'd', 1000.0, 0.0, 1920.0, 8.0, |_| 8.0);
         assert_eq!((p[0].x, p[1].x, &p[2..]), (8.0, 1016.0, &r[2..]));
+    }
+    #[test]
+    fn who_is_joined_stands_right_behind() {
+        let near = |k, w| Item { near: true, ..it(k, w) };
+        let r = rows([&[near('d', 100.0)], &[it('c', 90.0), near('m', 80.0), near('s', 200.0), it('p', 200.0)], &[]], 1200.0, 8.0, |_| 8.0);
+        assert_eq!((r[0].x, r[2].x - r[1].x, r[3].x - r[2].x, r[4].x - r[3].x), (8.0, 90.0, 80.0, 208.0));
+        assert!((r[1].x - (1200.0 - r[4].x - r[4].w)).abs() <= 1.0, "{r:?}");
+        // One of them opens: it leaves the piece, and the others stay together on both sides.
+        let r = rows([&[], &[it('c', 90.0), near('m', 80.0), near('s', 200.0), near('p', 200.0), near('a', 50.0)], &[]], 1900.0, 8.0, |_| 8.0);
+        let p = grow(&r, 's', 400.0, 0.5, 1900.0, 8.0, |_| 8.0);
+        let gaps: Vec<_> = p.windows(2).map(|w| w[1].x - w[0].x - w[0].w).collect();
+        assert_eq!((gaps, names(&p)), (vec![0.0, 8.0, 8.0, 0.0], "cmspa".into()));
+    }
+    #[test]
+    fn who_is_pushed_into_another_one_joins_it() {
+        let at = |x: f32, w: f32| sinks((x, x + w), (100.0, 300.0));
+        assert_eq!([-20.0, 25.0, 35.0, 150.0, 265.0, 275.0].map(|x| at(x, 100.0)), [false, false, true, true, true, false]);
+        // A small one has to be inside almost wholly, and one that covers another one is.
+        assert_eq!([70.0, 90.0, 100.0].map(|x| at(x, 36.0)), [false, false, true]);
+        assert!(sinks((0.0, 500.0), (100.0, 138.0)));
+        // Come off one of two neighbours, it is between them and in neither.
+        let (w, gap) = (120.0, 8.0);
+        assert!(!sinks((TEAR, TEAR + w), (w + gap, w + gap + 200.0)));
     }
     #[test]
     fn what_grows_stays_on_the_screen() {
         let r = row(&[it('w', 100.0), it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1000.0);
-        let p = grow(&r, 's', 400.0, 1.0, 1000.0, 8.0, 8.0);
-        assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
+        let p = grow(&r, 's', 400.0, 1.0, 1000.0, 8.0, |_| 8.0);
+        assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0, near: false });
         assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
         assert_eq!(names(&p), "spa", "the outermost gives way");
     }

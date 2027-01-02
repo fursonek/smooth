@@ -23,6 +23,7 @@ pub mod hush;
 pub mod i18n;
 pub mod icons;
 pub mod ics;
+pub mod joined;
 pub mod jumps;
 pub mod keyboard;
 pub mod layout;
@@ -46,7 +47,7 @@ pub mod tray_refresh;
 pub mod usage;
 pub mod wheel;
 
-pub use smooth_shapes::{color, geom, rect, Rect};
+pub use smooth_shapes::{color, geom, liquid, rect, Rect};
 
 /// The one place the product name lives.
 pub const APP: &str = "Smooth";

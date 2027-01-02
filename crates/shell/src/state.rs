@@ -601,6 +601,8 @@ impl TrayDrag {
 }
 
 pub struct State {
+    /// Transient only. Never save the intermediate positions of a drag.
+    pub status_preview: Option<(smooth_core::config::StatusPart, Vec<smooth_core::config::StatusPart>)>,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     /// The language is read from right to left, and so everything is laid out.
@@ -796,6 +798,8 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// The island the quick settings were last opened from.
+    pub quick_from: Option<Island>,
 }
 
 /// A screen, as the settings list it.
@@ -845,6 +849,7 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            status_preview: None,
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
@@ -975,6 +980,7 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            quick_from: None,
         }
     }
     /// Whether things move, or are where they belong at once.

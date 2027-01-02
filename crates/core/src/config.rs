@@ -227,6 +227,12 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// Pieces of `Status` that have been taken out of it. `Network` is what goes over the line; this is the sign for it.
+    Weather,
+    Connection,
+    Sound,
+    Battery,
+    Clock,
 }
 
 impl Island {
@@ -246,7 +252,25 @@ impl Island {
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
+        Island::Weather,
+        Island::Connection,
+        Island::Sound,
+        Island::Battery,
+        Island::Clock,
     ];
+    /// The pieces the clock and the status can be taken apart into, from left to right.
+    pub const PIECES: [Island; 5] = [Island::Weather, Island::Connection, Island::Sound, Island::Battery, Island::Clock];
+    /// What it shows of the status, if it is a piece of that.
+    pub fn piece(self) -> Option<Symbol> {
+        match self {
+            Island::Weather => Some(Symbol::Weather),
+            Island::Connection => Some(Symbol::Network),
+            Island::Sound => Some(Symbol::Sound),
+            Island::Battery => Some(Symbol::Battery),
+            Island::Clock => Some(Symbol::Clock),
+            _ => None,
+        }
+    }
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
         matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
@@ -476,6 +500,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Those that are one piece of glass with the island before them in their row.
+    pub joined: Vec<Island>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -573,6 +599,18 @@ pub struct OnScreen {
     pub without: Vec<Island>,
 }
 
+/// Take an island out of its group.
+fn without(all: &mut [Vec<Vec<Island>>; 3], i: Island) {
+    for row in all {
+        row.iter_mut().for_each(|g| g.retain(|x| *x != i));
+        row.retain(|g| !g.is_empty());
+    }
+}
+/// The whole group of an island, which is on no row any more.
+fn taken(all: &mut [Vec<Vec<Island>>; 3], i: Island) -> Option<Vec<Island>> {
+    all.iter_mut().find_map(|row| Some(row.iter().position(|g| g.contains(&i))?).map(|n| row.remove(n)))
+}
+
 impl Bar {
     pub const ALL_DRIVES: &'static str = "all";
     /// The drives the disk island is about. One that is not there may come back; until then it is the first.
@@ -622,6 +660,9 @@ impl Bar {
     }
     /// The rows of the bar, in the order in which they are on the screen.
     pub const ZONES: [Zone; 3] = [Zone::Left, Zone::Middle, Zone::Right];
+    fn number(z: Zone) -> usize {
+        Self::ZONES.iter().position(|x| *x == z).unwrap_or(0)
+    }
     pub fn row(&self, z: Zone) -> &Vec<Island> {
         match z {
             Zone::Left => &self.left,
@@ -650,21 +691,129 @@ impl Bar {
         if self.zone(i) == to {
             return;
         }
-        for z in Self::ZONES {
-            self.row_mut(z).retain(|x| *x != i);
+        let mut all = self.groups();
+        without(&mut all, i);
+        if let Some(z) = to {
+            let row = &mut all[Self::number(z)];
+            row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, vec![i]);
         }
-        let Some(z) = to else { return };
-        let row = self.row_mut(z);
-        row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        self.regroup(all);
     }
-    /// Move an island into a row, behind another one there, or to its beginning.
+    /// Move an island with all that is joined to it into a row, behind another one there and what is joined to that, or to
+    /// its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
-        for z in Self::ZONES {
-            self.row_mut(z).retain(|x| *x != i);
+        let mut all = self.groups();
+        let group = taken(&mut all, i).unwrap_or(vec![i]);
+        let row = &mut all[Self::number(to)];
+        let at = after.and_then(|a| row.iter().position(|g| g.contains(&a))).map_or(0, |n| n + 1);
+        row.insert(at, group);
+        self.regroup(all);
+    }
+    /// The rows once more, with the islands that are one piece of glass together.
+    fn groups(&self) -> [Vec<Vec<Island>>; 3] {
+        Self::ZONES.map(|z| {
+            let mut out: Vec<Vec<Island>> = vec![];
+            for i in self.row(z) {
+                match out.last_mut().filter(|_| self.joined.contains(i)) {
+                    Some(g) => g.push(*i),
+                    None => out.push(vec![*i]),
+                }
+            }
+            out
+        })
+    }
+    fn regroup(&mut self, all: [Vec<Vec<Island>>; 3]) {
+        self.joined = all.iter().flatten().flat_map(|g| g.iter().skip(1)).copied().collect();
+        for (z, row) in Self::ZONES.into_iter().zip(all) {
+            *self.row_mut(z) = row.into_iter().flatten().collect();
         }
-        let row = self.row_mut(to);
-        let at = after.and_then(|a| row.iter().position(|x| *x == a)).map_or(0, |n| n + 1);
-        row.insert(at, i);
+    }
+    /// An island and all that is one piece of glass with it, from left to right.
+    pub fn group(&self, i: Island) -> Vec<Island> {
+        self.groups().into_iter().flatten().find(|g| g.contains(&i)).unwrap_or(vec![i])
+    }
+    /// Make an island, with all that is joined to it, one piece of glass with another one: right behind or right before that.
+    pub fn join(&mut self, i: Island, with: Island, behind: bool) {
+        if self.zone(with).is_none() || self.group(i).contains(&with) {
+            return;
+        }
+        let mut all = self.groups();
+        let group = taken(&mut all, i).unwrap_or(vec![i]);
+        if let Some((g, at)) = all.iter_mut().flatten().find_map(|g| g.iter().position(|x| *x == with).map(|at| (g, at + behind as usize))) {
+            g.splice(at..at, group);
+        }
+        self.regroup(all);
+    }
+    /// Take a piece out of the status, but leave it joined to that: right behind or right before it.
+    pub fn loosen(&mut self, piece: Island, behind: bool) {
+        if self.zone(piece).is_none() && piece.piece().is_some() {
+            self.join(piece, Island::Status, behind);
+        }
+    }
+    /// The opposite: what lies beside the status where it would be shown in there is a part of it again.
+    pub fn absorb(&mut self) {
+        let mut all = self.groups();
+        if let Some((g, mut at)) = all.iter_mut().flatten().find_map(|g| g.iter().position(|x| *x == Island::Status).map(|at| (g, at))) {
+            // The clock comes last there.
+            while at > 0 && g[at - 1].piece().is_some_and(|p| p != Symbol::Clock) {
+                at -= 1;
+                g.remove(at);
+            }
+            if g.get(at + 1) == Some(&Island::Clock) {
+                g.remove(at + 1);
+            }
+        }
+        self.regroup(all);
+    }
+    /// Move some that are joined within what they are joined to: right before that one, or to the end.
+    pub fn shift(&mut self, who: &[Island], before: Option<Island>) {
+        let mut all = self.groups();
+        let Some(g) = all.iter_mut().flatten().find(|g| who.iter().all(|i| g.contains(i))) else { return };
+        g.retain(|i| !who.contains(i));
+        let at = before.and_then(|b| g.iter().position(|i| *i == b)).unwrap_or(g.len());
+        g.splice(at..at, who.iter().copied());
+        self.regroup(all);
+    }
+    /// Take some that are joined out of what they are joined to. They stand behind the rest of it, or before it.
+    pub fn part(&mut self, who: &[Island], behind: bool) {
+        let mut all = self.groups();
+        let Some((row, n)) = all.iter_mut().find_map(|r| r.iter().position(|g| who.iter().all(|i| g.contains(i))).map(|n| (r, n))) else { return };
+        row[n].retain(|i| !who.contains(i));
+        if row[n].is_empty() {
+            return;
+        }
+        row.insert(n + behind as usize, who.to_vec());
+        self.regroup(all);
+    }
+    /// Have the islands where they were in another one.
+    pub fn as_in(&mut self, was: &Bar) {
+        (self.order, self.left, self.right, self.joined) = (was.order.clone(), was.left.clone(), was.right.clone(), was.joined.clone());
+    }
+    /// Take a piece out of the status, as an island on its own beside that.
+    pub fn pull(&mut self, piece: Island) {
+        let behind = piece == Island::Clock;
+        self.loosen(piece, behind);
+        let end = self.group(piece);
+        self.shift(&[piece], if behind { None } else { end.into_iter().find(|i| *i != piece) });
+        self.part(&[piece], behind);
+    }
+    /// Are all pieces of the status islands of their own?
+    pub fn in_pieces(&self) -> bool {
+        Island::PIECES.iter().all(|p| self.zone(*p).is_some())
+    }
+    /// Take the status apart, or put it together again.
+    pub fn take_apart(&mut self, on: bool) {
+        for p in Island::PIECES {
+            match on {
+                true if self.zone(p).is_none() => self.pull(p),
+                true => {}
+                false => self.put(p, None),
+            }
+        }
+    }
+    /// The island that shows this: a piece of the status, or the status itself.
+    pub fn home(&self, s: Symbol) -> Island {
+        Island::PIECES.into_iter().find(|p| p.piece() == Some(s) && self.zone(*p).is_some()).unwrap_or(Island::Status)
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
@@ -681,6 +830,9 @@ impl Bar {
             return;
         }
         use Island::*;
+        // Who is still next to the same one stays joined to it.
+        let before = |b: &Bar, i: Island| b.row(b.zone(i)?).windows(2).find(|w| w[1] == i).map(|w| w[0]);
+        let pairs: Vec<_> = self.joined.iter().map(|i| (*i, before(self, *i))).collect();
         let is = |i: &Island| self.zone(*i).is_some();
         let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
         let status = [Tray, Status].into_iter().filter(is);
@@ -692,11 +844,12 @@ impl Bar {
             }
             Layout::Windows => ([Apps].into_iter().filter(is).collect(), [Pill].into_iter().filter(is).collect(), widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
         };
+        self.joined = pairs.into_iter().filter(|(i, was)| was.is_some() && before(self, *i) == *was).map(|p| p.0).collect();
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
-        (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        (self.left, self.order, self.right, self.joined) = (new.left, new.order, new.right, new.joined);
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -709,8 +862,10 @@ impl Bar {
     /// What is pinned needs an island. It starts next to the clock, wherever that is.
     pub fn place_tray(&mut self) {
         if self.zone(Island::Tray).is_none() && self.has_tray() {
+            // Not into the middle of what is one piece.
+            let first = self.group(Island::Status)[0];
             let row = self.row_mut(self.zone(Island::Status).unwrap_or_default());
-            let at = row.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            let at = row.iter().position(|i| *i == first).unwrap_or(0);
             row.insert(at, Island::Tray);
         }
     }
@@ -754,6 +909,8 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        // Nobody can hang on the edge of the screen, and none twice.
+        self.regroup(self.groups());
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
@@ -846,10 +1003,42 @@ impl Bar {
     }
 }
 
+/// A position inside the status, not an island. The three fixed entries
+/// serve as landmarks and are never detached by dragging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StatusPart {
+    Weather,
+    Keyboard,
+    Devices,
+    Privacy,
+    Connection,
+    Sound,
+    Battery,
+    Clock,
+}
+impl StatusPart {
+    pub const ALL: [Self; 8] = [Self::Weather, Self::Keyboard, Self::Devices, Self::Privacy, Self::Connection, Self::Sound, Self::Battery, Self::Clock];
+    pub fn island(self) -> Option<Island> {
+        match self {
+            Self::Weather => Some(Island::Weather),
+            Self::Connection => Some(Island::Connection),
+            Self::Sound => Some(Island::Sound),
+            Self::Battery => Some(Island::Battery),
+            Self::Clock => Some(Island::Clock),
+            _ => None,
+        }
+    }
+    pub fn from_island(i: Island) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.island() == Some(i))
+    }
+}
 /// What the island with the clock shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Status {
+    #[serde(deserialize_with = "known")]
+    pub order: Vec<StatusPart>,
     pub seconds: bool,
     pub date: DateShows,
     /// The date goes below the time.
@@ -908,6 +1097,8 @@ pub struct PillCfg {
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
     pub lyrics: bool,
+    /// As high as the other islands, and not a little higher.
+    pub level: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1140,6 +1331,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            joined: vec![],
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1208,6 +1400,7 @@ impl Default for QuickCfg {
 impl Default for Status {
     fn default() -> Self {
         Self {
+            order: StatusPart::ALL.to_vec(),
             seconds: false,
             date: DateShows::Day,
             two_lines: false,
@@ -1222,7 +1415,7 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false, level: false }
     }
 }
 impl Default for Home {
@@ -1410,6 +1603,13 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        let mut parts = Vec::with_capacity(StatusPart::ALL.len());
+        for &p in self.status.order.iter().chain(StatusPart::ALL.iter()) {
+            if !parts.contains(&p) {
+                parts.push(p);
+            }
+        }
+        self.status.order = parts;
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
@@ -1929,6 +2129,102 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn islands_become_one_piece_and_come_apart_again() {
+        use Island::*;
+        let mut b = Bar { order: vec![Memory, Cpu, Status, Pill, Apps], left: vec![Disk], ..Default::default() };
+        b.join(Memory, Status, false);
+        assert_eq!((&b.order, b.group(Status)), (&vec![Cpu, Memory, Status, Pill, Apps], vec![Memory, Status]));
+        // Whoever is joined comes along, also into another group and another row.
+        b.join(Status, Disk, true);
+        assert_eq!((&b.left, &b.order, &b.joined), (&vec![Disk, Memory, Status], &vec![Cpu, Pill, Apps], &vec![Memory, Status]));
+        b.join(Disk, Status, true);
+        assert_eq!(b.left, [Disk, Memory, Status], "not into itself");
+        b.move_to(Memory, Zone::Middle, Some(Pill));
+        assert_eq!((&b.left, &b.order), (&vec![], &vec![Cpu, Pill, Disk, Memory, Status, Apps]));
+        b.move_to(Cpu, Zone::Middle, Some(Disk));
+        assert_eq!(b.order, [Pill, Disk, Memory, Status, Cpu, Apps], "never into the middle of a piece");
+        // Within it, and out of it on either side, one alone or several.
+        b.shift(&[Memory], None);
+        assert_eq!((&b.order, &b.joined), (&vec![Pill, Disk, Status, Memory, Cpu, Apps], &vec![Status, Memory]));
+        b.shift(&[Status, Memory], Some(Disk));
+        assert_eq!(b.group(Disk), [Status, Memory, Disk]);
+        let was = b.clone();
+        b.part(&[Status, Memory], true);
+        assert_eq!((&b.order, &b.joined), (&vec![Pill, Disk, Status, Memory, Cpu, Apps], &vec![Memory]));
+        b.part(&[Memory], false);
+        assert_eq!((&b.order, &b.joined), (&vec![Pill, Disk, Memory, Status, Cpu, Apps], &vec![]));
+        b.part(&[Disk], true);
+        assert_eq!(b.order, [Pill, Disk, Memory, Status, Cpu, Apps]);
+        b.as_in(&was);
+        assert_eq!(b, was);
+        b.part(&[Status, Memory, Disk], true);
+        assert_eq!(b, was, "nobody is left to come off of");
+        b.part(&[Disk], true);
+        b.part(&[Memory], true);
+        // Switched off, or in another row, it is alone, and the others stay together.
+        b.join(Memory, Status, true);
+        b.join(Cpu, Memory, true);
+        b.put(Status, Some(Zone::Right));
+        assert_eq!((b.group(Cpu), b.group(Status)), (vec![Memory, Cpu], vec![Status]));
+        b.put(Memory, None);
+        assert_eq!((b.group(Cpu), b.joined.len()), (vec![Cpu], 0));
+    }
+    #[test]
+    fn the_status_can_be_taken_apart() {
+        use Island::*;
+        let mut b = Bar { order: vec![Cpu, Status, Pill, Apps], ..Default::default() };
+        b.join(Cpu, Status, false);
+        b.pull(Weather);
+        b.pull(Clock);
+        assert_eq!((&b.order, b.group(Status)), (&vec![Weather, Cpu, Status, Clock, Pill, Apps], vec![Cpu, Status]));
+        assert_eq!((b.home(Symbol::Clock), b.home(Symbol::Weather), b.home(Symbol::Sound)), (Clock, Weather, Status));
+        // Back where it is from it is no island any more. On the other side it is one that is joined.
+        b.join(Weather, Status, false);
+        assert_eq!(b.group(Status), [Cpu, Weather, Status]);
+        b.absorb();
+        assert_eq!((b.zone(Weather), b.home(Symbol::Weather)), (None, Status));
+        b.join(Clock, Status, false);
+        b.absorb();
+        assert_eq!(b.group(Status), [Cpu, Clock, Status]);
+        b.part(&[Clock], true);
+        b.move_to(Clock, Zone::Right, None);
+        // The status comes to its piece, with what is joined to it.
+        b.join(Cpu, Clock, false);
+        b.absorb();
+        assert_eq!((&b.order, &b.right, b.group(Status)), (&vec![Pill, Apps], &vec![Cpu, Status], vec![Cpu, Status]));
+        assert_eq!(b.zone(Clock), None);
+        // Loose, but still in it.
+        for (piece, behind, all) in [(Sound, false, [Cpu, Sound, Status]), (Battery, true, [Cpu, Status, Battery])] {
+            let was = b.clone();
+            b.loosen(piece, behind);
+            assert_eq!((b.group(Status), b.home(piece.piece().unwrap())), (all.to_vec(), piece));
+            b.as_in(&was);
+        }
+        b.take_apart(true);
+        assert!(b.in_pieces());
+        assert_eq!(b.right, [Weather, Connection, Sound, Battery, Cpu, Status, Clock]);
+        b.take_apart(false);
+        assert_eq!((b.right.clone(), b.in_pieces()), (vec![Cpu, Status], false));
+    }
+    #[test]
+    fn who_is_joined_survives_the_file_and_another_layout() {
+        use Island::*;
+        let of = |s: &str| Config::parse(s).bar;
+        let b = of("[bar]\norder = [\"cpu\", \"memory\", \"status\", \"pill\", \"apps\"]\njoined = [\"cpu\", \"memory\", \"memory\", \"disk\", \"status\", \"x\"]\n");
+        assert_eq!(b.joined, [Memory, Status], "the first has nobody before it, and the disks are not there");
+        let c = Config { bar: b.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let mut w = b.clone();
+        w.arrange(Layout::Windows);
+        assert_eq!((&w.right, w.group(Status)), (&vec![Cpu, Memory, Status], vec![Cpu, Memory, Status]));
+        // What is pinned from the tray stands beside the piece, not in it.
+        w.tray_pins = vec!["a".into()];
+        w.place_tray();
+        assert_eq!((&w.right, w.group(Tray)), (&vec![Tray, Cpu, Memory, Status], vec![Tray]));
+        w.reset_layout();
+        assert_eq!((w.joined, w.order), (vec![], [Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai].into()));
     }
     #[test]
     fn one_unknown_entry_does_not_cost_the_list() {

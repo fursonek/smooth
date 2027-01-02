@@ -134,6 +134,13 @@ impl App {
             self.close_menu();
         }
         let done = chosen && brings_nothing(&a);
+        if let Act::Open(What::Quick(_)) | Act::Toggle(What::Quick(_)) = &a {
+            match at.slot {
+                Slot::Bar(i @ (Island::Status | Island::Connection | Island::Sound | Island::Battery)) => self.st.quick_from = Some(i),
+                Slot::Bar(_) | Slot::Menu => self.st.quick_from = None,
+                _ => {}
+            }
+        }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
