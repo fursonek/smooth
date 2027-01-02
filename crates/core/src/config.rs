@@ -942,6 +942,17 @@ impl QuickCfg {
             self.tiles.swap(alike[n], *to);
         }
     }
+    /// Move a tile to the position of another tile of the same size (wide or small).
+    pub fn move_tile(&mut self, from: Tile, to: Tile) {
+        if from == to || from.wide() != to.wide() {
+            return;
+        }
+        let (Some(a), Some(b)) = (self.tiles.iter().position(|t| *t == from), self.tiles.iter().position(|t| *t == to)) else {
+            return;
+        };
+        let tile = self.tiles.remove(a);
+        self.tiles.insert(b, tile);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1542,6 +1553,12 @@ mod tests {
         q.toggle(Focus);
         q.toggle(Cast);
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
+        q.move_tile(Network, Sound);
+        assert_eq!(q.tiles, [Network, Sound, Quiet, Cast]);
+        q.move_tile(Network, Quiet);
+        assert_eq!(q.tiles, [Network, Sound, Quiet, Cast], "wide and small tiles stay apart");
+        q.move_tile(Cast, Quiet);
+        assert_eq!(q.tiles, [Network, Sound, Cast, Quiet]);
     }
     #[test]
     fn a_drive_that_is_gone_can_come_back() {

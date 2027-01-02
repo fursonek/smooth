@@ -6,7 +6,7 @@ use crate::jobs::Msg;
 use crate::layout::GAP;
 use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
 use crate::state::*;
-use crate::surface::{DragIcon, Place, Poke, Pull};
+use crate::surface::{DragIcon, Place, Poke, Pull, QuickGhost};
 use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
@@ -42,6 +42,7 @@ pub enum Grab {
         x: f32,
         y: f32,
         drag: Option<String>,
+        tile: Option<smooth_core::config::Tile>,
         pin: Option<Tile>,
         take: Option<u64>,
     },
@@ -60,6 +61,8 @@ pub enum Grab {
     },
     /// A tray icon on the pointer. `State::tray_drag` knows more.
     Tray,
+    /// A Quick Settings tile being dragged to reorder, lifted on its own compositor layer.
+    QuickTile(Slot, QuickGhost),
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
     /// An island being moved, and how far from its middle it is held.
@@ -224,10 +227,35 @@ impl App {
                     self.drag_pin(n, x, y);
                 }
             }
-            Grab::Press { slot, place, x: px, y: py, drag, button, .. } => {
+            Grab::Press { slot, place, x: px, y: py, drag, tile, button, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
                     return;
+                }
+                if let Some(t) = *tile {
+                    if far > APP_DRAG && matches!(self.panel(), Some(What::Quick(Quick::Main))) {
+                        let (slot, place, px, py) = (*slot, *place, *px, *py);
+                        let tile_rect = self.screens[n].surface(slot).and_then(|s| s.page.out.quick_tiles.iter().find(|(k, _)| *k == t).map(|(_, r)| *r).or_else(|| s.page.place(place)));
+                        let ghost = tile_rect.and_then(|r| {
+                            let s = self.screens[n].surface(slot)?;
+                            let grip = (px - s.rect.x - r.x, py - s.rect.y - r.y);
+                            self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.quick_ghost(cx, t, r, grip)).and_then(Result::ok)
+                        });
+                        let Some(ghost) = ghost else { return };
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.point(n, None);
+                        self.st.quick_drag = Some(t);
+                        let scale = self.screens[n].scale;
+                        if let Some(s) = self.screens[n].surface(slot) {
+                            ghost.move_to(x - s.rect.x, y - s.rect.y, scale);
+                        }
+                        self.grab = Grab::QuickTile(slot, ghost);
+                        self.dirty |= topic::VIEW;
+                        self.drag_quick_tile(n, slot, x, y);
+                        return;
+                    }
                 }
                 match (slot, drag.clone()) {
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG && !self.st.cfg.bar.locked => {
@@ -292,6 +320,14 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
+            Grab::QuickTile(slot, ghost) => {
+                let slot = *slot;
+                let scale = self.screens[n].scale;
+                if let Some(s) = self.screens[n].surface(slot) {
+                    ghost.move_to(x - s.rect.x, y - s.rect.y, scale);
+                }
+                self.drag_quick_tile(n, slot, x, y);
+            }
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
                 self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
@@ -299,6 +335,19 @@ impl App {
         }
     }
 
+    /// Move the dragged Quick Settings tile onto whichever same-sized tile is under the pointer.
+    fn drag_quick_tile(&mut self, n: usize, slot: Slot, x: f32, y: f32) {
+        let Some(hit_slot_place) = self.screens[n].hit(&self.st, x, y) else { return };
+        let (hit_slot, Some(place)) = hit_slot_place else { return };
+        if hit_slot != slot {
+            return;
+        }
+        let Some(target) = self.screens[n].spot(slot, place).and_then(|(s, _)| s.tile) else { return };
+        let Some(from) = self.st.quick_drag else { return };
+        if target != from && target.wide() == from.wide() {
+            self.set(|c| c.quick.move_tile(from, target));
+        }
+    }
     /// The tray icon on the pointer follows it, and the others make room where it would go.
     fn drag_tray(&mut self) {
         let Some(d) = &self.st.tray_drag else { return };
@@ -759,7 +808,7 @@ impl App {
                     Act::StartTile(tile) => Some(tile.clone()),
                     _ => None,
                 };
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, shift: win::held(VK_SHIFT), x, y, drag, tile: spot.tile, pin, take: spot.take }
             }
         };
     }
@@ -866,6 +915,10 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            Grab::QuickTile(..) => {
+                self.st.quick_drag = None;
+                self.dirty |= topic::VIEW;
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -906,6 +959,10 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
+            Grab::QuickTile(..) => {
+                self.st.quick_drag = None;
+                self.dirty |= topic::VIEW;
+            }
             Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }

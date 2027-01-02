@@ -722,6 +722,8 @@ pub struct State {
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
+    /// Quick Settings tile currently being dragged to reorder.
+    pub quick_drag: Option<smooth_core::config::Tile>,
 
     pub weather: Option<Weather>,
     /// The day whose hours the weather shows.
@@ -925,6 +927,7 @@ impl State {
             bright: None,
             tray: vec![],
             tray_drag: None,
+            quick_drag: None,
             weather: None,
             forecast: 0,
             towns: vec![],
