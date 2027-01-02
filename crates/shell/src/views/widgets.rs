@@ -42,7 +42,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() && st.found.tokens.is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -397,14 +397,14 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     soon.min_by_key(|s| s.0).map(|(s, w)| pair(window_name(&w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
 fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8;
+    let lines = p.cc.is_some() as u8 + trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE
 }
 /// The accounts of the panel by service.
 fn groups(st: &State) -> Vec<Vec<&Plan>> {
     let mut all: Vec<Vec<&Plan>> = vec![];
     for p in plans(st) {
-        match all.iter_mut().find(|g| g[0].maker == p.maker) {
+        match all.iter_mut().find(|g| p.cc.is_none() && g[0].cc.is_none() && g[0].maker == p.maker) {
             Some(g) => g.push(p),
             None => all.push(vec![p]),
         }
@@ -420,12 +420,20 @@ fn group_height(group: &[&Plan]) -> f32 {
     let line = if named(group) { LINE } else { 0.0 };
     26.0 + HEAD + group.iter().map(|p| line + p.windows.len().div_ceil(2) as f32 * PAIR + NEXT).sum::<f32>() - NEXT
 }
+fn card_height(group: &[&Plan], now: i64) -> f32 {
+    if group[0].cc.is_some() {
+        plan_height(group[0], now)
+    } else {
+        group_height(group)
+    }
+}
 fn plans_height(st: &State) -> f32 {
     // The scroll extent and the space reserved by size() must agree. A gap
     // belongs between cards, never after the last one.
     let now = utc(st);
-    let all: Vec<f32> = if st.cfg.ai.grouped { groups(st).iter().map(|g| group_height(g)).collect() } else { plans(st).map(|p| plan_height(p, now)).collect() };
-    all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
+    let all: Vec<f32> = if st.cfg.ai.grouped { groups(st).iter().map(|g| card_height(g, now)).collect() } else { plans(st).map(|p| plan_height(p, now)).collect() };
+    let extra = if st.found.tokens.is_some() { 120.0 + if all.is_empty() { 0.0 } else { GAP } } else { 0.0 };
+    extra + all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -437,7 +445,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() {
+    if plans(st).next().is_none() && st.found.tokens.is_none() {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
@@ -537,11 +545,34 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     let w = ui.p.measure(&p.name, 14.0, 600).min(h.w) + 7.0;
     ui.text(&p.name, h.cut_left(w), 14.0, 600, c.text);
-    if p.name != p.maker {
+    if let Some(cc) = &p.cc {
+        let mut meta = vec!["Codex".to_string()];
+        if !cc.plan.is_empty() {
+            meta.push(cc.plan.clone());
+        }
+        if cc.primary {
+            meta.push(tr("Default account").into());
+        }
+        let status = match cc.status.as_str() {
+            "ok" => tr("Last seen {} ago").replace("{}", &span((now - p.seen).max(1))),
+            "login" => tr("Sign in again in CC Switch").to_string(),
+            "pending" => tr("Refreshing…").to_string(),
+            "manual" => tr("Refresh in the Auth Center").to_string(),
+            _ => tr("No numbers yet").to_string(),
+        };
+        let mut line = q.cut_top(LINE);
+        let w = (ui.p.measure(&status, 12.0, 400) + 4.0).min(line.w);
+        ui.right(&status, line.cut_right(w), 12.0, 400, if p.windows.is_empty() { c.warn } else { c.faint });
+        ui.text(&meta.join(" · "), line, 12.0, 400, c.dim);
+    } else if p.name != p.maker {
         ui.text(&p.maker, h, 12.0, 400, c.faint);
     }
     for w in &p.windows {
         let mut l = q.cut_top(LIMIT);
+        if p.cc.is_some() && (now.saturating_sub(p.seen) > 900 || (w.resets_at != 0 && w.resets_at <= now)) {
+            ui.text(tr("Refreshing…"), l, 13.0, 400, c.faint);
+            continue;
+        }
         let w = w.current(now);
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
@@ -555,7 +586,11 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
-        let name = window_name(&w);
+        let name = match (p.cc.is_some(), w.length) {
+            (true, 18000) if w.label.is_empty() => tr("5 hours").to_string(),
+            (true, 604800 | 2592000) if w.label.is_empty() => plural((w.length / DAY) as u64, "day", "days"),
+            _ => window_name(&w),
+        };
         let long = ui.p.measure(&name, 13.0, 400) + 8.0;
         ui.text(&name, t.cut_left(long), 13.0, 400, c.dim);
         if let Some(m) = w.money(shown) {
@@ -752,13 +787,56 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     ui.out.thumbs.push((w.hwnd, shot));
 }
 
+fn token_card(ui: &mut Ui, r: Rect, week: &crate::cc::Week) {
+    let c = ui.c;
+    ui.card(r);
+    let mut inner = r.inset(14., 10.);
+    let mut title = inner.cut_top(24.);
+    let n = week.days[6].to_string();
+    let mut count = String::new();
+    for (i, ch) in n.chars().enumerate() {
+        if i > 0 && (n.len() - i) % 3 == 0 {
+            count.push(',');
+        }
+        count.push(ch);
+    }
+    let label = tr("Today’s Codex tokens");
+    let hint = if week.partial { " *" } else { "" };
+    ui.right(&format!("{count}{hint}"), title.cut_right(125.), 15., 600, c.text);
+    ui.text(label, title, 13., 600, c.dim);
+    let peak = week.days.iter().max().copied().unwrap_or(1).max(1) as f32;
+    let columns = inner.columns(7, 4.);
+    for (i, mut slot) in columns.into_iter().enumerate() {
+        let n = week.days[i];
+        let value = match n {
+            0..=999 => n.to_string(),
+            1000..=999999 => format!("{:.1}K", n as f64 / 1e3),
+            _ => format!("{:.1}M", n as f64 / 1e6),
+        };
+        let date = week.today.add(i as i64 - 6);
+        let ink = if i == 6 { c.accent } else { c.dim };
+        ui.center(&value, slot.cut_top(19.), 10.5, 500, ink);
+        ui.center(&format!("{}/{}", date.m, date.d), slot.cut_bottom(19.), 10.5, 400, c.faint);
+        let h = (slot.h - 3.) * (n as f32 / peak);
+        ui.p.fill(rect(slot.cx() - 10., slot.bottom() - h.max(2.), 20., h.max(2.)), 2., if n == 0 { c.faint } else { ink });
+    }
+}
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
+        if let Some(week) = &st.found.tokens {
+            token_card(ui, a.cut_top(120.0), week);
+            a.cut_top(GAP);
+        }
         if st.cfg.ai.grouped {
             for g in groups(st) {
-                group(ui, a.cut_top(group_height(&g)), &g);
+                let card = a.cut_top(card_height(&g, utc(st)));
+                if g[0].cc.is_some() {
+                    plan(ui, card, g[0]);
+                } else {
+                    group(ui, card, &g);
+                }
                 a.cut_top(GAP);
             }
             return;

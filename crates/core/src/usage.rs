@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 mod asked;
+mod cc;
+pub use cc::{cc_accounts, Managed};
 mod money;
 mod orca;
 mod saved;
@@ -41,6 +43,7 @@ pub struct Plan {
     pub seen: i64,
     /// How often a limit can still be reset by hand.
     pub spare: u32,
+    pub cc: Option<Managed>,
 }
 
 /// Something worth telling.
@@ -92,8 +95,9 @@ impl Plan {
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
-        let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
-        let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
+        let usable = || self.windows.iter().filter(|w| self.cc.is_none() || (now.saturating_sub(self.seen) <= 900 && (w.resets_at == 0 || w.resets_at > now)));
+        let whole: Vec<_> = usable().filter(|w| w.label.is_empty()).collect();
+        let from = if whole.is_empty() { usable().collect() } else { whole };
         let from = from.into_iter().map(|w| w.current(now));
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
@@ -121,7 +125,7 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Showing> {
             if first {
                 makers.push(&p.maker);
             }
-            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Showing::Bar } else { Showing::Panel })
+            cfg.accounts.get(&p.id).copied().unwrap_or(if p.cc.is_some() || first && makers.len() <= 3 { Showing::Bar } else { Showing::Panel })
         })
         .collect()
 }
@@ -172,7 +176,7 @@ fn length(minutes: Option<f64>) -> i64 {
     secs(minutes.unwrap_or(0.0) * 60.0)
 }
 /// A moment as Unix seconds, or written out: `2026-12-26T17:50:51.000Z`.
-fn moment(v: &Value) -> Option<i64> {
+pub fn moment(v: &Value) -> Option<i64> {
     if let Some(n) = v.as_f64() {
         // Some count in thousandths.
         return Some(secs(if n > 1e11 { n / 1000.0 } else { n }));
@@ -386,6 +390,7 @@ pub fn t3(json: &str) -> Option<Plan> {
         windows,
         balance: None,
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
+        cc: None,
         spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
     })
 }
@@ -423,7 +428,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let balance = Money::read(v, "balance");
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
         let any = !windows.is_empty() || balance.is_some();
-        any.then(|| Plan { id: format!("{from}#{name}"), maker: text("maker").unwrap_or_else(|| name.clone()), name, windows, balance, seen, spare: 0 })
+        any.then(|| Plan { id: format!("{from}#{name}"), maker: text("maker").unwrap_or_else(|| name.clone()), name, windows, balance, seen, spare: 0, cc: None })
     };
     list.iter().filter_map(plan).collect()
 }

@@ -49,6 +49,19 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if has("cc-demo") {
+            let now = crate::views::bar::utc(&st);
+            let demo = serde_json::json!({"version":1,"app":"codex","accounts":[
+                {"id":"000000000000000000000001","name":"Demo A","default":true,"plan":"Plus","seen":now-63,"status":"ok","windows":[{"minutes":300,"used":24,"resets_at":now+12500},{"minutes":10080,"used":17,"resets_at":now+413000}]},
+                {"id":"000000000000000000000002","name":"Demo B","plan":"Pro","seen":now-119,"status":"ok","windows":[{"minutes":300,"used":67,"resets_at":now+5900},{"minutes":10080,"used":42,"resets_at":now+381000}]},
+                {"id":"000000000000000000000003","name":"Demo C","plan":"Plus","seen":now-64,"status":if has("cc-error") {"login"} else {"ok"},"windows":[{"minutes":300,"used":91,"resets_at":now+1100},{"minutes":10080,"used":71,"resets_at":now+110500}]}
+            ]});
+            st.accounts = smooth_core::usage::cc_accounts(&demo.to_string(), now).unwrap_or_default();
+            st.found.tokens = Some(crate::cc::Week { today: st.today(), days: [34001, 85008, 43702, 202506, 129419, 184502, 152423], partial: false });
+            st.cfg.ai.cc_codex = true;
+            st.cfg.ai.codex_tokens = true;
+            st.found.cc = Some((st.accounts.iter().filter(|p| !p.windows.is_empty()).count(), st.accounts.len()));
+        }
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
         }

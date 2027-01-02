@@ -845,7 +845,36 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 (false, both) if quiet || both => (23.5, 2.3, 0.0),
                 _ => (20.0, 3.0, 0.0),
             };
-            let mut all: Vec<_> = on_bar(st).filter(|(p, w)| !w.is_empty() || p.balance.is_some()).map(|(p, w)| (Some(p), w)).collect();
+            // Managed Codex accounts stay separate, including a missing reading.
+            let mut cc_count = 0;
+            for (p, _) in on_bar(st).filter(|(p, _)| p.cc.is_some()) {
+                if cc_count == 0 {
+                    f.x = 7.0;
+                } else {
+                    f.gap(7.0);
+                }
+                cc_count += 1;
+                let reading = p.main(cfg.number, utc(st));
+                f.add(28.0, |ui, r| {
+                    let (label, value, ink, track) = if let Some(w) = reading {
+                        let used = w.used / 100.0;
+                        let value = cfg.shown(used);
+                        let color = if used > 0.8 { load_color(&c, used) } else { c.accent };
+                        (format!("{:.0}", value * 100.0), value, color, load_track(&c, used))
+                    } else {
+                        ("—".to_string(), 0.0, c.faint, c.faint)
+                    };
+                    ui.p.ring(r.cx(), r.cy(), 12.6, 2.5, value, ink, track);
+                    ui.center(&label, r, if label.len() == 3 { 10.0 } else { 11.5 }, 600, c.text);
+                });
+            }
+            let mut all: Vec<_> = on_bar(st).filter(|(p, w)| p.cc.is_none() && (!w.is_empty() || p.balance.is_some())).map(|(p, w)| (Some(p), w)).collect();
+            if cc_count > 0 {
+                f.gap(if all.is_empty() { 7.0 } else { 10.0 });
+                if all.is_empty() {
+                    return;
+                }
+            }
             if cfg.detail == Detail::Rings && !cfg.both {
                 let first: Vec<_> = all.iter().filter_map(|x| x.1.first().cloned()).take(3).collect();
                 all.retain(|x| x.1.is_empty());
@@ -866,7 +895,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             for (i, (p, windows)) in all.iter().enumerate() {
                 let ringed = !windows.is_empty();
                 match i {
-                    0 if quiet && ringed => f.x = edge,
+                    0 if quiet && ringed && cc_count == 0 => f.x = edge,
                     0 => f.gap(if f.down { 3.0 } else { 0.0 }),
                     _ => f.gap(if quiet && ringed { 8.0 } else { 12.0 }),
                 }

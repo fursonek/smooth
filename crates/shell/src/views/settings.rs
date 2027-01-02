@@ -481,7 +481,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Ai => {
+            &["ai.cc_codex", "ai.codex_tokens", "ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"]
+        }
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1220,6 +1222,13 @@ fn ai(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Where the numbers come from"));
+    let cc = match (cfg.ai.cc_codex, st.found.cc) {
+        (false, _) => tr("Nothing is read").to_owned(),
+        (true, None) => tr("Not connected").to_owned(),
+        (true, Some((n, total))) => format!("{} {n} / {total}", tr("Found:")),
+    };
+    l.toggle("CC Switch · Codex", &cc, cfg.ai.cc_codex, |c| c.ai.cc_codex ^= true);
+    l.toggle("Codex · Tokens", tr("Count local sessions across accounts"), cfg.ai.codex_tokens, |c| c.ai.codex_tokens ^= true);
     match st.found.t3 {
         Some(n) => {
             let sub = if cfg.ai.t3 { format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")) } else { tr("Nothing is read").into() };
