@@ -1200,3 +1200,41 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.towns = vec![];
     st
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The mark of a list and the pointer that drags it need room of their own.
+    #[test]
+    fn nothing_is_in_the_margin_beside_a_list() {
+        let easel = crate::ui::tests::Easel::new();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1366.0, h: 600.0 };
+        let lists = "month notes-many start start-small start-large start-list start-folder search clips clips-pictures quick quick-all mixer wifi bluetooth vpn sound tray-pins lyrics player-lyrics widget-apps widget-ai widget-wallpaper power weather update find menu menu-fonts menu-language menu-letters menu-start menu-bar menu-system";
+        let pages = Page::ALL.map(What::Settings);
+        let (mut seen, mut bad) = (0, vec![]);
+        for (name, rtl) in lists.split(' ').chain(["home"]).flat_map(|n| [(n, false), (n, true)]) {
+            let mut st = demo(true, None, None);
+            st.rtl = rtl;
+            st.fonts = (0..90).map(|i| format!("Font {i}")).collect();
+            let mut views = pick(&mut st, name).unwrap_or_else(|| panic!("{name}"));
+            if name == "home" {
+                views.extend(pages.iter().cloned());
+            }
+            for w in views {
+                let size = views::size(&st, &easel.gfx.shared, ctx, &w);
+                let out = easel.draw(&st, ctx, size, |ui| views::draw(ui, &w));
+                for (a, _) in out.body.into_iter().chain(out.day) {
+                    seen += 1;
+                    let m = rect(if rtl { a.x - crate::surface::MARGIN } else { a.right() }, a.y, crate::surface::MARGIN, a.h);
+                    let over = |r: Rect| r.x < m.right() && r.right() > m.x && r.y < m.bottom() && r.bottom() > m.y;
+                    if m.x < 0.0 || m.right() > size.0 {
+                        bad.push(format!("{name} {rtl} {w:?}: {a:?} in {size:?}"));
+                    }
+                    bad.extend(out.spots.iter().filter(|s| over(s.r)).map(|s| format!("{name} {rtl} {w:?}: {} {:?}", s.label, s.r)));
+                }
+            }
+        }
+        assert!(bad.is_empty() && seen > 70, "{seen} lists\n{}", bad.join("\n"));
+    }
+}

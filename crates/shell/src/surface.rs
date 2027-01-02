@@ -45,8 +45,28 @@ fn tile(k: f32) -> f32 {
 }
 /// How long a list goes on after a finger has pushed it, in seconds: by then it has lost two thirds of its speed.
 const PUSHED: f32 = 0.3;
-/// How wide the edge is that a list can be dragged by.
-const GRIP: f32 = 8.0;
+/// The margin beside a list that belongs to its mark, so that the mark covers nothing. No panel leaves less.
+pub const MARGIN: f32 = 7.0;
+/// What stays free above and below the mark, for the round corner of a menu.
+const ENDS: f32 = 6.0;
+const SHORTEST: f32 = 24.0;
+/// The same for a list this high. A very low one has no room to spare.
+fn ends(h: f32) -> f32 {
+    ((h - SHORTEST) / 2.0).clamp(0.0, ENDS)
+}
+/// Where the margin begins beside a list this wide: where lines end.
+fn margin(list: f32, rtl: bool) -> f32 {
+    if rtl {
+        -MARGIN
+    } else {
+        list
+    }
+}
+/// Where the mark begins beside a list this wide, and how wide it is, in pixels.
+fn beside(list: f32, rtl: bool, held: bool, k: f32) -> (f32, f32) {
+    let w = (if held { 5.0 } else { 3.0 } * k).round();
+    (((margin(list, rtl) + MARGIN / 2.0) * k - w / 2.0).round(), w)
+}
 
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
@@ -101,6 +121,8 @@ struct Body {
     caret: Option<Caret>,
     /// The mark that shows how far down the list is.
     thumb: SpriteVisual,
+    /// Gives it round ends.
+    ends: RectangleClip,
     /// The pointer is at it, so it stays in sight and can be dragged.
     held: bool,
     area: Rect,
@@ -134,7 +156,8 @@ impl Body {
         let clip = c.CreateContainerVisual()?;
         clip.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
         clip.SetSize(Vector2 { X: a.w, Y: a.h })?;
-        clip.SetClip(&c.CreateInsetClip()?)?;
+        let m = (MARGIN * k).round();
+        clip.SetClip(&c.CreateRectangleClipWithSides(-m, 0.0, a.w + m, a.h)?)?;
         let scroller = c.CreateContainerVisual()?;
         clip.Children()?.InsertAtTop(&scroller)?;
         let hover = hover(cx, (a.w, total * k))?;
@@ -142,6 +165,8 @@ impl Body {
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
+        let ends = c.CreateRectangleClip()?;
+        thumb.SetClip(&ends)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
         Ok(Body {
@@ -154,6 +179,7 @@ impl Body {
             focus: None,
             caret: None,
             thumb,
+            ends,
             held: false,
             area,
             total,
@@ -327,18 +353,26 @@ impl Body {
     fn limit(&self) -> f32 {
         (self.total - self.area.h).max(0.0)
     }
-    /// Put the mark on the edge where lines end, as far down as the scrolling has got to.
+    /// Put the mark beside the list where the scrolling has got to.
     fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
         let (y, h) = self.marked();
-        let w = if self.held { 6.0 } else { 3.0 };
-        self.thumb.SetSize(Vector2 { X: (w * k).round(), Y: h * k })?;
-        let x = if self.rtl { 1.0 } else { self.area.w - w - 1.0 };
-        glide(&self.thumb, (x * k).round(), y * k, spring)
+        let ((x, w), h) = (beside(self.area.w, self.rtl, self.held, k), h * k);
+        self.thumb.SetSize(Vector2 { X: w, Y: h })?;
+        self.ends.SetRight(w)?;
+        self.ends.SetBottom(h)?;
+        let round = Vector2 { X: w / 2.0, Y: w / 2.0 };
+        self.ends.SetTopLeftRadius(round)?;
+        self.ends.SetTopRightRadius(round)?;
+        self.ends.SetBottomLeftRadius(round)?;
+        self.ends.SetBottomRightRadius(round)?;
+        glide(&self.thumb, x, y * k, spring)
     }
     /// Where the mark is, and how long.
     fn marked(&self) -> (f32, f32) {
-        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
-        ((self.area.h - h) * self.scroll / self.limit().max(1.0), h)
+        let ends = ends(self.area.h);
+        let room = self.area.h - 2.0 * ends;
+        let h = (room * self.area.h / self.total.max(1.0)).max(SHORTEST);
+        (ends + (room - h) * self.scroll / self.limit().max(1.0), h)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -1139,14 +1173,14 @@ impl Page {
             (Some(b), Pull::Push(speed)) => b.push(cx, w, speed).map(|_| true),
         }
     }
-    /// The edge a list is dragged by, if that is where the point is: how far down the mark it is held.
+    /// The margin a list is dragged by, if that is where the point is: how far down the mark it is held.
     pub fn edge(&self, x: f32, y: f32) -> Option<f32> {
         let b = self.body.as_ref().filter(|b| b.limit() > 0.0)?;
         let ((top, h), down) = (b.marked(), y - b.area.y);
-        let on = rect(if b.rtl { b.area.x } else { b.area.right() - GRIP }, b.area.y, GRIP, b.area.h).contains(x, y);
+        let on = rect(b.area.x + margin(b.area.w, b.rtl), b.area.y, MARGIN, b.area.h).contains(x, y);
         on.then(|| if (top..=top + h).contains(&down) { down - top } else { h / 2.0 })
     }
-    /// The pointer has come to that edge, or left it.
+    /// The pointer has come to that margin, or left it.
     pub fn hold(&mut self, cx: &Cx, on: bool) -> Result<()> {
         let Some(b) = &mut self.body else { return Ok(()) };
         b.held = on;
@@ -1156,8 +1190,9 @@ impl Page {
     /// Scroll until the mark is at `top`.
     pub fn drag(&mut self, cx: &Cx, w: &What, top: f32) -> Result<()> {
         let Some(b) = &mut self.body else { return Ok(()) };
-        let room = (b.area.h - b.marked().1).max(1.0);
-        b.go(cx, w, (top - b.area.y) / room * b.limit(), None)
+        let ends = ends(b.area.h);
+        let room = (b.area.h - 2.0 * ends - b.marked().1).max(1.0);
+        b.go(cx, w, (top - b.area.y - ends) / room * b.limit(), None)
     }
 
     /// Let the glass start opening before revealing its contents.
@@ -1428,6 +1463,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_mark_stays_in_the_margin() {
+        for k in [0.88, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
+            for list in [200.0, 313.5, 388.0] {
+                for held in [false, true] {
+                    let ((x, w), end, m) = (beside(list, false, held, k), (list * k).round(), (MARGIN * k).round());
+                    assert!(w >= 3.0 && x >= end && x + w <= end + m, "{list} at {k}");
+                    let (x, w) = beside(list, true, held, k);
+                    assert!(w >= 3.0 && x >= -m && x + w <= 0.0, "{list} at {k}, from right to left");
+                }
+            }
+        }
+    }
+    #[test]
+    fn the_mark_stays_inside_the_corner_of_a_menu() {
+        // Seen from the middle of the corner. The list of a menu begins as far from the top as it ends from the side.
+        let (corner, w) = (18.0, beside(0.0, false, true, 1.0).1);
+        let (x, y) = (corner - MARGIN / 2.0, corner - MARGIN - ENDS - w / 2.0);
+        assert!(f32::hypot(x, y) + w / 2.0 < corner);
+        assert_eq!([20.0, 26.0, 300.0].map(ends), [0.0, 1.0, ENDS]);
+    }
     #[test]
     fn ring_skips_glide_when_live_thumbnails_are_present() {
         let s = Some(Spring::new(18.0, 0.9));
