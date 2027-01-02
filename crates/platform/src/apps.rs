@@ -643,6 +643,22 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+fn launch_path<'a>(id: &'a str, listed: &'a str) -> Option<&'a str> {
+    if !id.contains(":\\") {
+        return Some(listed);
+    }
+    // A shortcut can keep the old path as its app id after an update. Open the entry itself
+    // so Windows still supplies its arguments and working directory.
+    let path = Path::new(id);
+    let program = |p: &str| on_a_drive(p) && Path::new(p).is_absolute() && Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !program(id) || !matches!(path.try_exists(), Ok(false)) {
+        return Some(id);
+    }
+    let link = item(listed).ok()?.cast().ok()?;
+    let target = prop(&link, &PKEY_Link_TargetParsingPath);
+    (program(&target) && Path::new(&target).is_file()).then_some(listed)
+}
+
 pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
@@ -651,8 +667,10 @@ pub fn launch(id: &str, admin: bool) -> bool {
     if id == EXPLORER && !admin && crate::wins::raised() {
         return crate::util::open(&crate::util::explorer());
     }
-    let direct = id.contains(":\\");
-    if admin && !direct {
+    if admin {
+        if id.contains(":\\") {
+            return crate::util::run(id, "", true);
+        }
         // Only a real program can be started as administrator.
         let (target, args) = behind(id);
         if !target.is_empty() {
@@ -660,7 +678,8 @@ pub fn launch(id: &str, admin: bool) -> bool {
         }
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", admin)
+    let listed = format!("shell:AppsFolder\\{id}");
+    launch_path(id, &listed).is_some_and(|path| crate::util::run(path, "", false)) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", false)
 }
 
 /// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
@@ -1114,6 +1133,31 @@ mod tests {
         assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
         assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
         assert!(has_icon(r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe"), "how the Start menu calls it");
+    }
+    #[test]
+    fn a_renamed_program_starts_through_its_shortcut() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let dir = std::env::temp_dir().join(format!("smooth launch 示例 {}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let old = dir.join("OldPlayer.EXE");
+        let new = dir.join("ExamplePlayer.exe");
+        let link = dir.join("ExamplePlayer.lnk");
+        let id = old.to_str().unwrap();
+        let listed = link.to_str().unwrap();
+        std::fs::write(&old, []).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        write_link(&link, new.to_str().unwrap(), "--sample 42", "").unwrap();
+        let renamed = launch_path(id, listed);
+        std::fs::write(&old, []).unwrap();
+        let both = launch_path(id, listed);
+        std::fs::remove_file(&old).unwrap();
+        std::fs::remove_file(&new).unwrap();
+        let neither = launch_path(id, listed);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(renamed, Some(listed));
+        assert_eq!(both, Some(id));
+        assert_eq!(neither, None);
+        assert_eq!(launch_path("Example.Package!App", listed), Some(listed));
     }
     #[test]
     fn a_shortcut_can_borrow_the_icon_of_its_target() {
