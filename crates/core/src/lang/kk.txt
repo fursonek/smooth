@@ -499,6 +499,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Капсула хабарландыру, код және дыбыс деңгейі үшін бәрібір шығады.
 Layout = Орналасу
 Lock the layout = Орналасуды бекіту
+The item that ends Smooth is left out of the menu of the bar = Smooth жабатын элемент панель мәзірінде болмайды
+Hide Quit from the menu = Мәзірден Шығуды жасыру
 Islands and apps stay where they are = Аралшықтар мен қолданбалар орнынан қозғалмайды
 Reset the layout = Орналасуды қалпына келтіру
 The islands you see at the start come back to their places = Бастапқы аралшықтар өз орындарына қайтады

@@ -498,6 +498,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Η κάψουλα εμφανίζεται ακόμα για ειδοποιήσεις, κωδικούς και ένταση.
 Layout = Διάταξη
 Lock the layout = Κλείδωμα της διάταξης
+The item that ends Smooth is left out of the menu of the bar = Το στοιχείο που τερματίζει το Smooth μένει εκτός του μενού της μπάρας
+Hide Quit from the menu = Απόκρυψη της Έξοδος από το μενού
 Islands and apps stay where they are = Τα νησιά και οι εφαρμογές μένουν στη θέση τους
 Reset the layout = Επαναφορά της διάταξης
 The islands you see at the start come back to their places = Τα αρχικά νησιά επιστρέφουν στις θέσεις τους

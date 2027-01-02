@@ -496,6 +496,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Pastila apare în continuare pentru notificări, coduri și volum.
 Layout = Aranjament
 Lock the layout = Blochează aranjamentul
+The item that ends Smooth is left out of the menu of the bar = Elementul care închide Smooth rămâne în afara meniului barei
+Hide Quit from the menu = Ascunde Ieșire din meniu
 Islands and apps stay where they are = Insulele și aplicațiile rămân unde sunt
 Reset the layout = Resetează aranjamentul
 The islands you see at the start come back to their places = Insulele de la început revin la locurile lor

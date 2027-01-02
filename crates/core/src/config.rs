@@ -509,6 +509,8 @@ pub struct Bar {
     /// Behind the apps.
     pub recycle_bin: bool,
     pub middle_click_closes: bool,
+    /// The item that ends Smooth stays out of the menu of the bar.
+    pub hide_quit: bool,
     pub several: Several,
     pub wheel: Wheel,
     pub marks: Marks,
@@ -1159,6 +1161,7 @@ impl Default for Bar {
             round_icons: false,
             recycle_bin: false,
             middle_click_closes: false,
+            hide_quit: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
             marks: Marks::Dots,

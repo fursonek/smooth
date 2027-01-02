@@ -504,6 +504,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = کپسول همچنان برای اعلان‌ها، کدها و صدا ظاهر می‌شود.
 Layout = چیدمان
 Lock the layout = قفل کردن چیدمان
+The item that ends Smooth is left out of the menu of the bar = گزینه‌ای که Smooth را می‌بندد از منوی نوار حذف می‌شود
+Hide Quit from the menu = پنهان‌کردن خروج از منو
 Islands and apps stay where they are = جزیره‌ها و برنامه‌ها سر جای خود می‌مانند
 Reset the layout = بازنشانی چیدمان
 The islands you see at the start come back to their places = جزیره‌هایی که در آغاز می‌بینید به جای خود برمی‌گردند

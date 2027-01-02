@@ -500,6 +500,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Kapsula se še vedno prikaže za obvestila, kode in glasnost.
 Layout = Razpored
 Lock the layout = Zakleni razpored
+The item that ends Smooth is left out of the menu of the bar = Predmet, ki zapre Smooth, ostane izven menija vrstice
+Hide Quit from the menu = Skrij Izhod iz menija
 Islands and apps stay where they are = Otoki in aplikacije ostanejo na svojih mestih
 Reset the layout = Ponastavi razpored
 The islands you see at the start come back to their places = Začetni otoki se vrnejo na svoja mesta

@@ -494,6 +494,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = सूचनाओं, कोड और वॉल्यूम के लिए कैप्सूल फिर भी दिखता है।
 Layout = लेआउट
 Lock the layout = लेआउट लॉक करें
+The item that ends Smooth is left out of the menu of the bar = जो आइटम Smooth को बंद करता है वह बार के मेनू में नहीं दिखता
+Hide Quit from the menu = मेनू से Quit छिपाएँ
 Islands and apps stay where they are = आइलैंड और ऐप्स अपनी जगह रहते हैं
 Reset the layout = लेआउट रीसेट करें
 The islands you see at the start come back to their places = शुरुआती आइलैंड अपनी जगह लौट आते हैं

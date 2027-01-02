@@ -498,6 +498,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Pigułka i tak wysuwa się przy powiadomieniach, kodach i zmianie głośności.
 Layout = Układ
 Lock the layout = Zablokuj układ
+The item that ends Smooth is left out of the menu of the bar = Element kończący Smooth nie trafia do menu paska
+Hide Quit from the menu = Ukryj Zakończ w menu
 Islands and apps stay where they are = Wyspy i aplikacje zostają na swoim miejscu
 Reset the layout = Przywróć układ
 The islands you see at the start come back to their places = Początkowe wyspy wracają na swoje miejsca

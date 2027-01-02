@@ -498,6 +498,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Pillen vises stadig ved meddelelser, koder og lydstyrke.
 Layout = Layout
 Lock the layout = Lås layoutet
+The item that ends Smooth is left out of the menu of the bar = Punktet, der afslutter Smooth, kommer ikke i menuen på bjælken
+Hide Quit from the menu = Skjul Afslut i menuen
 Islands and apps stay where they are = Øer og apps bliver, hvor de er
 Reset the layout = Nulstil layoutet
 The islands you see at the start come back to their places = Øerne fra begyndelsen kommer tilbage på deres pladser

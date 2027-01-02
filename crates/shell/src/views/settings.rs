@@ -378,6 +378,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.distance",
             "bar.backing",
             "bar.locked",
+            "bar.hide_quit",
             "bar.scrolling",
         ],
         Page::Islands => &[
@@ -702,6 +703,7 @@ fn bar(l: &mut List) {
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
+    l.toggle(tr("Hide Quit from the menu"), tr("The item that ends Smooth is left out of the menu of the bar"), cfg.bar.hide_quit, |c| c.bar.hide_quit ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     if !cfg.bar.edge.upright() {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);

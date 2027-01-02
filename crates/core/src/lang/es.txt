@@ -502,6 +502,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = La píldora sigue apareciendo para notificaciones, códigos y volumen.
 Layout = Disposición
 Lock the layout = Bloquear la disposición
+The item that ends Smooth is left out of the menu of the bar = El elemento que cierra Smooth queda fuera del menú de la barra
+Hide Quit from the menu = Ocultar Salir del menú
 Islands and apps stay where they are = Las islas y las aplicaciones se quedan donde están
 Reset the layout = Restablecer la disposición
 The islands you see at the start come back to their places = Las islas del principio vuelven a su sitio

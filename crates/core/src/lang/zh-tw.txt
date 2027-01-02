@@ -498,6 +498,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = 有通知、驗證碼或調整音量時，膠囊列仍會出現。
 Layout = 版面配置
 Lock the layout = 鎖定版面配置
+The item that ends Smooth is left out of the menu of the bar = 結束 Smooth 的項目不會出現在工具列的選單裡
+Hide Quit from the menu = 在選單中隱藏「結束」
 Islands and apps stay where they are = 區塊和應用程式留在原位
 Reset the layout = 重設版面配置
 The islands you see at the start come back to their places = 最初的區塊會回到原來的位置

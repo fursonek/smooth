@@ -498,6 +498,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Kapsel ilmub endiselt teavituste, koodide ja helitugevuse jaoks.
 Layout = Paigutus
 Lock the layout = Lukusta paigutus
+The item that ends Smooth is left out of the menu of the bar = Smoothi lõpetav kirje jääb riba menüüst välja
+Hide Quit from the menu = Peida Välju menüüst
 Islands and apps stay where they are = Saared ja rakendused jäävad oma kohale
 Reset the layout = Lähtesta paigutus
 The islands you see at the start come back to their places = Algsed saared lähevad oma kohale tagasi
