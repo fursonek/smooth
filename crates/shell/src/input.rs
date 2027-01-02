@@ -1035,8 +1035,10 @@ impl App {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(edge, &key, at, scale));
         // The others make room.
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, way * x);
-        // The windows of an app stay together.
-        if centres[to].0 != centres[from].0 {
+        // The windows of an app stay together, and what is only here because of its news has another place.
+        let ctx = self.screens[n].ctx;
+        let visits = |id: &String| self.st.front.contains(id) && self.st.tasks_on(ctx.monitor).len() > ctx.apps;
+        if centres[to].0 != centres[from].0 && !visits(&centres[to].0) && !visits(&centres[from].0) {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
             if let (Some(a), Some(b)) = (place(&self.st, &centres[from].0), place(&self.st, &centres[to].0)) {
                 move_item(&mut self.st.order, a, b);

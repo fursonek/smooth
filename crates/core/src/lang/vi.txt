@@ -955,3 +955,5 @@ km/h = km/h
 10 s = 10 giây
 20 s = 20 giây
 Auto = Tự động
+Show apps with something new first = Hiện ứng dụng có tin mới trước
+On a bar that has no room for all apps = Trên thanh không đủ chỗ cho mọi ứng dụng

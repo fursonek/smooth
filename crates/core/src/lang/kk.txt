@@ -953,3 +953,5 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Show apps with something new first = Жаңалығы бар қолданбаларды бірінші көрсету
+On a bar that has no room for all apps = Барлық қолданбаға орын жетпейтін тақтада

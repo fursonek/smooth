@@ -948,3 +948,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Show apps with something new first = कुछ नया वाले ऐप्स पहले दिखाएँ
+On a bar that has no room for all apps = जिस बार में सभी ऐप्स के लिए जगह नहीं है

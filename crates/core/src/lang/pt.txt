@@ -957,3 +957,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Show apps with something new first = Mostrar primeiro os aplicativos com novidades
+On a bar that has no room for all apps = Em uma barra onde não cabem todos os aplicativos

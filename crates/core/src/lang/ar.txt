@@ -957,3 +957,5 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Show apps with something new first = إظهار التطبيقات التي فيها جديد أولاً
+On a bar that has no room for all apps = على شريط لا يتسع لكل التطبيقات

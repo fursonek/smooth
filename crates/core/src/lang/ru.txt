@@ -953,3 +953,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Show apps with something new first = Сначала показывать приложения с чем-то новым
+On a bar that has no room for all apps = На панели, где не хватает места для всех приложений

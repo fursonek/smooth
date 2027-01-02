@@ -521,6 +521,8 @@ pub struct Bar {
     pub jumps: bool,
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
+    /// Where there is no room for all apps, those that something has just come for are shown first.
+    pub news_first: bool,
     pub previews: Previews,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
@@ -1167,6 +1169,7 @@ impl Default for Bar {
             labels: true,
             jumps: true,
             badges: true,
+            news_first: false,
             previews: Previews::Always,
             peek: false,
             meters: Meters::Full,

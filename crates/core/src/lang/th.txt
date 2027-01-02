@@ -953,3 +953,5 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Show apps with something new first = แสดงแอปที่มีสิ่งใหม่ก่อน
+On a bar that has no room for all apps = บนแถบที่มีที่ไม่พอสำหรับทุกแอป

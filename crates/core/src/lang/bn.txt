@@ -951,3 +951,5 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Show apps with something new first = নতুন কিছু থাকা অ্যাপ আগে দেখান
+On a bar that has no room for all apps = যে বারে সব অ্যাপের জায়গা নেই

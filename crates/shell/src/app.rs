@@ -751,8 +751,21 @@ impl App {
         smooth_compose::let_go();
     }
 
+    /// Apps with news come first where there is no room for all. Not while somebody is about to click on one of them.
+    fn bring_news(&mut self) {
+        if self.dirty & topic::APPS != 0 {
+            self.st.listen(Instant::now());
+        }
+        let busy = matches!(self.hover, Some((_, Slot::Bar(Island::Apps), _))) || self.panel() == Some(&What::Widget(Island::Apps)) || matches!(self.grab, crate::input::Grab::App(..));
+        if !busy && !self.st.news.apps().eq(&self.st.front) {
+            self.st.front = self.st.news.apps().cloned().collect();
+            self.dirty |= topic::APPS;
+        }
+    }
+
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        self.bring_news();
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -2475,6 +2488,7 @@ impl App {
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
             self.st.badges.clear();
+            self.st.news.start_over();
             self.st.progress.clear();
         }
         self.reserve();
@@ -3226,6 +3240,8 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                self.st.noted(&new);
+                self.dirty |= topic::APPS;
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }

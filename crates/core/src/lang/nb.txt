@@ -953,3 +953,5 @@ km/h = km/t
 20 s = 20 s
 Auto = Auto
 Every app = Alle apper
+Show apps with something new first = Vis apper med noe nytt først
+On a bar that has no room for all apps = På en linje uten plass til alle appene
