@@ -266,6 +266,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Picture => Some((super::settings::island_name(i).into(), Act::Open(What::Settings(Page::Look)))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -635,6 +636,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::Picture if !st.cfg.bar.picture_on || st.contrast.is_some() => return,
+        Island::Picture if st.cfg.bar.picture.is_empty() || st.picture_lost => return f.add(H, |ui, r| ui.p.icon(g::PICTURE, r, 17.0, c.text)),
+        // It lies in the glass.
+        Island::Picture => return f.add(st.cfg.bar.picture_tile_length, |_, _| {}),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

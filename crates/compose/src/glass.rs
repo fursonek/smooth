@@ -2,6 +2,7 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
+use crate::art::Picture;
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use crate::springs::{run, swing};
@@ -102,6 +103,9 @@ pub struct Glass {
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    art: SpriteVisual,
+    /// What is in that, whether or not it can be seen.
+    picture: RefCell<Option<Picture>>,
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
     shadow: SpriteVisual,
@@ -151,10 +155,11 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint, veil) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        let (backdrop, tint, art, veil) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        art.SetOpacity(0.0)?;
         veil.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 1, R: 255, G: 255, B: 255 })?)?;
         veil.SetOpacity(0.0)?;
-        for v in [&backdrop, &tint, &veil] {
+        for v in [&backdrop, &tint, &art, &veil] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -185,6 +190,8 @@ impl Glass {
             props,
             backdrop,
             tint,
+            art,
+            picture: RefCell::new(None),
             veil,
             shadow,
             rim,
@@ -383,8 +390,47 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
+        if let Some(p) = self.picture.borrow().as_ref().filter(|p| !p.alone) {
+            fade(&self.art, None, if on { 0.0 } else { p.light }, time, Duration::ZERO)?;
+        }
         let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+    }
+    /// A picture above the tint and under what is in the glass. Where it lies changes on a spring, how bright it is over
+    /// `time`.
+    pub fn picture(&self, p: Option<&Picture>, on: Option<Spring>, time: Duration) -> Result<()> {
+        if self.picture.borrow().as_ref() == p {
+            return Ok(());
+        }
+        let was = self.picture.replace(p.cloned());
+        let light = |p: Option<&Picture>| p.filter(|p| p.alone || !self.bare.get()).map_or(0.0, |p| p.light);
+        if light(was.as_ref()) != light(p) {
+            fade(&self.art, None, light(p), time, Duration::ZERO)?;
+        }
+        // One that goes stays as it is until it is gone.
+        let Some(p) = p else { return Ok(()) };
+        if was.as_ref().map(|w| &w.brush) != Some(&p.brush) {
+            self.art.SetBrush(&p.brush)?;
+        }
+        if was.as_ref().map(|w| w.place) == Some(p.place) {
+            return Ok(());
+        }
+        let Some(r) = p.place else {
+            self.art.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            return self.art.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?);
+        };
+        let on = on.filter(|_| was.is_some_and(|w| w.place.is_some()));
+        if on.is_none() {
+            self.art.StopAnimation(h!("Offset"))?;
+            self.art.StopAnimation(h!("Size"))?;
+        }
+        for (name, to) in [(h!("Offset.X"), r.x), (h!("Offset.Y"), r.y), (h!("Size.X"), r.w), (h!("Size.Y"), r.h)] {
+            go(&self.art, name, None, to, on, Duration::ZERO)?;
+        }
+        Ok(())
+    }
+    pub fn has_picture(&self) -> bool {
+        self.picture.borrow().is_some()
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {

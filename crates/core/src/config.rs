@@ -226,6 +226,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     Desktops,
+    /// The picture, GIF or video, when it has a tile of its own.
+    Picture,
     ShowDesktop,
 }
 
@@ -245,6 +247,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::Desktops,
+        Island::Picture,
         Island::ShowDesktop,
     ];
     /// Those that measure the computer.
@@ -521,6 +524,22 @@ pub struct Bar {
     pub jumps: bool,
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
+    /// A picture, a GIF or a video that lies in the glass, under the icons.
+    pub picture: String,
+    pub picture_on: bool,
+    /// How bright it is, in per cent.
+    pub picture_light: f32,
+    /// Which part of it is seen where not all of it fits: 0 is the left or the top, 100 the other end.
+    pub picture_x: f32,
+    pub picture_y: f32,
+    /// 100: as much of it as the bar has room for. 200: half of that, twice as large.
+    pub picture_zoom: f32,
+    /// Every island has the picture for itself. Otherwise there is one behind all of them.
+    pub picture_each: bool,
+    /// The same for a tile of its own, where nothing has to be read on it.
+    pub picture_tile_light: f32,
+    /// How much of the bar that takes, in pixels.
+    pub picture_tile_length: f32,
     pub previews: Previews,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
@@ -647,6 +666,10 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
+        // Without its tile it would spread over the whole bar.
+        if i == Island::Picture {
+            self.picture_on = to.is_some();
+        }
         if self.zone(i) == to {
             return;
         }
@@ -656,6 +679,29 @@ impl Bar {
         let Some(z) = to else { return };
         let row = self.row_mut(z);
         row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+    }
+    /// Where the picture is shown.
+    pub fn fills(&self) -> Fills {
+        match self.zone(Island::Picture) {
+            Some(_) => Fills::Tile,
+            None if self.picture_each => Fills::Each,
+            None => Fills::Bar,
+        }
+    }
+    /// Show it there. A new tile is at the right end, out of the way.
+    pub fn fill(&mut self, what: Fills) {
+        if what == Fills::Tile {
+            return self.put(Island::Picture, self.zone(Island::Picture).or(Some(Zone::Right)));
+        }
+        self.put(Island::Picture, None);
+        (self.picture_on, self.picture_each) = (true, what == Fills::Each);
+    }
+    /// How bright it is there, in per cent.
+    pub fn picture_bright(&mut self) -> &mut f32 {
+        match self.fills() {
+            Fills::Tile => &mut self.picture_tile_light,
+            _ => &mut self.picture_light,
+        }
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
@@ -668,7 +714,7 @@ impl Bar {
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
-        if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
+        if self.left.is_empty() && self.right.iter().all(|i| matches!(i, Island::Picture | Island::ShowDesktop)) {
             return Some(Layout::Middle);
         }
         let at = [(Island::Apps, Zone::Left), (Island::Pill, Zone::Middle), (Island::Status, Zone::Right)];
@@ -687,16 +733,19 @@ impl Bar {
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
-                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps].into_iter().filter(is)).chain(widgets().filter(|i| *i == Ai));
-                (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
+                let row = widgets().filter(|i| !matches!(i, Ai | Picture)).chain(status).chain([Pill, Apps].into_iter().filter(is)).chain(widgets().filter(|i| *i == Ai));
+                (vec![], row.collect(), [Picture, ShowDesktop].into_iter().filter(is).collect())
             }
             Layout::Windows => ([Apps].into_iter().filter(is).collect(), [Pill].into_iter().filter(is).collect(), widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
-        let new = Bar::default();
+        let (new, fills) = (Bar::default(), self.fills());
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        if fills == Fills::Tile {
+            self.right.insert(0, Island::Picture);
+        }
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -771,6 +820,12 @@ impl Bar {
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        for part in [&mut self.picture_light, &mut self.picture_x, &mut self.picture_y, &mut self.picture_tile_light] {
+            *part = if part.is_finite() { part.clamp(0.0, 100.0) } else { 50.0 };
+        }
+        self.picture_zoom = if self.picture_zoom.is_finite() { self.picture_zoom.clamp(100.0, Bar::PICTURE_ZOOM_MAX).round() } else { 100.0 };
+        let long = Bar::PICTURE_TILE_MIN..=Bar::PICTURE_TILE_MAX;
+        self.picture_tile_length = if self.picture_tile_length.is_finite() { self.picture_tile_length.clamp(*long.start(), *long.end()).round() } else { 90.0 };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -793,6 +848,16 @@ fn lasting(key: &str) -> String {
     key.rsplit_once(':').filter(|_| named).and_then(|(owner, n)| Some(tray_key(owner, n.parse().ok()?))).unwrap_or_else(|| key.into())
 }
 
+/// What the picture is shown in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fills {
+    /// All of the bar, as one.
+    Bar,
+    /// Every island, each for itself.
+    Each,
+    /// A tile that has nothing else in it.
+    Tile,
+}
 /// Where a tray icon on the pointer would go.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum TrayDrop {
@@ -831,6 +896,9 @@ impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const PICTURE_ZOOM_MAX: f32 = 400.0;
+    pub const PICTURE_TILE_MIN: f32 = 40.0;
+    pub const PICTURE_TILE_MAX: f32 = 400.0;
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
@@ -1167,6 +1235,15 @@ impl Default for Bar {
             labels: true,
             jumps: true,
             badges: true,
+            picture: String::new(),
+            picture_on: true,
+            picture_light: 50.0,
+            picture_x: 50.0,
+            picture_y: 50.0,
+            picture_zoom: 100.0,
+            picture_each: false,
+            picture_tile_light: 100.0,
+            picture_tile_length: 90.0,
             previews: Previews::Always,
             peek: false,
             meters: Meters::Full,
@@ -1657,6 +1734,37 @@ mod tests {
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");
     }
 
+    #[test]
+    fn the_picture_gets_a_tile_and_gives_it_back() {
+        let mut c = Config::default();
+        assert_eq!((c.bar.fills(), *c.bar.picture_bright()), (Fills::Bar, 50.0));
+        c.bar.put(Island::ShowDesktop, Some(Zone::Right));
+        c.bar.fill(Fills::Tile);
+        assert_eq!((c.bar.fills(), *c.bar.picture_bright()), (Fills::Tile, 100.0));
+        assert_eq!(c.bar.right, [Island::Picture, Island::ShowDesktop]);
+        assert_eq!(c.bar.layout(), Some(Layout::Middle), "it is in the corner, like the button for the desktop");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // It stays where it has been put.
+        c.bar.put(Island::Picture, Some(Zone::Left));
+        c.bar.fill(Fills::Tile);
+        assert_eq!(c.bar.zone(Island::Picture), Some(Zone::Left));
+        c.bar.picture_on = false;
+        c.bar.reset_layout();
+        assert!(c.bar.fills() == Fills::Tile && !c.bar.picture_on, "what it was like does not belong to the layout");
+        for to in [Layout::Windows, Layout::Middle] {
+            c.bar.arrange(to);
+            assert!(c.bar.fills() == Fills::Tile && c.bar.layout() == Some(to));
+        }
+        // Who takes it off the bar does not want it behind everything instead.
+        c.bar.put(Island::Picture, None);
+        assert!(!c.bar.picture_on);
+        c.bar.fill(Fills::Each);
+        assert!(c.bar.picture_on && c.bar.fills() == Fills::Each);
+        c.bar.fill(Fills::Bar);
+        assert!(c.bar.picture_on && c.bar.fills() == Fills::Bar);
+        let odd = Config::parse("[bar]\npicture_tile_length = 5000.0\npicture_tile_light = nan");
+        assert_eq!((odd.bar.picture_tile_length, odd.bar.picture_tile_light), (Bar::PICTURE_TILE_MAX, 50.0));
+    }
     #[test]
     fn the_pill_greets_unless_told_otherwise() {
         assert_eq!(Config::parse("[pill]\nat_rest = \"fireworks\"").pill.at_rest, AtRest::Greeting);

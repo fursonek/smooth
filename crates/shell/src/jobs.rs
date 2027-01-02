@@ -51,6 +51,9 @@ pub enum Msg {
     /// Recordings of the song with that key; `None` if nobody answered.
     Songs(String, Option<Vec<Song>>),
     Levels([f32; os::audio::BANDS]),
+    /// The next picture for the glass of the bar can be fetched.
+    Reel(()),
+    ChosenPicture(String),
     Sound(os::audio::Sound),
     /// A key has changed the brightness, or could do no more.
     Brightness(u8),
@@ -829,6 +832,20 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::picture() {
             link.send(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)));
+        }
+    });
+}
+
+/// Let the user choose what lies in the glass of the bar.
+pub fn choose_picture(link: &Link) {
+    let link = link.clone();
+    thread("picture", move || {
+        if let Some(p) = crate::pick::moving() {
+            link.send(match os::reel::check(&p) {
+                Ok(()) => Msg::ChosenPicture(p),
+                Err(os::reel::Fault::TooLarge) => Msg::Kept(Err(tr("It is larger than Full HD").into())),
+                Err(os::reel::Fault::Other(e)) => Msg::Kept(Err(e.message())),
+            });
         }
     });
 }

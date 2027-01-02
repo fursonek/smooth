@@ -91,7 +91,7 @@ fn room(w: u32, h: u32) -> Result<Vec<u8>> {
     b.resize(n * 4, 0);
     Ok(b)
 }
-fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
+pub(crate) fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
     unsafe {
         let (mut w, mut h) = (0, 0);
         src.GetSize(&mut w, &mut h)?;
@@ -130,6 +130,15 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
         copy_out(&f, &fr.cast()?, max)
+    }
+}
+/// How large it is before anything is done to it.
+pub fn size(path: &str) -> Result<(u32, u32)> {
+    unsafe {
+        let d = wic()?.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let (mut w, mut h) = (0, 0);
+        d.GetFrame(0)?.GetSize(&mut w, &mut h)?;
+        Ok((w, h))
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {

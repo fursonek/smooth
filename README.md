@@ -84,6 +84,9 @@ you do not need can be hidden, all under *Settings → Islands*.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
+A picture, a GIF or a video can lie behind the icons of the bar, in each island, or in a tile of its own: *Settings → Appearance →
+Picture behind the icons*.
+
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations, or when you switch them off in Smooth alone.
 While Windows saves energy, Smooth does too: calmer, with glass made from the wallpaper and nothing that keeps moving.

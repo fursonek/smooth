@@ -196,6 +196,11 @@ pub enum Slide {
     Tint,
     Shadows,
     Corners,
+    PictureLight,
+    /// The part of it that is seen, which is moved both ways.
+    PictureAt,
+    PictureZoom,
+    PictureTile,
     IconSize,
     Growth,
     Recent,
@@ -274,6 +279,8 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    /// For the glass of the bar.
+    ChoosePicture,
     ResetIcon(String),
     CloseApp(String),
     /// All programs of an app, or only that of one window.
@@ -656,6 +663,12 @@ pub struct State {
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
+    /// The file for the glass of the bar is not there, or nothing can be made of it.
+    pub picture_lost: bool,
+    /// All of it, small, and how large it really is.
+    pub picture: Option<(Rc<Bitmap>, (u32, u32))>,
+    /// How much room there is for it on the bar of each monitor, in pixels.
+    pub picture_rooms: Vec<(isize, (f32, f32))>,
 
     pub track: Option<os::media::Track>,
     /// Since when it has been silent.
@@ -880,6 +893,9 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            picture_lost: false,
+            picture: None,
+            picture_rooms: vec![],
             track: None,
             silent: None,
             players: vec![],

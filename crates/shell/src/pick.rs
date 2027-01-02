@@ -2,7 +2,7 @@
 use crate::jobs::{Link, Msg};
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
-use std::sync::atomic::{AtomicI64, AtomicU8, Ordering::SeqCst};
+use std::sync::atomic::{AtomicI64, AtomicIsize, AtomicU8, Ordering::SeqCst};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -21,7 +21,7 @@ impl Drop for Com {
     }
 }
 /// Blocks, so call it on its own thread.
-fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<String> {
+fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR, owner: Option<HWND>) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _com = Com(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
@@ -32,20 +32,48 @@ fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<Stri
             d.SetFileName(suggest).ok()?;
             d.SetDefaultExtension(w!("toml")).ok()?;
         }
-        d.Show(None).ok()?;
+        d.Show(owner).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
 }
 pub fn picture() -> Option<String> {
-    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
+    ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null(), None)
+}
+static ABOVE: AtomicIsize = AtomicIsize::new(0);
+/// A window that what is open of ours has to stay behind.
+pub fn above() -> Option<isize> {
+    Some(ABOVE.load(SeqCst)).filter(|h| *h != 0)
+}
+/// Something to look at, which may move.
+pub fn moving() -> Option<String> {
+    let all = w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.mp4;*.m4v;*.mov;*.wmv;*.avi;*.mkv;*.webm");
+    // Its window belongs to one that is never seen and stays above ours, which are above all others.
+    unsafe {
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        // It opens where that one is: on the screen of the pointer, but not in its corner.
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut m);
+        let (r, part) = (m.rcWork, |v: i32| v / 8);
+        let (x, y) = (r.left + part(r.right - r.left), r.top + part(r.bottom - r.top));
+        let owner = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("Static"), None, WS_POPUP, x, y, 0, 0, None, None, None, None).ok()?;
+        let free = ABOVE.compare_exchange(0, owner.0 as isize, SeqCst, SeqCst).is_ok();
+        // One at a time.
+        let file = free.then(|| ask(&FileOpenDialog, tr("Picture, GIF or video"), all, PCWSTR::null(), Some(owner))).flatten();
+        if free {
+            ABOVE.store(0, SeqCst);
+        }
+        let _ = DestroyWindow(owner);
+        file
+    }
 }
 pub fn program() -> Option<String> {
-    ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null())
+    ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null(), None)
 }
 /// A file with settings, to write into or to read from.
 pub fn settings(save: bool) -> Option<String> {
     let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
-    ask(kind, tr("Settings"), w!("*.toml"), suggest)
+    ask(kind, tr("Settings"), w!("*.toml"), suggest, None)
 }
 
 /// Where the pointer is while a colour is being picked: x above, y below.
