@@ -2,8 +2,8 @@
 use crate::vpn::{self, Vpn};
 use crate::{headset, hotspot, Post};
 pub use smooth_core::bluetooth::Bluetooth;
-use smooth_core::bluetooth::{devices, kind, Level, Paired};
-use std::collections::HashMap;
+use smooth_core::bluetooth::{devices, kind, DeviceKind, Level, Paired};
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +13,9 @@ use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Networking::Connectivity::*;
+use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+use windows::Win32::Devices::HumanInterfaceDevice::{GUID_DEVINTERFACE_KEYBOARD, GUID_DEVINTERFACE_MOUSE};
+use windows::Win32::Devices::Properties::{DEVPKEY_Device_ContainerId, DEVPROPTYPE};
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
@@ -480,6 +483,51 @@ fn sorts() -> [(bool, Result<HSTRING>); 2] {
     [(false, BluetoothDevice::GetDeviceSelectorFromPairingState(true)), (true, BluetoothLEDevice::GetDeviceSelectorFromPairingState(true))]
 }
 
+/// The container ids of devices that Windows itself has as a keyboard or a mouse, through their HID interfaces.
+/// A Bluetooth device does not always say what it is: some BLE ones come without a class or an appearance.
+fn hid_containers() -> (HashSet<u128>, HashSet<u128>) {
+    let containers = |class: &GUID| -> HashSet<u128> {
+        let list = unsafe {
+            let mut n = 0u32;
+            if CM_Get_Device_Interface_List_SizeW(&mut n, class, None, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS {
+                return HashSet::new();
+            }
+            let mut b = vec![0u16; n as usize];
+            (CM_Get_Device_Interface_ListW(class, None, &mut b, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS).then_some(b)
+        };
+        let Some(list) = list else { return HashSet::new() };
+        list.split(|c| *c == 0).filter(|s| !s.is_empty()).filter_map(|s| container_of(PCWSTR(s.as_ptr()))).collect()
+    };
+    (containers(&GUID_DEVINTERFACE_KEYBOARD), containers(&GUID_DEVINTERFACE_MOUSE))
+}
+/// The container of one device interface. It is the same number the Bluetooth list knows a device by.
+fn container_of(interface: PCWSTR) -> Option<u128> {
+    unsafe {
+        let (mut kind, mut n, mut b) = (DEVPROPTYPE::default(), 1024u32, vec![0u8; 1024]);
+        (CM_Get_Device_Interface_PropertyW(interface, &DEVPKEY_Device_ContainerId, &mut kind, Some(b.as_mut_ptr()), &mut n, 0) == CR_SUCCESS).then_some(())?;
+        b.truncate(n as usize);
+        let raw: [u8; 16] = b.try_into().ok()?;
+        let g = GUID::from_values(
+            u32::from_le_bytes(raw[0..4].try_into().ok()?),
+            u16::from_le_bytes(raw[4..6].try_into().ok()?),
+            u16::from_le_bytes(raw[6..8].try_into().ok()?),
+            raw[8..16].try_into().ok()?,
+        );
+        Some(g.to_u128())
+    }
+}
+/// Fill in the kind that the Bluetooth properties did not give, from what Windows has in the same container.
+/// A device that is both, like a keyboard with a wheel, counts as a keyboard.
+fn fill_kinds(all: &mut [Paired], keyboards: &HashSet<u128>, mice: &HashSet<u128>) {
+    for p in all.iter_mut().filter(|p| p.kind == DeviceKind::Other && p.container != 0) {
+        if keyboards.contains(&p.container) {
+            p.kind = DeviceKind::Keyboard;
+        } else if mice.contains(&p.container) {
+            p.kind = DeviceKind::Mouse;
+        }
+    }
+}
+
 fn paired() -> Vec<Bluetooth> {
     const DEVICE: &HSTRING = h!("System.Devices.Aep.ContainerId");
     const PRESENT: &HSTRING = h!("System.Devices.Aep.IsPresent");
@@ -505,7 +553,11 @@ fn paired() -> Vec<Bluetooth> {
         };
         Ok(all.into_iter().filter_map(one).collect())
     };
-    let all: Vec<Paired> = sorts().into_iter().flat_map(|(le, s)| ask(le, s).unwrap_or_default()).collect();
+    let mut all: Vec<Paired> = sorts().into_iter().flat_map(|(le, s)| ask(le, s).unwrap_or_default()).collect();
+    if all.iter().any(|d| d.kind == DeviceKind::Other && d.container != 0) {
+        let (keyboards, mice) = hid_containers();
+        fill_kinds(&mut all, &keyboards, &mice);
+    }
     let levels = if all.iter().any(|d| d.connected) { levels().unwrap_or_default() } else { vec![] };
     let sound: Vec<_> = headset::ends().iter().map(|e| (e.of, e.open)).collect();
     devices(all, &levels, &sound)
@@ -949,5 +1001,14 @@ mod tests {
         assert_eq!(n.failed, None);
         n.joined("new", true);
         assert_eq!((n.joining, n.failed), (None, None));
+    }
+    #[test]
+    fn a_bluetooth_device_without_a_kind_is_read_from_its_hid_interfaces() {
+        let p = |name: &str, container, kind| Paired { name: name.into(), container, kind, ..Default::default() };
+        let mut all = vec![p("keyboard", 7, DeviceKind::Other), p("mouse", 8, DeviceKind::Other), p("headset", 9, DeviceKind::Other), p("known", 7, DeviceKind::Headphones)];
+        let (keyboards, mice) = ([7u128].into(), [7u128, 8].into());
+        fill_kinds(&mut all, &keyboards, &mice);
+        // A keyboard with a mouse collection in it stays a keyboard; what Bluetooth already said is not changed.
+        assert_eq!(all.iter().map(|p| p.kind).collect::<Vec<_>>(), [DeviceKind::Keyboard, DeviceKind::Mouse, DeviceKind::Other, DeviceKind::Headphones]);
     }
 }
