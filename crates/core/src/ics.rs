@@ -290,6 +290,23 @@ fn unfold(text: &str) -> String {
     out
 }
 
+/// The text of a calendar from the web, as well as it can be read.
+pub fn decode(b: Vec<u8>) -> String {
+    String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(&joined(e.as_bytes())).into_owned())
+}
+/// Some programs count bytes when they break a long line, also in the middle of a letter. Those lines have to be put
+/// together again before this is a text.
+fn joined(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len());
+    for line in b.split_inclusive(|c| *c == b'\n') {
+        let rest = line.strip_prefix(b" ").or(line.strip_prefix(b"\t"));
+        while rest.is_some() && matches!(out.last(), Some(b'\r' | b'\n')) {
+            out.pop();
+        }
+        out.extend_from_slice(rest.unwrap_or(line));
+    }
+    out
+}
 /// Read a local calendar, including files saved as Unicode by Windows editors.
 /// Use the same size limit as a calendar from the web. Never parse half of a file.
 pub fn read_file(path: &Path, most: usize) -> Option<String> {
@@ -310,7 +327,7 @@ pub fn read_file(path: &Path, most: usize) -> Option<String> {
     if b.starts_with(&[0xef, 0xbb, 0xbf]) {
         b.drain(..3);
     }
-    String::from_utf8(b).ok()
+    String::from_utf8(b).or_else(|e| String::from_utf8(joined(e.as_bytes()))).ok()
 }
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
@@ -627,6 +644,23 @@ mod tests {
             assert_eq!(got[0].start, day.days() * DAY + 13 * 3600);
         }
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn a_line_broken_in_the_middle_of_a_letter_is_read() {
+        let path = std::env::temp_dir().join(format!("smooth-calendar-folded-{}.ics", std::process::id()));
+        let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261224T130000\r\nSUMMARY:Встреча \r\n в 15\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let day = Date::new(2026, 12, 24);
+        let title = text.find("Встреча").unwrap();
+        for at in title..title + "Встреча".len() {
+            let (a, b) = text.as_bytes().split_at(at);
+            let bytes = [a, b"\r\n ", b].concat();
+            std::fs::write(&path, &bytes).unwrap();
+            for got in [read_file(&path, 1 << 20).unwrap_or_default(), decode(bytes)] {
+                assert_eq!(events(&got, day, day.add(1), &|u| u).first().map(|e| e.title.as_str()), Some("Встреча в 15"), "{at}");
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(decode(b"a\xffb".to_vec()), "a\u{fffd}b");
     }
     #[test]
     fn bad_or_oversized_local_calendars_are_not_partially_read() {
