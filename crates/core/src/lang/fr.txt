@@ -10,7 +10,7 @@
 @days = lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche
 @days_short = lun.|mar.|mer.|jeu.|ven.|sam.|dim.
 @units = j|h|min|s
-@add_today = aujourd'hui, aujourd'hui
+@add_today = aujourd'hui, aujourd’hui
 @add_tomorrow = demain
 @add_after_tomorrow = après-demain, apres-demain, après demain, apres demain
 @add_days = lundi, lun | mardi, mar | mercredi, mer | jeudi, jeu | vendredi, ven | samedi, sam | dimanche, dim
@@ -21,7 +21,7 @@
 @add_joiners = à, a, le, ce
 @add_at = à, a
 @add_am = matin, matin à, ce matin, ce matin à, du matin
-@add_pm = soir, soir à, ce soir, ce soir à, du soir, cet après-midi, cet après-midi à, cet apres-midi, de l'après-midi, de l'après-midi
+@add_pm = soir, soir à, ce soir, ce soir à, du soir, cet après-midi, cet après-midi à, cet apres-midi, de l'après-midi, de l’après-midi
 @add_clock = h, heures, heure
 @add_hours = h, heure, heures
 @add_minutes = min, mn, minute, minutes
