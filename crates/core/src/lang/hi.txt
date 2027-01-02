@@ -948,3 +948,6 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z

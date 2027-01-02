@@ -167,6 +167,10 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
+    /// How the list of all apps in Start is ordered.
+    AppsOrder { Name, MostUsed }
+);
+choice!(
     /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
     StartAt { Pill, Middle, Button }
 );
@@ -995,6 +999,8 @@ pub struct SearchCfg {
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
     pub apps_as: AppsAs,
+    /// How the list of all apps in Start is ordered.
+    pub apps_order: AppsOrder,
     /// The list has the folders of the Start menu of Windows.
     pub folders: bool,
     /// App ids that are not among them; the search still finds those.
@@ -1263,6 +1269,7 @@ impl Default for SearchCfg {
             places: false,
             all_apps: true,
             apps_as: AppsAs::Grid,
+            apps_order: AppsOrder::Name,
             folders: false,
             hidden: vec![],
         }

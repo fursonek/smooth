@@ -951,3 +951,6 @@ km/h = km/h
 20 s = 20 dtk
 Auto = Auto
 Every app = Semua aplikasi
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z

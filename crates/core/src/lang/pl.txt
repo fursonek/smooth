@@ -951,3 +951,6 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Order of all apps = Kolejność wszystkich aplikacji
+Most used = Najczęściej używane
+A–Z = A–Z
