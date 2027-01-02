@@ -2277,6 +2277,8 @@ impl App {
     }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
+        let hides = |app: &Self| app.screens.iter().map(|s| app.st.hide_on(s.m.id)).collect::<Vec<_>>();
+        let was_hides = hides(self);
         let same = {
             let now = self.monitors();
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
@@ -2296,6 +2298,10 @@ impl App {
                 s.put_back();
                 s.check_strip(&self.st);
                 s.settle();
+            }
+            if hides(self) != was_hides {
+                self.reserve();
+                self.look_around();
             }
             return;
         }

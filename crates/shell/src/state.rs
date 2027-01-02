@@ -1204,12 +1204,20 @@ impl State {
     pub fn only(&self) -> Option<&Display> {
         self.choice().iter().find(|d| Some(&d.key) == self.only.as_ref())
     }
+    /// The screen chosen in Settings, even when it is alone or `all_screens` is off.
+    pub fn only_display(&self) -> Option<&Display> {
+        self.displays.iter().find(|d| Some(&d.key) == self.only.as_ref())
+    }
     /// What the settings call a screen.
     fn key(&self, monitor: isize) -> &str {
         self.choice().iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
     }
+    /// What the settings call a screen, whether or not others are beside it.
+    fn display_key(&self, monitor: isize) -> &str {
+        self.displays.iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
+    }
     pub fn hide_on(&self, monitor: isize) -> Hide {
-        self.cfg.bar.hide_on(self.key(monitor))
+        self.cfg.bar.hide_on(self.display_key(monitor))
     }
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
@@ -1633,9 +1641,48 @@ pub mod tests {
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
         assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
-        // Alone, a screen without a clock would be the only one there is.
+        // Alone, a screen without a clock would be the only one there is, while its hide override still applies.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only(), st.only_display().map(|d| d.monitor)), (Hide::Always, 7, None, Some(2)));
+    }
+    #[test]
+    fn per_monitor_hide_applies_alone_and_when_all_screens_is_off() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let display = |monitor, key: &str| Display { monitor, key: key.into(), name: key.into() };
+        let mut st = State::new(Config::default(), look);
+        st.cfg.bar.all_screens = false;
+        st.cfg.bar.on_screen("laptop", |s| s.hide = Some(Hide::Always));
+
+        // External primary + laptop secondary, with all_screens off.
+        st.displays = vec![display(1, "external"), display(2, "laptop")];
+        assert!(st.choice().is_empty());
+        assert_eq!((st.hide_on(1), st.hide_on(2)), (Hide::Never, Hide::Always));
+        st.only = Some("laptop".into());
+        assert_eq!(st.only_display().map(|d| d.monitor), Some(2));
+        st.only = Some("external".into());
+        assert_eq!(st.only_display().map(|d| d.monitor), Some(1));
+
+        // Swap primary: laptop primary + external secondary.
+        st.displays = vec![display(2, "laptop"), display(1, "external")];
+        assert_eq!((st.hide_on(2), st.hide_on(1)), (Hide::Always, Hide::Never));
+
+        // Single display modes.
+        st.displays = vec![display(2, "laptop")];
+        assert_eq!(st.hide_on(2), Hide::Always);
+        st.displays = vec![display(1, "external")];
+        assert_eq!(st.hide_on(1), Hide::Never);
+
+        // Inverted global default with an explicit Never override on external.
+        let mut st = State::new(Config::default(), look);
+        st.cfg.bar.all_screens = false;
+        st.cfg.bar.hide = Hide::Always;
+        st.cfg.bar.on_screen("external", |s| s.hide = Some(Hide::Never));
+        st.displays = vec![display(1, "external"), display(2, "laptop")];
+        assert_eq!((st.hide_on(1), st.hide_on(2)), (Hide::Never, Hide::Always));
+        st.displays = vec![display(1, "external")];
+        assert_eq!(st.hide_on(1), Hide::Never);
+        st.displays = vec![display(2, "laptop")];
+        assert_eq!(st.hide_on(2), Hide::Always);
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

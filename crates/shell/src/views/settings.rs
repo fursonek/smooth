@@ -623,14 +623,15 @@ fn look(l: &mut List) {
 
 /// The choice of the screen that the rest of the page is about, if it is one alone. What is looked for is found among the
 /// settings for all of them.
-fn only(l: &mut List) -> Option<String> {
-    let st = l.ui.st;
-    if st.choice().is_empty() {
+fn only(l: &mut List, screens: &[Display]) -> Option<String> {
+    if screens.is_empty() {
         return None;
     }
-    let widest = st.choice().iter().map(|d| d.name.as_str()).chain([tr("All screens")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
-    l.select(tr("Settings for"), "", st.only().map_or(tr("All screens"), |d| &d.name), widest, Menu::Screens);
-    st.only().filter(|_| l.find.is_none()).map(|d| d.key.clone())
+    let st = l.ui.st;
+    let chosen = screens.iter().find(|d| Some(&d.key) == st.only.as_ref());
+    let widest = screens.iter().map(|d| d.name.as_str()).chain([tr("All screens")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Settings for"), "", chosen.map_or(tr("All screens"), |d| &d.name), widest, Menu::Screens);
+    chosen.filter(|_| l.find.is_none()).map(|d| d.key.clone())
 }
 /// Whether that screen has a bar. Returns what it is now.
 fn has_bar(l: &mut List, key: &str) -> bool {
@@ -658,8 +659,8 @@ fn hiding_note(l: &mut List, now: Hide) {
 fn bar(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    if let Some(key) = only(l) {
-        if has_bar(l, &key) {
+    if let Some(key) = only(l, &st.displays) {
+        if st.choice().is_empty() || has_bar(l, &key) {
             let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
             // What is like on the other screens goes on following them.
             hiding(l, now, |h| {
@@ -682,12 +683,12 @@ fn bar(l: &mut List) {
         );
     }
     hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
-    if cfg.bar.hide == Hide::Never {
+    if cfg.bar.hide == Hide::Never || st.displays.iter().any(|d| cfg.bar.hide_on(&d.key) == Hide::Never) {
         let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
         l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
     }
     hiding_note(l, cfg.bar.hide);
-    if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+    if cfg.bar.hide != Hide::Never || st.displays.iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
@@ -712,7 +713,7 @@ fn bar(l: &mut List) {
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    if let Some(key) = only(l) {
+    if let Some(key) = only(l, st.choice()) {
         if !has_bar(l, &key) {
             return;
         }
