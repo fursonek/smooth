@@ -238,6 +238,17 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     }
     within(ctx, rect(if st.rtl { x - s.0 } else { x }, if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y }, s.0, s.1))
 }
+/// What opens beside an entry of a menu: where one reads on, or on the other side, from the entry down as far as there is room.
+/// Nothing without room on either side, as it would open under the pointer.
+pub fn beside(st: &State, ctx: Ctx, entry: Rect, s: (f32, f32)) -> Option<Rect> {
+    let menu = entry.inset(-crate::views::menu::PAD, -crate::views::menu::PAD);
+    let (before, after) = (menu.x - 4.0 - s.0, menu.right() + 4.0);
+    let fits = |x: &f32| *x >= MARGIN && x + s.0 <= ctx.w - MARGIN;
+    let x = if st.rtl { [before, after] } else { [after, before] }.into_iter().find(fits)?;
+    // Clear of the bar, as the menu itself.
+    let foot = if st.cfg.bar.edge == Edge::Bottom { strip(st) + 4.0 } else { MARGIN };
+    Some(rect(x, menu.y.min(ctx.h - foot - s.1).max(MARGIN), s.0, s.1))
+}
 /// The same place on an island that slides back because the panel next to it closes.
 pub fn follow_island(edge: Edge, at: (f32, f32), was: Rect, is: Rect) -> (f32, f32) {
     let ((x, y), (was, is), (len, _)) = (edge.turn(at), (edge.turn((was.x, was.y)).0, edge.turn((is.x, is.y)).0), edge.turn((is.w, is.h)));
@@ -710,6 +721,32 @@ mod tests {
         let before = row(99);
         assert_eq!(before.len(), 5);
         assert_eq!(row(100), before);
+    }
+    #[test]
+    fn what_a_menu_leads_to_opens_beside_it() {
+        use smooth_core::config::Edge;
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let size = (190.0, 220.0);
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            st.cfg.bar.edge = edge;
+            for rtl in [false, true] {
+                st.rtl = rtl;
+                for x in [20.0, 900.0, 1620.0] {
+                    let menu = at(&st, ctx, x, 1040.0, (270.0, 480.0));
+                    let entry = rect(menu.x + 7.0, menu.bottom() - 75.0, menu.w - 14.0, 34.0);
+                    let r = beside(&st, ctx, entry, size).unwrap();
+                    assert!(on_screen(ctx, r) && apart(r, menu), "{edge:?} {rtl} {x}: {r:?} {menu:?}");
+                    // Never on the bar, and never far from the entry.
+                    assert!(edge != Edge::Bottom || r.bottom() <= ctx.h - strip(&st));
+                    assert!(r.y <= entry.y && r.bottom() >= entry.bottom());
+                    if x == 900.0 {
+                        assert_eq!(r.x < menu.x, rtl);
+                    }
+                }
+            }
+        }
+        // It would open under the pointer, where a second click hits something else.
+        assert_eq!(beside(&st, screen(500.0, 900.0).0, rect(120.0, 600.0, 256.0, 34.0), size), None);
     }
     #[test]
     fn menu_follows_an_island_when_a_panel_closes() {

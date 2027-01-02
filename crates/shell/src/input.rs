@@ -1,5 +1,5 @@
 //! The mouse and the keyboard.
-use crate::acts::At;
+use crate::acts::{leads_on, At};
 use crate::app::{App, Tick};
 use crate::drop::{self, Does, Hint, Load};
 use crate::jobs::Msg;
@@ -155,7 +155,7 @@ impl App {
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
             // Somebody else may use it as well.
             Ev::Keyboard(h, at) if self.keyboard == Some(h) => self.make_room(h, at),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, again) => self.key_down(k, again),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -387,7 +387,7 @@ impl App {
 
     fn modal_allows(&self, slot: Slot) -> bool {
         if self.shown.menu.is_some() {
-            slot == Slot::Menu
+            matches!(slot, Slot::Menu | Slot::More)
         } else {
             self.st.start_folder.is_none() || slot == Slot::Sheet
         }
@@ -417,6 +417,11 @@ impl App {
         }
         let was = std::mem::replace(&mut self.hover, hit);
         self.media_keys();
+        let on = hit.filter(|h| h.1 == Slot::Menu).and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| leads_on(&s.act).is_some());
+        match more_change(self.shown.more.is_some(), on) {
+            Some(ms) => self.later(Tick::More, ms),
+            None => self.cancel(Tick::More),
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -429,8 +434,11 @@ impl App {
                 }
             }
         }
+        self.mark_entry();
         if let Some((_, slot, place)) = hit {
-            let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+            if slot != Slot::Menu {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+            }
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(i, true, self.motion);
             }
@@ -461,6 +469,21 @@ impl App {
             Peek::Gap if !self.waiting(Tick::Peek) => self.after(Tick::Peek, 120),
             Peek::Gap => {}
             Peek::Keep => self.cancel(Tick::Peek),
+        }
+    }
+
+    /// The pointer has rested on an entry of the menu: what it leads to opens beside it, and what another one led to goes.
+    pub fn rest_on_menu(&mut self) {
+        let Some((win, Slot::Menu, Some(place))) = self.hover else { return };
+        let Some(n) = self.index(win) else { return };
+        let Some((act, r)) = self.screens[n].spot(Slot::Menu, place).map(|(s, r)| (s.act.clone(), r)) else { return };
+        match leads_on(&act) {
+            Some(what) => {
+                self.open_more(what, self.screens[n].m.id, r);
+            }
+            // The keyboard goes back to the entry it came from, not to the top.
+            None if matches!(self.focus, Some((_, Slot::More, _))) => self.leave_more(),
+            None => self.close_more(),
         }
     }
 
@@ -648,7 +671,7 @@ impl App {
         self.end_peek();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
-        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu, _)))) {
+        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu | Slot::More, _)))) {
             let open = match &menu.what {
                 What::Menu(Menu::App(id)) => Some(id.as_str()),
                 _ => None,
@@ -1442,7 +1465,7 @@ impl App {
 
     // The keyboard.
 
-    fn key_down(&mut self, k: u16) {
+    fn key_down(&mut self, k: u16, again: bool) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if matches!(self.grab, Grab::Start { .. }) {
@@ -1465,7 +1488,9 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.query(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
+            VK_ESCAPE if self.shown.more.is_some() => return self.leave_more(),
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_LEFT | VK_RIGHT if menu && self.menu_side(k) => return,
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
@@ -1521,6 +1546,10 @@ impl App {
             }
             VK_RETURN | VK_SPACE if self.focus.is_some() => {
                 self.key_used = true;
+                // Still held from opening it: the first entry would lock the computer.
+                if again && matches!(self.focus, Some((_, Slot::More, _))) {
+                    return;
+                }
                 return self.press_focus(false);
             }
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
@@ -1598,6 +1627,46 @@ impl App {
         }
         true
     }
+    /// From an entry of the menu to what opens beside it, and back. `false`: the arrow means something else.
+    fn menu_side(&mut self, k: VIRTUAL_KEY) -> bool {
+        let open = self.shown.more.is_some();
+        let inside = matches!(self.focus, Some((_, Slot::More, _)));
+        let entry = self.focus.filter(|f| f.1 == Slot::Menu).and_then(|(w, slot, p)| self.screens[self.index(w)?].spot(slot, p)).is_some_and(|(s, _)| leads_on(&s.act).is_some());
+        match menu_arrow(self.ahead(k), open, inside, entry) {
+            // The mouse has opened it.
+            Some(true) if open => {
+                self.cancel(Tick::More);
+                self.focus_more = true;
+                self.dirty |= topic::VIEW;
+            }
+            Some(true) => self.press_focus(false),
+            Some(false) => self.leave_more(),
+            None => return false,
+        }
+        true
+    }
+    /// Back to the entry of the menu that led there.
+    fn leave_more(&mut self) {
+        self.close_more();
+        let Some((n, Slot::Menu)) = self.front() else { return };
+        if let Some(p) = self.entry(n) {
+            self.focus_on(n, Slot::Menu, p);
+        }
+    }
+    /// The entry of the menu that leads on.
+    fn entry(&self, n: usize) -> Option<Place> {
+        let s = self.screens[n].surface(Slot::Menu)?;
+        s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| leads_on(&s.act).is_some()))
+    }
+    /// The entry stays marked while what it led to is open, unless the pointer is on another one.
+    pub fn mark_entry(&mut self) {
+        let Some(n) = self.shown.menu.as_ref().and_then(|m| self.screens.iter().position(|s| s.m.id == m.monitor)) else { return };
+        let on = match self.hover {
+            Some((_, Slot::Menu, Some(p))) => Some(p),
+            _ => self.entry(n).filter(|_| self.shown.more.is_some()),
+        };
+        let _ = self.screens[n].with(&self.st, self.motion, Slot::Menu, |cx, s| s.page.hover(cx, on));
+    }
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
@@ -1608,7 +1677,9 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+        // What is beside the menu only has it once somebody went there.
+        let beside = matches!(self.focus, Some((_, Slot::More, _))).then_some(Slot::More);
+        let slot = beside.into_iter().chain([Slot::Menu, Slot::Sheet, Slot::Pop]).find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.
@@ -1658,16 +1729,19 @@ impl App {
     }
     /// To the next entry of the menu that begins with a letter.
     fn menu_letter(&mut self, l: char) {
-        let Some((n, Slot::Menu)) = self.front() else { return };
-        let Some(s) = self.screens[n].surface(Slot::Menu) else { return };
+        let Some((n, slot @ (Slot::Menu | Slot::More))) = self.front() else { return };
+        let Some(s) = self.screens[n].surface(slot) else { return };
         let order = s.page.order();
-        let from = self.focus.filter(|f| f.1 == Slot::Menu).and_then(|f| order.iter().position(|p| *p == f.2)).map_or(0, |i| i + 1);
+        let from = self.focus.filter(|f| f.1 == slot).and_then(|f| order.iter().position(|p| *p == f.2)).map_or(0, |i| i + 1);
         let begins = |p: &&Place| s.page.spot(**p).is_some_and(|s| s.label.chars().next().is_some_and(|c| c.to_uppercase().next() == Some(l)));
         if let Some(p) = order[from..].iter().chain(&order[..from]).find(begins).copied() {
-            self.focus_on(n, Slot::Menu, p);
+            self.focus_on(n, slot, p);
         }
     }
     fn focus_on(&mut self, n: usize, slot: Slot, p: Place) {
+        if slot == Slot::Menu {
+            self.close_more();
+        }
         let act = self.screens[n].spot(slot, p).map(|s| s.0.act.clone());
         if let Some(Act::Field(f)) = act {
             // A field shows its own caret.
@@ -1749,6 +1823,13 @@ impl App {
                 self.hover = None;
             }
         }
+        if std::mem::take(&mut self.focus_more) {
+            let more = self.shown.more.as_ref().and_then(|p| self.screens.iter().position(|s| s.m.id == p.monitor));
+            let first = more.and_then(|n| Some((n, *self.screens[n].surface(Slot::More)?.page.order().first()?)));
+            if let Some((n, p)) = first {
+                self.focus_on(n, Slot::More, p);
+            }
+        }
         if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
@@ -1765,7 +1846,8 @@ impl App {
                 let over = self.hover;
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
                 if hit == over {
-                    if let Some((_, slot, place)) = over {
+                    self.mark_entry();
+                    if let Some((_, slot, place)) = over.filter(|h| h.1 != Slot::Menu) {
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
                     }
                 } else {
@@ -2461,6 +2543,25 @@ fn clicked_again(from: (i32, i32), at: (i32, i32), since: Duration, empty: bool)
     !pointer_moved(&mut Some(from), at) && (empty || since < Duration::from_millis(500))
 }
 
+/// How long the pointer has to rest where it is now before what is beside the menu opens or goes. `on`: whether the entry
+/// under it leads on. On the way there it may touch others.
+fn more_change(open: bool, on: Option<bool>) -> Option<u64> {
+    match (open, on?) {
+        (false, true) => Some(200),
+        (true, false) => Some(350),
+        _ => None,
+    }
+}
+/// Where an arrow leads between a menu and what is beside it: over there, back to the menu, or neither. `entry`: whether the
+/// focus is on the entry that leads on.
+fn menu_arrow(k: VIRTUAL_KEY, open: bool, inside: bool, entry: bool) -> Option<bool> {
+    match k {
+        VK_RIGHT if !inside && (open || entry) => Some(true),
+        VK_LEFT if open => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2474,6 +2575,28 @@ mod tests {
         assert!(!inside(Slot::Bar(Island::Status), own(&st)));
         st.cfg.bar.floating_panels = true;
         assert!(inside(Slot::Pop, own(&st)) && !inside(Slot::Bar(Island::Pill), own(&st)), "it is beside the pill");
+    }
+
+    #[test]
+    fn arrows_lead_to_what_is_beside_the_menu_and_back() {
+        // Opened by the mouse, wherever the focus is.
+        assert_eq!(menu_arrow(VK_RIGHT, true, false, false), Some(true));
+        assert_eq!(menu_arrow(VK_LEFT, true, false, false), Some(false));
+        assert_eq!(menu_arrow(VK_RIGHT, false, false, true), Some(true));
+        assert_eq!(menu_arrow(VK_LEFT, true, true, false), Some(false));
+        // Otherwise they do what they do in every menu.
+        assert_eq!([menu_arrow(VK_RIGHT, true, true, false), menu_arrow(VK_RIGHT, false, false, false), menu_arrow(VK_LEFT, false, false, true)], [None; 3]);
+    }
+
+    #[test]
+    fn what_is_beside_the_menu_waits_for_the_pointer_to_rest() {
+        assert!(more_change(false, Some(true)).is_some());
+        // Across another entry on the way over, it stays for a moment.
+        assert!(more_change(true, Some(false)) > more_change(false, Some(true)));
+        // Beside the menu, between the two and on the entry itself nothing changes.
+        assert_eq!([more_change(true, None), more_change(true, Some(true)), more_change(false, Some(false)), more_change(false, None)], [None; 4]);
+        assert!(leads_on(&Act::Open(What::Menu(Menu::Power))).is_some());
+        assert!(leads_on(&Act::Open(What::Menu(Menu::System))).is_none());
     }
 
     #[test]

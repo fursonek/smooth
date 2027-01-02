@@ -64,6 +64,13 @@ pub fn named(what: &str) -> &str {
     }
 }
 
+/// What opens beside the entry of a menu, instead of in its place.
+pub fn leads_on(a: &Act) -> Option<What> {
+    match a {
+        Act::Open(w @ What::Menu(Menu::Power)) => Some(w.clone()),
+        _ => None,
+    }
+}
 /// Whether an entry of a menu is done at once, without a window or a panel that would want the keyboard.
 fn brings_nothing(a: &Act) -> bool {
     matches!(
@@ -128,8 +135,15 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        if let (Slot::Menu, Some(what)) = (at.slot, leads_on(&a)) {
+            let by_key = self.focus.is_some();
+            if self.open_more(what, at.monitor, at.from) {
+                self.focus_more = by_key;
+                return;
+            }
+        }
         // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        let chosen = matches!(at.slot, Slot::Menu | Slot::More);
         if chosen {
             self.close_menu();
         }

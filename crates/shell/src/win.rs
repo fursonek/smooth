@@ -60,7 +60,8 @@ pub enum Ev {
     Touch(isize, Touch, i32, i32),
     /// The keyboard on the screen came up over this part of the desktop (`left, top, right, bottom`), or went away.
     Keyboard(isize, Option<(i32, i32, i32, i32)>),
-    Key(u16),
+    /// A key, and whether it was down already.
+    Key(u16, bool),
     Char(char),
     Ime(Ime),
     Active(isize, bool),
@@ -290,7 +291,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
-                    push(Ev::Key(w.0 as u16));
+                    push(Ev::Key(w.0 as u16, l.0 >> 30 & 1 == 1));
                 }
                 // Alt+F4 must reach nobody, F10 must not open a menu.
                 if m == WM_KEYDOWN {

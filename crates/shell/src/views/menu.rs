@@ -1,4 +1,5 @@
 //! Right-click menus.
+use crate::acts::leads_on;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -21,6 +22,8 @@ struct Item {
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
+/// Around the entries.
+pub const PAD: f32 = 7.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
 /// And one below it that says more.
@@ -436,6 +439,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
+        // Room for the arrow.
+        _ if leads_on(&i.act).is_some() => sh.measure(&i.label, 13.0, 400, None).0 + 20.0,
         _ => sh.measure(&i.label, 13.0, 400, None).0,
     });
     let cols = columns(m);
@@ -449,7 +454,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     if *m == Menu::Letters {
         return letters(ui);
     }
-    let mut a = ui.p.area().inset(7.0, 7.0);
+    let mut a = ui.p.area().inset(PAD, PAD);
     let mut items = items(ui.st, ui.ctx, m);
     if scrolls(m) {
         ui.out.body = Some((a, height(&items, ROW)));
@@ -482,8 +487,11 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
+        if leads_on(&i.act).is_some() {
+            ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.dim);
+        }
+        ui.spot(r, &i.label, 11.0, i.act);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
         if i.glyph != NONE {

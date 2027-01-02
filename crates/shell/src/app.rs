@@ -115,6 +115,8 @@ pub enum Tick {
     /// Whether a panel got the keyboard back from the window after a game.
     Regain,
     Tip,
+    /// The pointer has rested on an entry of the menu.
+    More,
     /// The pointer has rested on the music in the pill.
     Keys,
     /// The next line of the song.
@@ -366,6 +368,8 @@ pub struct App {
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    /// The keyboard goes on in what opened beside the menu.
+    pub focus_more: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -582,6 +586,7 @@ impl App {
             flipped: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            focus_more: false,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -1125,6 +1130,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::More => self.rest_on_menu(),
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Lyrics => self.ask_lyrics(),
@@ -3154,7 +3160,30 @@ impl App {
         self.st.wifi_show = false;
         self.st.drafts.remove(&Field::WifiPassword);
     }
+    /// Open beside an entry of the menu what it leads to. `false` if there is no room.
+    pub fn open_more(&mut self, what: What, monitor: isize, entry: Rect) -> bool {
+        self.st.can_hibernate = util::session::can_hibernate();
+        let Some(ctx) = self.screen(monitor).map(|s| s.ctx) else { return false };
+        let size = crate::views::size(&self.st, &self.gfx.shared, ctx, &what);
+        let Some(from) = crate::layout::beside(&self.st, ctx, entry, size) else { return false };
+        self.cancel(Tick::More);
+        self.shown.more = Some(Panel { what, monitor, from });
+        self.mark_entry();
+        self.dirty |= topic::VIEW;
+        true
+    }
+    pub fn close_more(&mut self) {
+        self.cancel(Tick::More);
+        if self.shown.more.take().is_some() {
+            if matches!(self.focus, Some((_, Slot::More, _))) {
+                self.show_focus(None);
+            }
+            self.mark_entry();
+            self.dirty |= topic::VIEW;
+        }
+    }
     pub fn close_menu(&mut self) {
+        self.close_more();
         if self.shown.menu.take().is_some() {
             self.show_focus(None);
             self.dirty |= topic::VIEW;
@@ -3192,6 +3221,7 @@ impl App {
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }
+        self.close_more();
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
