@@ -382,6 +382,7 @@ Clock and status = ساعت و وضعیت
 Pin icons = پین کردن آیکون‌ها
 Tray icons = آیکون‌های سینی
 Hide this icon = پنهان کردن این آیکون
+Two rows of pinned tray icons = نمایش نمادهای سنجاق‌شدهٔ سینی در دو ردیف
 An arrow for the other tray icons = پیکانی برای سایر آیکون‌های سینی
 Opens them next to the bar instead of in quick settings = آن‌ها را کنار نوار باز می‌کند، نه در تنظیمات سریع
 Show on the bar = نمایش روی نوار

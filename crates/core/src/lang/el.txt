@@ -377,6 +377,7 @@ Clock and status = Ρολόι και κατάσταση
 Pin icons = Καρφίτσωμα εικονιδίων
 Tray icons = Εικονίδια περιοχής ειδοποιήσεων
 Hide this icon = Απόκρυψη εικονιδίου
+Two rows of pinned tray icons = Καρφιτσωμένα εικονίδια ειδοποιήσεων σε δύο σειρές
 An arrow for the other tray icons = Ένα βέλος για τα υπόλοιπα εικονίδια ειδοποιήσεων
 Opens them next to the bar instead of in quick settings = Τα ανοίγει δίπλα στη γραμμή αντί για τις γρήγορες ρυθμίσεις
 Show on the bar = Εμφάνιση στη γραμμή

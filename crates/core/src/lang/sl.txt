@@ -379,6 +379,7 @@ Clock and status = Ura in stanje
 Pin icons = Pripni ikone
 Tray icons = Ikone v sistemski vrstici
 Hide this icon = Skrij to ikono
+Two rows of pinned tray icons = Pripete ikone v sistemski vrstici v dveh vrsticah
 An arrow for the other tray icons = Puščica za druge ikone v sistemski vrstici
 Opens them next to the bar instead of in quick settings = Odpre jih ob vrstici namesto v hitrih nastavitvah
 Show on the bar = Pokaži v vrstici

@@ -378,6 +378,7 @@ Clock and status = Klokke og status
 Pin icons = Fest ikoner
 Tray icons = Ikoner i systemstatusfeltet
 Hide this icon = Skjul dette ikonet
+Two rows of pinned tray icons = Festede ikoner i systemstatusfeltet på to rader
 An arrow for the other tray icons = En pil for de andre ikonene i systemstatusfeltet
 Opens them next to the bar instead of in quick settings = Åpner dem ved linjen i stedet for i hurtiginnstillingene
 Show on the bar = Vis på linjen

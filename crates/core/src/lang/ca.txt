@@ -381,6 +381,7 @@ Clock and status = Rellotge i estat
 Pin icons = Ancora les icones
 Tray icons = Icones de la safata
 Hide this icon = Amaga aquesta icona
+Two rows of pinned tray icons = Icones fixades de la safata en dues files
 An arrow for the other tray icons = Una fletxa per a la resta d'icones de la safata
 Opens them next to the bar instead of in quick settings = Les obre al costat de la barra i no a la configuració ràpida
 Show on the bar = Mostra a la barra

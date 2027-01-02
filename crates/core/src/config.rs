@@ -559,6 +559,8 @@ pub struct Bar {
     pub tray_hidden: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
     pub tray_arrow: bool,
+    /// Stack pinned icons in pairs along the bar.
+    pub tray_two_rows: bool,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -1190,6 +1192,7 @@ impl Default for Bar {
             by_tray: vec![],
             tray_hidden: vec![],
             tray_arrow: false,
+            tray_two_rows: false,
         }
     }
 }

@@ -393,6 +393,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.card",
             "bar.desktops",
             "bar.tray_arrow",
+            "bar.tray_two_rows",
             "status.seconds",
             "status.date",
             "status.two_lines",
@@ -821,6 +822,7 @@ fn islands(l: &mut List) {
         );
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+    l.toggle(tr("Two rows of pinned tray icons"), "", cfg.bar.tray_two_rows, |c| c.bar.tray_two_rows ^= true);
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();

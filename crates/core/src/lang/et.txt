@@ -377,6 +377,7 @@ Clock and status = Kell ja olek
 Pin icons = Kinnita ikoone
 Tray icons = Süsteemisalve ikoonid
 Hide this icon = Peida see ikoon
+Two rows of pinned tray icons = Kinnitatud salveikoonid kahel real
 An arrow for the other tray icons = Nool teiste salveikoonide jaoks
 Opens them next to the bar instead of in quick settings = Avab need riba juures, mitte kiirsätetes
 Show on the bar = Kuva ribal

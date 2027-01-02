@@ -379,6 +379,7 @@ Clock and status = Laikrodis ir būsena
 Pin icons = Prisegti piktogramas
 Tray icons = Sistemos dėklo piktogramos
 Hide this icon = Slėpti šią piktogramą
+Two rows of pinned tray icons = Prisegtos dėklo piktogramos dviem eilutėmis
 An arrow for the other tray icons = Rodyklė kitoms dėklo piktogramoms
 Opens them next to the bar instead of in quick settings = Atidaro jas prie juostos, o ne sparčiuosiuose nustatymuose
 Show on the bar = Rodyti juostoje

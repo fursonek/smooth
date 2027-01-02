@@ -1143,6 +1143,20 @@ impl Overlay {
         let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
         // The gap for the one on the pointer does not count.
         let along = |p: (f32, f32)| self.edge.turn(p).0 * if layout::mirrored(st) { -1.0 } else { 1.0 };
+        if st.cfg.bar.tray_two_rows {
+            // Within one pair, compare across the bar instead of along it.
+            let across = |p| self.edge.turn(p).1 * if st.rtl && self.edge.upright() { -1.0 } else { 1.0 };
+            let before = tray.page.out.spots.iter().find_map(|spot| {
+                let icon = spot.drag.as_ref()?;
+                let r = spot.r.offset(tray.rect.x, tray.rect.y);
+                let point = r.center_point();
+                let delta = along(point) - along((x, y));
+                let half = self.edge.turn((r.w, r.h)).0 / 2.0;
+                let after_pointer = if delta.abs() < half { across(point) > across((x, y)) } else { delta > 0.0 };
+                (icon != key && after_pointer).then(|| icon.clone())
+            });
+            return TrayDrop::Pin(before);
+        }
         let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, along(p.r.offset(tray.rect.x, tray.rect.y).center_point())))).filter(|p| p.0 != key);
         TrayDrop::Pin(centres.filter(|p| p.1 > along((x, y))).map(|p| p.0.clone()).next())
     }
