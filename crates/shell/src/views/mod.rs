@@ -96,6 +96,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Desktops) => APPS,
+        What::Island(I::Start) => VIEW | ICONS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory) => MEMORY,
         What::Island(I::Cpu) => CPU,

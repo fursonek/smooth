@@ -61,11 +61,24 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
     let owner = grown.map(|(i, _)| i);
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
+    // Without apps or the Recycle Bin there is nothing for the island of the apps to show.
+    let empty_apps = n == 0 && !bar.recycle_bin;
+    if empty_apps {
+        ctx.apps = 0;
+        items.retain(|i| i.kind != Island::Apps);
+    }
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
-        if ctx.apps >= n.min(4) && room >= least {
+        let enough = if empty_apps {
+            // Everything that is left has to fit on one screen; no room has to be kept for the apps.
+            let need = items.iter().map(|i| i.w).sum::<f32>() + GAP * items.len().saturating_sub(1) as f32 + margin * 2.0;
+            need <= width
+        } else {
+            let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
+            let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
+            ctx.apps = fit_apps(n, bar::SLOT, least, room);
+            ctx.apps >= n.min(4) && room >= least
+        };
+        if enough {
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
@@ -75,8 +88,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
     }
-    for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = long(*ctx, Island::Apps);
+    if !empty_apps {
+        for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
+            i.w = long(*ctx, Island::Apps);
+        }
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = rows([&left, &middle, &right], width, GAP, margin);
@@ -163,9 +178,11 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
+    let no_apps = st.tasks_on(ctx.monitor).is_empty() && !st.cfg.bar.recycle_bin;
     let empty_tray = st.cfg.bar.edge.turn(bar::size(st, sh, ctx, Island::Tray)).0 == 0.0;
     let idle_pill = st.pill_away(ctx.monitor);
-    smooth_core::layout::missing_islands(st.islands_on(ctx.monitor), |i| there.iter().any(|t| t.0 == i), empty_tray, idle_pill)
+    let on = st.islands_on(ctx.monitor).filter(|i| !(no_apps && *i == Island::Apps));
+    smooth_core::layout::missing_islands(on, |i| there.iter().any(|t| t.0 == i), empty_tray, idle_pill)
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
@@ -408,8 +425,9 @@ mod tests {
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
-            for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))] {
-                let (mut ctx, st) = screen(w, h);
+            for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0))), Some((Island::Apps, (600.0, 500.0)))] {
+                let (mut ctx, mut st) = screen(w, h);
+                st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), pinned: true, ..Default::default() }];
                 let v = islands(&st, &sh, &mut ctx, grown);
                 assert!(v.iter().any(|i| i.0 == Island::Pill));
                 if let Some((i, s)) = grown {
@@ -473,15 +491,17 @@ mod tests {
             let v = islands(&st, &sh, &mut ctx, Some((Island::Pill, (w, 500.0))));
             assert_eq!(v.iter().any(|(i, _)| *i == Island::ShowDesktop), stays);
         }
-        // Without room to stand apart it follows the others.
-        let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
+        // Without room to stand apart it follows the others. Start keeps its place at the left end.
+        let middle: Vec<_> = before.iter().filter(|(i, _)| st.cfg.bar.zone(*i) == Some(Zone::Middle)).collect();
+        let span = middle.last().unwrap().1.right() - middle.first().unwrap().1.x;
+        let w = span + 2.0 * MARGIN + bar::SLOT + bar::H + 2.0 * GAP;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
     }
     /// Start and the apps on the left, what tells something on the right, the pill in between.
     fn spread(st: &mut State) {
         st.cfg.bar.order = vec![Island::Pill];
-        st.cfg.bar.left = vec![Island::Apps];
+        st.cfg.bar.left = vec![Island::Start, Island::Apps];
         st.cfg.bar.right = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Status, Island::ShowDesktop];
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
     }
@@ -500,9 +520,9 @@ mod tests {
                     assert!(all.windows(2).all(|p| p[0].end() + GAP <= p[1].at + 0.01), "{edge:?}: {v:?} on {w}");
                     assert!(all.iter().all(|s| s.at >= MARGIN && s.end() <= whole - MARGIN) && v.iter().all(|(_, r)| r.y >= 0.0 && r.bottom() <= h), "{edge:?}: {v:?} on {w}");
                     if grown.is_none() || edge.upright() {
-                        assert_eq!((v[0].0, all[0].at), (Island::Apps, MARGIN));
+                        assert_eq!((v[0].0, all[0].at), (Island::Start, MARGIN));
                         assert_eq!(all.last().unwrap().end(), whole - MARGIN);
-                        for must in [Island::Pill, Island::Status, Island::Apps] {
+                        for must in [Island::Pill, Island::Status, Island::Start, Island::Apps] {
                             assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
                         }
                     }
@@ -510,7 +530,8 @@ mod tests {
                 // Here is room enough, so the pill is in the middle and a panel at one end moves nobody.
                 if edge.turn((w, h)).0 >= 1440.0 {
                     let rest = islands(&st, &sh, &mut ctx, None);
-                    let middle = edge.turn(rest[1].1.center_point()).0;
+                    let pill = rest.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+                    let middle = edge.turn(pill.center_point()).0;
                     assert!((middle - edge.turn((w, h)).0 / 2.0).abs() <= 1.0, "{edge:?}: {rest:?}");
                     let open = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 500.0))));
                     assert_eq!(open[..2], rest[..2]);
@@ -549,13 +570,16 @@ mod tests {
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
         st.cfg.bar.order = Island::ALL.to_vec();
+        st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), pinned: true, ..Default::default() }];
         for (edge, w) in Edge::ALL.iter().flat_map(|e| [1920.0, 1366.0, 1080.0, 800.0].map(|w| (*e, w))) {
             st.cfg.bar.edge = edge;
             let size = edge.turn((w, 900.0));
             let mut ctx = screen(size.0, size.1).0;
             let v = islands(&st, &sh, &mut ctx, None);
-            for must in [Island::Pill, Island::Status, Island::Apps] {
+            for must in [Island::Pill, Island::Status, Island::Start, Island::Apps] {
                 assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
             }
             let (first, last) = (edge.seat(size, v[0].1), edge.seat(size, v[v.len() - 1].1));
@@ -569,9 +593,11 @@ mod tests {
             let (mut ctx, mut st) = screen(1920.0, 1080.0);
             st.cfg.bar.order = vec![Island::Apps, Island::Pill, i, Island::Status];
             let row = islands(&st, &sh, &mut ctx, None);
-            // Just too narrow for the button at rest.
+            // Just too narrow for the button at rest, with Start alone at its left end.
             let margin = st.cfg.bar.distance;
-            ctx.w = row.last().unwrap().1.right() - row[0].1.x + 2.0 * margin - 1.0;
+            let middle: Vec<_> = row.iter().filter(|(k, _)| st.cfg.bar.zone(*k) == Some(Zone::Middle)).collect();
+            let span = middle.last().unwrap().1.right() - middle.first().unwrap().1.x;
+            ctx.w = span + 2.0 * margin + bar::SLOT + GAP - 1.0;
             assert!(no_room(&st, &sh, ctx).contains(&i));
             let size = crate::views::widgets::size(&st, ctx, &What::Widget(i));
             let open = islands(&st, &sh, &mut ctx, Some((i, size)));
@@ -579,6 +605,30 @@ mod tests {
             assert_eq!((panel.w, panel.h), size);
             assert!(panel.x >= margin && panel.right() <= ctx.w - margin);
         }
+    }
+    #[test]
+    fn start_sits_at_the_left_while_the_pill_and_apps_stay_in_the_middle() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order = vec![Island::Pill, Island::Apps];
+        st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), pinned: true, ..Default::default() }];
+        let v = islands(&st, &sh, &mut ctx, None);
+        let at = |v: &[(Island, Rect)], i| v.iter().find(|p| p.0 == i).unwrap().1;
+        let (start, pill, apps) = (at(&v, Island::Start), at(&v, Island::Pill), at(&v, Island::Apps));
+        assert_eq!(start.x, st.cfg.bar.distance);
+        assert!(start.right() + GAP < pill.x);
+        assert!((pill.x - (ctx.w - apps.right())).abs() <= 1.0, "the pill and the apps share the middle: {pill:?} {apps:?}");
+        // Without a button of its own, Start takes no room, and with the Windows key handed to Windows it is there all the same.
+        st.cfg.bar.start_button = smooth_core::config::StartButton::Hidden;
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!(v.iter().all(|p| p.0 != Island::Start));
+        let (pill, apps) = (at(&v, Island::Pill), at(&v, Island::Apps));
+        assert!((pill.x - (ctx.w - apps.right())).abs() <= 1.0);
+        st.cfg.general.win_key = false;
+        assert!(islands(&st, &sh, &mut ctx, None).iter().any(|p| p.0 == Island::Start));
+        // Without apps or the Recycle Bin the island of the apps steps aside.
+        st.tasks.clear();
+        assert!(islands(&st, &sh, &mut ctx, None).iter().all(|p| p.0 != Island::Apps));
     }
     #[test]
     fn moved_settings_stay_on_the_screen() {
@@ -708,7 +758,7 @@ mod tests {
             islands(&st, &sh, &mut ctx, None)
         };
         let before = row(99);
-        assert_eq!(before.len(), 5);
+        assert_eq!(before.len(), 6);
         assert_eq!(row(100), before);
     }
     #[test]
@@ -717,6 +767,7 @@ mod tests {
         for order in [[Island::Status, Island::Pill, Island::Apps], [Island::Apps, Island::Pill, Island::Status]] {
             let (mut ctx, mut st) = screen(2560.0, 1440.0);
             st.cfg.bar.order = order.to_vec();
+            st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), pinned: true, ..Default::default() }];
             let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
             let rest = islands(&st, &sh, &mut ctx, None);
             let old = open.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
@@ -734,6 +785,8 @@ mod tests {
         let (ctx, mut st) = screen(2560.0, 1440.0);
         st.cfg.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(no_room(&st, &sh, ctx), [], "an empty group of tray icons does not count");
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
         assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");

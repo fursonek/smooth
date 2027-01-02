@@ -1354,7 +1354,7 @@ mod tests {
         let (st, lens, k) = (state(), Lens::new(&easel.gfx).unwrap(), 1.5);
         let cx = Cx { gfx: &easel.gfx, st: &st, motion: Motion::default(), ctx: screen(1080.0), scale: k, lens: &lens };
         let style = GlassStyle::new(&easel.gfx, smooth_compose::Backdrop::Solid, k, (1.0, 1.0), (0.0, 1.0)).unwrap();
-        let s = Surface::new(&cx, &style, (2880.0, 1620.0), &What::Island(smooth_core::config::Island::Apps), rect(100.0, 1000.0, 60.0, 48.0), (0.5, 0.5)).unwrap();
+        let s = Surface::new(&cx, &style, (2880.0, 1620.0), &What::Island(smooth_core::config::Island::Start), rect(100.0, 1000.0, 60.0, 48.0), (0.5, 0.5)).unwrap();
         let island = play::Carrier::new(&easel.gfx, &s.glass).unwrap();
         let mark = &s.page.sprites[views::bar::START];
         let (holder, picture) = mark.pic.as_ref().unwrap();

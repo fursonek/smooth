@@ -1816,7 +1816,7 @@ impl App {
                 self.close(false);
                 self.before = before;
                 let from = self.screen(here).and_then(|s| {
-                    let bar = s.surface(Slot::Bar(Island::Apps)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+                    let bar = s.surface(Slot::Bar(Island::Start)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
                     let button = bar.page.out.spots.iter().find(|b| matches!(b.act, Act::Toggle(What::Start)));
                     Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
                 });
