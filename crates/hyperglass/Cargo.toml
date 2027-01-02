@@ -1,0 +1,19 @@
+[package]
+name = "smooth-hyperglass"
+version.workspace = true
+# The engine keeps the edition it was written for; the rest of Smooth stays on 2021.
+edition = "2024"
+rust-version.workspace = true
+license = "MIT"
+authors = ["Özer Güzel (gelenmedya)", "Smooth contributors"]
+description = "HyperGlass: a window that bends and frosts the live screen behind it (from RustyFiles)"
+
+[lib]
+name = "smooth_hyperglass"
+
+[dependencies]
+log.workspace = true
+crossbeam-channel.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+windows-collections.workspace = true
