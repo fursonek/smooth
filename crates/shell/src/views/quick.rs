@@ -1,13 +1,14 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_sign, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::details;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
-use smooth_core::i18n::{pair, tr};
+use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::drives::Drive;
 use smooth_platform::net::{Bluetooth, Wifi};
-use smooth_platform::power::Mode;
+use smooth_platform::power::{Battery, Mode};
 use smooth_platform::vpn;
 use std::rc::Rc;
 
@@ -237,6 +238,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
             PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
         }
+        Quick::Battery => (PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + details::height(&details::battery(st)) + 46.0).min(720.0),
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -276,13 +278,18 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Battery => charge(ui, a),
     }
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
+    head_from(ui, a, title, switch, Quick::Main);
+}
+/// the same on a page that others lead to as well
+fn head_from(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>, back: Quick) {
     let mut h = a.cut_top(36.0);
     a.cut_top(12.0);
-    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
+    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(back)));
     h.cut_left(8.0);
     if let Some((on, act)) = switch {
         ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);
@@ -530,12 +537,13 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
-        foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         let text = smooth_core::i18n::percent(b.percent) + &left;
-        let w = ui.p.measure(&text, 12.5, 400) + 2.0;
-        ui.text(&text, foot.cut_left(w), 12.5, 400, c.dim);
+        let mut now = foot.cut_left(30.0 + ui.p.measure(&text, 12.5, 400) + 2.0);
+        ui.spot(rect(now.x - 10.0, now.y, now.w + 20.0, now.h), &(tr("Battery").to_string() + comma() + &text), now.h / 2.0, Act::Open(What::Quick(Quick::Battery)));
+        battery_sign(ui, b, now.cut_left(24.0), 18.0);
+        now.cut_left(6.0);
+        ui.text(&text, now, 12.5, 400, c.dim);
         foot.cut_left(14.0);
     }
     if let Some(m) = st.in_use.microphone.first() {
@@ -573,7 +581,7 @@ fn drive(ui: &mut Ui, r: Rect, d: &Drive) {
 }
 
 /// What the battery is doing, in words.
-pub fn battery(b: &smooth_platform::power::Battery) -> String {
+pub fn battery(b: &Battery) -> String {
     if b.charging {
         tr("Charging").to_string()
     } else if b.plugged {
@@ -672,16 +680,11 @@ fn power(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     head(ui, &mut a, tr("Power"), None);
     if let Some(b) = &st.battery {
-        let mut r = a.cut_top(64.0);
+        let r = a.cut_top(64.0);
         a.cut_top(12.0);
-        ui.card(r);
-        r = r.inset(16.0, 0.0);
-        let ring = r.cut_left(44.0);
-        let col = battery_color(b, &c, c.good);
-        ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);
-        r.cut_left(12.0);
-        ui.text(&smooth_core::i18n::percent(b.percent), rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
-        ui.text(&battery(b), rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+        let now = gauge(ui, r, b);
+        ui.p.icon(g::RIGHT, rect(r.right() - 34.0, r.y, 22.0, r.h), 11.0, c.dim);
+        ui.spot(r, &(tr("Battery").to_string() + comma() + &now), 16.0, Act::Open(What::Quick(Quick::Battery)));
     }
     if let Some(m) = st.mode {
         ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
@@ -693,6 +696,37 @@ fn power(ui: &mut Ui, mut a: Rect) {
     ui.button(a.cut_bottom(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
     a.cut_bottom(8.0);
     ui.out.body = Some((a, st.plans.len() as f32 * 42.0));
+}
+
+/// how full the battery is and what it is doing, which is also returned in words
+fn gauge(ui: &mut Ui, r: Rect, b: &Battery) -> String {
+    let c = ui.c;
+    ui.card(r);
+    let mut r = r.inset(16.0, 0.0);
+    let ring = r.cut_left(44.0);
+    ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, battery_color(b, &c, c.good), c.track);
+    r.cut_left(12.0);
+    let full = smooth_core::i18n::percent(b.percent);
+    ui.text(&full, rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
+    let wait = ui.st.charge.wait().filter(|_| b.charging).map(|m| tr("{} until full").replace("{}", &smooth_core::i18n::span(m as i64 * 60)));
+    let sub = [battery(b)].into_iter().chain(wait).collect::<Vec<_>>().join(" · ");
+    ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+    full + comma() + &sub
+}
+
+/// everything about the battery and what charges it
+fn charge(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    head_from(ui, &mut a, tr("Battery"), None, st.back);
+    if let Some(b) = &st.battery {
+        let r = a.cut_top(64.0);
+        a.cut_top(12.0);
+        let now = gauge(ui, r, b);
+        ui.reading(r, &now);
+    }
+    ui.button(a.cut_bottom(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
+    a.cut_bottom(10.0);
+    ui.out.body = Some((a, details::height(&details::battery(st))));
 }
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
@@ -834,6 +868,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
             }
         }
+        Quick::Battery => details::draw(ui, a, &details::battery(st)),
         Quick::Main if st.mixer => sessions(ui, a),
         Quick::Main => small_tiles(ui, a),
     }
@@ -972,7 +1007,7 @@ mod tests {
         use crate::ui::tests::{screen, state, Easel};
         let easel = Easel::new();
         let mut st = state();
-        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
+        st.battery = Some(Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
         let ctx = screen(1080.0);
         for n in 0..=Tile::ALL.len() {
             st.cfg.quick.tiles = Tile::ALL[..n].to_vec();

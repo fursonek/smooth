@@ -171,6 +171,18 @@ The keys for the brightness never reach a program at all, and by the time Window
 same moment, it is closed and the pill speaks; otherwise it is about something else, such as flight mode, and can be seen 150 ms later. A
 brightness that changes by itself has no window, and nothing is said. The guard and `--restore` make the window visible again.
 
+## What islands tell
+
+An island can tell something for a few seconds (`State::tell`), such as that the charger is weak. It grows away from the edge of the screen, and what it
+always shows stays where it was, to within a pixel: whoever is about to click the clock still hits it. What is told is content of its own (`views::key`
+has its number), so it fades in while the rest is only painted again. When it is over, it fades where it was (`Page::retire`). Beside an upright bar it
+lies over the windows, and waits while a panel is open there.
+
+If nobody can see the island, or if its panel is open, the pill says it instead. While *Do not disturb* or a focus is on, nobody does.
+
+The sign that flashes is a layer of the compositor with an animation that repeats (`compose/parts.rs`, `Flash`). The program sleeps meanwhile. Where
+Windows shows no animations, the sign is only yellow.
+
 ## Fingers
 
 A finger arrives as pointer messages and never becomes a mouse: a mouse would stay where the finger was lifted, light things up and open
@@ -583,6 +595,24 @@ desktop, by a service or by Smooth. The number of a process that ended is given 
 A click on one of them offers to end it, after a question. By then the list may be old, so a process is ended only if its number still belongs to the one
 that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
 Windows, unless it has a window.
+
+## Battery and chargers
+
+Health, cycles and what flows in or out come from the driver of the battery (`platform/charge.rs`). What it does not know is left out, so the page is
+as long as there is something to tell. It is not asked for its serial number.
+
+The library that Microsoft describes for USB-C ports, `UsbPmApi.dll`, is for administrators. Below it, Windows has an interface for its own tools that
+answers everybody, but is not documented. Two of its questions are used, how many ports there are and how one is doing. It has others that switch the
+roles of a port, and those are never sent. An answer counts only if it has the size that is expected and every value in it means something. If a
+version of Windows changes it, the ports are missing and the rest stays. The voltages are written as in the standard for USB Power Delivery, which
+`core/charge.rs` takes apart.
+
+Who made a charger is unknown to Windows, and one with a round plug says nothing at all.
+
+Windows does not tell when hardly anything reaches the battery either. So the driver is asked once a minute, but only while the computer is plugged in,
+the battery is not nearly full and the screen is on. `Drip` in `core/charge.rs` decides: less than 3 W for about two minutes is slow, and it is over from
+4 W on, so that it does not change its mind all the time. A battery that is not being charged at all does not count, since Windows and some makers stop
+at 80 % on purpose. One that loses charge at the plug does. It is told once each time the charger is plugged in.
 
 ## Uninstalling
 

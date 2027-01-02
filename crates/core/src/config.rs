@@ -1030,6 +1030,8 @@ pub struct Alerts {
     pub shots: bool,
     /// So do files that were downloaded.
     pub downloads: bool,
+    /// Tell when hardly anything reaches the battery.
+    pub charger: bool,
     pub muted: Vec<String>,
     /// Apps whose flashing means nothing. Their notifications still count.
     pub no_flash: Vec<String>,
@@ -1298,6 +1300,7 @@ impl Default for Alerts {
             opencode: Agents::Off,
             shots: true,
             downloads: false,
+            charger: true,
             muted: vec![],
             no_flash: vec![],
         }

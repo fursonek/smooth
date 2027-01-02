@@ -77,6 +77,8 @@ under *Notifications*.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
 hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
 While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
+A click on the battery tells how healthy it is, what flows in or out, and which voltages the charger offers. If hardly anything reaches
+the battery although it is plugged in, the bar says so, and the battery flashes in yellow.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
 goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
@@ -303,6 +305,7 @@ that one, because Google does not want other programs to.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
 - Touch screens have been tried on one computer only. Not tried at all: input method editors, games in exclusive full screen.
+- The page about the battery has been tried on one laptop with a USB-C charger. The ports are asked in a way that Windows does not document.
 
 ## The code
 

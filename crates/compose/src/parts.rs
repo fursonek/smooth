@@ -2,7 +2,7 @@
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, single, span, ui_color};
-use crate::painter::TextStyle;
+use crate::painter::{Painter, TextStyle};
 use crate::springs::swing;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -199,6 +199,32 @@ impl Wave {
             self.props.StartAnimation(n, &a)?;
         }
         Ok(())
+    }
+}
+
+/// Something that flashes to be noticed.
+pub struct Flash {
+    pub visual: SpriteVisual,
+    _layer: Layer,
+}
+impl Flash {
+    /// `r` in pixels, `draw` in units of the interface.
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<Flash> {
+        let layer = gfx.layer()?;
+        layer.paint(r.w / scale, r.h / scale, scale, draw)?;
+        let visual = layer.visual.clone();
+        visual.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+        // There for longer than it is gone, and never quite gone
+        let c = &gfx.compositor;
+        let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.6, Y: 1.0 })?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        for (at, opacity) in [(0.0, 1.0), (0.4, 1.0), (0.65, 0.1), (0.9, 1.0), (1.0, 1.0)] {
+            a.InsertKeyFrameWithEasingFunction(at, opacity, &ease)?;
+        }
+        a.SetDuration(span(Duration::from_millis(1300)))?;
+        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        visual.StartAnimation(h!("Opacity"), &a)?;
+        Ok(Flash { visual, _layer: layer })
     }
 }
 

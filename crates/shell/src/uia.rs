@@ -338,6 +338,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Slider) => UIA_SliderControlTypeId,
                     Some(Role::Progress) => UIA_ProgressBarControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
+                    Some(Role::Text) => UIA_TextControlTypeId,
                 }
                 .0,
             ),

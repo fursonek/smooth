@@ -76,16 +76,25 @@ pub fn panel_owner(w: &What) -> Option<Island> {
         _ => layout::widget_owner(w),
     }
 }
-/// The places of the islands while that is open. The pill of an upright bar says less where it would lie down on it.
+/// The island a panel is about, which has nothing to tell while that is open.
+pub fn about(w: &What) -> Option<Island> {
+    match w {
+        What::Quick(_) => Some(Island::Status),
+        What::Widget(i) => Some(*i),
+        _ => layout::widget_owner(w),
+    }
+}
+/// The places of the islands while that is open. The pill of an upright bar says less where it would lie down on it, and the
+/// other islands tell nothing.
 pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     if st.no_place.get() == Some(ctx.monitor) {
         st.no_place.set(None);
     }
     let places = layout::islands(st, sh, ctx, grown);
-    let pill = places.iter().find(|p| p.0 == Island::Pill && st.pill_lies(ctx.monitor)).map(|p| p.1);
-    let Some((p, b)) = open.zip(pill) else { return places };
+    let told: Vec<Rect> = places.iter().map(|p| p.1).filter(|r| st.cfg.bar.edge.upright() && r.w > views::bar::PILL_H).collect();
+    let Some(p) = open.filter(|_| !told.is_empty()) else { return places };
     let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(&p.what, p.from, &places), ..p.clone() }, None);
-    if a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom() {
+    if told.iter().all(|b| a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom()) {
         return places;
     }
     st.no_place.set(Some(ctx.monitor));
@@ -623,7 +632,9 @@ impl Overlay {
         self.depth = layout::strip(st);
         if self.whole(st) {
             let (x, y) = edge.inward(-layout::sink(st));
-            for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H) {
+            // What an island always shows stays in line with the others while it tells something.
+            let tells = |i: Island| st.notice(i).is_some() && grown.is_none_or(|g| g.0 != i);
+            for (_, r) in places.iter_mut().filter(|p| edge.upright() || p.1.h <= views::bar::PILL_H || tells(p.0)) {
                 *r = r.offset(x, y);
             }
         }
@@ -1040,7 +1051,7 @@ impl Overlay {
             let r = self.band_place(st, 0.0);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.usual())).collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
@@ -1156,15 +1167,16 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || {
                 let What::Island(i) = f.what else { return None };
-                if !self.to_the_edge(st, i, f.rect).contains(x, y) {
+                let r = f.usual();
+                if !self.to_the_edge(st, i, r).contains(x, y) {
                     return None;
                 }
                 // Out in the corner it is the button next to it that is meant.
-                let ((at, _), (len, deep)) = (self.edge.turn((x - f.rect.x, y - f.rect.y)), self.edge.turn((f.rect.w, f.rect.h)));
+                let ((at, _), (len, deep)) = (self.edge.turn((x - r.x, y - r.y)), self.edge.turn((r.w, r.h)));
                 let inside = if self.edge.upright() { deep.min(views::bar::PILL_H) } else { deep } / 2.0;
                 let at = if (0.0..len).contains(&at) { at } else { at.clamp(inside, (len - inside).max(inside)) };
-                let r = self.edge.place((f.rect.w, f.rect.h), Seat { at, off: inside, ..Default::default() });
-                Some((r.x, r.y))
+                let p = self.edge.place((r.w, r.h), Seat { at, off: inside, ..Default::default() });
+                Some((p.x + r.x - f.rect.x, p.y + r.y - f.rect.y))
             };
             smooth_core::layout::bar_hit(f.local(x, y), below, |x, y| f.page.hit(x, y)).map(|place| (s, place))
         })
@@ -1593,6 +1605,8 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Subject;
+
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);
@@ -1691,6 +1705,26 @@ mod tests {
             }
             // It says everything again when that is closed.
             assert_eq!(arrange(&st, &sh, &mut ctx, None, None), free);
+        }
+    }
+    #[test]
+    fn what_an_island_tells_waits_until_nothing_is_open_there() {
+        let sh = Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let place = |all: &[(Island, Rect)]| all.iter().find(|p| p.0 == Island::Status).map(|p| p.1).unwrap();
+        for edge in [Edge::Left, Edge::Right] {
+            let mut st = State::new(Default::default(), look);
+            let mut ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+            st.cfg.bar.edge = edge;
+            let quiet = arrange(&st, &sh, &mut ctx, None, None);
+            st.tell(Island::Status, Subject::Charger, "Slow charger", "", What::Home, Duration::from_secs(60));
+            let told = arrange(&st, &sh, &mut ctx, None, None);
+            assert!(place(&told).w > views::bar::PILL_H && place(&quiet).w <= views::bar::PILL_H, "{edge:?}: {told:?}");
+            let open = |what| Panel { what, monitor: 0, from: place(&told) };
+            assert_eq!(arrange(&st, &sh, &mut ctx, Some(&open(What::Weather)), None), quiet, "{edge:?}");
+            // What is far away does not matter.
+            assert_eq!(arrange(&st, &sh, &mut ctx, Some(&open(What::Welcome(0))), None), told, "{edge:?}");
+            assert_eq!(arrange(&st, &sh, &mut ctx, None, None), told, "{edge:?}");
         }
     }
     #[test]

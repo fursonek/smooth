@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Click the battery in quick settings, or the one on their page "Power", to see how it is doing: how much it still holds compared with a new
+  one, how often it was charged, how much power goes in or out, and how long until it is full. If the charger is at a USB-C port, you also see
+  its voltages, the one in use, and whether it is slower than your computer could charge.
+- A charger that is too weak is pointed out: if the battery gets less than 3 W for two minutes, the bar says so, and the battery flashes in
+  yellow until that gets better. The switch is "Slow charger" under Settings → Notifications.
+
 ## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.

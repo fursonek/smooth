@@ -4,7 +4,7 @@ use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, put, scale, zoom};
-use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
+use smooth_compose::parts::{glide, push, soft_edges, Caret, Flash, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -468,6 +468,7 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    flash: Option<(crate::ui::Flash, Flash)>,
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
     sprites: HashMap<String, Live>,
@@ -504,6 +505,7 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            flash: None,
             marquee: None,
             verse: None,
             sprites: HashMap::new(),
@@ -529,25 +531,25 @@ impl Page {
         }
     }
     /// Put a scrolled part where the chrome has left room for it. It stays where it was scrolled to,
-    /// unless it shows something else now.
-    fn lay(&mut self, cx: &Cx, w: &What, was: Option<Body>, room: Option<(Rect, f32)>, day: Option<Date>, swap: bool) -> Result<Option<Body>> {
+    /// unless it shows something else now. `swap`: that is so, and how far the page has moved since.
+    fn lay(&mut self, cx: &Cx, w: &What, was: Option<Body>, room: Option<(Rect, f32)>, day: Option<Date>, swap: Option<(f32, f32)>) -> Result<Option<Body>> {
         let Some((area, total)) = room else {
-            match was {
-                Some(b) if swap => self.retire(cx, b)?,
-                Some(b) => self.drop_part(&b.clip),
-                None => {}
+            match (was, swap) {
+                (Some(b), Some(by)) => self.retire(cx, b, by)?,
+                (Some(b), None) => self.drop_part(&b.clip),
+                (None, _) => {}
             }
             return Ok(None);
         };
         let mut b = match was {
-            Some(b) if !swap && b.area == area && b.total == total && b.day == day => b,
+            Some(b) if swap.is_none() && b.area == area && b.total == total && b.day == day => b,
             was => {
                 let mut b = Body::new(cx, &self.root, area, total, day)?;
-                if swap {
+                if let Some(by) = swap {
                     b.scroll = 0.0;
                     fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     if let Some(old) = was {
-                        self.retire(cx, old)?;
+                        self.retire(cx, old, by)?;
                     }
                 } else if let Some(old) = was {
                     self.drop_part(&old.clip);
@@ -564,9 +566,10 @@ impl Page {
         Ok(Some(b))
     }
 
-    /// The list that was there fades out under the new one, then goes.
-    fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
-        let out = cx.motion.content_out();
+    /// The list that was there fades out under the new one, then goes. `by`: how far the page has moved since.
+    fn retire(&mut self, cx: &Cx, old: Body, by: (f32, f32)) -> Result<()> {
+        let (out, at) = (cx.motion.content_out(), px(old.area, cx.scale));
+        old.clip.SetOffset(Vector3 { X: at.x - by.0, Y: at.y - by.1, Z: 0.0 })?;
         fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
         self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
         Ok(())
@@ -576,8 +579,8 @@ impl Page {
     /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
-        let p = px(at, k);
-        if (p.w, p.h) != (self.size.w, self.size.h) {
+        let (p, was) = (px(at, k), self.size);
+        if (p.w, p.h) != (was.w, was.h) {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
@@ -586,14 +589,19 @@ impl Page {
                 self.drop_part(&f.visual);
             }
         }
+        // What an island has shown and told leaves from where it was.
+        let by = match w {
+            What::Island(_) => (glass.anchor().0 * (was.w - p.w), glass.anchor().1 * (was.h - p.h)),
+            _ => (0.0, 0.0),
+        };
         // An island a little different: the new picture is there before the old one goes, so what is in both does not move.
-        let soft = swap && matches!(w, What::Island(_)) && !cx.motion.content_in().is_zero();
-        if soft {
+        let soft = (swap && matches!(w, What::Island(_)) && !cx.motion.content_in().is_zero()).then_some(by);
+        if soft.is_some() {
             let new = cx.gfx.layer()?;
             self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
             let old = std::mem::replace(&mut self.chrome, new);
             fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-            self.part_out(cx, old.visual.cast()?, true)?;
+            self.part_out(cx, old.visual.cast()?, soft)?;
         }
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
@@ -605,8 +613,8 @@ impl Page {
         self.parts(cx, soft)?;
         self.sprites(cx)?;
         let (body, day) = (self.body.take(), self.day.take());
-        self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
-        self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
+        self.body = self.lay(cx, w, body, self.out.body, None, swap.then_some(by))?;
+        self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), None)?;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
@@ -615,19 +623,20 @@ impl Page {
         Ok(())
     }
 
-    /// Take a part away. `soft`: while another one comes in its place.
-    fn part_out(&mut self, cx: &Cx, v: Visual, soft: bool) -> Result<()> {
-        if !soft {
+    /// Take a part away. `soft`: while another one comes in its place, and how far the page has moved since.
+    fn part_out(&mut self, cx: &Cx, v: Visual, soft: Option<(f32, f32)>) -> Result<()> {
+        let Some(by) = soft else {
             self.drop_part(&v);
             return Ok(());
-        }
-        let time = cx.motion.content_in();
+        };
+        let (at, time) = (v.Offset()?, cx.motion.content_in());
+        v.SetOffset(Vector3 { X: at.X - by.0, Y: at.Y - by.1, ..at })?;
         fade(&v, None, 0.0, time, time.mul_f32(0.5))?;
         self.gone.push((self.root.clone(), v, Instant::now() + time.mul_f32(1.5)));
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx, soft: bool) -> Result<()> {
+    fn parts(&mut self, cx: &Cx, soft: Option<(f32, f32)>) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
         match self.out.ring {
@@ -661,7 +670,7 @@ impl Page {
                             self.part_out(cx, w.2.visual.cast()?, soft)?;
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
-                        if soft {
+                        if soft.is_some() {
                             fade(&w.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         }
                         kids.InsertAtTop(&w.visual)?;
@@ -675,6 +684,18 @@ impl Page {
                 }
             }
         }
+        if self.out.flash.as_ref() != self.flash.as_ref().map(|f| &f.0) {
+            if let Some(f) = self.flash.take() {
+                self.drop_part(&f.1.visual);
+            }
+            if let Some(f) = self.out.flash {
+                let at = px(f.r, k);
+                // Exactly on the same sign of the page below it.
+                let v = Flash::new(cx.gfx, at, k, |p| p.icon(f.glyph, f.r.offset(-at.x / k, -at.y / k), f.size, f.col))?;
+                kids.InsertAtTop(&v.visual)?;
+                self.flash = Some((f, v));
+            }
+        }
         match self.out.marquee.clone() {
             Some((r, t, s)) => {
                 let r = px(r, k);
@@ -683,7 +704,7 @@ impl Page {
                         self.part_out(cx, m.2.visual.cast()?, soft)?;
                     }
                     let m = Marquee::new(cx.gfx, r, k, &t, s, reads_rtl(&t))?;
-                    if soft {
+                    if soft.is_some() {
                         fade(&m.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     }
                     kids.InsertAtTop(&m.visual)?;
@@ -704,7 +725,7 @@ impl Page {
                         self.part_out(cx, v.2.visual.cast()?, soft)?;
                     }
                     let v = Verse::new(cx.gfx, r)?;
-                    if soft {
+                    if soft.is_some() {
                         fade(&v.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     }
                     kids.InsertAtTop(&v.visual)?;
@@ -1318,6 +1339,15 @@ impl Surface {
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())
     }
+    /// An island without what it is telling, which is below or above the rest of it, or beside that on an upright bar.
+    pub fn usual(&self) -> Rect {
+        let r = self.rect;
+        match (&self.what, self.page.out.body) {
+            (What::Island(_), Some((a, _))) if a.w < r.w => rect(r.x + if a.x > 0.0 { 0.0 } else { a.w }, r.y, r.w - a.w, r.h),
+            (What::Island(_), Some((a, _))) => rect(r.x, r.y + if a.y > 0.0 { 0.0 } else { a.h }, r.w, r.h - a.h),
+            _ => r,
+        }
+    }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         self.rect.contains(x, y).then_some((x - self.rect.x, y - self.rect.y))
@@ -1346,6 +1376,80 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Subject;
+    use crate::ui::tests::Easel;
+    use smooth_compose::Backdrop;
+    use smooth_core::config::Island;
+    use smooth_core::layout::Seat;
+
+    const SCREEN: (f32, f32) = (1920.0, 1080.0);
+    fn cx<'a>(gfx: &'a Rc<Gfx>, st: &'a State, lens: &'a Lens) -> Cx<'a> {
+        Cx { gfx, st, motion: Motion { reduced: true, ..Default::default() }, ctx: Ctx { apps: 10, monitor: 1, w: SCREEN.0, h: SCREEN.1 }, scale: 1.0, lens }
+    }
+    fn plain() -> State {
+        State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+    #[test]
+    fn an_island_keeps_what_it_always_shows_where_it_is() {
+        let easel = Easel::new();
+        let gfx = &easel.gfx;
+        let (lens, style) = (Lens::new(gfx).unwrap(), GlassStyle::new(gfx, Backdrop::Solid, 1.0, (1.0, 1.0), (0.0, 1.0)).unwrap());
+        for (edge, title) in Edge::ALL.iter().flat_map(|e| [(*e, "Short"), (*e, "So long that the island has to become wider for it")]) {
+            let (mut st, what) = (plain(), What::Island(Island::Status));
+            st.cfg.bar.edge = edge;
+            let place = |st: &State| {
+                let (len, deep) = edge.turn(views::size(st, &gfx.shared, cx(gfx, st, &lens).ctx, &what));
+                edge.place(SCREEN, Seat { at: 500.0 - (len / 2.0).floor(), len, off: 10.0, deep })
+            };
+            let mut s = Surface::new(&cx(gfx, &st, &lens), &style, SCREEN, &what, place(&st), edge.anchor()).unwrap();
+            let spots = |s: &Surface| s.page.out.spots.iter().map(|x| edge.seat(SCREEN, x.r.offset(s.rect.x, s.rect.y))).collect::<Vec<_>>();
+            let (quiet, all, rest) = (s.rect, spots(&s), s.usual());
+            assert_eq!(rest, quiet);
+
+            st.tell(Island::Status, Subject::Charger, title, "", What::Home, Duration::from_secs(9));
+            s.update(&cx(gfx, &st, &lens), &what, place(&st), 0, None).unwrap();
+            let [now, before, inner] = [s.rect, quiet, s.usual()].map(|r| edge.seat(SCREEN, r));
+            assert_eq!((inner.off, inner.deep), (before.off, before.deep), "{edge:?}");
+            // Beside an upright bar the words need more room than that.
+            assert!(now.deep == before.deep + views::bar::NOTICE || edge.upright() && now.deep > before.deep + views::bar::NOTICE, "{edge:?}: {now:?}");
+            assert!(spots(&s).iter().zip(&all).all(|(a, b)| (a.at - b.at).abs() <= 1.0 && (a.off, a.len, a.deep) == (b.off, b.len, b.deep)), "{title} {edge:?}: {:?} {all:?}", spots(&s));
+            let b = s.page.body.as_ref().unwrap();
+            assert_eq!(s.page.hit(b.area.x + 40.0, b.area.cy()), Some(Place::Body(0)));
+            let (clip, page) = (b.clip.clone(), s.rect);
+
+            // It leaves from where it was, although the page is smaller now.
+            let was = clip.Offset().unwrap();
+            st.take_notice(Island::Status);
+            s.update(&cx(gfx, &st, &lens), &what, place(&st), 0, None).unwrap();
+            assert_eq!((s.rect, spots(&s)), (quiet, all));
+            let (is, (ax, ay)) = (clip.Offset().unwrap(), edge.anchor());
+            assert_eq!((is.X, is.Y), (was.X - ax * (page.w - quiet.w), was.Y - ay * (page.h - quiet.h)), "{edge:?}");
+        }
+    }
+    #[test]
+    fn the_battery_goes_on_flashing_while_the_island_is_painted_again() {
+        let easel = Easel::new();
+        let gfx = &easel.gfx;
+        let (lens, style) = (Lens::new(gfx).unwrap(), GlassStyle::new(gfx, Backdrop::Solid, 1.0, (1.0, 1.0), (0.0, 1.0)).unwrap());
+        let (mut st, what) = (plain(), What::Island(Island::Status));
+        let battery = |percent, plugged| Some(smooth_platform::power::Battery { percent, charging: plugged, plugged, saver: false, minutes: None });
+        (st.battery, st.drip.slow) = (battery(41, true), true);
+        let mut s = Surface::new(&cx(gfx, &st, &lens), &style, SCREEN, &what, rect(800.0, 990.0, 200.0, 60.0), (0.5, 1.0)).unwrap();
+        let sign = s.page.flash.as_ref().unwrap().1.visual.clone();
+        for percent in 42..45 {
+            (st.now, st.battery) = (st.now + 60, battery(percent, true));
+            s.update(&cx(gfx, &st, &lens), &what, s.rect, u32::MAX, None).unwrap();
+            assert!(s.page.flash.as_ref().unwrap().1.visual == sign && sign.Parent().is_ok(), "{percent} %");
+        }
+        for (slow, plugged, animations) in [(false, true, true), (true, false, true), (true, true, false)] {
+            (st.drip.slow, st.battery, st.look.animations) = (true, battery(45, true), true);
+            s.update(&cx(gfx, &st, &lens), &what, s.rect, u32::MAX, None).unwrap();
+            assert!(s.page.flash.is_some());
+            (st.drip.slow, st.battery, st.look.animations) = (slow, battery(45, plugged), animations);
+            s.update(&cx(gfx, &st, &lens), &what, s.rect, u32::MAX, None).unwrap();
+            assert!(s.page.flash.is_none(), "slow: {slow}, plugged in: {plugged}, animations: {animations}");
+        }
+    }
     #[test]
     fn what_got_stuck_on_its_way_is_put_in_place() {
         use crate::ui::tests::{screen, state, Easel};
