@@ -2561,9 +2561,15 @@ impl App {
         let shared = shared(&st.apps);
         let pins = st.pins().to_vec();
         let mut owner = HashMap::new();
+        // The profiles without a shortcut on the taskbar, with their browser and its button, and the windows that have one.
+        let mut browser: HashMap<String, (String, String)> = HashMap::new();
+        let mut shortcut = std::collections::HashSet::new();
         for (w, _) in &all {
             let was = st.owner.get(&w.hwnd).map_or("", |o| o);
             let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
+            if own.is_some() {
+                shortcut.insert(w.aumid.as_str());
+            }
             // The profiles of a browser stay apart, as soon as they say what they are.
             let mut profile = |app: &str| {
                 if smooth_core::tasks::is_profile(&w.aumid, app) && !st.profiles.contains_key(&w.aumid) {
@@ -2573,7 +2579,10 @@ impl App {
             };
             let id = own.unwrap_or_else(|| {
                 let app = match smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, &apps, &shared) {
-                    Some(i) if profile(apps[i].0) => &w.aumid,
+                    Some(i) if profile(apps[i].0) => {
+                        browser.insert(w.aumid.clone(), (apps[i].0.to_string(), smooth_core::tasks::pinned_as(apps[i].0, &pins, &st.shortcuts).to_string()));
+                        &w.aumid
+                    }
                     Some(i) => apps[i].0,
                     // A pinned program that is not in the app list goes by its path.
                     None if !w.exe.is_empty() => &w.exe,
@@ -2582,6 +2591,22 @@ impl App {
                 smooth_core::tasks::pinned_as(app, &pins, &st.shortcuts).to_string()
             });
             owner.insert(w.hwnd, id);
+        }
+        // A page in a window of its own says who it is in the same way.
+        browser.retain(|id, _| !st.profiles[id].command.contains("--app"));
+        let there: Vec<(&str, &str)> = all.iter().filter(|(_, aside)| aside.is_none()).map(|(w, _)| (w.aumid.as_str(), owner[&w.hwnd].as_str())).collect();
+        let alone = |(id, (app, pin)): &(&String, &(String, String))| {
+            let one = |w: &str| smooth_core::tasks::is_profile(w, app) && (browser.contains_key(w) || shortcut.contains(w));
+            let open = there.iter().filter(|(w, o)| o == pin || one(w)).map(|w| w.0);
+            // What was chosen for one of the two buttons needs both.
+            let chosen = st.cfg.bar.hidden_apps.iter().any(|h| h == *id || h == pin) || st.cfg.bar.always_show.contains(id);
+            !chosen && smooth_core::tasks::only_profile(id, pin, &pins, open)
+        };
+        let alone: Vec<(String, String)> = browser.iter().filter(alone).map(|(id, (_, pin))| (id.clone(), pin.clone())).collect();
+        for o in owner.values_mut() {
+            if let Some((_, pin)) = alone.iter().find(|a| a.0 == *o) {
+                o.clone_from(pin);
+            }
         }
         let left_out = smooth_core::tasks::left_out(all.iter().map(|(w, aside)| (owner[&w.hwnd].as_str(), *aside)));
         for id in owner.values() {
@@ -3173,7 +3198,7 @@ impl App {
         // What was asked for another menu does not belong into this one.
         jobs::DOCUMENTS.next();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
-            self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(id) } else { vec![] };
+            self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(self.st.stands_for(id)) } else { vec![] };
             if self.st.cfg.bar.jumps && !has_recent(&self.st.jumps) && self.st.app(id).is_some() && smooth_platform::apps::opens_files(id) {
                 jobs::documents(&self.link, id.clone());
             }

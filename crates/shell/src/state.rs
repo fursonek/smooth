@@ -1175,6 +1175,11 @@ impl State {
     pub fn profile(&self, id: &str) -> Option<&Profile> {
         self.profiles.get(id).or_else(|| self.cfg.bar.profiles.get(id))
     }
+    /// The profile that is behind the button of its browser while it is the only one open, else what the button is itself.
+    pub fn stands_for<'a>(&'a self, id: &'a str) -> &'a str {
+        let first = self.wins.iter().find(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id));
+        first.map(|w| w.aumid.as_str()).filter(|a| self.profiles.contains_key(*a)).unwrap_or(id)
+    }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }

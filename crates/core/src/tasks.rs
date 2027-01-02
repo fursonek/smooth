@@ -437,6 +437,13 @@ pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -
     files.next().filter(|f| files.all(|o| o == *f)).map_or(app, |f| f)
 }
 
+/// The button of a browser its only open profile goes to, if just the browser itself is pinned: `pin` is that button and `id`
+/// the one the profile would get. As soon as a second one is `open`, or it is pinned itself, they stay apart.
+pub fn only_profile<'a>(id: &str, pin: &str, pins: &[String], mut open: impl Iterator<Item = &'a str>) -> bool {
+    let pinned = |id: &str| pins.iter().any(|p| p.eq_ignore_ascii_case(id));
+    pinned(pin) && !pinned(id) && open.all(|o| o == id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,6 +743,14 @@ mod tests {
         assert_eq!(pinned("Browser", &[r"C:\Pins\Page.lnk"]), "Browser", "a page of it is something else");
         assert_eq!(pinned("Mail", &[r"C:\Pins\1.lnk", r"C:\Pins\2.lnk"]), "Mail", "either of two");
         assert_eq!(pinned("", &[r"C:\Pins\Browser.lnk"]), "");
+    }
+    #[test]
+    fn one_profile_alone_goes_to_the_pin_of_its_browser() {
+        let alone = |pins: &[&str], open: &[&str]| only_profile("B.Profile1", "B", &s(pins), open.iter().copied());
+        assert!(alone(&["A", "B"], &["B.Profile1", "B.Profile1"]), "two windows of it");
+        assert!(!alone(&["B"], &["B.Profile1", "B.Profile2"]) && !alone(&["B"], &["B", "B.Profile1"]), "there are two");
+        assert!(!alone(&["B", "b.profile1"], &["B.Profile1"]), "it has a pin of its own");
+        assert!(!alone(&["A"], &["B.Profile1"]), "the browser has none");
     }
     #[test]
     fn pins_that_come_late_still_lead() {

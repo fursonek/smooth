@@ -311,8 +311,9 @@ rest and passes everything else on. The animation is still the one of Windows.
 
 A window can have an app id of its own. Browsers give the windows of every profile but the first the id of the browser and something after a
 dot, and next to it the name, the picture and the command of the profile (`RelaunchCommand` and its siblings among the properties of the
-window). `wins::profile` reads those, and such a window goes to a button of its own. One that is pinned or hidden is kept in `bar.profiles`,
-as nobody can be asked while it has no window. Screen time counts for the browser.
+window). `wins::profile` reads those, and such a window goes to a button of its own. Only where the browser is pinned, the profile is
+not and no other one is open does it stay on that pin (`tasks::only_profile`). One that is pinned or hidden is kept in `bar.profiles`, as nobody can be
+asked while it has no window. Screen time counts for the browser.
 
 ## Windows that are left out
 
