@@ -3,6 +3,35 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.8.0
+
+### The bar
+
+- A folder for islands: memory, processor, disks, network, AI limits and others can be put behind a single button. Choose "Folder" for them
+  under Settings → Islands.
+- The bar can be shorter than the screen, and its corners can be rounder or sharper than everything else (Settings → Bar).
+- The time and the date can have a format of your own, such as HH:mm:ss or yyyy-MM-dd dddd.
+- Titles of songs that are too long for their place pass by, in the pill and in the home panel.
+- ASUS Smart Input shows its own signs for the two ways it writes: 中A and 英.
+
+### Start and icons
+
+- All apps are sorted by what they are for: social, internet, office, development, games, system and others. If you have used Smooth
+  before, choose "Categories" under Settings → Start and search.
+- Programs that only showed a blank or generic icon get the one of the program itself, on the bar, in Start and in the notification area.
+
+### Looks
+
+- Liquid glass: edges catch the light, and more of what is behind shines through. It can be switched off under Settings → Appearance.
+
+### AI limits
+
+- Codex is found in more of the places where it is installed, and is asked for its limits from the start, as Claude is.
+
+### Updates
+
+- New versions are installed by themselves while nothing is open and no game is running. Settings → About has a switch for it.
+
 ## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.

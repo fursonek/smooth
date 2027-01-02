@@ -437,9 +437,12 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
         if let Some(p) = own {
             return Some(image::trim(p));
         }
-        // A stale icon location on a shortcut can leave only the generic shell picture.
-        if Path::new(id).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
-            if let Some(p) = target_icon(&it, px) {
+        // A stale icon location can leave only the generic shell picture. That happens to shortcuts, and to what Windows lists of
+        // them: a program that updates itself moves into another folder, and its icon is still looked for in the old one.
+        let (target, _) = behind(id);
+        let shortcut = Path::new(id).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
+        if shortcut || !starts_others(&target) {
+            if let Some(p) = target_icon(&target, px) {
                 return Some(image::trim(p));
             }
         }
@@ -450,10 +453,39 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
-fn target_icon(link: &IShellItem, px: i32) -> Option<Pixels> {
-    let target = prop(&link.cast().ok()?, &PKEY_Link_TargetParsingPath);
+/// Does this program only start others, whose icon it does not have? Apps of a browser are like that.
+fn starts_others(target: &str) -> bool {
+    let low = target.to_lowercase();
+    let file = low.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe");
+    file.ends_with("_proxy")
+        || [
+            "cmd",
+            "powershell",
+            "pwsh",
+            "wscript",
+            "cscript",
+            "mshta",
+            "rundll32",
+            "mmc",
+            "control",
+            "explorer",
+            "java",
+            "javaw",
+            "python",
+            "pythonw",
+            "conhost",
+            "wt",
+            "msiexec",
+            "chrome",
+            "msedge",
+            "brave",
+            "vivaldi",
+        ]
+        .contains(&file)
+}
+fn target_icon(target: &str, px: i32) -> Option<Pixels> {
     // Never follow another shortcut or ask for a network file.
-    if target.get(1..3) != Some(":\\") || !Path::new(&target).extension()?.eq_ignore_ascii_case("exe") {
+    if target.get(1..3) != Some(":\\") || !Path::new(target).extension()?.eq_ignore_ascii_case("exe") {
         return None;
     }
     in_file(&HSTRING::from(target), 0, px)
@@ -512,6 +544,10 @@ fn drawn(it: &IShellItem, px: i32, near: bool) -> Result<Option<Pixels>> {
         let _ = DestroyIcon(h);
         Ok(p)
     }
+}
+/// The icon of a program that is no shortcut and not known to Windows by any name.
+pub fn program_icon(path: &str, px: i32) -> Option<Pixels> {
+    target_icon(path, px).map(image::trim)
 }
 fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
     unsafe {
@@ -1116,12 +1152,16 @@ mod tests {
         assert!(has_icon(r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe"), "how the Start menu calls it");
     }
     #[test]
+    fn some_programs_only_start_others() {
+        assert!([r"C:\Program Files\Google\Chrome\Application\chrome_proxy.exe", r"C:\Windows\System32\cmd.exe", "msedge.exe"].into_iter().all(starts_others));
+        assert!(![r"C:\Apps\Discord\Update.exe", r"C:\Apps\controller.exe", ""].into_iter().any(starts_others));
+    }
+    #[test]
     fn a_shortcut_can_borrow_the_icon_of_its_target() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let path = std::env::temp_dir().join(format!("smooth-target-icon-{}.lnk", std::process::id()));
         write_link(&path, &crate::util::explorer(), "", "").unwrap();
-        let link = item(&path.to_string_lossy()).unwrap();
-        let picture = target_icon(&link, 48);
+        let picture = target_icon(&behind(&path.to_string_lossy()).0, 48);
         let _ = std::fs::remove_file(path);
         assert!(picture.is_some());
     }

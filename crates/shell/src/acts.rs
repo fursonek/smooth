@@ -768,13 +768,7 @@ impl App {
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
             Act::LookForUpdate => self.look_for_update(),
-            Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-                    self.st.update.stage = Stage::Fetching(0.0);
-                    self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
-                }
-            }
+            Act::Update => self.install_update(),
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
@@ -1099,7 +1093,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::DateFormat | Field::TimeFormat | Field::Engine | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1114,6 +1108,8 @@ impl App {
             }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
+            Field::DateFormat => self.set(|c| c.status.date_format = t),
+            Field::TimeFormat => self.set(|c| c.status.time_format = t),
             Field::Engine => {
                 let own = if t.is_empty() || t.contains("://") { t } else { format!("https://{t}") };
                 self.set(|c| c.search.own = own)

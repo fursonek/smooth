@@ -210,6 +210,13 @@ fn claude_places() -> Vec<PathBuf> {
 /// The Codex that was installed last. Its file does not say which version it is.
 fn find_codex() -> Option<PathBuf> {
     let mut all: Vec<PathBuf> = commands().iter().map(|d| d.join("codex.exe")).filter(|p| p.is_file()).collect();
+    // Installed by itself, or along with the app of OpenAI.
+    let own = [
+        var("LOCALAPPDATA").map(|d| d.join(r"Programs\OpenAI\Codex\bin")),
+        var("LOCALAPPDATA").map(|d| d.join(r"OpenAI\Codex\bin")),
+        var("USERPROFILE").map(|h| h.join(r".codex\packages\standalone")),
+    ];
+    own.into_iter().flatten().for_each(|root| below(root, 4, &mut all));
     // npm and the extensions keep one for each kind of processor, some folders down.
     for root in commands().iter().map(|d| d.join(r"node_modules\@openai")).chain(extensions("openai.chatgpt-").iter().map(|p| p.join("bin"))) {
         below(root, 8, &mut all);

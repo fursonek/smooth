@@ -313,8 +313,8 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.icon_button(b, g::TEXT, tr("Lyrics"), Act::Tab(if on { back } else { Tab::Lyrics })).role = Role::Toggle(on);
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
-    ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    ui.scrolls(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
+    ui.scrolls(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
     if let Some(act) = open {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);

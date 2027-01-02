@@ -47,6 +47,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
+            Island::Folder => (320.0, (PAD * 2.0 + 30.0 + st.cfg.bar.folder.len().max(1) as f32 * FOLDED).min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -54,6 +55,24 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             _ => (300.0, 200.0),
         },
         _ => (300.0, 200.0),
+    }
+}
+
+/// A line of the folder with what was put away.
+const FOLDED: f32 = 44.0;
+/// The sign of an island that can be put away.
+fn glyph(i: Island) -> char {
+    match i {
+        Island::Memory => g::MEMORY,
+        Island::Cpu => g::CPU,
+        Island::Gpu => super::bar::CARD,
+        Island::Disk => g::DISK,
+        Island::Network => g::NETWORK,
+        Island::Ai => g::BOLT,
+        Island::Github => g::CODE,
+        Island::ScreenTime => g::CLOCK,
+        Island::Wallpaper => g::PICTURE,
+        _ => g::SCREEN,
     }
 }
 
@@ -168,6 +187,24 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
+        }
+        Island::Folder => {
+            title(ui, &mut a, tr("Folder"), "");
+            for i in &st.cfg.bar.folder {
+                let r = a.cut_top(FOLDED).inset(-8.0, 2.0);
+                let Some((name, act)) = whole(st, *i, ui.ctx.monitor) else { continue };
+                let says = detail(st, *i, ui.ctx.monitor);
+                let s = ui.spot(r, &name, 12.0, act);
+                s.detail = says.clone();
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                let mut r = r.inset(10.0, 0.0);
+                sign(ui, glyph(*i), r.cut_left(20.0), 16.0, c.dim);
+                r.cut_left(12.0);
+                let w = (ui.p.measure(&says, 12.5, 600).ceil() + 2.0).min(r.w * 0.6);
+                ui.right(&says, r.cut_right(w), 12.5, 600, c.text);
+                r.cut_right(8.0);
+                ui.text(&name, r, 13.0, 400, c.text);
+            }
         }
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);

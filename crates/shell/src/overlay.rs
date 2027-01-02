@@ -61,19 +61,19 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    panel_owner(st, w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(st, w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
 }
 
 /// The island that normally expands, even when the panel is set to float.
-pub fn panel_owner(w: &What) -> Option<Island> {
+pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
         What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
-        _ => layout::widget_owner(w),
+        _ => layout::widget_owner(st, w),
     }
 }
 /// The places of the islands while that is open. The pill of an upright bar says less where it would lie down on it.
@@ -84,7 +84,7 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     let places = layout::islands(st, sh, ctx, grown);
     let pill = places.iter().find(|p| p.0 == Island::Pill && st.pill_lies(ctx.monitor)).map(|p| p.1);
     let Some((p, b)) = open.zip(pill) else { return places };
-    let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(&p.what, p.from, &places), ..p.clone() }, None);
+    let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(st, &p.what, p.from, &places), ..p.clone() }, None);
     if a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom() {
         return places;
     }
@@ -445,7 +445,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?.liquid(st.cfg.look.liquid, self.scale);
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -509,7 +509,22 @@ impl Overlay {
     /// `over`: so much larger on all sides but the one towards the windows.
     fn band_place(&self, st: &State, over: f32) -> Rect {
         let (all, deep) = (self.whole_screen(), (layout::strip(st) * self.scale).round());
+        if let Some(short) = self.short(st) {
+            // Its round corners at the edge of the screen lie outside, so that it looks like a tab.
+            let out = if over > 0.0 { self.round(st) } else { 0.0 };
+            return self.edge.place(all, Seat { at: short, len: self.edge.turn(all).0 - 2.0 * short, off: -out, deep: deep + out });
+        }
         self.edge.place(all, Seat { at: -over, len: self.edge.turn(all).0 + 2.0 * over, off: -over, deep: deep + over })
+    }
+    /// How many pixels the strip of glass is away from the ends of the edge, if the bar is not as long as that.
+    fn short(&self, st: &State) -> Option<f32> {
+        let bar = &st.cfg.bar;
+        let at = bar.margin(self.edge.turn((self.ctx.w, self.ctx.h)).0) - bar.distance;
+        (at > 0.0).then(|| (at * self.scale).round())
+    }
+    /// The corners of that strip, which are those of the islands.
+    fn round(&self, st: &State) -> f32 {
+        views::radius(st, &What::Island(Island::Apps), (views::bar::H, views::bar::H)) * self.scale
     }
     /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
     pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
@@ -541,7 +556,8 @@ impl Overlay {
         }
         if let Some(b) = &self.band {
             // Past the edges of the screen, so that its rim only shows towards the windows.
-            b.move_to(Shape { rect: self.band_place(st, 4.0), radius: 0.0 }, None)?;
+            let radius = self.short(st).map_or(0.0, |_| self.round(st));
+            b.move_to(Shape { rect: self.band_place(st, 4.0), radius }, None)?;
             match (whole, b.visible()) {
                 (true, false) => b.fade_in(time)?,
                 (false, true) => b.fade_out(time)?,
@@ -633,7 +649,7 @@ impl Overlay {
         // Beside an upright bar a panel comes out of its island and goes back into it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(st, w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -740,7 +756,7 @@ impl Overlay {
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating =
-            |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
+            |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(st, &p.what, p.from, &places), ..p });
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let rect_of = |p: &Panel| place_of(st, &sh, cx.ctx, p, apps);
@@ -1684,7 +1700,7 @@ mod tests {
             for (what, i) in [(What::Home, Island::Pill), (What::Start, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Weather, Island::Status)] {
                 let open = Panel { what, monitor: 0, from: place(&free, i) };
                 let now = arrange(&st, &sh, &mut ctx, Some(&open), None);
-                let (a, b) = (place_of(&st, &sh, ctx, &Panel { from: layout::anchored(&open.what, open.from, &now), ..open.clone() }, None), place(&now, Island::Pill));
+                let (a, b) = (place_of(&st, &sh, ctx, &Panel { from: layout::anchored(&st, &open.what, open.from, &now), ..open.clone() }, None), place(&now, Island::Pill));
                 assert!(a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom(), "{edge:?} {w}x{h} {:?}: {a:?} {b:?}", open.what);
                 // The others do not care what it says.
                 assert!(now.iter().zip(&free).all(|(n, f)| n.0 == Island::Pill || n == f));

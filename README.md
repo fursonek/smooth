@@ -27,6 +27,10 @@ Hover over a player on the bar to play, pause or skip tracks from its window pre
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
 
+The bar can be shorter than the screen and have corners of its own, under *Settings → Bar*. Memory, processor, graphics card, disks, network,
+AI limits, GitHub, screen time and wallpaper can also be put into a **folder**: one button on the bar that opens all of them, chosen for each under
+*Settings → Islands*. The time and the date can have any format you write, such as `HH:mm:ss` or `yyyy-MM-dd dddd`.
+
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.
@@ -54,7 +58,7 @@ A finished download can wait there in the same way, if you switch that on under 
 the Device Manager, files, sums (`today + 90` too), a few words with a meaning of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. One slip of the fingers does no harm, nor does Russian typed on the English layout or the other way round.
 What you chose for the same letters before comes first. Pinned apps can be dragged into order, and onto one another to make a folder.
-Below them are all apps, as tiles or as a list with letters. Start opens out of the pill, at its button or in the middle of the screen, and the web is
+Below them are all apps, sorted by what they are for, as tiles or as a list with letters. Start opens out of the pill, at its button or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
@@ -79,10 +83,12 @@ hotspot, VPN, battery saver, muting the microphones, and what a second screen sh
 While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
-goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
+goes to the next. ASUS Smart Input shows its own two signs, 中A and 英. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
 you do not need can be hidden, all under *Settings → Islands*.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
+
+**Liquid glass** lets more of what is behind shine through and catches the light at its edges. It can be switched off under *Settings → Appearance*.
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations, or when you switch them off in Smooth alone.
@@ -163,7 +169,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
+Download `smooth.exe` from the [latest release](https://github.com/Yucheng0208/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
 an ARM processor. It is one file:
 
 ```
@@ -178,7 +184,7 @@ The file is not signed, so Windows may warn about it the first time. To build it
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 **If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
-that the [release page](https://github.com/fursonek/smooth/releases) shows next to the file:
+that the [release page](https://github.com/Yucheng0208/smooth/releases) shows next to the file:
 
 ```
 (Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
@@ -189,7 +195,7 @@ a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with t
 machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
 
 From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
-`gh attestation verify smooth.exe -R fursonek/smooth`.
+`gh attestation verify smooth.exe -R Yucheng0208/smooth`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
@@ -197,9 +203,9 @@ From 0.6.0 on, each release also carries a proof that GitHub built it from this 
 
 Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** come from inside. A new version is installed by itself while no panel is open and no game is running. Switch that off under
+*Settings → About*, and the pill only says that there is one; a click shows what is new, and *Update now* brings it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
+again. The same page has a switch to stop looking.
 
 ## What it costs
 
@@ -225,7 +231,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/Yucheng0208/smooth/releases) |
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

@@ -129,8 +129,9 @@ choice!(
     Percentage { Always, Low, Never }
 );
 choice!(
-    /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
-    DateShows { Day, Windows, Full, Off }
+    /// The date on the bar: `Thu 14`, the short one of Windows, that one with the day of the week in front, or a pattern of
+    /// one's own.
+    DateShows { Day, Windows, Full, Own, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
@@ -163,8 +164,8 @@ impl Calendar {
 }
 choice!(Units { Celsius, Fahrenheit });
 choice!(
-    /// How Start shows all apps: as tiles, or as a list under letters.
-    AppsAs { Grid, List }
+    /// How Start shows all apps: as tiles, as a list under letters, or as tiles under what they are for.
+    AppsAs { Grid, List, Kinds }
 );
 choice!(
     /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
@@ -227,6 +228,8 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// Opens those that were put away into it.
+    Folder,
 }
 
 impl Island {
@@ -246,6 +249,7 @@ impl Island {
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
+        Island::Folder,
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
@@ -254,6 +258,10 @@ impl Island {
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
+    }
+    /// Those that are one button, and so can be a tile in the folder.
+    pub fn folds(self) -> bool {
+        self.meter() || matches!(self, Island::Ai | Island::Github | Island::ScreenTime | Island::Wallpaper | Island::ShowDesktop)
     }
 }
 
@@ -430,6 +438,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// And put them in place without a click, while nobody is in the middle of something.
+    pub auto_update: bool,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -457,6 +467,8 @@ pub struct Look {
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
     pub border: Border,
+    /// The edge of the glass catches the light as that of a drop does, and more of what is behind shines through.
+    pub liquid: bool,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -476,6 +488,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Islands that were put away. They are in none of the rows, but one click away in an island of their own.
+    pub folder: Vec<Island>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -497,6 +511,11 @@ pub struct Bar {
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     pub backing: Backing,
+    /// How round the islands are, in per cent. Without it as round as everything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corners: Option<f32>,
+    /// How much of the edge of the screen the bar takes, in per cent.
+    pub length: f32,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -647,15 +666,48 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
-        if self.zone(i) == to {
+        if self.zone(i) == to && !self.folder.contains(&i) {
+            return;
+        }
+        self.folder.retain(|x| *x != i);
+        for z in Self::ZONES {
+            self.row_mut(z).retain(|x| *x != i);
+        }
+        if let Some(z) = to {
+            let row = self.row_mut(z);
+            row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        }
+        self.place_folder();
+    }
+    /// Put an island away into the folder.
+    pub fn fold(&mut self, i: Island) {
+        if !i.folds() || self.folder.contains(&i) {
             return;
         }
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
-        let Some(z) = to else { return };
-        let row = self.row_mut(z);
-        row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        self.folder.push(i);
+        self.place_folder();
+    }
+    /// Whether an island is switched on, on the bar itself or in the folder.
+    pub fn has(&self, i: Island) -> bool {
+        self.zone(i).is_some() || self.folder.contains(&i)
+    }
+    /// The folder is there as long as there is something in it. It starts next to the clock, wherever that is.
+    fn place_folder(&mut self) {
+        if self.folder.is_empty() {
+            for z in Self::ZONES {
+                self.row_mut(z).retain(|x| *x != Island::Folder);
+            }
+        } else if self.zone(Island::Folder).is_none() {
+            self.beside_clock(Island::Folder);
+        }
+    }
+    fn beside_clock(&mut self, i: Island) {
+        let row = self.row_mut(self.zone(Island::Status).unwrap_or_default());
+        let at = row.iter().position(|i| *i == Island::Status).unwrap_or(0);
+        row.insert(at, i);
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
@@ -682,8 +734,8 @@ impl Bar {
         }
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
-        let status = [Tray, Status].into_iter().filter(is);
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop | Folder));
+        let status = [Folder, Tray, Status].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
@@ -696,7 +748,7 @@ impl Bar {
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
-        (self.left, self.order, self.right) = (new.left, new.order, new.right);
+        (self.left, self.order, self.right, self.folder) = (new.left, new.order, new.right, new.folder);
         self.place_tray();
         for s in self.screens.values_mut() {
             s.without.clear();
@@ -709,9 +761,7 @@ impl Bar {
     /// What is pinned needs an island. It starts next to the clock, wherever that is.
     pub fn place_tray(&mut self) {
         if self.zone(Island::Tray).is_none() && self.has_tray() {
-            let row = self.row_mut(self.zone(Island::Status).unwrap_or_default());
-            let at = row.iter().position(|i| *i == Island::Status).unwrap_or(0);
-            row.insert(at, Island::Tray);
+            self.beside_clock(Island::Tray);
         }
     }
     pub fn toggle_tray_pin(&mut self, key: &str) {
@@ -754,6 +804,9 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        // What is on the bar is not in the folder.
+        self.folder.retain(|i| i.folds() && seen.insert(*i));
+        self.place_folder();
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
@@ -771,6 +824,8 @@ impl Bar {
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.length = if self.length.is_finite() { self.length.clamp(Bar::LENGTH_MIN, 100.0).round() } else { 100.0 };
+        self.corners = self.corners.filter(|c| c.is_finite()).map(|c| c.clamp(0.0, 100.0).round());
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -829,6 +884,7 @@ impl Profile {
 
 impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
+    pub const LENGTH_MIN: f32 = 40.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GROWTH_MIN: f32 = 1.1;
@@ -839,6 +895,10 @@ impl Bar {
     /// are so high that hardly an island would keep its place.
     pub fn floats(&self) -> bool {
         self.floating_panels || self.edge.upright()
+    }
+    /// How far from the ends of the edge the bar begins, when that edge is so long.
+    pub fn margin(&self, whole: f32) -> f32 {
+        self.distance + ((whole - 2.0 * self.distance).max(0.0) * (1.0 - self.length / 100.0) / 2.0).round()
     }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
@@ -852,6 +912,10 @@ impl Bar {
 pub struct Status {
     pub seconds: bool,
     pub date: DateShows,
+    /// For `DateShows::Own`, in the signs of `date::pattern`.
+    pub date_format: String,
+    /// The same for the time. Empty: as the region has it.
+    pub time_format: String,
     /// The date goes below the time.
     pub two_lines: bool,
     /// A click on the clock opens the calendar, and not all that the pill has.
@@ -867,6 +931,20 @@ pub struct Status {
 impl Status {
     /// With so much left a battery is low.
     pub const LOW: u8 = 20;
+    pub const DATE: &str = "yyyy/MM/dd ddd";
+    /// The pattern for the date. One that was emptied is the one of the beginning.
+    pub fn date_pattern(&self) -> &str {
+        Some(self.date_format.trim()).filter(|f| !f.is_empty()).unwrap_or(Self::DATE)
+    }
+    /// The pattern for the time, if there is one of one's own.
+    pub fn time_pattern(&self) -> Option<&str> {
+        Some(self.time_format.trim()).filter(|f| !f.is_empty())
+    }
+    /// Does what the clock shows change every second?
+    pub fn ticks(&self) -> bool {
+        let clock = self.shows(Symbol::Clock) && self.time_pattern().map_or(self.seconds, crate::date::has_seconds);
+        clock || self.date == DateShows::Own && crate::date::has_seconds(self.date_pattern())
+    }
     pub fn shows(&self, s: Symbol) -> bool {
         !self.hidden.contains(&s)
     }
@@ -1109,6 +1187,7 @@ impl Default for General {
             second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
+            auto_update: true,
         }
     }
 }
@@ -1120,6 +1199,7 @@ impl Default for Look {
             tint: 0.62,
             shadows: 100.0,
             corners: 100.0,
+            liquid: true,
             border: Border::Normal,
             accent: String::new(),
             font: String::new(),
@@ -1140,6 +1220,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            folder: vec![],
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1152,6 +1233,8 @@ impl Default for Bar {
             reserve_space: true,
             distance: 8.0,
             backing: Backing::Off,
+            corners: None,
+            length: 100.0,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
@@ -1210,6 +1293,8 @@ impl Default for Status {
         Self {
             seconds: false,
             date: DateShows::Day,
+            date_format: Status::DATE.into(),
+            time_format: String::new(),
             two_lines: false,
             calendar: false,
             hidden: vec![],
@@ -1262,7 +1347,7 @@ impl Default for SearchCfg {
             recent: true,
             places: false,
             all_apps: true,
-            apps_as: AppsAs::Grid,
+            apps_as: AppsAs::Kinds,
             folders: false,
             hidden: vec![],
         }
@@ -1321,7 +1406,7 @@ impl Default for Ai {
             claude: true,
             codex: true,
             ask_claude: false,
-            ask_codex: false,
+            ask_codex: true,
             orca: false,
             sources: vec![],
             number: Number::Fullest,
@@ -1425,6 +1510,9 @@ impl Config {
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
+        for f in [&mut self.status.date_format, &mut self.status.time_format] {
+            *f = f.chars().filter(|c| !c.is_control()).take(crate::date::LONGEST).collect();
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
@@ -1516,6 +1604,44 @@ mod tests {
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
         assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
+    }
+    #[test]
+    fn the_folder_is_there_while_something_is_in_it() {
+        use Island::*;
+        let mut b = Bar::default();
+        b.fold(Cpu);
+        b.fold(Github);
+        // The clock, the apps and the pill stay on the bar, and the folder does not go into itself.
+        [Status, Apps, Pill, Folder, Tray, Cpu].into_iter().for_each(|i| b.fold(i));
+        assert_eq!((b.order.as_slice(), b.folder.as_slice()), ([Disk, Memory, Folder, Status, Pill, Apps, Ai].as_slice(), [Cpu, Github].as_slice()));
+        assert!(b.has(Cpu) && b.zone(Cpu).is_none() && !b.has(Gpu));
+        b.put(Cpu, Some(Zone::Right));
+        b.put(Github, None);
+        assert_eq!((b.zone(Cpu), b.zone(Folder), b.folder.len()), (Some(Zone::Right), None, 0));
+        // By hand in both places: what is on the bar counts.
+        let b = Config::parse("[bar]\nfolder = [\"cpu\", \"gpu\", \"gpu\", \"pill\"]").bar;
+        assert_eq!((b.folder.as_slice(), b.zone(Folder)), ([Gpu].as_slice(), Some(Zone::Middle)));
+        assert_eq!(Config::parse("[bar]\norder = [\"folder\"]").bar.zone(Folder), None);
+        let mut c = Config::default();
+        c.bar.fold(Cpu);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.reset_layout();
+        assert_eq!(c, Config::default());
+    }
+    #[test]
+    fn a_shorter_bar_stays_in_the_middle() {
+        let b = |t: &str| Config::parse(&format!("[bar]\n{t}")).bar;
+        assert_eq!([b("").margin(1920.0), b("length = 50").margin(1920.0), b("length = 50\ndistance = 0").margin(1000.0)], [8.0, 484.0, 250.0]);
+        assert_eq!([b("length = 3").length, b("length = nan").length, b("length = 400").length], [Bar::LENGTH_MIN, 100.0, 100.0]);
+        assert_eq!([b("").corners, b("corners = 250").corners, b("corners = 30").corners], [None, Some(100.0), Some(30.0)]);
+    }
+    #[test]
+    fn a_pattern_says_whether_the_clock_ticks() {
+        let ticks = |t: &str| Config::parse(&format!("[status]\n{t}")).status.ticks();
+        assert!(!ticks("") && ticks("seconds = true") && !ticks("seconds = true\nhidden = [\"clock\"]"));
+        assert!(ticks("time_format = \"HH:mm:ss\"") && !ticks("seconds = true\ntime_format = \"HH:mm\""));
+        assert!(!ticks("date_format = \"ss\"") && ticks("date = \"own\"\ndate_format = \"ss\""));
+        assert_eq!(Config::parse("[status]\ndate_format = \" \"").status.date_pattern(), Status::DATE);
     }
     #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {
@@ -1945,7 +2071,7 @@ mod tests {
     #[test]
     fn no_program_is_asked_unless_somebody_wants_it() {
         let ai = |s: &str| Config::parse(s).ai;
-        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
+        assert!(!ai("[ai]\ncodex = false\n").ask_claude && ai("").ask_codex && !ai("[ai]\nask_codex = false\n").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

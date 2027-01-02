@@ -468,7 +468,7 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
-    marquee: Option<(Rect, String, Marquee)>,
+    marquee: Vec<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -504,7 +504,7 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
-            marquee: None,
+            marquee: vec![],
             verse: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -675,26 +675,23 @@ impl Page {
                 }
             }
         }
-        match self.out.marquee.clone() {
-            Some((r, t, s)) => {
-                let r = px(r, k);
-                if self.marquee.as_ref().is_none_or(|m| m.0 != r || m.1 != t) {
-                    if let Some(m) = self.marquee.take() {
-                        self.part_out(cx, m.2.visual.cast()?, soft)?;
-                    }
-                    let m = Marquee::new(cx.gfx, r, k, &t, s, reads_rtl(&t))?;
-                    if soft {
-                        fade(&m.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                    }
-                    kids.InsertAtTop(&m.visual)?;
-                    self.marquee = Some((r, t, m));
-                }
+        let wanted: Vec<_> = self.out.marquee.iter().map(|(r, t, s)| (px(*r, k), t.clone(), *s)).collect();
+        // One that stays keeps its place in the text.
+        let (stay, gone) = std::mem::take(&mut self.marquee).into_iter().partition(|m| wanted.iter().any(|w| w.0 == m.0 && w.1 == m.1));
+        self.marquee = stay;
+        for m in gone {
+            self.part_out(cx, m.2.visual.cast()?, soft)?;
+        }
+        for (r, t, s) in wanted {
+            if self.marquee.iter().any(|m| m.0 == r && m.1 == t) {
+                continue;
             }
-            None => {
-                if let Some(m) = self.marquee.take() {
-                    self.part_out(cx, m.2.visual.cast()?, soft)?;
-                }
+            let m = Marquee::new(cx.gfx, r, k, &t, s, reads_rtl(&t))?;
+            if soft {
+                fade(&m.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
             }
+            kids.InsertAtTop(&m.visual)?;
+            self.marquee.push((r, t, m));
         }
         match self.out.verse.clone() {
             Some((r, t, s)) => {

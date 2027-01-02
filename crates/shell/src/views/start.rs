@@ -5,6 +5,7 @@ use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
+use smooth_core::kinds;
 use smooth_core::start::Tile;
 use smooth_core::{rect, Rect};
 
@@ -49,6 +50,16 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
+pub fn kind_of(a: &smooth_platform::apps::App) -> kinds::Kind {
+    kinds::kind(&a.id, &a.name, &a.target, &a.folder)
+}
+/// The same by what they are for.
+fn groups(st: &State) -> Vec<(kinds::Kind, Vec<&smooth_platform::apps::App>)> {
+    let s = &st.cfg.search;
+    let all: Vec<_> = st.apps.iter().enumerate().filter(|(_, a)| s.all_apps && !s.hidden.contains(&a.id)).collect();
+    let of = |(i, a): &(usize, &smooth_platform::apps::App)| st.kinds.get(*i).copied().unwrap_or_else(|| kind_of(a));
+    kinds::groups(all.iter().map(of)).into_iter().map(|(k, v)| (k, v.into_iter().map(|i| all[i].1).collect())).collect()
+}
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
     let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (a.name.as_str(), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
@@ -76,6 +87,8 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
             }
             out
         }
+        // They are not in the order of the alphabet.
+        AppsAs::Kinds => vec![],
     }
 }
 fn searching(st: &State) -> bool {
@@ -101,6 +114,7 @@ fn list_height(st: &State) -> f32 {
         _ if listed(st).is_empty() => 0.0,
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
+        AppsAs::Kinds => HEADING + groups(st).iter().map(|(_, v)| LETTER + v.len().div_ceil(cols(st, false)) as f32 * TILE).sum::<f32>(),
     };
     pins_height(st, usize::MAX) + files_height(st) + apps
 }
@@ -373,6 +387,14 @@ pub fn body(ui: &mut Ui) {
         return;
     }
     let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
+    if st.cfg.search.apps_as == AppsAs::Kinds {
+        ui.text(tr("All apps"), top, 13.0, 600, c.dim);
+        for (kind, apps) in groups(st) {
+            ui.text(tr(kind.name()), a.cut_top(LETTER).inset(6.0, 0.0), 12.5, 600, c.accent);
+            app_tiles(ui, &mut a, &apps);
+        }
+        return;
+    }
     let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
     let az = top.cut_right(w).center(w, 24.0);
     ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
@@ -381,8 +403,11 @@ pub fn body(ui: &mut Ui) {
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
-    let cols = cols(st, false);
-    for row in listed(st).chunks(cols) {
+    app_tiles(ui, &mut a, &listed(st));
+}
+fn app_tiles(ui: &mut Ui, a: &mut Rect, all: &[&smooth_platform::apps::App]) {
+    let cols = cols(ui.st, false);
+    for row in all.chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
             ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
@@ -530,7 +555,14 @@ mod tests {
     fn a_letter_leads_to_where_its_apps_are() {
         let mut st = state(Config::default());
         st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
+        // By what they are for, there is a heading and a row for each kind, and no letters to go to.
+        assert_eq!(st.cfg.search.apps_as, AppsAs::Kinds);
         let top = pins_height(&st, usize::MAX) + HEADING;
+        let kinds = groups(&st);
+        assert_eq!(kinds.iter().map(|k| k.1.len()).sum::<usize>(), 8);
+        assert_eq!(list_height(&st), top + kinds.iter().map(|k| LETTER + k.1.len().div_ceil(cols(&st, false)) as f32 * TILE).sum::<f32>());
+        assert!(letters(&st).is_empty());
+        st.cfg.search.apps_as = AppsAs::Grid;
         assert_eq!(letters(&st).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
         st.cfg.search.apps_as = AppsAs::List;
         assert_eq!(letters(&st)[1], ('B', top + LETTER + APP));

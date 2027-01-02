@@ -147,7 +147,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Folder => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -162,7 +162,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     // The highlights inside are as round as the island around them. Those in the pill stay: some of its buttons have a shape of their own.
     if i != Island::Pill {
         for s in &mut ui.out.spots[whole..] {
-            s.glow = s.glow.map(|r| r * st.cfg.look.corners / 100.0);
+            s.glow = s.glow.map(|r| r * st.cfg.bar.corners.unwrap_or(st.cfg.look.corners) / 100.0);
         }
     }
 }
@@ -202,7 +202,7 @@ pub fn offered(st: &State) -> Option<u64> {
 }
 
 /// What an island says, in words.
-fn detail(st: &State, i: Island, monitor: isize) -> String {
+pub fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => percent(part(s.mem_used, s.mem_total)) + comma() + &bytes(s.mem_used),
@@ -241,7 +241,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
 }
 
 /// Islands that are one big button: what they are called and what they open.
-fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
+pub fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
@@ -267,6 +267,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Folder => w("Folder"),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -339,8 +340,8 @@ fn wide_speed(bar: &Bar) -> String {
 }
 
 /// Stands for the graphics card, for which the font has no sign.
-const CARD: char = '\0';
-fn sign(ui: &Ui, glyph: char, r: Rect, size: f32, col: Color) {
+pub const CARD: char = '\0';
+pub fn sign(ui: &Ui, glyph: char, r: Rect, size: f32, col: Color) {
     if glyph != CARD {
         return ui.p.icon(glyph, r, size, col);
     }
@@ -626,6 +627,15 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
 }
 
+const BADGE: (f32, f32) = (25.0, 18.0);
+/// The sign of an input method that writes Chinese and English at once: a small picture with both, as its own is.
+fn badge(ui: &mut Ui, r: Rect) {
+    let c = ui.c.dim;
+    ui.p.stroke(r.inset(0.5, 0.5), 5.0, 1.2, c);
+    ui.center("中", rect(r.x + 1.5, r.y, 14.0, r.h), 11.0, 600, c);
+    ui.center("A", rect(r.x + 14.0, r.y + 2.5, 9.0, r.h - 2.5), 9.0, 600, c);
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -636,6 +646,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Folder => return f.add(H, |ui, r| ui.p.icon(g::FOLDER, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -664,7 +675,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
                     // As wide as the widest of them, so that the clock stays where it is.
                     let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                    f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+                    if !st.keyboard.both {
+                        return f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+                    }
+                    let (sign, widest) = (st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""));
+                    f.add(if f.down { 20.0 } else { f.wide(widest, 12.5, 600).max(BADGE.0).ceil() + 1.0 }, |ui, r| {
+                        if sign == smooth_core::keyboard::BOTH {
+                            badge(ui, r.center(BADGE.0, BADGE.1));
+                        } else {
+                            ui.center(sign, r, 12.5, 600, c.dim);
+                        }
+                    });
                 });
             }
             let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
@@ -1194,18 +1215,12 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
-fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
+fn song(ui: &mut Ui, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
-    let full = ui.p.measure(&t.title, 13.0, 600);
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-    let style = Ui::style(13.0, 600, c.text, Align::Left);
-    if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
-        ui.out.marquee = Some((title, t.title.clone(), style));
-    } else {
-        ui.p.text(&t.title, title, style);
-    }
+    ui.scrolls(&t.title, title, 13.0, 600, c.text);
     if let Some(a) = artist {
-        ui.text(&t.artist, a, 11.5, 400, c.dim);
+        ui.scrolls(&t.artist, a, 11.5, 400, c.dim);
     }
 }
 
@@ -1232,7 +1247,12 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
     let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    let (r, c) = (rect(r.x, 24.0, r.w, 15.0), ui.c.dim);
+    if ui.p.measure(&below, 11.0, 400) > r.w {
+        ui.scrolls(&below, r, 11.0, 400, c);
+    } else {
+        ui.center(&below, r, 11.0, 400, c);
+    }
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
@@ -1311,7 +1331,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 if n > 1 {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.scrolls(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
                 ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
@@ -1342,7 +1362,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 if lyric_room(st) {
                     f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
                 } else {
-                    f.add(shown, |ui, r| song(ui, st, t, r));
+                    f.add(shown, |ui, r| song(ui, t, r));
                 }
                 f.gap(14.0);
                 f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
@@ -1353,7 +1373,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let room = keys.width - COVER;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
-                f.add(left, |ui, r| song(ui, st, t, r));
+                f.add(left, |ui, r| song(ui, t, r));
                 f.gap(6.0);
                 KEY
             } else {

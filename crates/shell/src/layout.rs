@@ -43,6 +43,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let bar = &st.cfg.bar;
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
+    // Along the edge a shorter bar begins further in.
+    let ends = bar.margin(width);
     let order: Vec<_> = st.islands_on(ctx.monitor).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
@@ -63,7 +65,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
+        let (least, room) = (10.0 + always, width - ends * 2.0 - others - titles);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -79,7 +81,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = long(*ctx, Island::Apps);
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], width, GAP, margin);
+    let mut placed = rows([&left, &middle, &right], width, GAP, ends);
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
@@ -146,8 +148,10 @@ pub fn room(st: &State, ctx: Ctx) -> f32 {
     ctx.h - if over_the_bar { inset(st, ctx.monitor) + MARGIN } else { 24.0 }
 }
 /// The same island expands in place or anchors the floating widget.
-pub fn widget_owner(what: &What) -> Option<Island> {
+pub fn widget_owner(st: &State, what: &What) -> Option<Island> {
     match what {
+        // What was put away comes out of the folder.
+        What::Widget(i) if st.cfg.bar.folder.contains(i) => Some(Island::Folder),
         What::Weather | What::Calendar => Some(Island::Status),
         // More apps belongs to the overflow button. Keep the app icons available.
         What::Widget(i) if *i != Island::Apps => Some(*i),
@@ -155,8 +159,8 @@ pub fn widget_owner(what: &What) -> Option<Island> {
     }
 }
 /// Opening one panel closes the one before, which can move its island.
-pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
-    let Some(island) = widget_owner(what) else { return from };
+pub fn anchored(st: &State, what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
+    let Some(island) = widget_owner(st, what) else { return from };
     places.iter().find(|p| p.0 == island).map_or(from, |p| p.1)
 }
 
@@ -170,18 +174,19 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
     let whole = st.cfg.bar.edge.turn((ctx.w, ctx.h)).0;
-    let far = (whole - st.cfg.bar.distance - len).floor();
+    let near = st.cfg.bar.margin(whole);
+    let far = (whole - near - len).floor();
     match st.cfg.bar.zone(Island::Pill) {
         Some(Zone::Left) => {
             if mirrored(st) {
                 far
             } else {
-                st.cfg.bar.distance
+                near
             }
         }
         Some(Zone::Right) => {
             if mirrored(st) {
-                st.cfg.bar.distance
+                near
             } else {
                 far
             }
@@ -625,11 +630,11 @@ mod tests {
         for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::Cpu), Island::Cpu)] {
             let (old, new) = (at(&open, i), at(&rest, i));
             assert_ne!(old, new, "an open panel moves its neighbours");
-            assert_eq!(anchored(&what, old, &rest), new);
-            assert_eq!(anchored(&what, old, &[]), old);
+            assert_eq!(anchored(&st, &what, old, &rest), new);
+            assert_eq!(anchored(&st, &what, old, &[]), old);
         }
         let button = rect(902.0, 1033.0, 36.0, 32.0);
-        assert_eq!(anchored(&What::Widget(Island::Apps), button, &rest), button);
+        assert_eq!(anchored(&st, &What::Widget(Island::Apps), button, &rest), button);
     }
 
     #[test]
@@ -755,6 +760,30 @@ mod tests {
         assert!(!no_room(&st, &sh, ctx).contains(&Island::Pill));
     }
 
+    #[test]
+    fn a_shorter_bar_stays_in_the_middle() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2560.0, 1440.0);
+        st.cfg.bar.arrange(smooth_core::config::Layout::Windows);
+        st.cfg.bar.length = 70.0;
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            let whole = edge.turn((ctx.w, ctx.h)).0;
+            let v = islands(&st, &sh, &mut ctx, None);
+            let seat = |r: Rect| edge.seat((ctx.w, ctx.h), r);
+            let (first, last) = (seat(v[0].1).at, whole - seat(v[v.len() - 1].1).end());
+            assert!(first > whole * 0.14 && (first - last).abs() < 0.01, "{edge:?} {first} {last}");
+        }
+    }
+    #[test]
+    fn what_was_put_away_opens_at_the_folder() {
+        let mut st = screen(1920.0, 1080.0).1;
+        let cpu = What::Widget(Island::Cpu);
+        assert_eq!(widget_owner(&st, &cpu), Some(Island::Cpu));
+        st.cfg.bar.fold(Island::Cpu);
+        assert_eq!(widget_owner(&st, &cpu), Some(Island::Folder));
+        assert!(st.islands_on(0).any(|i| i == Island::Folder) && !st.islands_on(0).any(|i| i == Island::Cpu));
+    }
     #[test]
     fn the_bar_keeps_its_distance() {
         let sh = shared();

@@ -65,6 +65,23 @@ pub fn sign(id: isize, on: bool, mode: u32) -> Option<&'static str> {
     })
 }
 
+/// What the sign of ASUS Smart Input is while it writes Chinese. It tells English words apart by itself meanwhile, and its
+/// own sign says so: a picture with both.
+pub const BOTH: &str = "中A";
+/// Is an input method with this name the one that writes both at once?
+pub fn writes_both(name: &str) -> bool {
+    let low = name.to_lowercase();
+    low.contains("asus") && (low.contains("smart") || low.contains("input")) || name.contains("華碩") || name.contains("华硕")
+}
+/// The sign that such an input method has in place of the usual one.
+pub fn sign_of_both(sign: &'static str) -> &'static str {
+    if sign == "中" {
+        BOTH
+    } else {
+        sign
+    }
+}
+
 /// The one `by` places further, round and round. One that is not in the list counts as the first.
 pub fn next(ids: &[isize], now: isize, by: i32) -> Option<isize> {
     let at = ids.iter().position(|i| *i == now).unwrap_or(0) as i32;
@@ -152,6 +169,12 @@ mod tests {
         assert_eq!([sign(ko, true, 1), sign(ko, true, 0), sign(pl, true, 1)], [Some("가"), Some("A"), None]);
         // Taiwan and Hong Kong write Chinese too. The numbers of keyboards are negative now and then.
         assert!(writes_two_ways(0x0404_0404) && writes_two_ways(0xE020_0411u32 as i32 as isize) && !writes_two_ways(pl));
+    }
+    #[test]
+    fn one_input_method_writes_both() {
+        assert!(["ASUS Smart Input", "華碩智慧輸入法", "华硕智能输入法", "asus input method"].into_iter().all(writes_both));
+        assert!(!["Microsoft Bopomofo", "微軟注音", "新注音", "ASUS Keyboard", ""].into_iter().any(writes_both));
+        assert_eq!([sign_of_both("中"), sign_of_both("英"), sign_of_both("あ")], ["中A", "英", "あ"]);
     }
     #[test]
     fn round_the_list_and_back() {

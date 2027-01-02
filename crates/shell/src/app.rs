@@ -15,7 +15,7 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, TellOn, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -410,6 +410,8 @@ pub struct App {
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
+    /// The version that was last installed without being asked for, or was to be.
+    tried: Option<Version>,
     /// How often in a row not everything could be painted.
     unpainted: u32,
     /// What the pill of an upright bar has said last, see `State::pill_news`.
@@ -607,6 +609,7 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
+            tried: None,
             unpainted: 0,
             told: None,
             tray_click: None,
@@ -870,6 +873,11 @@ impl App {
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
     }
+    /// Can one of these be read: as an island of its own, or in the folder that is open?
+    fn reads(&self, which: impl Fn(Island) -> bool) -> bool {
+        let folder = self.visible && self.panel() == Some(&What::Widget(Island::Folder));
+        folder && self.st.cfg.bar.folder.iter().any(|i| which(*i)) || self.shows(which)
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
@@ -878,7 +886,12 @@ impl App {
             _ => None,
         };
         // Nobody reads a panel while the screen is off, though it may still be open.
-        if let Some(ms) = measure_every(self.shows(Island::meter), self.visible && widget.is_some_and(Island::meter), self.game, self.looks) {
+        if let Some(ms) = measure_every(
+            self.shows(Island::meter),
+            self.visible && widget.is_some_and(|w| w.meter() || w == Island::Folder && self.st.cfg.bar.folder.iter().any(|i| i.meter())),
+            self.game,
+            self.looks,
+        ) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -888,7 +901,7 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
-        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
+        if !(self.st.cfg.status.ticks() && self.shows(|i| i == Island::Status)) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -1022,7 +1035,7 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
+                let (disk, gpu) = (self.reads(|i| i == Island::Disk), self.reads(|i| i == Island::Gpu));
                 let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
                 let ask = stats::Ask {
                     disks: disks || disk,
@@ -1218,6 +1231,7 @@ impl App {
             Tick::Limits => {
                 let by = match self.panel() {
                     Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
+                    Some(What::Widget(Island::Folder)) if self.st.cfg.bar.folder.contains(&Island::Ai) => Audience::Panel,
                     _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
                     _ => Audience::Nobody,
                 };
@@ -1958,6 +1972,7 @@ impl App {
                     self.icon_retries.retain(|k| !other.iter().any(|o| o == k));
                     self.dirty |= topic::ICONS;
                 }
+                st.kinds = v.iter().map(crate::views::start::kind_of).collect();
                 st.apps = v;
                 self.mend_pins();
                 self.windows();
@@ -2226,7 +2241,7 @@ impl App {
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
         // The accent colour needs the main screen only.
-        let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
+        let n = if glass || self.st.cfg.bar.has(Island::Wallpaper) { self.screens.len() } else { 1 };
         let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
         jobs::wallpaper(&self.link, v, glass);
     }
@@ -2496,7 +2511,15 @@ impl App {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
             let search = &self.st.cfg.search;
-            jobs::apps(&self.link, search.folders && search.apps_as == AppsAs::List);
+            jobs::apps(
+                &self.link,
+                match search.apps_as {
+                    AppsAs::List => search.folders,
+                    // Where Windows keeps an app says something about what it is for.
+                    AppsAs::Kinds => true,
+                    AppsAs::Grid => false,
+                },
+            );
         }
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
@@ -3050,6 +3073,13 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
+            What::Widget(Island::Folder) => {
+                self.looks = 0;
+                self.later(Tick::Stats, 0);
+                if self.st.cfg.bar.folder.contains(&Island::Ai) {
+                    self.after(Tick::Limits, 0);
+                }
+            }
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();
                 // How hard each program works needs two looks, as the processor's load does.
@@ -3059,7 +3089,14 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Words, &c.pill.words),
+                    (Field::DateFormat, &c.status.date_format),
+                    (Field::TimeFormat, &c.status.time_format),
+                    (Field::Engine, &c.search.own),
+                    (Field::Github, &c.feeds.github),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -3453,6 +3490,14 @@ impl App {
         let mut icons = self.st.icons.borrow_mut();
         icons.retain(|k, _| !k.starts_with("tray:"));
         for (i, t) in self.st.tray.iter().enumerate() {
+            // One that never had a picture gets that of its program. One that blinks is only blank for a moment.
+            let blank = t.available() && t.image.as_ref().is_some_and(|p| p.bgra.iter().all(|b| *b == 0));
+            let blinks = || self.st.blinking.values().any(|b| (b.hwnd, b.uid) == (t.hwnd, t.uid));
+            let program = || os::apps::program_icon(&util::process_path(tray::owner_pid(t))?, 32);
+            if let Some(p) = (blank && !blinks()).then(program).flatten() {
+                icons.insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra)));
+                continue;
+            }
             let b = t.image.as_ref().map(|p| {
                 let lit = if self.st.pal.dark { os::image::for_dark(p) } else { os::image::for_light(p) };
                 Bitmap::new(p.w, p.h, lit.map_or_else(|| p.bgra.clone(), |l| l.bgra))
@@ -3631,6 +3676,14 @@ impl App {
             self.later(Tick::Update, LOOK);
         }
     }
+    /// Fetch the newer version and go on with it.
+    pub fn install_update(&mut self) {
+        if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
+            self.st.update.stage = Stage::Fetching(0.0);
+            self.dirty |= topic::UPDATE;
+            crate::update::fetch(&self.link, r, self.run.trial);
+        }
+    }
     fn newest(&mut self, a: Answer) {
         let u = &mut self.st.update;
         if u.busy() {
@@ -3652,6 +3705,16 @@ impl App {
         // Told once for each version, and not while somebody wants quiet. A later look tells it then.
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
+        if self.st.cfg.general.auto_update && self.st.cfg.general.updates && !self.run.trial && self.memory.trusts(v) && self.tried != Some(v) {
+            // It starts anew for that, so not under somebody's hands. Soon there will be a better moment.
+            if looking || self.game || self.quiet() || self.shown.panel.is_some() || self.shown.menu.is_some() {
+                self.later(Tick::Update, 30 * 60_000);
+            } else {
+                // Once until the next start, or something that always fails would be told about all day.
+                self.tried = Some(v);
+                return self.install_update();
+            }
+        }
         if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
             if looking {
@@ -3856,7 +3919,7 @@ impl App {
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
-        if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
+        if now.bar.has(Island::Wallpaper) && !was.bar.has(Island::Wallpaper) {
             self.wallpaper();
         }
         self.dirty = topic::ALL;
