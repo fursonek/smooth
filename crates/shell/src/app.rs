@@ -1683,7 +1683,26 @@ impl App {
             return;
         }
         // A window can belong to another one and still have a place of its own in the list.
-        let h = if self.st.wins.iter().any(|w| w.hwnd == front) { front } else { h };
+        // Conversely, Qt/Electron apps (like WeChat) can focus an unowned helper or popup HWND that
+        // is not on the taskbar; map it back to that process's active taskbar window so `recent[0]`
+        // matches `switch[0]` and a quick Alt+Tab moves to the previous app instead of staying put.
+        let h = if self.st.wins.iter().any(|w| w.hwnd == front) {
+            front
+        } else if self.st.wins.iter().any(|w| w.hwnd == h) {
+            h
+        } else {
+            let pid = wins::pid(windows::Win32::Foundation::HWND(front as _));
+            if pid != 0 {
+                self.recent
+                    .iter()
+                    .copied()
+                    .find(|r| self.st.wins.iter().any(|w| w.hwnd == *r && w.pid == pid && !w.minimized))
+                    .or_else(|| self.st.wins.iter().find(|w| w.pid == pid && !w.minimized).map(|w| w.hwnd))
+                    .unwrap_or(h)
+            } else {
+                h
+            }
+        };
         smooth_core::tasks::used(&mut self.recent, h);
         let mut cleared = self.st.attention.remove(&h);
         if front != h {
