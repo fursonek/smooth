@@ -191,6 +191,7 @@ pub enum Field {
 pub enum Slide {
     Volume,
     Brightness(isize),
+    Light,
     App(String),
     Seek,
     Tint,
@@ -558,6 +559,23 @@ pub struct Hint {
     pub until: Instant,
 }
 
+/// The app whose volume the pill shows, if it is not that of everything.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Louder {
+    pub app: String,
+    pub exe: String,
+    pub volume: f32,
+    pub muted: bool,
+}
+
+/// The brightness shown in the pill, which screen it belongs to (`None` = laptop panel), and until when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    pub level: f32,
+    pub monitor: Option<isize>,
+    pub until: Instant,
+}
+
 /// How long paused music stays in the pill, where one can go on with it.
 const SILENCE: Duration = Duration::from_secs(300);
 
@@ -704,8 +722,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
-    /// The app whose volume the pill shows, and how loud it is, if it is not that of everything.
-    pub louder: Option<(String, f32)>,
+    /// The app whose volume the pill shows, if it is not that of everything.
+    pub louder: Option<Louder>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
     /// Until then the pill of an upright bar lies down for what has begun, see `pill_news`.
@@ -714,8 +732,8 @@ pub struct State {
     pub no_place: Cell<Option<isize>>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
     pub lyrics: Option<Arc<[Line]>>,
-    /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
-    pub light: Option<(f32, Instant)>,
+    /// The brightness shown in the pill, and until when.
+    pub light: Option<Light>,
     pub hint: Option<Hint>,
     pub keys: Option<Keys>,
     /// How bright the panel is in percent, if Windows tells.
@@ -1330,7 +1348,7 @@ impl State {
         let now = Instant::now();
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if self.light.is_some_and(|l| l.1 > now) {
+        } else if self.light.is_some_and(|l| l.until > now) {
             Pill::Light
         } else if self.keyboard_until.is_some_and(|t| t > now) && self.keyboard.layout().is_some() {
             Pill::Keyboard

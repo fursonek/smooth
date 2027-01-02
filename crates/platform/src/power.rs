@@ -169,6 +169,7 @@ pub struct Screen {
 pub enum Cmd {
     Refresh,
     Set(isize, f32),
+    Panel(f32),
 }
 
 const QUERY: u32 = 0x23_0498;
@@ -418,7 +419,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
         while let Ok(first) = rx.recv() {
             // A dragged slider sends many values; only the last one for each screen matters.
-            let (mut look, mut set) = (false, vec![]);
+            let (mut look, mut set, mut own_set) = (false, vec![], None);
             for c in std::iter::once(first).chain(rx.try_iter()) {
                 match c {
                     Cmd::Refresh => look = true,
@@ -426,12 +427,20 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                         set.retain(|s: &(isize, f32)| s.0 != m);
                         set.push((m, v.clamp(0.0, 1.0)));
                     }
+                    Cmd::Panel(v) => own_set = Some(v.clamp(0.0, 1.0)),
                 }
             }
-            let mine = if set.is_empty() { None } else { own(&crate::util::monitors()) };
-            for (m, v) in set {
-                if level(m, mine, Some(v)).is_some() {
-                    if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
+            let mine = if set.is_empty() && own_set.is_none() { None } else { own(&crate::util::monitors()) };
+            for (m, v) in &set {
+                if level(*m, mine, Some(*v)).is_some() {
+                    if let Some(s) = screens.iter_mut().find(|s| s.monitor == *m) {
+                        s.level = *v;
+                    }
+                }
+            }
+            if let Some(v) = own_set {
+                if mine.is_none_or(|id| !set.iter().any(|s| s.0 == id)) && panel(Some(v)).is_some() {
+                    if let Some(s) = mine.and_then(|id| screens.iter_mut().find(|s| s.monitor == id)) {
                         s.level = v;
                     }
                 }

@@ -948,7 +948,7 @@ impl App {
             st.keyboard_until,
             st.song_until,
             st.told_until,
-            st.light.map(|l| l.1),
+            st.light.map(|l| l.until),
             st.hint.as_ref().map(|h| h.until),
             st.toast.as_ref().map(|t| t.until),
             st.code.as_ref().map(|c| c.until),
@@ -1056,6 +1056,23 @@ impl App {
                     self.st.code = None;
                     if self.soft && self.panel() == Some(&What::Code) {
                         self.close(false);
+                    }
+                }
+                let pill_held = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _))) || matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::Light | Slide::App(_), ..));
+                if pill_held {
+                    if let Some(t) = &mut self.st.volume_until {
+                        *t = (*t).max(now + crate::input::LEVEL);
+                    }
+                    if let Some(l) = &mut self.st.light {
+                        l.until = l.until.max(now + crate::input::LEVEL);
+                    }
+                } else {
+                    if self.st.volume_until.is_some_and(|t| t <= now) {
+                        self.st.volume_until = None;
+                        self.st.louder = None;
+                    }
+                    if self.st.light.is_some_and(|l| l.until <= now) {
+                        self.st.light = None;
                     }
                 }
                 self.shot_expires();
@@ -1420,7 +1437,7 @@ impl App {
                 let was = self.st.bright.replace(v);
                 smooth_platform::indicator::told(v, was.is_some_and(|b| b != v));
                 // The slider in the panel follows.
-                if matches!(self.panel(), Some(What::Quick(_))) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                if matches!(self.panel(), Some(What::Quick(_))) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_) | Slide::Light, ..)) {
                     let _ = self.to.light.send(power::Cmd::Refresh);
                 }
                 if was.is_none() {
@@ -1769,7 +1786,10 @@ impl App {
                 }
             }
             Msg::Sound(mut s) => {
-                let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
+                let louder = s.stepped.take().and_then(|(exe, volume)| {
+                    let app = st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone();
+                    Some(Louder { app, exe, volume, muted: volume <= 0.001 })
+                });
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
@@ -1809,7 +1829,7 @@ impl App {
                 }
             }
             Msg::Screens(v) => {
-                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_) | Slide::Light, ..)) {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
                 }
@@ -2803,7 +2823,7 @@ impl App {
         let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        let level = [st.volume_until, st.light.map(|l| l.until)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)

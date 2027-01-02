@@ -563,11 +563,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
                     }
                     "volume" => st.volume_until = Some(soon),
-                    "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
+                    "louder" => {
+                        (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| Louder { app: t.id.clone(), exe: t.id.clone(), volume: 0.4, muted: false }))
+                    }
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
                     "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
-                    "light" => st.light = Some((0.7, soon)),
+                    "light" => st.light = Some(Light { level: 0.7, monitor: None, until: soon }),
                     "greeting" | "date" | "weather" | "words" | "dot" => {
                         quiet(st);
                         st.cfg.pill.words = "Back at two".into();

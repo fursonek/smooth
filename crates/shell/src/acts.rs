@@ -625,6 +625,10 @@ impl App {
             Act::Mute => {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
+                if self.st.volume_until.is_some() {
+                    self.st.volume_until = Some(Instant::now() + crate::input::LEVEL);
+                    self.dirty |= topic::PILL;
+                }
                 self.dirty |= topic::SOUND;
             }
             // Shown only once it is true: somebody relies on not being heard.
@@ -634,6 +638,15 @@ impl App {
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe.eq_ignore_ascii_case(&exe)) {
                     s.muted = on;
+                }
+                if let Some(l) = &mut self.st.louder {
+                    if l.exe == exe {
+                        l.muted = on;
+                    }
+                }
+                if self.st.volume_until.is_some() {
+                    self.st.volume_until = Some(Instant::now() + crate::input::LEVEL);
+                    self.dirty |= topic::PILL;
                 }
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;

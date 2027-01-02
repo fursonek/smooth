@@ -244,19 +244,28 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
-        Island::Pill => Some(match st.pill(monitor) {
-            Pill::Toast => super::note::whole(st.toast.as_ref()?),
-            Pill::Agents => match st.busy_agents()[..] {
-                [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
-            },
-            Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
-            Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
-            Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
-            _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
-        }),
+        Island::Pill => {
+            let down = st.cfg.bar.edge.upright() && !st.pill_lies(monitor);
+            match st.pill(monitor) {
+                Pill::Toast => Some(super::note::whole(st.toast.as_ref()?)),
+                Pill::Agents => Some(match st.busy_agents()[..] {
+                    [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
+                    [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
+                    _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
+                }),
+                Pill::Hint => Some((st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home))),
+                Pill::Shot => Some((tr("Screenshot").into(), Act::Open(What::Shot))),
+                Pill::Code => Some((pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode)),
+                Pill::Media => Some((st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home }))),
+                Pill::Volume if !down => None,
+                Pill::Volume => Some(match &st.louder {
+                    Some(l) => (format!("{} {}", if l.muted { tr("Unmute") } else { tr("Mute") }, st.app_name(&l.app)), Act::MuteApp(l.exe.clone(), !l.muted)),
+                    None => (if st.sound.muted { tr("Unmute") } else { tr("Mute") }.into(), Act::Mute),
+                }),
+                Pill::Light => None,
+                _ => Some((tr("Home").to_string(), Act::Toggle(What::Home))),
+            }
+        }
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Gpu => w("Graphics card"),
@@ -1480,29 +1489,41 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Volume => {
             f.gap(16.0);
-            let v = match &st.louder {
-                Some((id, v)) => {
-                    f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(18.0, 18.0)));
-                    *v
+            let (v, label, slide) = match &st.louder {
+                Some(l) => {
+                    let v = if l.muted { 0.0 } else { l.volume };
+                    let name = st.app_name(&l.app);
+                    let mute = format!("{} {name}", if l.muted { tr("Unmute") } else { tr("Mute") });
+                    let (app, exe, muted) = (l.app.clone(), l.exe.clone(), l.muted);
+                    f.add(18.0, |ui, r| {
+                        ui.picture(&IconRef::App(app), r.center(18.0, 18.0));
+                        let s = ui.spot(r.center(30.0, 30.0), &mute, 15.0, Act::MuteApp(exe.clone(), !muted));
+                        s.role = Role::Toggle(muted);
+                        s.tip = Some(mute);
+                    });
+                    (v, pair(tr("Volume"), &name), Slide::App(exe))
                 }
                 None => {
-                    f.icon(volume_glyph(st), 16.0, c.text);
-                    if st.sound.muted {
-                        0.0
-                    } else {
-                        st.sound.volume
-                    }
+                    let (glyph, muted) = (volume_glyph(st), st.sound.muted);
+                    let mute = if muted { tr("Unmute") } else { tr("Mute") };
+                    f.add(18.0, |ui, r| {
+                        ui.p.icon(glyph, r, 16.0, c.text);
+                        let s = ui.spot(r.center(30.0, 30.0), mute, 15.0, Act::Mute);
+                        s.role = Role::Toggle(muted);
+                        s.tip = Some(mute.into());
+                    });
+                    (if muted { 0.0 } else { st.sound.volume }, tr("Volume").into(), Slide::Volume)
                 }
             };
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, v, wide, &label, slide);
         }
         Pill::Light => {
-            let Some((v, _)) = st.light else { return };
+            let Some(l) = st.light else { return };
             f.gap(16.0);
             f.icon(g::SUN, 16.0, c.text);
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, l.level, wide, tr("Brightness"), Slide::Light);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
@@ -1634,8 +1655,8 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             let Some(t) = &st.toast else { return };
             f.add(PILL_H, |ui, r| super::note::face(ui, t, r));
         }
-        Pill::Volume => level(f, volume_glyph(st), st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| l.1)),
-        Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.0)),
+        Pill::Volume => level(f, volume_glyph(st), st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| if l.muted { 0.0 } else { l.volume })),
+        Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.level)),
         Pill::Keyboard => {
             let l = st.keyboard.layout().map_or("", |l| &l.short);
             f.add(PILL_H, |ui, r| ui.center(l, r, 14.0, 600, c.text));
@@ -1680,13 +1701,22 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
     f.gap(18.0 + side);
 }
 /// A line that shows how much, and the number.
-fn level(f: &mut Flow, v: f32, wide: f32) {
+fn level(f: &mut Flow, v: f32, wide: f32, label: &str, slide: Slide) {
+    let v = v.clamp(0.0, 1.0);
     let c = f.c;
     let room = wide - f.x - behind(f);
     f.add(if room < LINE { 130.0 } else { room }, |ui, r| {
         let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+        let knob = 6.0;
+        ui.p.circle(b.x + knob + (b.w - 2.0 * knob) * v, b.cy(), knob, c.accent.mix(c.text, 0.35));
+        // Keep height <= 26.0 so input.rs uses linear slider math rather than thick-capsule math.
+        let hit = rect(r.x, r.cy() - 13.0, r.w, 26.0);
+        let s = ui.spot(hit, label, 0.0, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
     });
     f.gap(12.0);
     f.sized(&percent(v), "100%", 13.0, 600, c.text);
@@ -1808,7 +1838,7 @@ mod tests {
             let rest = wide(st);
             st.volume_until = soon;
             assert_eq!(wide(st), rest, "volume over {what}");
-            (st.volume_until, st.light) = (None, soon.map(|t| (0.4, t)));
+            (st.volume_until, st.light) = (None, soon.map(|until| Light { level: 0.4, monitor: None, until }));
             assert_eq!(wide(st), rest, "brightness over {what}");
             st.light = None;
         };
@@ -2054,5 +2084,58 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn volume_and_light_pills_offer_sliders_instead_of_home() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        use std::time::{Duration, Instant};
+
+        let easel = Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let soon = Instant::now() + Duration::from_secs(60);
+        let ctx = screen(1080.0);
+
+        let mut st = State::new(Default::default(), plain());
+        st.sound.volume = 0.65;
+        st.volume_until = Some(soon);
+        // Short pills stay compact (#1800) and still must not open Home on click.
+        let sz = size(&st, &sh, ctx, Island::Pill);
+        let out = easel.draw(&st, ctx, sz, |ui| draw(ui, Island::Pill));
+        assert!(out.spots.iter().all(|s| !matches!(s.act, Act::Toggle(What::Home))));
+
+        st.cfg.pill.at_rest = AtRest::Words;
+        st.cfg.pill.words = "A name that takes a good deal more room".into();
+        let sz = size(&st, &sh, ctx, Island::Pill);
+        let out = easel.draw(&st, ctx, sz, |ui| draw(ui, Island::Pill));
+        assert!(out.spots.iter().all(|s| !matches!(s.act, Act::Toggle(What::Home))));
+        let mute = out.spots.iter().find(|s| matches!(s.act, Act::Mute)).unwrap();
+        let slider = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap();
+        assert_eq!(mute.role, Role::Toggle(false));
+        assert_eq!(slider.role, Role::Slider);
+        assert!(slider.r.h <= 26.0, "pill slider must stay linear: {}", slider.r.h);
+        assert!(mute.r.right() < slider.r.x, "mute and slider must not overlap");
+
+        st.louder = Some(Louder { app: "app".into(), exe: "app.exe".into(), volume: 0.4, muted: true });
+        let sz = size(&st, &sh, ctx, Island::Pill);
+        let out = easel.draw(&st, ctx, sz, |ui| draw(ui, Island::Pill));
+        assert!(out.spots.iter().any(|s| matches!(&s.act, Act::MuteApp(exe, false) if exe == "app.exe")));
+        assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Slide(Slide::App(exe)) if exe == "app.exe")));
+
+        st.volume_until = None;
+        st.louder = None;
+        st.light = Some(Light { level: 0.7, monitor: None, until: soon });
+        let sz = size(&st, &sh, ctx, Island::Pill);
+        let out = easel.draw(&st, ctx, sz, |ui| draw(ui, Island::Pill));
+        assert!(out.spots.iter().all(|s| !matches!(s.act, Act::Toggle(What::Home))));
+        let slider = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Light))).unwrap();
+        assert_eq!(slider.role, Role::Slider);
+        assert!(slider.r.h <= 26.0);
+
+        st.light = None;
+        st.volume_until = Some(soon);
+        st.cfg.bar.edge = Edge::Left;
+        st.no_place.set(Some(ctx.monitor));
+        assert!(matches!(whole(&st, Island::Pill, ctx.monitor), Some((_, Act::Mute))));
     }
 }
