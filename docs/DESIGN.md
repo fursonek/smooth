@@ -369,7 +369,7 @@ one of them at most). `core/layout.rs` places them.
 - A panel that grows out of an island at an end opens towards the middle, and moves only those it touches.
 - A dragged island goes to the place that would be closest to where it is held (`drop_at`). That is worked out from the pointer alone, not from what the
   bar looks like in the meantime, or a wide island would jump to and fro.
-- Out in a corner of the screen a click means the island next to it.
+- Out in a corner of the screen a click means the island next to it, and beside a small button on an island it means that button (`close_to`).
 
 ## An upright bar
 
