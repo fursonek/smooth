@@ -266,6 +266,7 @@ App = Қолданба
 Run as administrator = Әкімші ретінде іске қосу
 Open by its tray icon = Трей белгішесі арқылы ашу
 Unpin from the bar = Тақтадан босату
+Line before this icon = Осы белгіше алдындағы сызық
 Pin to the bar = Тақтаға бекіту
 Pin to Start = «Бастау» мәзіріне бекіту
 Folder = Қалта

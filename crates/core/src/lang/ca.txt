@@ -269,6 +269,7 @@ App = Aplicació
 Run as administrator = Executa com a administrador
 Open by its tray icon = Obre amb la seva icona de la safata
 Unpin from the bar = Desancora de la barra
+Line before this icon = Línia abans d'aquesta icona
 Pin to the bar = Ancora a la barra
 Pin to Start = Ancora a Inici
 Folder = Carpeta

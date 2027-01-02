@@ -539,6 +539,8 @@ pub struct Bar {
     pub card: String,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// The pins with a line before them.
+    pub splits: Vec<String>,
     pub hidden_apps: Vec<String>,
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
@@ -765,7 +767,10 @@ impl Bar {
             let mut seen = std::collections::HashSet::new();
             *keys = keys.iter().map(|k| lasting(k)).filter(|k| seen.insert(k.clone())).collect();
         }
-        for ids in [&mut self.hidden_apps, &mut self.always_show] {
+        if let Some(pins) = &self.pins {
+            self.splits.retain(|id| pins.contains(id));
+        }
+        for ids in [&mut self.hidden_apps, &mut self.always_show, &mut self.splits] {
             let mut seen = std::collections::HashSet::new();
             ids.retain(|id| seen.insert(id.clone()));
         }
@@ -1179,6 +1184,7 @@ impl Default for Bar {
             gpu: GpuShows::Load,
             card: String::new(),
             pins: None,
+            splits: vec![],
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
@@ -1501,6 +1507,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_line_goes_with_its_pin() {
+        let c = Config::parse("[bar]\npins = [\"a\", \"b\"]\nsplits = [\"b\", \"gone\", \"b\"]\n");
+        assert_eq!(c.bar.splits, ["b"]);
+        let c = Config::parse("[bar]\nsplits = [\"b\"]\n");
+        assert_eq!(c.bar.splits, ["b"], "the pins of the taskbar are not in the settings");
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

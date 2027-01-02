@@ -268,6 +268,7 @@ App = Aplicación
 Run as administrator = Ejecutar como administrador
 Open by its tray icon = Abrir con su icono de la bandeja
 Unpin from the bar = Desanclar de la barra
+Line before this icon = Línea antes de este icono
 Pin to the bar = Anclar a la barra
 Pin to Start = Anclar a Inicio
 Folder = Carpeta

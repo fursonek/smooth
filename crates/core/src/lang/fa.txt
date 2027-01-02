@@ -270,6 +270,7 @@ App = برنامه
 Run as administrator = اجرا به‌عنوان مدیر
 Open by its tray icon = باز کردن با آیکون سینی
 Unpin from the bar = برداشتن پین از نوار
+Line before this icon = خط پیش از این نماد
 Pin to the bar = پین به نوار
 Pin to Start = پین به استارت
 Folder = پوشه

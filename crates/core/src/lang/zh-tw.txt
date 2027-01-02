@@ -264,6 +264,7 @@ App = 應用程式
 Run as administrator = 以系統管理員身分執行
 Open by its tray icon = 透過系統匣圖示開啟
 Unpin from the bar = 從工具列取消釘選
+Line before this icon = 在此圖示前顯示分隔線
 Pin to the bar = 釘選到工具列
 Pin to Start = 釘選到「開始」
 Folder = 資料夾

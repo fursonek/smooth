@@ -20,6 +20,8 @@ use smooth_platform::tray::Pace;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// The room of a line between two pins.
+const SPLIT: f32 = 9.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
@@ -1027,6 +1029,20 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
 }
 
+/// Whether there is a line before this one. The windows of an app stay together, and nothing is before the first.
+fn split(st: &State, tasks: &[smooth_core::tasks::Task], i: usize) -> bool {
+    let t = &tasks[i];
+    i > 0 && t.pinned && tasks[i - 1].id != t.id && st.cfg.bar.splits.contains(&t.id)
+}
+/// The room of all those lines.
+pub fn splits(st: &State, monitor: isize) -> f32 {
+    if st.cfg.bar.splits.is_empty() {
+        return 0.0;
+    }
+    let all = st.tasks_on(monitor);
+    (0..all.len()).filter(|i| split(st, &all, *i)).count() as f32 * SPLIT
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
@@ -1052,6 +1068,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
         let title = if t.windows.is_empty() { 0.0 } else { title };
+        if split(st, &tasks, i) {
+            f.add(SPLIT, |ui, r| {
+                let line = if edge.upright() { rect(r.cx() - 9.0, r.cy() - 0.5, 18.0, 1.0) } else { rect(r.cx() - 0.5, r.cy() - 9.0, 1.0, 18.0) };
+                ui.p.fill(line, 0.5, c.faint);
+            });
+        }
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
@@ -1902,6 +1924,16 @@ mod tests {
         assert_eq!([false, true].map(|bits| super::wide_speed(&Bar { bits, ..Default::default() })), ["88.8 MB/s", "88.8 Mbps"]);
     }
 
+    #[test]
+    fn a_line_stands_before_a_pin_but_not_before_the_first() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        st.tasks = [("a", true), ("b", true), ("c", false)].map(|(id, pinned)| smooth_core::tasks::Task { id: id.into(), windows: vec![], pinned }).to_vec();
+        for (ids, n) in [(vec![], 0.0), (vec!["a"], 0.0), (vec!["b"], 1.0), (vec!["a", "b", "c"], 1.0)] {
+            st.cfg.bar.splits = ids.iter().map(|s| s.to_string()).collect();
+            assert_eq!(splits(&st, 1), n * SPLIT, "{ids:?}");
+        }
+    }
     #[test]
     fn the_recycle_bin_stays_when_the_apps_are_many() {
         use super::*;

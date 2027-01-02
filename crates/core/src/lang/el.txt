@@ -265,6 +265,7 @@ App = Εφαρμογή
 Run as administrator = Εκτέλεση ως διαχειριστής
 Open by its tray icon = Άνοιγμα από το εικονίδιο ειδοποιήσεων
 Unpin from the bar = Ξεκαρφίτσωμα από τη γραμμή
+Line before this icon = Γραμμή πριν από αυτό το εικονίδιο
 Pin to the bar = Καρφίτσωμα στη γραμμή
 Pin to Start = Καρφίτσωμα στην Έναρξη
 Folder = Φάκελος

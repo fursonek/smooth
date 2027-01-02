@@ -266,6 +266,7 @@ App = Sovellus
 Run as administrator = Suorita järjestelmänvalvojana
 Open by its tray icon = Avaa ilmaisinalueen kuvakkeella
 Unpin from the bar = Irrota palkista
+Line before this icon = Viiva ennen tätä kuvaketta
 Pin to the bar = Kiinnitä palkkiin
 Pin to Start = Kiinnitä aloitusvalikkoon
 Folder = Kansio

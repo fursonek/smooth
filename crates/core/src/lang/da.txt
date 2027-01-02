@@ -265,6 +265,7 @@ App = App
 Run as administrator = Kør som administrator
 Open by its tray icon = Åbn med bakkeikonet
 Unpin from the bar = Frigør fra linjen
+Line before this icon = Streg før dette ikon
 Pin to the bar = Fastgør til linjen
 Pin to Start = Fastgør til Start
 Folder = Mappe

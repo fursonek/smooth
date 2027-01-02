@@ -268,6 +268,7 @@ App = Aplikacija
 Run as administrator = Pokreni kao administrator
 Open by its tray icon = Otvori ikonom u području obavijesti
 Unpin from the bar = Otkvači s trake
+Line before this icon = Crta ispred ove ikone
 Pin to the bar = Prikvači na traku
 Pin to Start = Prikvači na Start
 Folder = Mapa

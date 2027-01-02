@@ -265,6 +265,7 @@ App = App
 Run as administrator = Als Administrator ausführen
 Open by its tray icon = Über das Tray-Symbol öffnen
 Unpin from the bar = Von der Leiste lösen
+Line before this icon = Linie vor diesem Symbol
 Pin to the bar = An die Leiste anheften
 Pin to Start = An Start anheften
 Folder = Ordner

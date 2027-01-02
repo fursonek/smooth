@@ -262,6 +262,7 @@ App = Alkalmazás
 Run as administrator = Futtatás rendszergazdaként
 Open by its tray icon = Megnyitás a tálcaikonjával
 Unpin from the bar = Leválasztás a sávról
+Line before this icon = Vonal ezen ikon előtt
 Pin to the bar = Kitűzés a sávra
 Pin to Start = Kitűzés a Start menübe
 Folder = Mappa

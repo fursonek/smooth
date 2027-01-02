@@ -267,6 +267,7 @@ App = Aplikácia
 Run as administrator = Spustiť ako správca
 Open by its tray icon = Otvárať ikonou v oblasti oznámení
 Unpin from the bar = Odopnúť z lišty
+Line before this icon = Čiara pred touto ikonou
 Pin to the bar = Pripnúť na lištu
 Pin to Start = Pripnúť na Štart
 Folder = Priečinok

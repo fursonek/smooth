@@ -264,6 +264,7 @@ App = アプリ
 Run as administrator = 管理者として実行
 Open by its tray icon = トレイアイコンから開く
 Unpin from the bar = バーからピン留めを外す
+Line before this icon = このアイコンの前に線
 Pin to the bar = バーにピン留め
 Pin to Start = スタートにピン留め
 Folder = フォルダー

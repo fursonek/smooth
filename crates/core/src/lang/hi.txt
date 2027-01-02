@@ -261,6 +261,7 @@ App = ऐप
 Run as administrator = एडमिनिस्ट्रेटर के रूप में चलाएँ
 Open by its tray icon = ट्रे आइकन से खोलें
 Unpin from the bar = बार से अनपिन करें
+Line before this icon = इस आइकन से पहले रेखा
 Pin to the bar = बार पर पिन करें
 Pin to Start = स्टार्ट पर पिन करें
 Folder = फ़ोल्डर

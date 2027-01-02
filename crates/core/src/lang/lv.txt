@@ -267,6 +267,7 @@ App = Lietotne
 Run as administrator = Palaist kā administratoram
 Open by its tray icon = Atvērt ar ikonu paziņojumu apgabalā
 Unpin from the bar = Atspraust no joslas
+Line before this icon = Līnija pirms šīs ikonas
 Pin to the bar = Piespraust joslai
 Pin to Start = Piespraust izvēlnei Sākt
 Folder = Mape

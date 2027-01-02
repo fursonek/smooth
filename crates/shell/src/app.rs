@@ -2525,12 +2525,13 @@ impl App {
         let shared = shared(&st.apps);
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
         let bar = st.cfg.bar.pins.as_deref().map(mend);
+        let splits = st.cfg.bar.splits.iter().map(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared)).collect();
         let mut start = st.cfg.bar.start_pins.clone();
         if let Some(pins) = &mut start {
             pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
         }
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.splits) = (bar, start, splits));
     }
 
     /// Pin what was dropped between the apps to that place.

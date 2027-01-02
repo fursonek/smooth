@@ -267,6 +267,7 @@ App = Application
 Run as administrator = Exécuter en tant qu'administrateur
 Open by its tray icon = Ouvrir par son icône de notification
 Unpin from the bar = Désépingler de la barre
+Line before this icon = Trait avant cette icône
 Pin to the bar = Épingler à la barre
 Pin to Start = Épingler au menu Démarrer
 Folder = Dossier

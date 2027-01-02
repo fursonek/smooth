@@ -224,7 +224,10 @@ impl App {
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    c.bar.splits.retain(|s| *s != id);
+                });
             }
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));

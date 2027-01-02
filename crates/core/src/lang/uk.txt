@@ -266,6 +266,7 @@ App = Програма
 Run as administrator = Запустити від імені адміністратора
 Open by its tray icon = Відкривати піктограмою в треї
 Unpin from the bar = Відкріпити від панелі
+Line before this icon = Лінія перед цим значком
 Pin to the bar = Закріпити на панелі
 Pin to Start = Закріпити в меню «Пуск»
 Folder = Папка

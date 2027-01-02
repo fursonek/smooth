@@ -265,6 +265,7 @@ App = Uygulama
 Run as administrator = Yönetici olarak çalıştır
 Open by its tray icon = Tepsi simgesiyle aç
 Unpin from the bar = Çubuktan kaldır
+Line before this icon = Bu simgeden önce çizgi
 Pin to the bar = Çubuğa sabitle
 Pin to Start = Başlat’a sabitle
 Folder = Klasör

@@ -263,6 +263,7 @@ App = Aplicație
 Run as administrator = Rulează ca administrator
 Open by its tray icon = Deschide prin pictograma de notificare
 Unpin from the bar = Anulează fixarea pe bară
+Line before this icon = Linie înaintea acestei pictograme
 Pin to the bar = Fixează pe bară
 Pin to Start = Fixează în Start
 Folder = Folder

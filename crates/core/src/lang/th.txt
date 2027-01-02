@@ -266,6 +266,7 @@ App = แอป
 Run as administrator = ทำงานในฐานะผู้ดูแลระบบ
 Open by its tray icon = เปิดด้วยไอคอนในถาดระบบ
 Unpin from the bar = ถอนหมุดออกจากแถบ
+Line before this icon = เส้นก่อนไอคอนนี้
 Pin to the bar = ปักหมุดไว้ที่แถบ
 Pin to Start = ปักหมุดไว้ที่เมนูเริ่ม
 Folder = โฟลเดอร์

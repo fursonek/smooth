@@ -267,6 +267,7 @@ App = Aplikacija
 Run as administrator = Zaženi kot skrbnik
 Open by its tray icon = Odpri z ikono v sistemski vrstici
 Unpin from the bar = Odpni iz vrstice
+Line before this icon = Črta pred to ikono
 Pin to the bar = Pripni v vrstico
 Pin to Start = Pripni na Začetek
 Folder = Mapa

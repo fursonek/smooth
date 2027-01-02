@@ -86,6 +86,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            let split = st.cfg.bar.splits.contains(id);
+            // Before the first one there is nothing to keep apart from.
+            if t.is_some_and(|t| t.pinned) && (split || st.tasks.first().is_some_and(|t| t.id != *id)) {
+                let k = id.clone();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if split { c.bar.splits.retain(|x| *x != k) } else { c.bar.splits.push(k.clone()) }));
+                v.push(i(if split { g::CHECK } else { NONE }, tr("Line before this icon"), act));
+            }
             v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())));
             if st.cfg.bar.icons.contains_key(id) {
                 v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())));

@@ -268,6 +268,7 @@ App = Aplikacija
 Run as administrator = Pokreni kao administrator
 Open by its tray icon = Otvori ikonom u sistemskoj paleti
 Unpin from the bar = Otkači sa trake
+Line before this icon = Linija ispred ove ikone
 Pin to the bar = Zakači na traku
 Pin to Start = Zakači na meni Start
 Folder = Fascikla

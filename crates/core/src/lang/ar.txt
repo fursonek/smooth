@@ -270,6 +270,7 @@ App = تطبيق
 Run as administrator = تشغيل كمسؤول
 Open by its tray icon = فتح من أيقونة النظام
 Unpin from the bar = إلغاء التثبيت من الشريط
+Line before this icon = خط قبل هذه الأيقونة
 Pin to the bar = تثبيت على الشريط
 Pin to Start = تثبيت في ابدأ
 Folder = مجلد

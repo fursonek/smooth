@@ -265,6 +265,7 @@ App = Rakendus
 Run as administrator = Käivita administraatorina
 Open by its tray icon = Ava salveikooni kaudu
 Unpin from the bar = Vabasta ribalt
+Line before this icon = Joon selle ikooni ees
 Pin to the bar = Kinnita ribale
 Pin to Start = Kinnita menüüsse Start
 Folder = Kaust

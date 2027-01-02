@@ -268,6 +268,7 @@ App = Ứng dụng
 Run as administrator = Chạy với quyền quản trị viên
 Open by its tray icon = Mở bằng biểu tượng khay
 Unpin from the bar = Bỏ ghim khỏi thanh
+Line before this icon = Đường kẻ trước biểu tượng này
 Pin to the bar = Ghim vào thanh
 Pin to Start = Ghim vào Start
 Folder = Thư mục

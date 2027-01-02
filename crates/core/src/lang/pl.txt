@@ -264,6 +264,7 @@ App = Aplikacja
 Run as administrator = Uruchom jako administrator
 Open by its tray icon = Otwieraj ikoną w zasobniku
 Unpin from the bar = Odepnij od paska
+Line before this icon = Linia przed tą ikoną
 Pin to the bar = Przypnij do paska
 Pin to Start = Przypnij do Startu
 Folder = Folder

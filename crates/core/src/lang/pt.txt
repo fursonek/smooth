@@ -270,6 +270,7 @@ App = Aplicativo
 Run as administrator = Executar como administrador
 Open by its tray icon = Abrir pelo ícone de notificação
 Unpin from the bar = Desafixar da barra
+Line before this icon = Linha antes deste ícone
 Pin to the bar = Fixar na barra
 Pin to Start = Fixar no Iniciar
 Folder = Pasta

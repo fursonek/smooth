@@ -264,6 +264,7 @@ App = Aplikasi
 Run as administrator = Jalankan sebagai administrator
 Open by its tray icon = Buka lewat ikon bakinya
 Unpin from the bar = Lepas sematan dari bilah
+Line before this icon = Garis sebelum ikon ini
 Pin to the bar = Sematkan ke bilah
 Pin to Start = Sematkan ke Mulai
 Folder = Folder

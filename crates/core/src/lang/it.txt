@@ -265,6 +265,7 @@ App = App
 Run as administrator = Esegui come amministratore
 Open by its tray icon = Apri con la sua icona di notifica
 Unpin from the bar = Rimuovi dalla barra
+Line before this icon = Linea prima di questa icona
 Pin to the bar = Aggiungi alla barra
 Pin to Start = Aggiungi a Start
 Folder = Cartella

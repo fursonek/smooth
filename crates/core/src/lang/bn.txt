@@ -264,6 +264,7 @@ App = অ্যাপ
 Run as administrator = অ্যাডমিন হিসেবে চালাও
 Open by its tray icon = ট্রে আইকন দিয়ে খোলো
 Unpin from the bar = বার থেকে আনপিন করো
+Line before this icon = এই আইকনের আগে রেখা
 Pin to the bar = বারে পিন করো
 Pin to Start = স্টার্টে পিন করো
 Folder = ফোল্ডার
