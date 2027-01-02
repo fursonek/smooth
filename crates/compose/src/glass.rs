@@ -3,11 +3,12 @@
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
-use crate::gfx::Gfx;
+use crate::gfx::{Gfx, Layer};
+use crate::painter::Bitmap;
 use crate::springs::{run, swing};
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
-use smooth_shapes::{rect, Rect};
+use smooth_shapes::{lens, rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,8 +34,8 @@ pub fn span(d: Duration) -> TimeSpan {
 pub enum Backdrop {
     /// What is behind the window, blurred live by the compositor.
     Live,
-    /// The wallpaper, blurred once. Placed at the origin of the overlay.
-    Wallpaper(CompositionBrush),
+    /// The wallpaper, softened once. Each piece of glass bends its part of it.
+    Wallpaper(Rc<Bitmap>),
     Solid,
 }
 
@@ -119,6 +120,11 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// The wallpaper, if the glass bends it, the part painted last, and for which shape.
+    wall: RefCell<Option<Rc<Bitmap>>>,
+    lens: Layer,
+    bent: Cell<[i32; 5]>,
+    overlay: Cell<(f32, f32)>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -198,6 +204,10 @@ impl Glass {
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            wall: RefCell::new(None),
+            lens: gfx.layer()?,
+            bent: Cell::new([0; 5]),
+            overlay: Cell::new(overlay),
         })
     }
 
@@ -230,7 +240,7 @@ impl Glass {
                     if p.dark {
                         behind_fx = Effect::exposure(behind_fx, -1.5).cast()?;
                     }
-                    let fx = Effect::saturation(behind_fx, if p.dark { 1.55 } else { 1.35 });
+                    let fx = Effect::saturation(behind_fx, 1.6);
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;
@@ -238,7 +248,7 @@ impl Glass {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Wallpaper(_) => {}
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
@@ -251,32 +261,42 @@ impl Glass {
             }
             f.SetIsVisible(live)?;
         }
-        // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) = s.backdrop {
-            self.backdrop.StopAnimation(h!("Offset"))?;
-            self.backdrop.StopAnimation(h!("Size"))?;
-            self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
-        } else {
-            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-            self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
-        }
+        self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+        self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+        let wall = match &s.backdrop {
+            Backdrop::Wallpaper(w) => Some(w.clone()),
+            _ => None,
+        };
+        self.wall.replace(wall);
+        self.bent.set([0; 5]);
+        self.refract(self.target())?;
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
+        // A trace of light along the top; a contrast theme keeps its one colour.
+        let sheen = if p.edge.is_some() { p.tint.0 } else { p.tint.0.mix(Color::WHITE, 0.09).alpha(p.tint.0.a) };
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(sheen))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.38, ui_color(p.tint.0))?)?;
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+        // Light catches the top left edge and comes out again at the bottom.
+        if p.edge.is_some() {
+            rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
+        } else {
+            rim.SetEndPoint(Vector2 { X: 0.35, Y: 1.0 })?;
+            for (at, light) in [(0.0, 0.78), (0.28, 0.26), (0.62, 0.10), (1.0, 0.48)] {
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(Color::WHITE.alpha(light)))?)?;
+            }
+        }
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
         line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.4 })?;
 
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
         self.shadow.SetBrush(shadow)?;
@@ -285,7 +305,24 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    /// Paint the part of the wallpaper this shape bends. Nothing to do without one.
+    fn refract(&self, s: Shape) -> Result<()> {
+        let Some(wall) = self.wall.borrow().clone() else { return Ok(()) };
+        let key = [s.rect.x, s.rect.y, s.rect.w, s.rect.h, s.radius].map(|v| v.round() as i32);
+        if key[2] < 1 || key[3] < 1 || self.bent.replace(key) == key {
+            return Ok(());
+        }
+        let picture = lens::Picture { w: wall.w, h: wall.h, bgra: &wall.bgra };
+        let (w, h, bgra) = lens::bend(&picture, self.overlay.get(), (s.rect.x, s.rect.y, s.rect.w, s.rect.h), s.radius);
+        let part = Bitmap::new(w, h, bgra);
+        self.lens.paint(w as f32, h as f32, 1.0, |p| p.image(&part, p.area(), 0.0, 1.0))?;
+        self.lens.stretch()?;
+        self.backdrop.SetBrush(self.lens.brush())
+    }
+
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
+        self.overlay.set((w, h));
+        self.bent.set([0; 5]);
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
@@ -320,6 +357,7 @@ impl Glass {
 
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        self.refract(s)?;
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
