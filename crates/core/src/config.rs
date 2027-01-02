@@ -266,6 +266,8 @@ pub enum Tile {
     Sound,
     Power,
     Vpn,
+    /// the modem
+    Mobile,
     Quiet,
     Focus,
     Theme,
@@ -289,6 +291,7 @@ impl Tile {
         Tile::Sound,
         Tile::Power,
         Tile::Vpn,
+        Tile::Mobile,
         Tile::Quiet,
         Tile::Focus,
         Tile::Theme,
@@ -306,7 +309,7 @@ impl Tile {
     ];
     /// The wide ones come first, and also say how things stand.
     pub fn wide(self) -> bool {
-        matches!(self, Tile::Network | Tile::Bluetooth | Tile::Sound | Tile::Power | Tile::Vpn)
+        matches!(self, Tile::Network | Tile::Bluetooth | Tile::Sound | Tile::Power | Tile::Vpn | Tile::Mobile)
     }
 }
 
@@ -1197,7 +1200,7 @@ impl Default for QuickCfg {
     fn default() -> Self {
         use Tile::*;
         Self {
-            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
+            tiles: vec![Network, Bluetooth, Sound, Power, Mobile, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
             percent: false,
             all_screens: false,
             chime: false,

@@ -8,6 +8,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
+use smooth_core::cellular::{Carrier, Cellular, Role};
 use smooth_core::color::{rgb, Color, Contrast};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
@@ -430,6 +431,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "vpn-none" => {
             st.net.vpns.clear();
             What::Quick(Quick::Vpn)
+        }
+        "mobile" | "cellular" | "mobile-bar" | "mobile-quick" => {
+            modem(st);
+            match name {
+                "mobile" => What::Quick(Quick::Mobile),
+                "cellular" => What::Quick(Quick::Cellular),
+                _ => {
+                    // On the train there is no Wi-Fi
+                    let mobile = st.net.mobile.as_mut()?;
+                    mobile.used = true;
+                    (st.net.name, st.net.wireless) = (mobile.name.clone(), false);
+                    if name == "mobile-bar" {
+                        return Some(vec![]);
+                    }
+                    What::Quick(Quick::Main)
+                }
+            }
         }
         "sound" => What::Quick(Quick::Sound),
         "player-lyrics" => {
@@ -937,6 +955,31 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
     })?;
     Ok((pw, ph, px))
+}
+
+/// a made-up modem: two carriers of LTE, the second one with nothing to do, and one of 5G
+fn modem(st: &mut State) {
+    st.net.mobile = Some(smooth_core::mobile::Mobile { on: true, name: "Skyline".into(), kind: "5G", bars: 4, registered: true, connected: true, ..Default::default() });
+    let main = Carrier {
+        width: Some(20.0),
+        pci: Some(214),
+        cell: Some(812043 << 8 | 21),
+        area: Some(10421),
+        rssi: Some(-51.8),
+        rsrp: Some(-80.6),
+        rsrq: Some(-9.5),
+        snr: Some(18.6),
+        advance: Some(2),
+        ..Carrier::lte(1300)
+    };
+    let second = Carrier { role: Role::Waiting, width: Some(10.0), pci: Some(214), rssi: Some(-63.4), rsrp: Some(-92.1), rsrq: Some(-12.4), ..Carrier::lte(2850) };
+    let third = Carrier { role: Role::Active, pci: Some(500), rsrp: Some(-88.0), rsrq: Some(-11.0), snr: Some(14.5), ..Carrier::nr(633984) };
+    st.cellular = Cellular {
+        network: "001 01".into(),
+        carriers: vec![main, second, third],
+        addresses: ["192.0.2.17", "2001:db8:a4f1:c20a:5d3e:91b7:a64c:3f28"].map(|a| a.parse().unwrap()).into(),
+        access_point: "internet".into(),
+    };
 }
 
 /// A made-up day, so that every view has something to show.

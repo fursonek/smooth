@@ -1,8 +1,9 @@
-//! Connection, Wi-Fi networks, Bluetooth.
+//! Connection, Wi-Fi networks, Bluetooth, mobile data.
 use crate::vpn::{self, Vpn};
 use crate::{headset, hotspot, Post};
 pub use smooth_core::bluetooth::Bluetooth;
 use smooth_core::bluetooth::{devices, kind, Level, Paired};
+use smooth_core::mobile::{sum_up, Line, Mobile};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -40,7 +41,7 @@ pub struct Asked {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
     pub online: bool,
-    /// Name of the connection; the network's name on Wi-Fi.
+    /// Name of the connection; the network's name on Wi-Fi, the provider's on mobile data.
     pub name: String,
     /// Name of the active Wi-Fi network even when a virtual or TUN adapter carries the default route.
     pub wifi_name: Option<String>,
@@ -50,6 +51,8 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// None: this computer has no modem
+    pub mobile: Option<Mobile>,
     /// System airplane mode, independent of any individual radio.
     pub airplane: Option<bool>,
     /// The bar can still show the registry state when the radio manager is unavailable.
@@ -79,6 +82,7 @@ impl Net {
     pub fn keep_switches(&mut self, shown: &Net) {
         (self.wifi, self.bluetooth) = (shown.wifi, shown.bluetooth);
         (self.airplane, self.flight, self.hotspot) = (shown.airplane, shown.flight, shown.hotspot);
+        self.mobile.clone_from(&shown.mobile);
     }
     pub fn asked(&self, d: &Bluetooth) -> Option<Asked> {
         self.asked.iter().find(|a| a.device == d.container).copied()
@@ -156,6 +160,7 @@ pub enum Cmd {
     WatchDevices(bool),
     WifiPower(bool),
     BluetoothPower(bool),
+    MobilePower(bool),
     /// Switch off everything that sends, or bring back what was on.
     Airplane(bool),
     Hotspot(bool),
@@ -190,6 +195,19 @@ fn power(on: bool, which: impl Fn(&Radio) -> bool) {
 }
 fn is(r: &Radio, kind: RadioKind) -> bool {
     r.Kind().is_ok_and(|k| k == kind)
+}
+fn radio(all: &[Radio], kind: RadioKind) -> Option<&Radio> {
+    all.iter().find(|r| is(r, kind))
+}
+/// hear when one of them is switched, for as long as they are kept
+fn listen(all: &[Radio], own: &Sender<Cmd>) {
+    for r in all {
+        let send = own.clone();
+        let _ = r.StateChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = send.send(Cmd::Refresh);
+            Ok(())
+        }));
+    }
 }
 // The undocumented Windows Radio Management service. Keep the two slots before
 // get_system_radio_state in their original order. Never write the registry directly.
@@ -240,7 +258,12 @@ fn status(n: &mut Net) {
     if let Ok(p) = NetworkInformation::GetInternetConnectionProfile() {
         n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
         n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
-        n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
+        n.name = if p.IsWwanConnectionProfile().unwrap_or(false) {
+            // Windows may name such a connection after the number of the SIM, which is nobody's business
+            n.mobile.as_ref().map(|m| m.name.clone()).unwrap_or_default()
+        } else {
+            p.ProfileName().map(|s| s.to_string()).unwrap_or_default()
+        };
         n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
     }
     if n.wireless && !n.name.is_empty() {
@@ -261,6 +284,32 @@ fn status(n: &mut Net) {
             }
         }
     }
+}
+
+/// state of the modem (None: there is none)
+fn mobile(all: &[Radio]) -> Option<Mobile> {
+    let on = sends(radio(all, RadioKind::MobileBroadband)?);
+    let used = NetworkInformation::GetInternetConnectionProfile().and_then(|p| p.IsWwanConnectionProfile()).unwrap_or(false);
+    let lines: Vec<_> = NetworkInformation::GetConnectionProfiles().map(|all| all.into_iter().filter_map(|p| line(&p)).collect()).unwrap_or_default();
+    Some(sum_up(on, used, &lines))
+}
+/// one of its connections (None: it goes through something else)
+fn line(p: &ConnectionProfile) -> Option<Line> {
+    use WwanNetworkRegistrationState as State;
+    if !p.IsWwanConnectionProfile().ok()? {
+        return None;
+    }
+    let d = p.WwanConnectionProfileDetails().ok()?;
+    let state = d.GetNetworkRegistrationState().unwrap_or_default();
+    Some(Line {
+        names: p.GetNetworkNames().map(|all| all.into_iter().map(|n| n.to_string()).collect()).unwrap_or_default(),
+        provider: d.HomeProviderId().map(|id| id.to_string()).unwrap_or_default(),
+        registered: matches!(state, State::Home | State::Roaming | State::Partner),
+        roaming: state == State::Roaming,
+        class: d.GetCurrentDataClass().map_or(0, |c| c.0),
+        bars: p.GetSignalBars().and_then(|b| b.Value()).ok(),
+        connected: p.GetNetworkConnectivityLevel().is_ok_and(|l| l != NetworkConnectivityLevel::None),
+    })
 }
 
 struct Entry {
@@ -584,16 +633,8 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             let _ = send.send(Cmd::Refresh);
             Ok(())
         }));
-        for r in radios() {
-            let send = own.clone();
-            let _ = r.StateChanged(&TypedEventHandler::new(move |_, _| {
-                let _ = send.send(Cmd::Refresh);
-                Ok(())
-            }));
-            // Keep it: the event dies with the object.
-            std::mem::forget(r);
-        }
         watch_airplane(own.clone());
+        let mut all: Vec<Radio> = vec![];
         let mut watch = Watch::default();
         let mut watchers: Vec<DeviceWatcher> = vec![];
         let mut net = Net::default();
@@ -605,7 +646,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         loop {
             let mut scan = matches!(cmd, Cmd::Scan);
             let mut devices = matches!(cmd, Cmd::Devices);
-            net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
+            net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::MobilePower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
@@ -619,6 +660,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     net.asked.clear();
                     devices = true;
                 }
+                Cmd::MobilePower(on) => power(on, |r| is(r, RadioKind::MobileBroadband)),
                 Cmd::Hotspot(on) => {
                     if !hotspot::switch(on) {
                         // There it says what is missing.
@@ -730,9 +772,14 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 }
                 _ => {}
             }
+            // A modem may have come, and one that was gone for a moment is another one, too. Those from before are kept
+            // until now: Windows takes much longer to list them for somebody who has none
+            let now = radios();
+            listen(&now, &own);
+            all = now;
+            net.mobile = mobile(&all);
             status(&mut net);
-            let all = radios();
-            let on = |k| all.iter().find(|r| is(r, k)).map(sends);
+            let on = |k| radio(&all, k).map(sends);
             (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
             net.flight = net.airplane.unwrap_or_else(|| crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1));
             if watch.hotspot {
@@ -929,6 +976,14 @@ mod tests {
         }
         n.ask(a.container, false);
         assert!(n.asked(&a).is_some_and(|x| !x.connect && !x.failed) && n.asked.len() == 1);
+    }
+    #[test]
+    fn a_late_look_does_not_turn_a_switch_back() {
+        let mobile = |on| Some(Mobile { on, name: "Harbour".into(), ..Default::default() });
+        let shown = super::Net { wifi: Some(false), bluetooth: Some(true), mobile: mobile(false), airplane: Some(false), hotspot: Some(true), switched: 2, ..Default::default() };
+        let mut late = super::Net { wifi: Some(true), bluetooth: Some(false), mobile: mobile(true), airplane: Some(true), switched: 1, online: true, ..Default::default() };
+        late.keep_switches(&shown);
+        assert_eq!(late, super::Net { switched: 1, online: true, ..shown }, "everything else is new");
     }
     #[test]
     fn a_late_answer_does_not_end_joining_another_network() {

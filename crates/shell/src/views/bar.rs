@@ -10,6 +10,7 @@ use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, Disk
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
+use smooth_core::mobile::Mobile;
 use smooth_core::stash::StashKind;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -391,6 +392,23 @@ pub fn temperature(st: &State, t: f32) -> String {
     let (t, unit) = in_units(st, t);
     format!("{t} {unit}")
 }
+/// name of the connection in use
+pub fn net_name(st: &State) -> &str {
+    match &st.net.mobile {
+        _ if !st.net.name.is_empty() => &st.net.name,
+        // Not every provider says who it is
+        Some(m) if m.used => tr("Mobile data"),
+        _ => tr("Not connected"),
+    }
+}
+pub fn signal_glyph(m: &Mobile) -> char {
+    g::SIGNAL[match m {
+        // The sign for no signal is hardly more than a dot
+        Mobile { on: false, .. } => 5,
+        Mobile { registered: true, .. } => m.bars.clamp(1, 5) as usize,
+        _ => 0,
+    }]
+}
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
     if n.name.is_empty() {
@@ -481,14 +499,31 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
         Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
-        Symbol::Network if st.net.name.is_empty() => Some(tr("Not connected").to_string()),
-        Symbol::Network => Some(st.net.name.clone()),
+        Symbol::Network => Some(net_name(st).to_string()),
         Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
         Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
         Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
     };
     symbols(st).iter().filter_map(words).collect()
+}
+/// the connection in use, and the modem while it has a network
+fn connection(f: &mut Flow, st: &State) {
+    let (c, n) = (f.c, &st.net);
+    let online = if n.online { c.text } else { c.dim };
+    let mobile = n.mobile.as_ref().filter(|m| m.registered);
+    if let Some(m) = mobile {
+        // Beside another connection it only stands by
+        f.icon(signal_glyph(m), 15.0, if m.used { online } else { c.dim });
+        if m.used && !m.kind.is_empty() {
+            f.step(3.0);
+            f.text(m.kind, 11.0, 600, c.dim);
+        }
+    }
+    if !mobile.is_some_and(|m| m.used) {
+        f.gap(if mobile.is_some() { 8.0 } else { 0.0 });
+        f.icon(net_glyph(st), 15.0, online);
+    }
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
@@ -694,7 +729,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                             (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
                             // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
                             (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+                            (Symbol::Network, _) => connection(f, st),
                             (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                             (Symbol::Battery, Some(b)) => {
                                 f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
@@ -1947,6 +1982,7 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         st.cfg.status.seconds = true;
         st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
+        st.net.mobile = Some(Mobile { on: true, registered: true, used: true, kind: "5G", bars: 5, ..Default::default() });
         st.track = Some(crate::state::tests::track("player", true));
         for edge in [Edge::Left, Edge::Right] {
             st.cfg.bar.edge = edge;
@@ -2011,6 +2047,34 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn a_modem_has_a_sign_of_its_own() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        let modem = Mobile { on: true, name: "Telecom".into(), kind: "5G", bars: 4, registered: true, ..Default::default() };
+        // In two lines the time takes no room beside the date
+        st.cfg.status.two_lines = false;
+        for edge in [Edge::Bottom, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            let mut long = |m: Mobile| {
+                (st.net.name, st.net.mobile) = (if m.used { m.name.clone() } else { "Lighthouse".into() }, Some(m));
+                (edge.turn(size(&st, &sh, ctx, Island::Status)).0, status(&st)[0].clone())
+            };
+            let beside = long(modem.clone());
+            let alone = long(Mobile { registered: false, ..modem.clone() });
+            assert_eq!((beside.1.as_str(), alone.1.as_str()), ("Lighthouse", "Lighthouse"));
+            assert!(beside.0 > alone.0, "{edge:?}: it stands by");
+            let used = long(Mobile { used: true, ..modem.clone() });
+            assert_eq!(used.1, "Telecom");
+            assert!(used.0 > alone.0, "{edge:?}: there is one sign, and what kind of network it is");
+            assert_eq!(long(Mobile { used: true, kind: "", ..modem.clone() }).0, alone.0, "{edge:?}");
+            assert_eq!(long(Mobile { used: true, name: String::new(), ..modem.clone() }).1, "Mobile data", "nobody knows whose network it is");
+        }
+        let glyph = |on, registered, bars| signal_glyph(&Mobile { on, registered, bars, ..Default::default() });
+        assert_eq!([glyph(true, false, 3), glyph(true, true, 0), glyph(true, true, 3), glyph(true, true, 9), glyph(false, false, 0)], [0, 1, 3, 5, 5].map(|i| g::SIGNAL[i]));
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

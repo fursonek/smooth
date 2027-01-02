@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Mobile data: the bar shows the signal of a modem. Quick settings have a switch for it, and a page that says which network it is in and
+  whether it is roaming. A click on the network shows its details: your IP addresses, the cell, and the carriers your modem puts together, each
+  with its band, its bandwidth and how strong it is.
+
 ## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.

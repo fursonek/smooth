@@ -1,9 +1,11 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, net_name, percent, signal_glyph, volume_glyph};
+use super::{details, modem};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
-use smooth_core::i18n::{pair, tr};
+use smooth_core::i18n::{comma, pair, tr};
+use smooth_core::mobile::Mobile;
 use smooth_core::{rect, Rect};
 use smooth_platform::drives::Drive;
 use smooth_platform::net::{Bluetooth, Wifi};
@@ -145,6 +147,7 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::Sound => (g::SPEAKER, tr("Sound")),
         Tile::Power => (g::SPEED, tr("Power")),
         Tile::Vpn => (g::VPN, "VPN"),
+        Tile::Mobile => (g::SIGNAL[5], tr("Mobile data")),
         Tile::Quiet => (g::BELL, tr("Do not disturb")),
         Tile::Focus => (g::FOCUS, tr("Focus")),
         Tile::Theme => (g::BRUSH, tr("Theme")),
@@ -169,6 +172,7 @@ fn page(t: Tile) -> Act {
         Tile::Sound | Tile::Microphones => "ms-settings:sound",
         Tile::Power => "ms-settings:powersleep",
         Tile::Vpn => vpn::PAGE,
+        Tile::Mobile => "ms-settings:network-cellular",
         Tile::NightLight => "ms-settings:nightlight",
         Tile::DarkMode => "ms-settings:personalization-colors",
         Tile::Airplane => smooth_platform::net::AIRPLANE_PAGE,
@@ -182,7 +186,11 @@ fn page(t: Tile) -> Act {
 }
 /// Whether this computer has any use for it.
 pub fn useful(st: &State, t: Tile) -> bool {
-    t != Tile::BatterySaver || st.battery.is_some()
+    match t {
+        Tile::BatterySaver => st.battery.is_some(),
+        Tile::Mobile => st.net.mobile.is_some(),
+        _ => true,
+    }
 }
 /// Those of one kind that are shown, in their order.
 fn tiles(st: &State, wide: bool) -> Vec<Tile> {
@@ -231,6 +239,8 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
+        Quick::Mobile => PAD * 2.0 + 48.0 + 78.0 + 46.0,
+        Quick::Cellular => (PAD * 2.0 + 48.0 + 76.0 + details::height(&modem::facts(st))).min(760.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => {
@@ -276,13 +286,19 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Mobile => mobile(ui, a),
+        Quick::Cellular => cellular(ui, a),
     }
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
+    head_from(ui, a, title, switch, Quick::Main);
+}
+/// the same for a page that lies behind another one
+fn head_from(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>, back: Quick) {
     let mut h = a.cut_top(36.0);
     a.cut_top(12.0);
-    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
+    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(back)));
     h.cut_left(8.0);
     if let Some((on, act)) = switch {
         ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);
@@ -348,30 +364,41 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
+/// what the modem is doing, in a few words
+fn mobile_name(m: &Mobile) -> String {
+    let network: Vec<_> = [m.name.as_str(), m.kind].into_iter().filter(|s| !s.is_empty()).collect();
+    match m {
+        Mobile { on: false, .. } => tr("Off").into(),
+        Mobile { registered: false, .. } => tr("Not connected").into(),
+        _ if network.is_empty() => tr("On").into(),
+        _ => network.join(" · "),
+    }
+}
+
 fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let st = ui.st;
     let n = &st.net;
     let open = |q: Quick| Act::Open(What::Quick(q));
     match t {
         Tile::Network => {
-            let wifi_name = n.wifi_name.as_deref().filter(|s| !s.is_empty());
-            let name = wifi_name.or_else(|| (!n.name.is_empty()).then_some(n.name.as_str())).unwrap_or(tr("Not connected"));
+            // The modem has a tile of its own, and as long as that is shown this one is about everything else
+            let modem = n.mobile.as_ref().filter(|m| m.used);
+            let connected = if modem.is_some() { !tiles(st, true).contains(&Tile::Mobile) } else { !n.name.is_empty() };
+            // Wi-Fi can be connected while something else, such as a tunnel, leads out
+            let beside = n.wifi_name.as_deref().filter(|w| !n.wireless && !w.is_empty());
+            let (name, glyph) = match (beside, modem) {
+                (Some(w), _) => (w, g::WIFI[n.bars.min(4) as usize]),
+                _ if !connected => (tr("Not connected"), g::OFFLINE),
+                (_, Some(m)) => (net_name(st), signal_glyph(m)),
+                _ => (net_name(st), net_glyph(st)),
+            };
             match n.wifi {
-                Some(on) if n.wireless || wifi_name.is_some() || n.name.is_empty() => {
-                    let glyph = if on {
-                        if n.wireless {
-                            net_glyph(st)
-                        } else {
-                            g::WIFI[n.bars.min(4) as usize]
-                        }
-                    } else {
-                        g::WIFI[0]
-                    };
-                    wide(ui, r, t, glyph, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(open(Quick::Wifi)))
+                Some(on) if n.wireless || beside.is_some() || !connected => {
+                    wide(ui, r, t, if on { glyph } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(open(Quick::Wifi)))
                 }
                 w => {
                     let act = if w.is_some() { open(Quick::Wifi) } else { page(t) };
-                    wide(ui, r, t, net_glyph(st), tr("Network"), name, n.online, act, w.map(|_| open(Quick::Wifi)))
+                    wide(ui, r, t, glyph, tr("Network"), name, n.online && connected, act, w.map(|_| open(Quick::Wifi)))
                 }
             }
         }
@@ -405,6 +432,11 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
                 None => on.map_or(tr("Not connected"), |v| &v.name),
             };
             wide(ui, r, t, g::VPN, "VPN", sub, on.is_some(), dial(st), Some(open(Quick::Vpn)));
+        }
+        Tile::Mobile => {
+            if let Some(m) = &n.mobile {
+                wide(ui, r, t, signal_glyph(m), tr("Mobile data"), &mobile_name(m), m.on, Act::Mobile(!m.on), Some(open(Quick::Mobile)));
+            }
         }
         _ => {}
     }
@@ -710,6 +742,57 @@ fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     ui.spot(r, label, 12.0, act).role = Role::Radio(on);
 }
 
+fn mobile(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(m) = &st.net.mobile else { return head(ui, &mut a, tr("Mobile data"), None) };
+    head(ui, &mut a, tr("Mobile data"), Some((m.on, Act::Mobile(!m.on))));
+    ui.button(a.cut_bottom(36.0), None, tr("Network settings"), Kind::Normal, page(Tile::Mobile));
+    a.cut_bottom(10.0);
+    if !m.registered {
+        return ui.empty(a, signal_glyph(m), if m.on { tr("Not connected") } else { tr("Mobile data is off") }, "");
+    }
+    let now = network(ui, a, m, &mobile_state(m), 22.0);
+    ui.p.icon(g::RIGHT, rect(a.right() - 34.0, a.y, 22.0, a.h), 11.0, c.dim);
+    ui.spot(a, &now, 16.0, Act::Open(What::Quick(Quick::Cellular)));
+}
+fn mobile_state(m: &Mobile) -> String {
+    let state = [m.roaming.then(|| tr("Roaming")), Some(if m.connected { tr("Connected") } else { tr("Not connected") })];
+    state.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+/// the network of the modem and what there is to say about it, which is also returned in words (`free`: at the right)
+fn network(ui: &mut Ui, r: Rect, m: &Mobile, about: &str, free: f32) -> String {
+    let c = ui.c;
+    ui.card(r);
+    let mut r = r.inset(18.0, 0.0);
+    ui.p.icon(signal_glyph(m), r.cut_left(28.0), 24.0, if m.used { c.accent } else { c.text });
+    r.cut_left(16.0);
+    r.cut_right(free);
+    let name = mobile_name(m);
+    ui.text(&name, rect(r.x, r.cy() - 21.0, r.w, 22.0), 15.0, 600, c.text);
+    ui.text(about, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+    name + comma() + about
+}
+
+/// everything about the network of the modem, and how well it is heard
+fn cellular(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    head_from(ui, &mut a, tr("Network details"), None, Quick::Mobile);
+    if let Some(m) = &st.net.mobile {
+        let card = a.cut_top(64.0);
+        a.cut_top(12.0);
+        let (id, sum) = (&st.cellular.network, smooth_core::cellular::sum(&st.cellular.carriers));
+        let w = ui.p.measure(id, 12.5, 400) + 1.0;
+        // Not every modem tells about its carriers
+        let mut now = network(ui, card, m, &if sum.is_empty() { mobile_state(m) } else { sum }, w + 12.0);
+        if !id.is_empty() {
+            ui.right(id, rect(card.right() - 18.0 - w, card.cy() - 21.0, w, 22.0), 12.5, 400, c.dim);
+            now = now + comma() + id;
+        }
+        ui.reading(card, &now);
+    }
+    ui.out.body = Some((a, details::height(&modem::facts(st))));
+}
+
 pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
@@ -834,6 +917,9 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
             }
         }
+        Quick::Cellular => details::draw(ui, a, &modem::facts(st)),
+        // All of it is on the page
+        Quick::Mobile => {}
         Quick::Main if st.mixer => sessions(ui, a),
         Quick::Main => small_tiles(ui, a),
     }
@@ -973,6 +1059,7 @@ mod tests {
         let easel = Easel::new();
         let mut st = state();
         st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: None });
+        st.net.mobile = Some(Mobile::default());
         let ctx = screen(1080.0);
         for n in 0..=Tile::ALL.len() {
             st.cfg.quick.tiles = Tile::ALL[..n].to_vec();
@@ -994,5 +1081,44 @@ mod tests {
         let (area, whole) = out.body.unwrap();
         let list = easel.draw(&st, ctx, (area.w, whole), |ui| body(ui, Quick::Main));
         assert!(area.h < whole && list.spots.last().unwrap().r.bottom() == whole);
+    }
+    #[test]
+    fn the_modem_is_told_once() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let (mut st, ctx) = (state(), screen(1080.0));
+        let modem = Mobile { on: true, name: "Telecom".into(), kind: "LTE", registered: true, connected: true, used: true, ..Default::default() };
+        (st.net.online, st.net.name, st.net.mobile) = (true, "Telecom".into(), Some(modem));
+        let tiles = |st: &State| {
+            let out = easel.draw(st, ctx, size(st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+            out.spots.iter().filter(|s| s.r.h == WIDE.1 && s.r.w > 100.0).map(|s| s.label.clone()).collect::<Vec<_>>()
+        };
+        st.cfg.quick.tiles = vec![Tile::Network, Tile::Mobile];
+        assert_eq!(tiles(&st), ["Network: Not connected", "Mobile data: Telecom · LTE"]);
+        st.cfg.quick.tiles = vec![Tile::Network];
+        assert_eq!(tiles(&st), ["Network: Telecom"]);
+        (st.net.mobile, st.cfg.quick.tiles) = (None, vec![Tile::Network, Tile::Mobile]);
+        assert_eq!(tiles(&st), ["Network: Telecom"], "most computers have none");
+    }
+    #[test]
+    fn a_modem_says_what_it_is_doing() {
+        let m = Mobile { on: true, name: "Telecom".into(), kind: "LTE", registered: true, ..Default::default() };
+        assert_eq!(mobile_name(&m), "Telecom · LTE");
+        assert_eq!(mobile_name(&Mobile { name: String::new(), ..m.clone() }), "LTE");
+        assert_eq!(mobile_name(&Mobile { registered: false, ..m.clone() }), "Not connected");
+        assert_eq!(mobile_name(&Mobile { on: false, ..m }), "Off");
+    }
+    #[test]
+    fn the_modem_leads_to_its_network_and_back() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let (mut st, ctx) = (state(), screen(1080.0));
+        st.net.mobile = Some(Mobile { on: true, name: "Telecom".into(), kind: "LTE", registered: true, connected: true, roaming: true, ..Default::default() });
+        let page = |st: &State, q| easel.draw(st, ctx, size(st, ctx, q), |ui| draw(ui, q)).spots;
+        let leads = |all: &[Spot], to| all.iter().find(|s| matches!(s.act, Act::Open(What::Quick(q)) if q == to)).map(|s| s.label.clone());
+        assert_eq!(leads(&page(&st, Quick::Mobile), Quick::Cellular).as_deref(), Some("Telecom · LTE, Roaming · Connected"));
+        assert_eq!(leads(&page(&st, Quick::Cellular), Quick::Mobile).as_deref(), Some("Back"));
+        st.net.mobile = Some(Mobile { on: true, ..Default::default() });
+        assert_eq!(leads(&page(&st, Quick::Mobile), Quick::Cellular), None, "there is no network to tell about");
     }
 }

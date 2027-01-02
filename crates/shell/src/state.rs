@@ -70,6 +70,8 @@ pub enum Quick {
     Vpn,
     Sound,
     Power,
+    Mobile,
+    Cellular,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -344,6 +346,7 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    Mobile(bool),
     Airplane(bool),
     Hotspot(bool),
     /// Connect a VPN, or let it go.
@@ -667,6 +670,8 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    /// what the modem has said, once somebody has looked
+    pub cellular: smooth_core::cellular::Cellular,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub can_hibernate: bool,
@@ -889,6 +894,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            cellular: Default::default(),
             saver: 0,
             can_hibernate: false,
             screens: vec![],

@@ -277,6 +277,7 @@ pub struct Services {
     pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
+    pub cellular: Sender<()>,
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -528,6 +529,7 @@ impl App {
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
+            cellular: os::cellular::start(link.post(Msg::Cellular)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -997,6 +999,10 @@ impl App {
                 self.power();
                 self.look_at_keyboard();
                 self.screen_time();
+                // Windows does not tell when the signal of a modem changes
+                if self.visible && !self.game && self.st.net.mobile.as_ref().is_some_and(|m| m.on) {
+                    let _ = self.to.net.send(net::Cmd::Refresh);
+                }
                 self.expire_clips();
                 let into = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
                 self.after(Tick::Minute, ms_until_next_minute(self.st.now, into));
@@ -1175,6 +1181,11 @@ impl App {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
                     Some(What::Quick(Quick::Bluetooth)) => net::Cmd::Devices,
+                    Some(What::Quick(Quick::Mobile)) => net::Cmd::Refresh,
+                    Some(What::Quick(Quick::Cellular)) => {
+                        let _ = self.to.cellular.send(());
+                        return self.after(Tick::Rescan, 2000);
+                    }
                     _ => return,
                 };
                 let _ = self.to.net.send(cmd);
@@ -1818,6 +1829,12 @@ impl App {
                 if (st.mode, &st.plans) != (mode, &plans) {
                     (st.mode, st.plans) = (mode, plans);
                     self.dirty |= topic::POWER;
+                }
+            }
+            Msg::Cellular(c) => {
+                if st.cellular != c {
+                    st.cellular = c;
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::InUse(v) => {
@@ -3023,11 +3040,16 @@ impl App {
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
+                if *q == Quick::Mobile {
+                    // Known before the page with the details is opened, which would change its size otherwise
+                    let _ = self.to.cellular.send(());
+                }
                 match q {
-                    Quick::Wifi | Quick::Bluetooth => {
+                    Quick::Wifi | Quick::Bluetooth | Quick::Mobile => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
                     }
+                    Quick::Cellular => self.after(Tick::Rescan, 0),
                     Quick::Main => {
                         self.look_for_drives();
                         self.st.all_dark = util::all_dark();

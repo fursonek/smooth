@@ -573,6 +573,12 @@ impl App {
                 self.switch(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Mobile(on) => {
+                // The network comes back a few seconds after the radio
+                self.st.net.mobile = Some(smooth_core::mobile::Mobile { on, ..Default::default() });
+                self.switch(net::Cmd::MobilePower(on));
+                self.dirty |= topic::NET;
+            }
             Act::Device(id, connect) => {
                 let _ = self.to.net.send(net::Cmd::Ask(id, connect));
             }
