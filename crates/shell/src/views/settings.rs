@@ -460,6 +460,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.places",
             "search.all_apps",
             "search.apps_as",
+            "search.list_layout",
             "search.folders",
             "bar.start_button",
         ],
@@ -1093,6 +1094,7 @@ fn search(l: &mut List) {
     if cfg.search.all_apps {
         l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
         if cfg.search.apps_as == AppsAs::List {
+            l.pick(tr("List layout"), "", picks!(cfg.search.list_layout, search.list_layout; tr("Horizontal") => ListLayout::Horizontal, tr("Vertical") => ListLayout::Vertical));
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
         }
         for id in &cfg.search.hidden {

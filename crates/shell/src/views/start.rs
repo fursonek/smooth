@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
-use smooth_core::config::{AppsAs, StartAt, StartSize};
+use smooth_core::config::{AppsAs, ListLayout, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::Tile;
 use smooth_core::{rect, Rect};
@@ -26,6 +26,11 @@ const FILE: f32 = 48.0;
 /// All apps as a list: a letter, and an app or a folder.
 const LETTER: f32 = 30.0;
 const APP: f32 = 42.0;
+const LIST_TILE: f32 = 72.0;
+const LIST_ICON: f32 = 26.0;
+const LIST_FOLDER_GLYPH: f32 = 20.0;
+const FOLDER_PAD: f32 = 6.0;
+const FOLDER_GAP: f32 = 4.0;
 const AZ: &str = "A–Z";
 
 /// How many apps are next to each other, how many rows of pins there are before one has to scroll, and how many of all apps.
@@ -61,11 +66,72 @@ fn row_height(r: &Row) -> f32 {
         APP
     }
 }
+enum GridItem {
+    App(usize),
+    Folder { name: String, open: bool, apps: Vec<usize> },
+}
+struct Group {
+    letter: char,
+    items: Vec<GridItem>,
+}
+/// Groups the lettered list for horizontal tile layout.
+fn groups(st: &State) -> Vec<Group> {
+    let mut out: Vec<Group> = vec![];
+    for r in rows(st) {
+        match r {
+            Row::Letter(l) => out.push(Group { letter: l, items: vec![] }),
+            Row::Folder { name, open, .. } => {
+                if let Some(g) = out.last_mut() {
+                    g.items.push(GridItem::Folder { name, open, apps: vec![] });
+                }
+            }
+            Row::App { at, inside: false } => {
+                if let Some(g) = out.last_mut() {
+                    g.items.push(GridItem::App(at));
+                }
+            }
+            Row::App { at, inside: true } => {
+                if let Some(GridItem::Folder { apps, .. }) = out.last_mut().and_then(|g| g.items.last_mut()) {
+                    apps.push(at);
+                }
+            }
+        }
+    }
+    out
+}
+fn tray_height(app_count: usize, cols: usize) -> f32 {
+    if app_count == 0 {
+        0.0
+    } else {
+        FOLDER_GAP * 2.0 + FOLDER_PAD * 2.0 + app_count.div_ceil(cols) as f32 * LIST_TILE
+    }
+}
+fn group_height(g: &Group, cols: usize) -> f32 {
+    let mut h = LETTER;
+    for chunk in g.items.chunks(cols) {
+        h += LIST_TILE;
+        for item in chunk {
+            if let GridItem::Folder { open: true, apps, .. } = item {
+                h += tray_height(apps.len(), cols);
+            }
+        }
+    }
+    h
+}
 /// The letters all apps begin with, and how far down each of them is.
 pub fn letters(st: &State) -> Vec<(char, f32)> {
     let mut y = pins_height(st, usize::MAX) + files_height(st) + HEADING;
     match st.cfg.search.apps_as {
         AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
+        AppsAs::List if st.cfg.search.list_layout == ListLayout::Horizontal => {
+            let c = cols(st, false);
+            let mut out = vec![];
+            for g in groups(st) {
+                out.push((g.letter, y));
+                y += group_height(&g, c);
+            }
+            out
+        }
         AppsAs::List => {
             let mut out = vec![];
             for r in rows(st) {
@@ -100,6 +166,10 @@ fn list_height(st: &State) -> f32 {
     let apps = match st.cfg.search.apps_as {
         _ if listed(st).is_empty() => 0.0,
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
+        AppsAs::List if st.cfg.search.list_layout == ListLayout::Horizontal => {
+            let c = cols(st, false);
+            HEADING + groups(st).iter().map(|g| group_height(g, c)).sum::<f32>()
+        }
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
     };
     pins_height(st, usize::MAX) + files_height(st) + apps
@@ -379,7 +449,10 @@ pub fn body(ui: &mut Ui) {
     ui.center(AZ, az, 12.0, 600, c.dim);
     ui.text(tr("All apps"), top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
-        return list(ui, a);
+        return match st.cfg.search.list_layout {
+            ListLayout::Horizontal => horizontal_list(ui, a),
+            ListLayout::Vertical => list(ui, a),
+        };
     }
     let cols = cols(st, false);
     for row in listed(st).chunks(cols) {
@@ -388,6 +461,68 @@ pub fn body(ui: &mut Ui) {
             ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
             app_icon(ui, tile_icon(q), &app.id);
             tile_name(ui, r, &app.name);
+        }
+    }
+}
+
+fn list_tile_icon(spot: Rect) -> Rect {
+    rect(spot.cx() - LIST_ICON / 2.0, spot.y + 10.0, LIST_ICON, LIST_ICON)
+}
+
+fn list_tile_name(ui: &Ui, r: Rect, name: &str) {
+    ui.center(name, rect(r.x + 5.0, r.bottom() - 27.0, r.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+}
+
+fn paint_app_tile(ui: &mut Ui, r: Rect, app: &smooth_platform::apps::App) {
+    let q = r.inset(4.0, 3.0);
+    ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+    app_icon(ui, list_tile_icon(q), &app.id);
+    list_tile_name(ui, r, &app.name);
+}
+
+fn horizontal_list(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let all = listed(st);
+    let cols = cols(st, false);
+    for group in groups(st) {
+        let r = a.cut_top(LETTER).inset(2.0, 1.0);
+        ui.spot(rect(r.x + 6.0, r.y, 36.0, r.h), &group.letter.to_string(), 9.0, Act::Open(What::Menu(Menu::Letters))).detail = tr("Go to a letter").into();
+        ui.text(&group.letter.to_string(), r.inset(18.0, 0.0), 12.5, 600, c.dim);
+        for chunk in group.items.chunks(cols) {
+            for (item, r) in chunk.iter().zip(a.cut_top(LIST_TILE).columns(cols, 0.0)) {
+                match item {
+                    GridItem::App(at) => paint_app_tile(ui, r, all[*at]),
+                    GridItem::Folder { name, open, .. } => {
+                        let q = r.inset(4.0, 3.0);
+                        if *open {
+                            ui.chosen(q, 16.0, 0.12);
+                        }
+                        let s = ui.spot(q, name, 16.0, Act::AppFolder(name.clone()));
+                        s.role = Role::Toggle(*open);
+                        s.detail = tr("Folder").into();
+                        s.tip = Some(name.clone());
+                        ui.p.icon(g::FOLDER, list_tile_icon(q), LIST_FOLDER_GLYPH, c.accent);
+                        list_tile_name(ui, r, name);
+                    }
+                }
+            }
+            for item in chunk {
+                if let GridItem::Folder { open: true, apps, .. } = item {
+                    if apps.is_empty() {
+                        continue;
+                    }
+                    a.cut_top(FOLDER_GAP);
+                    let tray = a.cut_top(FOLDER_PAD * 2.0 + apps.len().div_ceil(cols) as f32 * LIST_TILE);
+                    ui.plate(tray.inset(4.0, 0.0), 14.0, c.card);
+                    let mut inner = tray.inset(4.0 + FOLDER_PAD, FOLDER_PAD);
+                    for sub in apps.chunks(cols) {
+                        for (&at, r) in sub.iter().zip(inner.cut_top(LIST_TILE).columns(cols, 0.0)) {
+                            paint_app_tile(ui, r, all[at]);
+                        }
+                    }
+                    a.cut_top(FOLDER_GAP);
+                }
+            }
         }
     }
 }
@@ -539,6 +674,31 @@ mod tests {
         assert_eq!(letters(&st)[0], ('B', top));
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
         assert_eq!(list_height(&st), 0.0);
+    }
+
+    #[test]
+    fn horizontal_list_tracks_letter_positions_and_open_folders() {
+        let mut st = state(Config::default());
+        st.cfg.search.apps_as = AppsAs::List;
+        st.cfg.search.list_layout = ListLayout::Horizontal;
+        st.cfg.search.folders = true;
+        // Normal size has 6 columns per row.
+        let mut apps: Vec<smooth_platform::apps::App> =
+            ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "B1"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
+        apps.push(smooth_platform::apps::App { id: "C1".into(), name: "C1".into(), folder: "Core".into(), ..Default::default() });
+        apps.push(smooth_platform::apps::App { id: "C2".into(), name: "C2".into(), folder: "Core".into(), ..Default::default() });
+        apps.push(smooth_platform::apps::App { id: "D1".into(), name: "D1".into(), ..Default::default() });
+        st.apps = apps;
+
+        let top = pins_height(&st, usize::MAX) + HEADING;
+        // Group A: 7 apps -> 2 rows; Group B: 1 app -> 1 row; Group C: 1 closed folder -> 1 row; Group D: 1 app -> 1 row.
+        assert_eq!(letters(&st), [('A', top), ('B', top + LETTER + 2.0 * LIST_TILE), ('C', top + 2.0 * LETTER + 3.0 * LIST_TILE), ('D', top + 3.0 * LETTER + 4.0 * LIST_TILE)]);
+        assert_eq!(list_height(&st), top + 4.0 * LETTER + 5.0 * LIST_TILE);
+
+        st.open_folders.insert("Core".into());
+        let tray = tray_height(2, 6);
+        assert_eq!(letters(&st)[3], ('D', top + 3.0 * LETTER + 4.0 * LIST_TILE + tray));
+        assert_eq!(list_height(&st), top + 4.0 * LETTER + 5.0 * LIST_TILE + tray);
     }
 
     #[test]

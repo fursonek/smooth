@@ -167,6 +167,10 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
+    /// How the lettered list of all apps is laid out: horizontally as tiles, or vertically as rows.
+    ListLayout { Horizontal, Vertical }
+);
+choice!(
     /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
     StartAt { Pill, Middle, Button }
 );
@@ -995,6 +999,7 @@ pub struct SearchCfg {
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
     pub apps_as: AppsAs,
+    pub list_layout: ListLayout,
     /// The list has the folders of the Start menu of Windows.
     pub folders: bool,
     /// App ids that are not among them; the search still finds those.
@@ -1263,6 +1268,7 @@ impl Default for SearchCfg {
             places: false,
             all_apps: true,
             apps_as: AppsAs::Grid,
+            list_layout: ListLayout::Vertical,
             folders: false,
             hidden: vec![],
         }
