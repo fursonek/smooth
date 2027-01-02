@@ -6,6 +6,7 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::glass::GlassTone;
 use smooth_compose::painter::Shared;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
@@ -236,8 +237,15 @@ pub struct Overlay {
     feeler: SpriteVisual,
     /// One piece of glass from side to side, under the islands.
     band: Option<Glass>,
+    band_cols: Option<GlassTone>,
     /// A window fills this screen, up to the bar.
     pub filled: bool,
+    /// Topmost filling window on this screen, or 0 when none.
+    pub filler: isize,
+    /// Last seen title of `filler`, to re-sample only when tab or document changes.
+    pub filler_title: String,
+    /// Set on a window switch so the first seam sample ignores previous polarity and confirms once.
+    pub seam_fresh: bool,
     /// The thin line where a hidden bar is, and its colour.
     line: Option<(Frame, Color)>,
     /// The islands, and what opens above them.
@@ -336,8 +344,12 @@ impl Overlay {
             _target: target,
             feeler,
             band: None,
+            band_cols: None,
             line: None,
             filled: false,
+            filler: 0,
+            filler_title: String::new(),
+            seam_fresh: false,
             bars,
             panels,
             touch,
@@ -448,14 +460,24 @@ impl Overlay {
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
         self.feel(st)?;
         let mut done = Ok(());
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        let whole = self.whole(st);
+        let dock = st.dock_palette(self.m.id);
+        let bar_pal = if whole && st.contrast.is_none() { dock.pal } else { st.pal };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        for s in self.bar.iter_mut().map(|b| &mut b.1) {
+            let flat = whole && matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H;
+            let scx = if flat { Cx { pal: bar_pal, ..cx } } else { cx };
+            done = done.and(s.redo(&scx, &self.style));
+        }
+        for s in [&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten() {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
+        self.band_cols = None;
         if let Some(b) = &self.band {
             b.style(&self.style, &st.pal)?;
         }
+        done = done.and(self.unite(st, motion, None));
         self.target = None;
         if let Some((l, _)) = self.line.take() {
             self.bars.Children()?.Remove(&l.visual)?;
@@ -532,16 +554,27 @@ impl Overlay {
     /// One strip of glass with everything on it, or a piece for each island.
     fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
         let (whole, time) = (self.whole(st), motion.popover());
+        let dock = st.dock_palette(self.m.id);
+        let thick = st.pal.edge.is_some();
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
             b.style(&self.style, &st.pal)?;
             b.flat()?;
             self.bars.Children()?.InsertAtBottom(&b.root)?;
             self.band = Some(b);
+            self.band_cols = None;
         }
         if let Some(b) = &self.band {
             // Past the edges of the screen, so that its rim only shows towards the windows.
             b.move_to(Shape { rect: self.band_place(st, 4.0), radius: 0.0 }, None)?;
+            if whole {
+                let want = (dock.band_tint, dock.band_rim);
+                if self.band_cols != Some(want) {
+                    let dur = if b.visible() { motion.content_in() } else { Duration::ZERO };
+                    b.recolour(want.0, want.1, thick, dur)?;
+                    self.band_cols = Some(want);
+                }
+            }
             match (whole, b.visible()) {
                 (true, false) => b.fade_in(time)?,
                 (false, true) => b.fade_out(time)?,
@@ -550,10 +583,11 @@ impl Overlay {
         }
         // Islands that are leaving stay as they are.
         if self.side != Side::Gone {
+            let pill = Some((dock.pill_tint, dock.pill_rim));
             for (i, s) in &self.bar {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
                 let flat = matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
-                s.glass.bare(whole && flat, time)?;
+                s.glass.docked(whole && flat, pill, &st.pal, time)?;
             }
         }
         Ok(())
@@ -638,7 +672,9 @@ impl Overlay {
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
         let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar));
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let whole = self.whole(st);
+        let dock_pal = if whole && st.contrast.is_none() { st.dock_palette(self.m.id).pal } else { st.pal };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
@@ -655,6 +691,8 @@ impl Overlay {
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
+            let is_flat = whole && matches!(what, What::Island(_)) && edge.turn((r.w, r.h)).1 <= views::bar::PILL_H && held.map(|h| h.0) != Some(*i);
+            let icx = if is_flat { Cx { pal: dock_pal, ..cx } } else { cx };
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
@@ -669,7 +707,7 @@ impl Overlay {
                     };
                     let mut update = || -> Result<()> {
                         // It is raised in any case: when painting is tried again, it counts as open already.
-                        let painted = s.update(&cx, &what, *r, dirty, spring);
+                        let painted = s.update(&icx, &what, *r, dirty, spring);
                         if opens || held {
                             s.glass.lift((0.0, 0.0), motion.feedback())?;
                             // Panels lie above the other islands.
@@ -679,7 +717,7 @@ impl Overlay {
                             }
                         }
                         if *i == Island::Apps {
-                            s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
+                            s.page.turn(&icx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                         }
                         painted
                     };
@@ -690,7 +728,7 @@ impl Overlay {
                     // Over the edge, as when it comes alone, once the others have begun to make room.
                     let slides = *i == Island::Pill && what == What::Island(*i);
                     let make = || -> Result<(Surface, Carrier)> {
-                        let s = Surface::new(&cx, &self.style, size, &what, *r, grow)?;
+                        let s = Surface::new(&icx, &self.style, size, &what, *r, grow)?;
                         let c = Carrier::new(&self.gfx, &s.glass)?;
                         self.bars.Children()?.InsertAtTop(&c.visual)?;
                         Ok((s, c))
@@ -736,7 +774,7 @@ impl Overlay {
         if first {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating =
@@ -863,7 +901,7 @@ impl Overlay {
         let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
         if r != s.rect {
             let what = s.what.clone();
-            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+            let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
             let _ = s.update(&cx, &what, r, 0, None);
             self.mask(st);
         }
@@ -891,7 +929,7 @@ impl Overlay {
         if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
         let card = cargo.and_then(|c| Some((What::Carried(c.win), self.carried(c)?)));
         match (self.cargo.as_mut(), &card) {
@@ -1112,7 +1150,9 @@ impl Overlay {
     }
     /// Do something to a surface that may paint.
     pub fn with<R>(&mut self, st: &State, motion: Motion, s: Slot, f: impl FnOnce(&Cx, &mut Surface) -> R) -> Option<R> {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let whole = self.whole(st);
+        let dock_pal = if whole && st.contrast.is_none() { st.dock_palette(self.m.id).pal } else { st.pal };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
             Slot::Note => self.note.as_mut(),
@@ -1120,7 +1160,9 @@ impl Overlay {
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
-        Some(f(&cx, surface))
+        let flat = whole && matches!(s, Slot::Bar(_)) && matches!(surface.what, What::Island(_)) && self.edge.turn((surface.rect.w, surface.rect.h)).1 <= views::bar::PILL_H;
+        let scx = if flat { Cx { pal: dock_pal, ..cx } } else { cx };
+        Some(f(&scx, surface))
     }
     /// Where a tray icon goes that is let go at this point. `pinned`: it was taken from the bar.
     pub fn tray_drop(&self, st: &State, (x, y): (f32, f32), key: &str, pinned: bool) -> TrayDrop {
@@ -1224,7 +1266,7 @@ impl Overlay {
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = Cx { gfx: &self.gfx, st, pal: st.pal, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.edge.turn((self.ctx.w, self.ctx.h)).0 / 2.0);
         // The pill alone comes out from below itself.
         let far = |s: Seat| if self.alone { 0.0 } else { (s.at - x).max(x - s.end()).max(0.0) };

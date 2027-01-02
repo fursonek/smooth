@@ -15,7 +15,8 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, DockTheme, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn,
+    Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -107,6 +108,8 @@ pub enum Tick {
     Icons,
     /// Is anything covering a screen?
     Look,
+    /// Sample the maximised window seam after a window or tab change.
+    Seam,
     Cover,
     /// The room for windows has changed.
     Rooms,
@@ -280,6 +283,7 @@ pub struct Services {
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub seam: jobs::Seam,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -531,6 +535,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            seam: jobs::Seam::new(&link),
         };
         let writer = {
             let link = link.clone();
@@ -1128,6 +1133,7 @@ impl App {
             Tick::Peek => self.peek_now(),
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Lyrics => self.ask_lyrics(),
+            Tick::Seam => self.sample_seams(),
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
             Tick::Keys => {
@@ -1857,6 +1863,9 @@ impl App {
                 if smooth_core::tasks::refresh_on_foreground(self.game, known, ours, !known && !ours && wins::stays(front)) {
                     self.after(Tick::Windows, 40);
                 }
+                if self.st.cfg.bar.backing != Backing::Off {
+                    self.after(Tick::Windows, 25);
+                }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Banner) => {
@@ -2138,6 +2147,14 @@ impl App {
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
+            Msg::Seam(monitor, tone) => {
+                let backing = self.st.cfg.bar.backing;
+                let active = backing != Backing::Off && self.st.cfg.bar.dock_theme == DockTheme::Window && self.screens.iter().any(|s| s.m.id == monitor && (backing == Backing::Always || s.filled));
+                if active && self.st.dock_tone.get(&monitor) != Some(&tone) {
+                    self.st.dock_tone.insert(monitor, tone);
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Drives(d) => {
                 if self.st.drives != d {
                     self.st.drives = d;
@@ -2485,7 +2502,10 @@ impl App {
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        wins::FOLLOW.store(
+            c.bar.backing == Backing::Filled || (c.bar.backing == Backing::Always && c.bar.dock_theme == DockTheme::Window) || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))),
+            Relaxed,
+        );
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -2700,12 +2720,52 @@ impl App {
                 covered.push(s.m.id);
             }
         }
+        let backing = self.st.cfg.bar.backing;
+        let match_window = self.st.cfg.bar.dock_theme == DockTheme::Window && self.st.contrast.is_none();
+        let mut need_seam = false;
         for s in &mut self.screens {
-            // What is full screen has no bar next to it.
-            let filled = self.st.cfg.bar.backing == Backing::Filled && !covered.contains(&s.m.id) && self.st.wins.iter().any(|w| !w.minimized && wins::fills(w.hwnd, s.m.id));
+            // What is full screen has no bar next to it. Ignore windows behind the desktop (Win+D).
+            let filler_win = (!covered.contains(&s.m.id) && backing != Backing::Off).then(|| in_sight(&self.st.wins, &behind).find(|w| wins::fills(w.hwnd, s.m.id))).flatten();
+            let filled = backing == Backing::Filled && filler_win.is_some();
             if std::mem::replace(&mut s.filled, filled) != filled {
                 self.dirty |= topic::VIEW;
             }
+            match filler_win {
+                None => {
+                    s.filler = 0;
+                    s.filler_title.clear();
+                    s.seam_fresh = false;
+                    if self.st.dock_tone.remove(&s.m.id).is_some() {
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+                Some(w) => {
+                    let window_changed = std::mem::replace(&mut s.filler, w.hwnd) != w.hwnd;
+                    let title_changed = s.filler_title != w.title;
+                    if window_changed || title_changed {
+                        s.filler_title = w.title.clone();
+                    }
+                    if match_window {
+                        let missing = !self.st.dock_tone.contains_key(&s.m.id);
+                        if missing {
+                            if let Some(dark) = wins::dwm_dark(w.hwnd) {
+                                let tint = if dark { smooth_core::color::rgb(0x161618) } else { smooth_core::color::rgb(0xefefef) };
+                                self.st.dock_tone.insert(s.m.id, smooth_core::color::WindowTone { dark, tint });
+                                self.dirty |= topic::VIEW;
+                            }
+                        }
+                        if window_changed {
+                            s.seam_fresh = true;
+                            need_seam = true;
+                        } else if title_changed || missing {
+                            need_seam = true;
+                        }
+                    }
+                }
+            }
+        }
+        if need_seam && self.visible {
+            self.later(Tick::Seam, 180);
         }
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
@@ -2750,6 +2810,40 @@ impl App {
             self.close(false);
         }
         self.aside();
+    }
+    /// Sample maximised window seams after a window/tab switch, skipping monitors covered by Smooth UI.
+    fn sample_seams(&mut self) {
+        if !self.visible || self.st.cfg.bar.backing == Backing::Off || self.st.cfg.bar.dock_theme != DockTheme::Window || self.st.contrast.is_some() {
+            return;
+        }
+        let mut follow_up = false;
+        for s in &mut self.screens {
+            if s.filler == 0 || !wins::exists(s.filler) || wins::minimized(s.filler) {
+                continue;
+            }
+            let busy = self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id)
+                || self.shown.menu.as_ref().is_some_and(|p| p.monitor == s.m.id)
+                || self.shown.tip.as_ref().is_some_and(|p| p.monitor == s.m.id)
+                || self.shown.picker.as_ref().is_some_and(|p| p.monitor == s.m.id)
+                || self.shown.cargo.is_some()
+                || s.card(&self.st).is_some();
+            if busy {
+                if s.seam_fresh {
+                    follow_up = true;
+                }
+                continue;
+            }
+            let fresh = std::mem::take(&mut s.seam_fresh);
+            if fresh {
+                follow_up = true;
+            }
+            let strip_px = (crate::layout::strip(&self.st) * s.scale).round() as i32;
+            let prev_dark = (!fresh).then(|| self.st.dock_tone.get(&s.m.id).map(|t| t.dark)).flatten();
+            self.to.seam.sample(jobs::SeamReq { monitor: s.m.id, m: s.m.clone(), edge: s.edge, strip_px, hwnd: s.filler, prev_dark });
+        }
+        if follow_up {
+            self.after(Tick::Seam, 220);
+        }
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -3757,8 +3851,14 @@ impl App {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
-            (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
+            (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing, c.bar.dock_theme)
         };
+        if was.bar.dock_theme != now.bar.dock_theme && now.bar.dock_theme != DockTheme::Window {
+            self.st.dock_tone.clear();
+        }
+        if (was.bar.dock_theme, was.bar.dock_transparency as i32, &was.bar.dock_color) != (now.bar.dock_theme, now.bar.dock_transparency as i32, &now.bar.dock_color) {
+            self.dirty |= topic::VIEW;
+        }
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();

@@ -298,8 +298,11 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
+        Self::with_palette(p, st, ctx, st.pal)
+    }
+    pub fn with_palette(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx, c: Palette) -> Self {
         p.mirror(st.rtl);
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c, out: Out::default(), ctx }
     }
     /// What the view declared, where it really is on the page. Until then all places count from the side where one begins to
     /// read; whoever paints afterwards means the real ones too.

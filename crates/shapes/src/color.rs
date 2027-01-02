@@ -129,6 +129,113 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+/// The lightness and desaturated tint of a maximised window along the edge touching the bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowTone {
+    pub dark: bool,
+    pub tint: Color,
+}
+
+/// Colours for the matte dock strip behind the bar and the pill islands sitting on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockPalette {
+    pub pal: Palette,
+    pub band_tint: (Color, Color),
+    pub band_rim: (Color, Color),
+    pub pill_tint: (Color, Color),
+    pub pill_rim: (Color, Color),
+}
+
+fn sample_line(rgba: &[u8]) -> Option<(f32, f32, Color)> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let total = pixels.len();
+    if total == 0 {
+        return None;
+    }
+    let trim = if total >= 20 { (total as f32 * 0.06).round() as usize } else { 0 };
+    let slice = &pixels[trim..total.saturating_sub(trim).max(trim + 1).min(total)];
+    let n = slice.len().min(48);
+    let mut samples: Vec<(f32, f32, Color)> = Vec::with_capacity(n);
+    for i in 0..n {
+        let idx = if n == 1 { 0 } else { i * (slice.len() - 1) / (n - 1) };
+        let p = slice[idx];
+        let c = Color { r: p[0] as f32 / 255.0, g: p[1] as f32 / 255.0, b: p[2] as f32 / 255.0, a: 1.0 };
+        let (_, s, _) = c.hsl();
+        samples.push((c.luminance(), s, c));
+    }
+    let mut lumas: Vec<f32> = samples.iter().map(|x| x.0).collect();
+    lumas.sort_by(f32::total_cmp);
+    let median_luma = lumas[lumas.len() / 2];
+
+    let mut sats: Vec<f32> = samples.iter().map(|x| x.1).collect();
+    sats.sort_by(f32::total_cmp);
+    let median_sat = sats[sats.len() / 2];
+
+    let (mut sr, mut sg, mut sb, mut count) = (0.0f32, 0.0f32, 0.0f32, 0usize);
+    for (lum, _, c) in &samples {
+        if (*lum - median_luma).abs() <= 0.12 {
+            sr += c.r;
+            sg += c.g;
+            sb += c.b;
+            count += 1;
+        }
+    }
+    let rep = if count > 0 {
+        Color { r: sr / count as f32, g: sg / count as f32, b: sb / count as f32, a: 1.0 }
+    } else {
+        let (mut ar, mut ag, mut ab) = (0.0f32, 0.0f32, 0.0f32);
+        for (_, _, c) in &samples {
+            ar += c.r;
+            ag += c.g;
+            ab += c.b;
+        }
+        let len = samples.len() as f32;
+        Color { r: ar / len, g: ag / len, b: ab / len, a: 1.0 }
+    };
+    Some((median_luma, median_sat, rep))
+}
+
+/// Analyse three 1px RGBA strips taken from the maximised window next to the bar (`edge`, `body`,
+/// and `deep`). Alpha is ignored because `BitBlt` leaves it zeroed.
+pub fn analyze_seam(edge_rgba: &[u8], body_rgba: &[u8], deep_rgba: &[u8], dwm_dark: Option<bool>, prev_dark: Option<bool>) -> WindowTone {
+    let edge = sample_line(edge_rgba);
+    let body = sample_line(body_rgba);
+    let deep = sample_line(deep_rgba);
+    let chosen = match (edge, body) {
+        (Some(e), Some(b)) if e.1 > 0.40 && b.1 < 0.30 => Some(b),
+        (Some(e), _) => Some(e),
+        (None, Some(b)) => Some(b),
+        (None, None) => deep,
+    };
+    let dark = if dwm_dark == Some(true) {
+        // Apps that explicitly declare Dark Mode to DWM only flip to Light when both body and deep
+        // strips are clearly bright (e.g. a dark-frame browser viewing a full white webpage).
+        !matches!((body, deep), (Some(b), Some(d)) if b.0 > 0.55 && d.0 > 0.55)
+    } else if let Some((lum, _, _)) = chosen {
+        match prev_dark {
+            Some(true) => lum <= 0.48,
+            Some(false) => lum < 0.22,
+            None => lum < 0.34,
+        }
+    } else {
+        dwm_dark.unwrap_or(true)
+    };
+    let tint = match chosen {
+        Some((_, _, c)) => {
+            let (h, s, l) = c.hsl();
+            Color::from_hsl(h, s.min(0.12), l)
+        }
+        None => {
+            if dark {
+                rgb(0x161618)
+            } else {
+                rgb(0xefefef)
+            }
+        }
+    };
+    WindowTone { dark, tint }
+}
+
 /// The colours of a contrast theme of Windows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Contrast {
@@ -256,6 +363,70 @@ impl Palette {
             bad: warn,
         }
     }
+    /// A matte or frosted dock surface for the bar behind maximised windows, with subtle elevated pills.
+    /// `tint_source`: `None` for pure neutral grey/white, `Some((c, false))` for auto desaturated tint,
+    /// or `Some((c, true))` for a user-chosen colour swatch. `transparency` is 0 (opaque) to 100 (clear).
+    pub fn dock(dark: bool, accent: Color, tint_source: Option<(Color, bool)>, transparency: f32, border_clear: bool, border_off: bool) -> DockPalette {
+        let pal = Palette::new(dark, accent, 0.94);
+        let (h, sat) = match tint_source {
+            None => (0.0, 0.0),
+            Some((c, false)) => {
+                let (h, s, _) = c.hsl();
+                (h, s.min(0.12))
+            }
+            Some((c, true)) => {
+                let (h, s, _) = c.hsl();
+                (h, s.clamp(0.0, 0.42))
+            }
+        };
+        let t = transparency.clamp(0.0, 100.0) / 100.0;
+        let alpha = (1.0 - 0.78 * t).clamp(0.22, 1.0);
+        let deep_alpha = (alpha + 0.02).min(1.0);
+        let custom = matches!(tint_source, Some((_, true)));
+        if dark {
+            let l_base = if custom { 0.11 } else { 0.085 };
+            let band_base = Color::from_hsl(h, sat * 0.9, l_base);
+            let band_deep = Color::from_hsl(h, sat, (l_base - 0.02).max(0.05));
+            let pill_rim = if border_off {
+                (Color::WHITE.alpha(0.0), Color::WHITE.alpha(0.0))
+            } else if border_clear {
+                (Color::WHITE.alpha(0.24), Color::WHITE.alpha(0.14))
+            } else {
+                (Color::WHITE.alpha(0.11), Color::WHITE.alpha(0.05))
+            };
+            DockPalette {
+                pal,
+                band_tint: (band_base.alpha(alpha), band_deep.alpha(deep_alpha)),
+                band_rim: (Color::WHITE.alpha(0.12), Color::WHITE.alpha(0.06)),
+                pill_tint: (Color::WHITE.alpha(0.095), Color::WHITE.alpha(0.06)),
+                pill_rim,
+            }
+        } else {
+            let l_base = if custom { 0.91 } else { 0.935 };
+            let band_base = Color::from_hsl(h, sat * 0.9, l_base);
+            let band_deep = Color::from_hsl(h, sat, (l_base - 0.025).max(0.85));
+            let pill_rim = if border_off {
+                (Color::BLACK.alpha(0.0), Color::BLACK.alpha(0.0))
+            } else if border_clear {
+                (Color::BLACK.alpha(0.18), Color::BLACK.alpha(0.12))
+            } else {
+                (Color::BLACK.alpha(0.075), Color::BLACK.alpha(0.04))
+            };
+            let pill_a = 0.84 - 0.14 * t;
+            DockPalette {
+                pal,
+                band_tint: (band_base.alpha(alpha), band_deep.alpha(deep_alpha)),
+                band_rim: (Color::BLACK.alpha(0.10), Color::BLACK.alpha(0.05)),
+                pill_tint: (Color::WHITE.alpha(pill_a), Color::WHITE.alpha((pill_a - 0.12).max(0.50))),
+                pill_rim,
+            }
+        }
+    }
+    /// Contrast-theme variant of the dock palette: strictly uses theme colours with no transparency.
+    pub fn dock_contrast(c: Contrast) -> DockPalette {
+        let pal = Palette::contrast(c);
+        DockPalette { pal, band_tint: (c.window, c.window), band_rim: (c.text, c.text), pill_tint: (c.window, c.window), pill_rim: (c.text, c.text) }
+    }
 }
 
 #[cfg(test)]
@@ -345,5 +516,65 @@ mod tests {
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
         }
+    }
+    #[test]
+    fn analyze_seam_rejects_corner_tooltip_and_colored_status_bar() {
+        let px = |hex: u32, n: usize| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 0].repeat(n);
+        // White page with a blue URL preview tooltip covering the left 25%.
+        let mut edge = px(0xdbe9ff, 25);
+        edge.extend(px(0xffffff, 75));
+        let body = px(0xffffff, 100);
+        let tone = analyze_seam(&edge, &body, &body, Some(false), None);
+        assert!(!tone.dark);
+        assert!(tone.tint.hsl().1 <= 0.12 + 1e-4);
+
+        // Dark VS Code editor with saturated blue status bar (#007ACC).
+        let vs_edge = px(0x007acc, 100);
+        let vs_body = px(0x1e1e1e, 100);
+        let tone = analyze_seam(&vs_edge, &vs_body, &vs_body, Some(true), None);
+        assert!(tone.dark);
+        assert!(tone.tint.hsl().1 <= 0.12 + 1e-4);
+
+        // Dark-mode app stays dark when edge/body catch a light card/image while deep is dark.
+        assert!(analyze_seam(&body, &body, &vs_body, Some(true), Some(true)).dark);
+
+        // Dark-frame browser viewing a full bright white webpage flips to light.
+        assert!(!analyze_seam(&body, &body, &body, Some(true), Some(true)).dark);
+
+        // Light Word document with saturated blue status bar (#185ABD).
+        let word_edge = px(0x185abd, 100);
+        let word_body = px(0xffffff, 100);
+        let tone = analyze_seam(&word_edge, &word_body, &word_body, Some(false), None);
+        assert!(!tone.dark);
+        assert!(tone.tint.hsl().1 <= 0.12 + 1e-4);
+
+        // Hysteresis keeps previous polarity across mid-gray (~0.33 luminance).
+        let mid = px(0x9b9b9b, 100);
+        assert!(analyze_seam(&mid, &mid, &mid, None, Some(true)).dark);
+        assert!(!analyze_seam(&mid, &mid, &mid, None, Some(false)).dark);
+
+        // Fallback to DWM hint when pixel slices are empty.
+        assert!(analyze_seam(&[], &[], &[], Some(true), None).dark);
+        assert!(!analyze_seam(&[], &[], &[], Some(false), None).dark);
+    }
+    #[test]
+    fn dock_palette_is_matte_with_elevated_pills() {
+        for dark in [true, false] {
+            let d = Palette::dock(dark, rgb(0x3b82f6), Some((rgb(0x203040), false)), 5.0, false, false);
+            assert!(d.band_tint.0.a >= 0.94 && d.band_tint.1.a >= 0.94);
+            assert!(d.pill_tint.0.a > 0.05);
+            assert!(d.pill_rim.0.a > 0.05);
+            assert!(d.pal.text.contrast(d.pal.solid) > 7.0);
+        }
+        let opaque = Palette::dock(true, rgb(0x3b82f6), None, 0.0, false, false);
+        assert!((opaque.band_tint.0.a - 1.0).abs() < 1e-4);
+        assert!(opaque.band_tint.0.hsl().1 < 1e-4, "neutral has zero saturation");
+
+        let clear = Palette::dock(true, rgb(0x3b82f6), Some((rgb(0x3b82f6), true)), 100.0, false, false);
+        assert!((clear.band_tint.0.a - 0.22).abs() < 1e-4);
+        assert!(clear.band_tint.0.hsl().1 > 0.12, "custom swatch keeps stronger tint");
+
+        let no_border = Palette::dock(true, rgb(0x3b82f6), None, 5.0, false, true);
+        assert_eq!(no_border.pill_rim.0.a, 0.0);
     }
 }

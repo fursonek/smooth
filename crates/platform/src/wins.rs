@@ -987,6 +987,98 @@ pub fn fills(h: isize, monitor: isize) -> bool {
         IsZoomed(w).as_bool() || GetMonitorInfoW(m, &mut i).as_bool() && seen(w).is_some_and(|r| covers(r, i.rcWork))
     }
 }
+/// Fast DWM hint for whether a window prefers a dark frame or dark caption colour.
+pub fn dwm_dark(h: isize) -> Option<bool> {
+    if h == 0 {
+        return None;
+    }
+    unsafe {
+        let w = hwnd(h);
+        let mut colorref = 0u32;
+        if DwmGetWindowAttribute(w, DWMWINDOWATTRIBUTE(35), &mut colorref as *mut _ as _, 4).is_ok() && colorref != 0xFFFF_FFFF && colorref != 0xFFFF_FFFE {
+            let r = (colorref & 0xFF) as f32 / 255.0;
+            let g = ((colorref >> 8) & 0xFF) as f32 / 255.0;
+            let b = ((colorref >> 16) & 0xFF) as f32 / 255.0;
+            let c = smooth_core::color::Color { r, g, b, a: 1.0 };
+            return Some(c.luminance() < 0.33);
+        }
+        let mut dark = 0i32;
+        for attr in [20, 19] {
+            if DwmGetWindowAttribute(w, DWMWINDOWATTRIBUTE(attr), &mut dark as *mut _ as _, 4).is_ok() {
+                return Some(dark != 0);
+            }
+        }
+        None
+    }
+}
+/// Sample three 1px RGBA strips from the maximised window right next to the bar (`edge`, `body`, `deep`).
+/// Runs one `BitBlt` per line on a tiny DIB section; call from a worker thread.
+pub fn sample_seam(m: &crate::util::Monitor, edge: smooth_core::config::Edge, strip_px: i32) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+    if m.w <= 0 || m.h <= 0 {
+        return None;
+    }
+    let clamp_x = |x: i32| x.clamp(m.x, m.x + m.w - 1);
+    let clamp_y = |y: i32| y.clamp(m.y, m.y + m.h - 1);
+    let rect_at = |d: i32| match edge {
+        smooth_core::config::Edge::Bottom => (m.x, clamp_y(m.y + m.h - strip_px - d), m.w, 1),
+        smooth_core::config::Edge::Top => (m.x, clamp_y(m.y + strip_px + d - 1), m.w, 1),
+        smooth_core::config::Edge::Left => (clamp_x(m.x + strip_px + d - 1), m.y, 1, m.h),
+        smooth_core::config::Edge::Right => (clamp_x(m.x + m.w - strip_px - d), m.y, 1, m.h),
+    };
+    let (e_rect, b_rect, d_rect) = (rect_at(4), rect_at(36), rect_at(96));
+    unsafe fn grab_line(screen_dc: HDC, (x, y, w, h): (i32, i32, i32, i32)) -> Option<Vec<u8>> {
+        let mem_dc = unsafe { CreateCompatibleDC(Some(screen_dc)) };
+        if mem_dc.is_invalid() {
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(bmp) = (unsafe { CreateDIBSection(Some(mem_dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) }) else {
+            unsafe {
+                let _ = DeleteDC(mem_dc);
+            }
+            return None;
+        };
+        if bits.is_null() {
+            unsafe {
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(mem_dc);
+            }
+            return None;
+        }
+        let old = unsafe { SelectObject(mem_dc, bmp.into()) };
+        let ok = unsafe { BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), x, y, SRCCOPY) }.is_ok();
+        let out = ok.then(|| {
+            let len = (w * h * 4) as usize;
+            let src = unsafe { std::slice::from_raw_parts(bits as *const u8, len) };
+            let mut rgba = Vec::with_capacity(len);
+            for bgra in src.as_chunks::<4>().0 {
+                rgba.extend_from_slice(&[bgra[2], bgra[1], bgra[0], 255]);
+            }
+            rgba
+        });
+        unsafe {
+            let _ = SelectObject(mem_dc, old);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem_dc);
+        }
+        out
+    }
+    unsafe {
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return None;
+        }
+        let edge_px = grab_line(screen_dc, e_rect);
+        let body_px = grab_line(screen_dc, b_rect);
+        let deep_px = grab_line(screen_dc, d_rect);
+        ReleaseDC(None, screen_dc);
+        Some((edge_px?, body_px?, deep_px?))
+    }
+}
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
     if matches!(class, "MultitaskingViewFrame" | "XamlExplorerHostIslandWindow" | "ForegroundStaging") {
         return true;

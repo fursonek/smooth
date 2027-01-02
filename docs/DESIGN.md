@@ -297,8 +297,9 @@ as much as each side of the room has (`layout::follow_room`). Only a window that
 screen.
 
 A bar can lie on one strip of glass from side to side, always or while a window fills the screen. The strip is exactly as high as what is
-reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
-(`Glass::bare`) and move to the middle of the strip; a panel that grows out of one has them back while it is open. Next to something full screen
+reserved, so no line of the desktop shows between it and a maximised window, and by default its tone follows the maximised window (`Bar::dock_theme`).
+The islands on it give up backdrop and shadow of their own while keeping their tint and rim as elevated pills (`Glass::docked`) and move to the
+middle of the strip; a panel that grows out of one has its full glass and theme back while it is open. Next to something full screen
 there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.

@@ -50,7 +50,8 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             Island::Pill => pill_height(st, ctx.monitor),
             _ => H,
         };
-        Flow { ui, sh, c: st.pal, x: 0.0, h, down }
+        let c = ui.as_ref().map_or(st.pal, |u| u.c);
+        Flow { ui, sh, c, x: 0.0, h, down }
     }
     fn size(&self) -> (f32, f32) {
         if self.down {
@@ -1180,7 +1181,10 @@ fn resting(st: &State) -> String {
 }
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && st.pal.edge.is_none()).unwrap_or(st.pal.accent)
+    music_color_on(st, st.pal)
+}
+pub fn music_color_on(st: &State, pal: Palette) -> Color {
+    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && pal.edge.is_none()).unwrap_or(pal.accent)
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -1324,7 +1328,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     let a = ui.p.area();
                     let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
                     ui.p.fill(line, 1.0, c.track);
-                    ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, music_color(st));
+                    let accent = music_color_on(st, ui.c);
+                    ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, accent);
                 });
             }
             f.gap(8.0);
@@ -1345,7 +1350,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
                 f.gap(14.0);
-                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color_on(st, ui.c))));
                 f.gap(16.0);
                 return;
             };
@@ -1591,11 +1596,11 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 f.add(2.0, |ui, r| {
                     let r = r.center(26.0, 2.0);
                     ui.p.fill(r, 1.0, c.track);
-                    ui.p.fill(ui.fixed(rect(r.x, r.y, (r.w * (t.now() / t.duration) as f32).max(2.0), r.h), r), 1.0, music_color(st));
+                    ui.p.fill(ui.fixed(rect(r.x, r.y, (r.w * (t.now() / t.duration) as f32).max(2.0), r.h), r), 1.0, music_color_on(st, ui.c));
                 });
             }
             f.gap(6.0);
-            f.add(18.0, |ui, r| ui.out.wave = Some((r.center(26.0, 18.0), music_color(st))));
+            f.add(18.0, |ui, r| ui.out.wave = Some((r.center(26.0, 18.0), music_color_on(st, ui.c))));
             f.gap(9.0);
         }
         Pill::Timer => {

@@ -3,8 +3,8 @@ use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
-use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::color::{Color, Contrast, DockPalette, Palette, WindowTone};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, DockTheme, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -194,6 +194,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    DockTransparency,
     Shadows,
     Corners,
     IconSize,
@@ -796,6 +797,8 @@ pub struct State {
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
     pub settings_at: (f32, f32),
+    /// Per-monitor tone sampled from the maximised window touching the bar.
+    pub dock_tone: HashMap<isize, WindowTone>,
 }
 
 /// A screen, as the settings list it.
@@ -975,6 +978,7 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+            dock_tone: HashMap::new(),
         }
     }
     /// Whether things move, or are where they belong at once.
@@ -1008,6 +1012,32 @@ impl State {
             Border::Off => Color::WHITE.alpha(0.0),
         };
         self.pal.rim = (line, line.alpha(line.a * 0.6));
+    }
+    /// Colours for the matte dock strip and elevated pill islands on `monitor`.
+    pub fn dock_palette(&self, monitor: isize) -> DockPalette {
+        if let Some(c) = self.contrast {
+            return Palette::dock_contrast(c);
+        }
+        let bar = &self.cfg.bar;
+        let dark = match bar.dock_theme {
+            DockTheme::Window => self.dock_tone.get(&monitor).map_or(self.pal.dark, |t| t.dark),
+            DockTheme::Theme => self.pal.dark,
+            DockTheme::Dark => true,
+            DockTheme::Light => false,
+        };
+        let tint_source = match bar.dock_color.as_str() {
+            "neutral" => None,
+            "" => {
+                if bar.dock_theme == DockTheme::Window {
+                    self.dock_tone.get(&monitor).map(|t| (t.tint, false)).or(Some((self.pal.accent, false)))
+                } else {
+                    Some((self.pal.accent, false))
+                }
+            }
+            hex => Color::parse(hex).map(|c| (c, true)).or(Some((self.pal.accent, false))),
+        };
+        let border = self.cfg.look.border;
+        Palette::dock(dark, self.pal.accent, tint_source, bar.dock_transparency, border == Border::Clear, border == Border::Off)
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)

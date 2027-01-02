@@ -377,6 +377,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reserve_space",
             "bar.distance",
             "bar.backing",
+            "bar.dock_theme",
+            "bar.dock_transparency",
+            "bar.dock_color",
             "bar.locked",
             "bar.scrolling",
         ],
@@ -701,6 +704,16 @@ fn bar(l: &mut List) {
         tr("One strip of glass from side to side"),
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
+    if cfg.bar.backing != Backing::Off && st.contrast.is_none() {
+        let sub = if cfg.bar.dock_theme == DockTheme::Window { tr("Light or dark to fit the maximised window") } else { "" };
+        l.pick(
+            tr("Bar theme"),
+            sub,
+            picks!(cfg.bar.dock_theme, bar.dock_theme; tr("Window") => DockTheme::Window, tr("Theme") => DockTheme::Theme, tr("Dark") => DockTheme::Dark, tr("Light") => DockTheme::Light),
+        );
+        l.amount(tr("Bar transparency"), &percent(cfg.bar.dock_transparency), cfg.bar.dock_transparency / 100.0, Slide::DockTransparency);
+        dock_colour(l);
+    }
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     if !cfg.bar.edge.upright() {
@@ -1429,6 +1442,43 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+
+fn dock_colour(l: &mut List) {
+    let st = l.ui.st;
+    let cur = st.cfg.bar.dock_color.clone();
+    let Some(q) = l.row(tr("Bar colour"), "", 321.0) else { return };
+    let c = l.ui.c;
+    let choices = ["", "neutral", "#3b82f6", "#8b5cf6", "#ec4899", "#f43f5e", "#f59e0b", "#10b981", "#14b8a6", "#64748b", "#a8a29e"];
+    let mut x = q.right();
+    for hex in choices.iter().rev() {
+        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+        x -= 29.0;
+        let letter = match *hex {
+            "" => "A",
+            "neutral" => "N",
+            _ => "",
+        };
+        let col = match *hex {
+            "" => st.accent,
+            "neutral" => smooth_core::color::rgb(0x808088),
+            _ => smooth_core::color::Color::parse(hex).unwrap_or(st.accent),
+        };
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        if !letter.is_empty() {
+            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+        }
+        if *hex == cur {
+            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+        }
+        let v = hex.to_string();
+        let name = match *hex {
+            "" => tr("Automatic"),
+            "neutral" => tr("Neutral"),
+            _ => hex,
+        };
+        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.bar.dock_color = v.clone()))).role = Role::Radio(*hex == cur);
     }
 }
 

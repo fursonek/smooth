@@ -56,6 +56,10 @@ choice!(
     Backing { Off, Filled, Always }
 );
 choice!(
+    /// Light or dark tone of the dock strip behind the bar.
+    DockTheme { Window, Theme, Dark, Light }
+);
+choice!(
     /// Where Alt+Tab opens.
     SwitcherAt { Middle, Bar }
 );
@@ -497,6 +501,12 @@ pub struct Bar {
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     pub backing: Backing,
+    /// Light or dark tone of the dock strip behind the bar.
+    pub dock_theme: DockTheme,
+    /// Transparency of the dock strip in per cent (0 = opaque, 100 = clear frosted glass).
+    pub dock_transparency: f32,
+    /// `""` for automatic, `"neutral"` for grey/white, or `#rrggbb`.
+    pub dock_color: String,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -771,6 +781,10 @@ impl Bar {
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.dock_transparency = if self.dock_transparency.is_finite() { self.dock_transparency.clamp(0.0, 100.0).round() } else { 5.0 };
+        if !matches!(self.dock_color.as_str(), "" | "neutral") && Color::parse(&self.dock_color).is_none() {
+            self.dock_color.clear();
+        }
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -1151,7 +1165,10 @@ impl Default for Bar {
             on_alert: false,
             reserve_space: true,
             distance: 8.0,
-            backing: Backing::Off,
+            backing: Backing::Filled,
+            dock_theme: DockTheme::Window,
+            dock_transparency: 5.0,
+            dock_color: String::new(),
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,

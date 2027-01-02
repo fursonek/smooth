@@ -792,17 +792,20 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
 
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f32) -> Out {
+    view_with(p, st, st.pal, ctx, w, r, scroll)
+}
+pub fn view_with(p: &mut Painter, st: &State, pal: smooth_core::color::Palette, ctx: Ctx, w: &What, r: Rect, scroll: f32) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
-        let mut ui = Ui::new(p, st, ctx);
+        let mut ui = Ui::with_palette(p, st, ctx, pal);
         views::draw(&mut ui, w);
         out = ui.done();
         if let Some((r, q)) = out.ring {
-            p.stroke(r, q, 2.0, st.pal.accent);
+            p.stroke(r, q, 2.0, pal.accent);
         }
         // As on the screen, where a dot goes beneath those before it.
         for s in out.sprites.iter().rev() {
-            draw_sprite(p, &st.pal, &s.draw, s.r);
+            draw_sprite(p, &pal, &s.draw, s.r);
             if let Some(b) = &s.badge {
                 b.draw(p, b.place(s.r));
             }
@@ -895,10 +898,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         match list.first() {
             None => {
                 let whole = st.cfg.bar.backing == Backing::Always;
+                let dock = st.dock_palette(ctx.monitor);
                 if whole {
                     let r = edge.place((w, h), Seat { at: -4.0, len: edge.turn((w, h)).0 + 8.0, off: -4.0, deep: layout::strip(st) + 4.0 });
-                    p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-                    p.stroke(r, 0.0, 1.0, st.pal.rim.0);
+                    p.fill_gradient(r, 0.0, &[(0.0, dock.band_tint.0), (1.0, dock.band_tint.1)], false);
+                    p.stroke(r, 0.0, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, dock.band_rim.0);
                 }
                 // The picture only shows the part of the screen at that edge.
                 let cut = match edge {
@@ -909,10 +913,16 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
-                    if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
-                        glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
+                    let flat = whole && edge.turn((r.w, r.h)).1 <= views::bar::PILL_H;
+                    let radius = views::radius(st, &what, (r.w, r.h));
+                    if flat {
+                        p.fill_gradient(r, radius, &[(0.0, dock.pill_tint.0), (1.0, dock.pill_tint.1)], false);
+                        p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, dock.pill_rim.0);
+                        view_with(p, st, dock.pal, ctx, &what, r, 0.0);
+                    } else {
+                        glass(p, st, r, radius);
+                        view(p, st, ctx, &what, r, 0.0);
                     }
-                    view(p, st, ctx, &what, r, 0.0);
                 }
                 if let Some((r, what)) = &beside {
                     let r = r.offset(cut.0, cut.1);

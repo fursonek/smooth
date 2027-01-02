@@ -96,6 +96,9 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// Top and bottom tint colours paired with top and bottom rim colours.
+pub type GlassTone = ((Color, Color), (Color, Color));
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -114,7 +117,9 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    bare: Cell<bool>,
+    docked: Cell<bool>,
+    custom_tint: Cell<Option<GlassTone>>,
+    stops: RefCell<Option<[CompositionColorGradientStop; 4]>>,
     lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
@@ -194,7 +199,9 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            bare: Cell::new(false),
+            docked: Cell::new(false),
+            custom_tint: Cell::new(None),
+            stops: RefCell::new(None),
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
@@ -257,21 +264,8 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
-        let tint = c.CreateLinearGradientBrush()?;
-        tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
-        self.tint.SetBrush(&tint)?;
-
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
-        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
-        line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
+        self.custom_tint.set(None);
+        self.recolour(p.tint, p.rim, p.edge.is_some(), Duration::ZERO)?;
 
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
         self.shadow.SetBrush(shadow)?;
@@ -378,13 +372,75 @@ impl Glass {
     pub fn freshen(&self) -> Result<()> {
         fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(1500), Duration::ZERO)
     }
-    /// Only what is in it can be seen, because it lies on glass that is there for several.
-    pub fn bare(&self, on: bool, time: Duration) -> Result<()> {
-        if self.bare.replace(on) == on {
+    /// Update tint and rim gradient colours without touching backdrop or shadow.
+    pub fn recolour(&self, tint_cols: (Color, Color), rim_cols: (Color, Color), thick: bool, time: Duration) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        line.SetStrokeThickness(if thick { 2.0 } else { 1.0 })?;
+        let cols = [tint_cols.0, tint_cols.1, rim_cols.0, rim_cols.1];
+        if let Some(stops) = self.stops.borrow().as_ref() {
+            for (stop, col) in stops.iter().zip(cols) {
+                let a = c.CreateColorKeyFrameAnimation()?;
+                if time.is_zero() {
+                    a.InsertKeyFrame(0.0, ui_color(col))?;
+                    a.InsertKeyFrame(1.0, ui_color(col))?;
+                    a.SetDuration(span(Duration::from_millis(1)))?;
+                } else {
+                    a.InsertKeyFrameWithEasingFunction(1.0, ui_color(col), &ease(c)?)?;
+                    a.SetDuration(span(time))?;
+                }
+                stop.StartAnimation(h!("Color"), &a)?;
+            }
             return Ok(());
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
-        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+        let tint = c.CreateLinearGradientBrush()?;
+        tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        let t0 = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(cols[0]))?;
+        let t1 = c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(cols[1]))?;
+        tint.ColorStops()?.Append(&t0)?;
+        tint.ColorStops()?.Append(&t1)?;
+        self.tint.SetBrush(&tint)?;
+
+        let rim = c.CreateLinearGradientBrush()?;
+        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        let r0 = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(cols[2]))?;
+        let r1 = c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(cols[3]))?;
+        rim.ColorStops()?.Append(&r0)?;
+        rim.ColorStops()?.Append(&r1)?;
+        line.SetStrokeBrush(&rim)?;
+        self.stops.replace(Some([t0, t1, r0, r1]));
+        Ok(())
+    }
+    /// Sit on the matte dock band: hide shadow and live backdrop so the desktop does not bleed
+    /// through, while keeping a subtle tinted pill card and rim.
+    pub fn docked(&self, on: bool, pill: Option<GlassTone>, normal: &Palette, time: Duration) -> Result<()> {
+        if on {
+            if !self.docked.replace(true) {
+                for v in [self.shadow.cast::<Visual>()?, self.backdrop.cast::<Visual>()?] {
+                    fade(&v, None, 0.0, time, Duration::ZERO)?;
+                }
+                for v in [self.tint.cast::<Visual>()?, self.rim.cast::<Visual>()?] {
+                    fade(&v, None, 1.0, time, Duration::ZERO)?;
+                }
+            }
+            if let Some((pt, pr)) = pill {
+                if self.custom_tint.get() != Some((pt, pr)) {
+                    self.recolour(pt, pr, normal.edge.is_some(), time)?;
+                    self.custom_tint.set(Some((pt, pr)));
+                }
+            }
+        } else {
+            if self.docked.replace(false) {
+                let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+                parts.iter().try_for_each(|v| fade(v, None, 1.0, time, Duration::ZERO))?;
+            }
+            if self.custom_tint.take().is_some() {
+                self.recolour(normal.tint, normal.rim, normal.edge.is_some(), time)?;
+            }
+        }
+        Ok(())
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {

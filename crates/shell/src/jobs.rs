@@ -139,6 +139,8 @@ pub enum Msg {
     Loaded(Option<Box<Config>>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// Detected light/dark tone and subtle tint along the bar seam on a monitor.
+    Seam(isize, smooth_core::color::WindowTone),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -190,6 +192,46 @@ impl Loader {
     }
     pub fn load(&self, key: String, window: Option<isize>) {
         let _ = self.0.send((key, window));
+    }
+}
+
+/// Request to sample the maximised window seam along a monitor's bar edge.
+pub struct SeamReq {
+    pub monitor: isize,
+    pub m: os::util::Monitor,
+    pub edge: smooth_core::config::Edge,
+    pub strip_px: i32,
+    pub hwnd: isize,
+    pub prev_dark: Option<bool>,
+}
+
+/// Background worker that samples the maximised window seam without blocking the UI thread.
+pub struct Seam(Sender<SeamReq>);
+impl Seam {
+    pub fn new(link: &Link) -> Seam {
+        let (tx, rx) = channel::<SeamReq>();
+        let link = link.clone();
+        thread("seam", move || {
+            let mut pending: std::collections::HashMap<isize, SeamReq> = std::collections::HashMap::new();
+            while let Ok(first) = rx.recv() {
+                pending.insert(first.monitor, first);
+                while let Ok(more) = rx.try_recv() {
+                    pending.insert(more.monitor, more);
+                }
+                for (_, req) in pending.drain() {
+                    let dwm_dark = os::wins::dwm_dark(req.hwnd);
+                    let tone = match os::wins::sample_seam(&req.m, req.edge, req.strip_px) {
+                        Some((edge_px, body_px, deep_px)) => smooth_core::color::analyze_seam(&edge_px, &body_px, &deep_px, dwm_dark, req.prev_dark),
+                        None => smooth_core::color::analyze_seam(&[], &[], &[], dwm_dark, req.prev_dark),
+                    };
+                    link.send(Msg::Seam(req.monitor, tone));
+                }
+            }
+        });
+        Seam(tx)
+    }
+    pub fn sample(&self, req: SeamReq) {
+        let _ = self.0.send(req);
     }
 }
 
