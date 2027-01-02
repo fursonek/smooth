@@ -975,6 +975,7 @@ mod tests {
             playing: true,
             position: 0.0,
             duration: 0.0,
+            rate: 1.0,
             at: std::time::Instant::now(),
             can_next: true,
             can_prev: true,

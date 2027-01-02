@@ -1707,6 +1707,7 @@ pub mod tests {
             playing,
             position: 0.0,
             duration: 200.0,
+            rate: 1.0,
             at: Instant::now(),
             can_next: true,
             can_prev: true,
