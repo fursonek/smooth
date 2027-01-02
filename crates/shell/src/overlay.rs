@@ -187,6 +187,16 @@ impl Side {
     }
 }
 
+/// The bar already accepts clicks when the pointer brings it back. Even the
+/// furthest islands need to start together. Other entrances keep the wave.
+fn entrance_delay(motion: Motion, revealed: bool, distance: f32) -> Duration {
+    if revealed {
+        Duration::ZERO
+    } else {
+        motion.wave(distance)
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
@@ -734,7 +744,7 @@ impl Overlay {
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, None, false, |i| self.side.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -1223,7 +1233,7 @@ impl Overlay {
     }
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
-    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
+    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, revealed: bool, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.edge.turn((self.ctx.w, self.ctx.h)).0 / 2.0);
         // The pill alone comes out from below itself.
@@ -1238,7 +1248,7 @@ impl Overlay {
             let pull = if self.alone { 0.0 } else { ((x - place.middle()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let near = (1.0 - f / 600.0).max(0.0);
             let _ = if on {
-                let after = motion.wave(f - first);
+                let after = entrance_delay(motion, revealed, f - first);
                 if i == Island::Apps {
                     let _ = s.page.emerge(&cx, x - place.at, after);
                 }
@@ -1257,7 +1267,7 @@ impl Overlay {
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
-    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) {
+    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>, revealed: bool) {
         let was = std::mem::replace(&mut self.side, side);
         if was == side {
             return;
@@ -1267,7 +1277,7 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        let time = self.carry(st, motion, from, revealed, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -1593,6 +1603,15 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pointer_reveals_start_all_islands_together() {
+        let motion = Motion::default();
+        for distance in [0.0, 320.0, 1600.0] {
+            assert!(entrance_delay(motion, true, distance).is_zero());
+            assert_eq!(entrance_delay(motion, false, distance), motion.wave(distance));
+        }
+    }
+
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);

@@ -575,6 +575,14 @@ pub struct OnScreen {
 
 impl Bar {
     pub const ALL_DRIVES: &'static str = "all";
+    /// A bar that can start hidden needs a free-space reading before its first regular sample.
+    pub fn initial_drive(&self) -> Option<&str> {
+        if self.disk != DiskShows::Free || self.zone(Island::Disk).is_none() {
+            return None;
+        }
+        let on_screen = self.all_screens && self.screens.iter().any(|(key, s)| !s.off && self.hide_on(key) != Hide::Never && self.is_on(Island::Disk, key));
+        (self.hide != Hide::Never || on_screen).then_some(&self.drive)
+    }
     /// The drives the disk island is about. One that is not there may come back; until then it is the first.
     pub fn drives<'a, T>(&self, all: &'a [T], letter: impl Fn(&T) -> char) -> &'a [T] {
         let one = |d: &T| self.drive.len() == 1 && self.drive.starts_with(letter(d));
@@ -1542,6 +1550,33 @@ mod tests {
         q.toggle(Focus);
         q.toggle(Cast);
         assert_eq!(q.tiles, [Sound, Network, Quiet, Cast]);
+    }
+    #[test]
+    fn only_a_hideable_free_space_meter_needs_a_startup_reading() {
+        let mut bar = Bar { disk: DiskShows::Free, hide: Hide::Never, drive: "D".into(), ..Default::default() };
+        bar.put(Island::Disk, Some(Zone::Left));
+        assert_eq!(bar.initial_drive(), None);
+        bar.on_screen("second", |s| s.hide = Some(Hide::Covered));
+        assert_eq!(bar.initial_drive(), Some("D"));
+        bar.all_screens = false;
+        assert_eq!(bar.initial_drive(), None);
+        bar.all_screens = true;
+        bar.on_screen("second", |s| s.off = true);
+        assert_eq!(bar.initial_drive(), None);
+        bar.on_screen("second", |s| {
+            s.off = false;
+            s.without.push(Island::Disk);
+        });
+        assert_eq!(bar.initial_drive(), None);
+        for hide in [Hide::Covered, Hide::Always] {
+            bar.hide = hide;
+            assert_eq!(bar.initial_drive(), Some("D"));
+        }
+        bar.disk = DiskShows::Activity;
+        assert_eq!(bar.initial_drive(), None);
+        bar.disk = DiskShows::Free;
+        bar.put(Island::Disk, None);
+        assert_eq!(bar.initial_drive(), None);
     }
     #[test]
     fn a_drive_that_is_gone_can_come_back() {

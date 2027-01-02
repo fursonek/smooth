@@ -3,6 +3,7 @@ use crate::counters::Counters;
 use crate::gpu::Cards;
 pub use crate::gpu::Gpu;
 use crate::util::{process_path, text};
+use smooth_core::config::Bar;
 use smooth_core::flow::{Count, Flow};
 use smooth_core::stats::{entries, Entry, Sample};
 pub use smooth_core::stats::{By, Instance, Process};
@@ -120,6 +121,13 @@ impl Utility {
 }
 
 impl Sampler {
+    /// Read just the selected drive before the first reveal. Seed the same
+    /// cache used by regular samples so a CPU-only sample keeps this reading.
+    pub fn initial_disks(&mut self, wanted: &str) -> Vec<Disk> {
+        self.disks = select_disks(drive_letters().collect(), wanted, |l| if drive_type(l) == FIXED { disk(l) } else { None });
+        self.disks.clone()
+    }
+
     pub fn sample(&mut self, ask: &Ask) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
@@ -335,18 +343,33 @@ fn drive_times(n: u32) -> Option<(i64, i64)> {
 
 /// What Windows calls a disk that stays where it is.
 pub(crate) const FIXED: u32 = 3;
+fn drive_letters() -> impl Iterator<Item = char> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u32).filter(move |i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char)
+}
+fn drive_type(letter: char) -> u32 {
+    unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) }
+}
 /// All letters in use, and what Windows takes each for.
 pub(crate) fn letters() -> Vec<(char, u32)> {
-    let mask = unsafe { GetLogicalDrives() };
-    let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
-    letters.map(|l| (l, unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) })).collect()
+    drive_letters().map(|l| (l, drive_type(l))).collect()
 }
 /// The letters of the disks that are built in, or behave like it.
 pub(crate) fn fixed() -> Vec<char> {
-    letters().into_iter().filter(|l| l.1 == FIXED).map(|l| l.0).collect()
+    drive_letters().filter(|&l| drive_type(l) == FIXED).collect()
 }
 pub fn disks() -> Vec<Disk> {
     fixed().into_iter().filter_map(disk).collect()
+}
+fn select_disks(mut letters: Vec<char>, wanted: &str, read: impl FnMut(char) -> Option<Disk>) -> Vec<Disk> {
+    if wanted == Bar::ALL_DRIVES {
+        return letters.into_iter().filter_map(read).collect();
+    }
+    // The selected drive first, then the usual first readable drive if it is gone.
+    if let Some(at) = letters.iter().position(|&l| wanted.len() == 1 && wanted.starts_with(l)) {
+        letters[..=at].rotate_right(1);
+    }
+    letters.into_iter().find_map(read).into_iter().collect()
 }
 pub(crate) fn disk(letter: char) -> Option<Disk> {
     unsafe {
@@ -362,6 +385,31 @@ pub(crate) fn disk(letter: char) -> Option<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_space_read_skips_unrelated_drives_and_preserves_fallback_order() {
+        let scan = |wanted: &str, unavailable: &str| {
+            let mut reads = String::new();
+            let result = select_disks(vec!['C', 'D', 'E'], wanted, |letter| {
+                reads.push(letter);
+                (!unavailable.contains(letter)).then(|| Disk { letter, ..Default::default() })
+            });
+            (reads, result.iter().map(|d| d.letter).collect::<String>())
+        };
+        for (selection, unavailable, reads, shown) in [
+            ("", "", "C", "C"),
+            ("D", "", "D", "D"),
+            // A missing choice and a drive that is present but unreadable.
+            ("E", "E", "EC", "C"),
+            ("Z", "C", "CD", "D"),
+            ("Data", "", "C", "C"),
+            (Bar::ALL_DRIVES, "", "CDE", "CDE"),
+            (Bar::ALL_DRIVES, "D", "CDE", "CE"),
+            ("", "CDE", "CDE", ""),
+        ] {
+            assert_eq!(scan(selection, unavailable), (reads.into(), shown.into()));
+        }
+    }
+
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);
