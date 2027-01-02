@@ -15,14 +15,18 @@ const MARGIN: f32 = 8.0;
 fn air(st: &State) -> f32 {
     st.cfg.bar.distance.min(4.0)
 }
+/// How far from the edge the islands at rest reach, with the pill and its neighbours on one line.
+pub fn bar_depth(st: &State) -> f32 {
+    st.cfg.bar.distance + (bar::PILL_H + bar::pill_h(st)) / 2.0
+}
 /// How deep the strip is that is kept free for the bar.
 pub fn strip(st: &State) -> f32 {
-    st.cfg.bar.distance + bar::pill_h(st) + air(st)
+    bar_depth(st) + air(st)
 }
 /// How far an island stays from the edge, across it. A smaller island is centred in the strip of the pill.
 pub fn edge_gap(st: &State, i: Island) -> f32 {
     let rest = if i == Island::Pill { bar::pill_h(st) } else { bar::H };
-    st.cfg.bar.distance + (bar::pill_h(st) - rest) / 2.0
+    st.cfg.bar.distance + (bar::PILL_H - rest) / 2.0
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -135,7 +139,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
         Some((_, r)) => {
             let most = (edge.turn(screen).0 - margin - len).max(margin);
             let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(margin, most);
-            *r = edge.place(screen, Seat { at, len, off: margin, deep });
+            *r = edge.place(screen, Seat { at, len, off: edge_gap(st, Island::Pill), deep });
         }
         None if tells_beside(st, ctx.monitor) => all.push((Island::Pill, edge.place(screen, Seat { at: alone(st, ctx, len), len, off: strip(st), deep }))),
         None => {}
@@ -234,7 +238,7 @@ fn popover_at(st: &State, ctx: Ctx, from: (f32, f32), size: (f32, f32)) -> Rect 
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let (from, (len, deep)) = (edge.seat(screen, from), edge.turn(s));
-    let off = from.far().max(st.cfg.bar.distance + bar::pill_h(st) - 3.0) + gap;
+    let off = from.far().max(bar_depth(st) - 3.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
@@ -454,21 +458,37 @@ mod tests {
         }
     }
     #[test]
-    fn the_pill_is_in_one_line_with_the_others_and_as_high_if_wanted() {
+    fn the_pill_keeps_the_row_in_one_line_when_it_gets_lower() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        let ways = [(false, AtRest::Greeting), (false, AtRest::Dot), (true, AtRest::Greeting), (true, AtRest::Dot)];
         for edge in Edge::ALL.iter().copied() {
             st.cfg.bar.edge = edge;
-            for (level, at_rest) in ways {
-                (st.cfg.pill.level, st.cfg.pill.at_rest) = (level, at_rest);
-                let seats: Vec<_> = islands(&st, &sh, &mut ctx, None).into_iter().map(|(i, r)| (i, edge.seat((1920.0, 1080.0), r))).collect();
-                let pill = seats.iter().find(|s| s.0 == Island::Pill).unwrap().1;
-                assert_eq!((pill.off, pill.deep == bar::H), (st.cfg.bar.distance, level), "{edge:?} {at_rest:?}");
+            for at_rest in [AtRest::Greeting, AtRest::Dot] {
+                st.cfg.pill.at_rest = at_rest;
+                let mut place = |st: &mut State| -> Vec<_> {
+                    islands(st, &sh, &mut ctx, None).into_iter().map(|(i, r)| (i, edge.seat((1920.0, 1080.0), r))).collect()
+                };
+                st.cfg.pill.level = false;
+                let low = place(&mut st);
+                st.cfg.pill.level = true;
+                let high = place(&mut st);
+                let pill = |seats: &[(Island, Seat)]| seats.iter().find(|s| s.0 == Island::Pill).unwrap().1;
+                assert_eq!((pill(&low).off, pill(&low).deep), (st.cfg.bar.distance, bar::PILL_H), "{edge:?} {at_rest:?}");
+                assert_eq!((pill(&high).off, pill(&high).deep), (st.cfg.bar.distance + 3.0, bar::H), "{edge:?} {at_rest:?}");
+                // Everyone stays centred on the same line, and the other islands keep their distance from the edge.
                 let across = |s: Seat| s.off + s.deep / 2.0;
-                assert!(seats.iter().all(|(i, s)| across(*s) == across(pill) && (*i == Island::Pill || s.deep == bar::H)), "{edge:?} {level}: {seats:?}");
+                for seats in [&low, &high] {
+                    let line = across(pill(seats));
+                    assert!(seats.iter().all(|(i, s)| across(*s) == line && (*i == Island::Pill || s.deep == bar::H)), "{edge:?}: {seats:?}");
+                }
+                for (i, before) in &low {
+                    let after = high.iter().find(|p| p.0 == *i).unwrap().1;
+                    if *i != Island::Pill {
+                        assert_eq!(after.off, before.off, "{edge:?} {at_rest:?} {i:?}");
+                    }
+                }
                 // A bar that is less deep takes less from the windows.
-                assert_eq!(strip(&st), pill.far() + 4.0);
+                assert_eq!(strip(&st), pill(&high).far() + 4.0);
             }
         }
     }
