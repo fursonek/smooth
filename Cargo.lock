@@ -9,6 +9,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "crossbeam-channel"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -41,6 +56,12 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "log"
+version = "0.4.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "memchr"
@@ -131,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-compose"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "smooth-motion",
  "smooth-shapes",
@@ -142,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "miniz_oxide",
  "serde",
@@ -152,12 +173,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-hyperglass"
+version = "0.7.2"
+dependencies = [
+ "crossbeam-channel",
+ "log",
+ "windows",
+ "windows-collections",
+ "windows-core",
+]
+
+[[package]]
 name = "smooth-motion"
-version = "0.7.1"
+version = "0.7.2"
 
 [[package]]
 name = "smooth-platform"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "smooth-core",
  "windows",
@@ -168,18 +200,20 @@ dependencies = [
 
 [[package]]
 name = "smooth-shapes"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "smooth-shell"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
+ "log",
  "serde_json",
  "smooth-compose",
  "smooth-core",
+ "smooth-hyperglass",
  "smooth-motion",
  "smooth-platform",
  "windows",
