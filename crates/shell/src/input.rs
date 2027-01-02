@@ -958,6 +958,10 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
+            Slide::Line { out } => {
+                let (most, out) = (Bar::LINES[((Bar::LINES.len() - 1) as f32 * v).round() as usize], *out);
+                self.set(|c| *(if out { &mut c.bar.most_up } else { &mut c.bar.most_down }) = most);
+            }
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),

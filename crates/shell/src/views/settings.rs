@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
+use smooth_core::i18n::{capital, english, pair, percent, plural, tr, weekday_alone};
 use smooth_core::release::Version;
 use smooth_core::search::mentions;
 use smooth_core::stash::Stash;
@@ -233,10 +233,14 @@ impl List<'_, '_, '_> {
     }
     /// A slider with the number it stands for.
     fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
-        let Some(q) = self.row(title, "", 250.0) else { return };
-        self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
+        self.amount_in(title, label, 58.0, at, slide);
+    }
+    /// The same with that much room for the number, so that the slider stays where it is.
+    fn amount_in(&mut self, title: &str, label: &str, widest: f32, at: f32, slide: Slide) {
+        let Some(q) = self.row(title, "", 192.0 + widest) else { return };
+        self.ui.slider(rect(q.right() - widest - 140.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
         let color = self.ui.c.text;
-        self.ui.right(label, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+        self.ui.right(label, rect(q.right() - widest, q.y, widest, q.h), 12.5, 400, color);
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
@@ -387,6 +391,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.meters",
             "bar.forms",
             "bar.together",
+            "bar.busier",
+            "bar.most_down",
+            "bar.most_up",
             "bar.disk",
             "bar.drive",
             "bar.adapter",
@@ -812,6 +819,18 @@ fn islands(l: &mut List) {
         }
         if i.meter() && now.is_some() {
             l.choose(tr("How should it look?"), "", &forms(cfg, Some(i)));
+        }
+        if i == Island::Network && now.is_some() {
+            l.toggle(tr("Only the busier direction"), "", cfg.bar.busier, |c| c.bar.busier ^= true);
+            if cfg.bar.form(i) == Meters::Ring || cfg.bar.busier && cfg.bar.form(i) == Meters::Compact && !cfg.bar.edge.upright() {
+                // With it a full ring means something. Without, it is the fastest so far.
+                let says = |most: u16| if most == 0 { tr("Automatic").to_string() } else { format!("{most} {}", tr("Mbps")) };
+                let widest = Bar::LINES.iter().map(|n| l.ui.p.measure(&says(*n), 12.5, 400)).fold(0.0, f32::max) + 2.0;
+                for (way, most, out) in [(tr("Download"), cfg.bar.most_down, false), (tr("Upload"), cfg.bar.most_up, true)] {
+                    let at = Bar::LINES.iter().rposition(|n| *n <= most).unwrap_or(0) as f32 / (Bar::LINES.len() - 1) as f32;
+                    l.amount_in(&pair(tr("Maximum speed"), way), &says(most), widest, at, Slide::Line { out });
+                }
+            }
         }
         if i == Island::Cpu && now.is_some() && cfg.bar.zone(Island::Memory).is_some() {
             l.toggle(tr("Processor and memory together"), "", cfg.bar.together, |c| c.bar.together ^= true);

@@ -199,6 +199,10 @@ pub enum Slide {
     IconSize,
     Growth,
     Recent,
+    /// What the connection can do, for what comes in or for what goes out.
+    Line {
+        out: bool,
+    },
     Distance,
     Size,
 }
@@ -690,7 +694,7 @@ pub struct State {
     /// The load of the graphics card that is shown.
     pub gpu: smooth_core::gpu::Past,
     pub traffic: VecDeque<(f32, f32)>,
-    pub fastest: smooth_core::stats::Fastest,
+    pub line: smooth_core::stats::Line,
     /// Those to choose from, as they were when somebody last wanted to.
     pub adapters: Vec<os::stats::Adapter>,
     pub top: Vec<os::stats::Process>,
@@ -906,7 +910,7 @@ impl State {
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),
-            fastest: Default::default(),
+            line: Default::default(),
             adapters: vec![],
             top: vec![],
             notes: vec![],

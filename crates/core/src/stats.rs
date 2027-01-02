@@ -191,23 +191,32 @@ pub fn may_end(p: &Process, windows: &str, own: &str) -> bool {
     exe.contains('\\') && !desktop && !name(&exe).eq_ignore_ascii_case(name(own)) && (p.window || !exe.starts_with(&windows))
 }
 
-/// How much of a connection is in use. What it can do is not known, as the speed Windows tells is that of the cable or the Wi-Fi.
-/// So the fastest it has been so far counts as all of it.
+/// The connection to the internet. Windows only tells the speed of the cable or the Wi-Fi. So unless somebody says what it can do,
+/// the fastest it has been so far counts as all of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Fastest {
+pub struct Line {
+    /// The fastest, in bytes a second.
     down: f64,
     up: f64,
+    out: bool,
 }
-impl Fastest {
-    /// Bytes in a second. Less than this is not much for anybody, or the first page would already be a full ring.
-    const LEAST: Fastest = Fastest { down: 2e6, up: 5e5 };
+impl Line {
+    /// Less than this is not much for anybody, or the first page would already be a full ring.
+    const LEAST: (f64, f64) = (2e6, 5e5);
     pub fn saw(&mut self, down: f64, up: f64) {
         (self.down, self.up) = (self.down.max(down), self.up.max(up));
+        // Two that are about the same would take turns all the time.
+        let (one, other) = if self.out { (up, down) } else { (down, up) };
+        self.out ^= other > 1024.0 && other > one * 1.5;
     }
-    /// 0-1, of what comes in and of what goes out.
-    pub fn share(&self, down: f64, up: f64) -> (f32, f32) {
-        let of = |v: f64, most: f64, least: f64| (v / most.max(least)).clamp(0.0, 1.0) as f32;
-        (of(down, self.down, Self::LEAST.down), of(up, self.up, Self::LEAST.up))
+    /// Whether more goes out than comes in.
+    pub fn out(&self) -> bool {
+        self.out
+    }
+    /// 0-1, of what comes in and of what goes out. `most`: what it can do, in megabits a second, or 0.
+    pub fn share(&self, down: f64, up: f64, most: (u16, u16)) -> (f32, f32) {
+        let of = |v: f64, most: u16, fastest: f64| (v / if most > 0 { f64::from(most) * 125_000.0 } else { fastest }).clamp(0.0, 1.0) as f32;
+        (of(down, most.0, self.down.max(Self::LEAST.0)), of(up, most.1, self.up.max(Self::LEAST.1)))
     }
 }
 
@@ -228,12 +237,24 @@ mod tests {
     }
 
     #[test]
-    fn a_connection_is_measured_by_its_fastest_moment() {
-        let mut f = Fastest::default();
-        assert_eq!(f.share(1e6, 0.0), (0.5, 0.0), "before there was anything to compare with");
-        f.saw(1e7, 1e6);
-        f.saw(3e6, 2e6);
-        assert_eq!((f.share(5e6, 1e6), f.share(9e9, 9e9)), ((0.5, 0.5), (1.0, 1.0)));
+    fn a_connection_is_measured_by_what_it_can_do() {
+        let (mut l, unknown) = (Line::default(), (0, 0));
+        assert_eq!(l.share(1e6, 0.0, unknown), (0.5, 0.0), "before there was anything to compare with");
+        l.saw(1e7, 1e6);
+        l.saw(3e6, 2e6);
+        assert_eq!((l.share(5e6, 1e6, unknown), l.share(9e9, 9e9, unknown)), ((0.5, 0.5), (1.0, 1.0)));
+        assert_eq!(l.share(1.25e6, 1.25e6, (100, 20)), (0.1, 0.5), "as it was sold");
+    }
+    #[test]
+    fn the_busier_direction_does_not_flicker() {
+        let mut l = Line::default();
+        let mut saw = |down, up| {
+            l.saw(down, up);
+            l.out()
+        };
+        assert!(!saw(0.0, 900.0), "next to nothing is no reason");
+        assert!(!saw(1e6, 1.2e6) && saw(1e6, 1.6e6), "only when it is clearly more");
+        assert!(saw(1.7e6, 1.6e6) && saw(0.0, 0.0) && !saw(5e6, 1e5));
     }
     #[test]
     fn helpers_and_their_helpers_count_to_the_app() {

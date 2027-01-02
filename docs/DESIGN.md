@@ -587,7 +587,8 @@ Windows, unless it has a window.
 How much a meter says is one choice for all of them (`bar.meters`), and each can differ from it (`bar.forms`, asked through `Bar::form`). The processor
 and the memory can share the processor's island (`State::joined`). The memory is a spot of its own in there, and its panel grows out of that island.
 
-Nobody knows how fast a connection can be, so its rings are full at the fastest it has been since Smooth began (`core/stats.rs`, `Fastest`).
+Windows does not know what a connection can do, only how fast the cable or the Wi-Fi is. So its rings are full at what somebody said it can do, or at the
+fastest it has been since Smooth began (`core/stats.rs`, `Line`). The busier direction changes only when the other one is clearly more.
 
 ## Uninstalling
 

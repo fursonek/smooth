@@ -534,6 +534,11 @@ pub struct Bar {
     pub adapter: String,
     /// Speeds as those who sell connections tell them, in bits.
     pub bits: bool,
+    /// Only what comes in or only what goes out, whichever is more.
+    pub busier: bool,
+    /// What the connection can do, in megabits a second. 0: the fastest it has been.
+    pub most_down: u16,
+    pub most_up: u16,
     pub desktops: Desks,
     pub scrolling: Scrolling,
     pub gpu: GpuShows,
@@ -854,6 +859,8 @@ impl Bar {
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
+    /// Connections as they are sold, in megabits a second. 0 is for one that nobody has told.
+    pub const LINES: [u16; 17] = [0, 2, 5, 10, 16, 25, 50, 75, 100, 150, 200, 250, 300, 500, 750, 1000, 2500];
 
     /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
     /// are so high that hardly an island would keep its place.
@@ -1195,6 +1202,9 @@ impl Default for Bar {
             drive: String::new(),
             adapter: String::new(),
             bits: false,
+            busier: false,
+            most_down: 0,
+            most_up: 0,
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
             gpu: GpuShows::Load,

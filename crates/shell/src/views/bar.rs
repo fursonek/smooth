@@ -330,6 +330,10 @@ pub fn speed(bar: &Bar, v: f64) -> String {
     let v = if v >= 100.0 || unit == tr("Kbps") { format!("{v:.0}") } else { tenths(v) };
     format!("{v} {unit}")
 }
+/// How much of the connection is in use, by what comes in and by what goes out.
+fn shares(st: &State) -> (f32, f32) {
+    st.line.share(st.stats.down, st.stats.up, (st.cfg.bar.most_down, st.cfg.bar.most_up))
+}
 /// One that is as wide as they usually get, so that the island does not change its size all the time.
 fn wide_speed(bar: &Bar) -> String {
     speed(bar, if bar.bits { 11.1e6 } else { 93.1e6 })
@@ -758,7 +762,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Meters::Ring => (8.0, 8.0),
         _ if down => (8.0, 9.0),
         Meters::Full => (10.0, 14.0),
-        Meters::Compact if i != Island::Network => (8.0, 11.0),
+        Meters::Compact if i != Island::Network || st.cfg.bar.busier => (8.0, 11.0),
         _ => (12.0, 12.0),
     };
     let (before, mut after) = room(i, form);
@@ -821,14 +825,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         // What comes in, and what goes out.
         Island::Network if form == Meters::Ring => {
-            let (down, up) = st.fastest.share(st.stats.down, st.stats.up);
-            gauge(f, down, g::IN);
-            f.gap(6.0);
-            gauge(f, up, g::OUT);
+            let (down, up) = shares(st);
+            match (st.cfg.bar.busier, st.line.out()) {
+                (true, true) => gauge(f, up, g::OUT),
+                (true, false) => gauge(f, down, g::IN),
+                _ => {
+                    gauge(f, down, g::IN);
+                    f.gap(6.0);
+                    gauge(f, up, g::OUT);
+                }
+            }
         }
         // The unit has a line of its own.
         Island::Network if f.down => {
-            for (way, v) in [('↑', st.stats.up), ('↓', st.stats.down)] {
+            for (way, v) in [('↑', st.stats.up), ('↓', st.stats.down)].into_iter().filter(|(way, _)| !st.cfg.bar.busier || (*way == '↑') == st.line.out()) {
                 let says = speed(&st.cfg.bar, v);
                 let (n, unit) = says.rsplit_once(' ').unwrap_or((&says, ""));
                 let w = f.wide(n, 12.0, 600).ceil() + 1.0;
@@ -840,6 +850,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
                 f.text(unit, 10.0, 400, c.dim);
             }
+        }
+        // Whatever is more, with how much of the connection that is.
+        Island::Network if st.cfg.bar.busier => {
+            let ((down, up), out) = (shares(st), st.line.out());
+            let (v, share, sign, arrow) = if out { (st.stats.up, up, g::OUT, "↑") } else { (st.stats.down, down, g::IN, "↓") };
+            if form == Meters::Compact {
+                gauge(f, share, sign);
+                f.step(6.0);
+            } else {
+                f.text(arrow, 13.0, 600, c.accent);
+                f.gap(4.0);
+            }
+            f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
         }
         // One above the other, and the one that comes in at the bottom.
         Island::Network if form != Meters::Full => {
@@ -1965,6 +1988,24 @@ mod tests {
                 assert!(compact < full || *shows == GpuShows::Temperature && i == Island::Gpu, "{i:?} {compact} {full}");
                 assert!(number < compact || i == Island::Network, "{i:?} {number} {compact}");
             }
+        }
+    }
+
+    #[test]
+    fn the_network_can_tell_only_what_is_more() {
+        use super::*;
+        let (sh, ctx) = (smooth_compose::Gfx::fonts().unwrap(), crate::ui::tests::screen(1080.0));
+        let mut st = State::new(Default::default(), plain());
+        for (form, edge) in Meters::ALL.iter().flat_map(|f| [(*f, Edge::Bottom), (*f, Edge::Left)]) {
+            (st.cfg.bar.meters, st.cfg.bar.edge) = (form, edge);
+            let mut long = |busier| {
+                st.cfg.bar.busier = busier;
+                edge.turn(size(&st, &sh, ctx, Island::Network)).0
+            };
+            let (one, both) = (long(true), long(false));
+            // Where the two lie one above the other, one of them takes no less room along the bar.
+            let stacked = edge == Edge::Bottom && matches!(form, Meters::Compact | Meters::Number);
+            assert!(one < both || stacked, "{form:?} {edge:?} {one} {both}");
         }
     }
 

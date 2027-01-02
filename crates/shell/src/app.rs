@@ -1887,7 +1887,7 @@ impl App {
                 let was = views::bar::meters(st);
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
-                st.fastest.saw(s.down, s.up);
+                st.line.saw(s.down, s.up);
                 st.gpu.next(s.gpus.iter().map(|g| (g.id, g.load)), 60);
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
@@ -3847,7 +3847,7 @@ impl App {
         }
         if was.bar.adapter != now.bar.adapter {
             self.st.traffic.clear();
-            self.st.fastest = Default::default();
+            self.st.line = Default::default();
             self.later(Tick::Stats, 0);
         }
         let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu, c.bar.card.clone()));
