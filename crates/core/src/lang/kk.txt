@@ -659,6 +659,7 @@ Keys for the music = Музыка түймелері
 Previous, pause and next while you point at the pill = Капсуланы меңзегенде алдыңғы, кідірту және келесі
 How far the song is = Әннің барысы
 A thin line at the bottom of the pill = Капсула астындағы жіңішке сызық
+Fill the pill background = Капсуланың фонын толтыру
 The player on its own = Тек ойнатқыш
 A click on the music opens only the player instead of all of Home = Музыканы басқанда бүкіл басты бет емес, тек ойнатқыш ашылады
 Lyrics = Ән мәтіні

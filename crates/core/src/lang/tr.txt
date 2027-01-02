@@ -659,6 +659,7 @@ Keys for the music = Müzik düğmeleri
 Previous, pause and next while you point at the pill = Kapsülün üzerine gelince önceki, duraklat ve sonraki
 How far the song is = Şarkının neresinde
 A thin line at the bottom of the pill = Kapsülün altında ince bir çizgi
+Fill the pill background = Hapın arka planını doldur
 The player on its own = Yalnızca oynatıcı
 A click on the music opens only the player instead of all of Home = Müziğe tıklayınca ana panelin tamamı yerine yalnızca oynatıcı açılır
 Lyrics = Şarkı sözleri

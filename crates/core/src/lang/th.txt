@@ -659,6 +659,7 @@ Keys for the music = ปุ่มควบคุมเพลง
 Previous, pause and next while you point at the pill = ก่อนหน้า หยุดชั่วคราว และถัดไป เมื่อชี้ที่ Pill
 How far the song is = เพลงเล่นไปถึงไหนแล้ว
 A thin line at the bottom of the pill = เส้นบาง ๆ ที่ด้านล่างของ Pill
+Fill the pill background = เติมพื้นหลังของแคปซูล
 The player on its own = เครื่องเล่นอย่างเดียว
 A click on the music opens only the player instead of all of Home = คลิกที่เพลงแล้วเปิดเฉพาะเครื่องเล่น ไม่เปิดหน้าหลักทั้งหมด
 Lyrics = เนื้อเพลง

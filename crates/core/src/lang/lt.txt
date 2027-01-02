@@ -660,6 +660,7 @@ Keys for the music = Muzikos mygtukai
 Previous, pause and next while you point at the pill = Ankstesnė, pauzė ir kita, kol žymeklis ant kapsulės
 How far the song is = Kiek dainos jau praėjo
 A thin line at the bottom of the pill = Plona linija apatiniame kapsulės krašte
+Fill the pill background = Užpildyti kapsulės foną
 The player on its own = Tik grotuvas
 A click on the music opens only the player instead of all of Home = Spustelėjus muziką atidaromas tik grotuvas, o ne visas pradžios skydelis
 Lyrics = Dainos žodžiai

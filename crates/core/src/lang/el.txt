@@ -658,6 +658,7 @@ Keys for the music = Κουμπιά για τη μουσική
 Previous, pause and next while you point at the pill = Προηγούμενο, παύση και επόμενο όσο δείχνεις την κάψουλα
 How far the song is = Πρόοδος του τραγουδιού
 A thin line at the bottom of the pill = Μια λεπτή γραμμή στο κάτω μέρος της κάψουλας
+Fill the pill background = Γέμισμα του φόντου της κάψουλας
 The player on its own = Μόνο το πρόγραμμα αναπαραγωγής
 A click on the music opens only the player instead of all of Home = Ένα κλικ στη μουσική ανοίγει μόνο αυτό και όχι ολόκληρο τον αρχικό πίνακα
 Lyrics = Στίχοι

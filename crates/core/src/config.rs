@@ -902,8 +902,10 @@ pub struct PillCfg {
     pub quiet: Vec<String>,
     /// Keys for the music while it is pointed at.
     pub keys: bool,
-    /// A line that shows how far the song is.
+    /// Shows how far the song is.
     pub progress: bool,
+    /// Fill the played part of the pill instead of drawing a line.
+    pub progress_background: bool,
     /// A click on the music opens the player alone, not all of Home.
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
@@ -1220,9 +1222,27 @@ impl Default for Status {
         }
     }
 }
+impl PillCfg {
+    /// A contrast palette keeps the existing line, so the background does not compete with text.
+    pub fn fills_progress(&self, contrast: bool) -> bool {
+        self.progress && self.progress_background && !contrast
+    }
+}
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            progress_background: false,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {
@@ -1511,6 +1531,25 @@ mod tests {
         assert_eq!(new, Config { look: Look { tint: Look::default().tint, ..c.look.clone() }, bar: Bar { hide: Bar::default().hide, ..c.bar.clone() }, ..c.clone() });
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
         assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
+    }
+    #[test]
+    fn background_progress_setting_is_optional_and_round_trips() {
+        let old = Config::parse("[pill]\nprogress = true\n");
+        assert!(old.pill.progress);
+        assert!(!old.pill.fills_progress(false));
+        assert!(!Config::default().pill.fills_progress(false));
+        let chosen = Config::parse("[pill]\nprogress = true\nprogress_background = true\n");
+        assert!(chosen.text().unwrap().contains("progress_background = true"));
+        assert_eq!(Config::parse(&chosen.text().unwrap()), chosen);
+        assert!(chosen.pill.fills_progress(false));
+        assert!(!chosen.pill.fills_progress(true));
+        let disabled = chosen.with("pill.progress = false").unwrap();
+        assert!(disabled.pill.progress_background);
+        assert!(!disabled.pill.fills_progress(false));
+        let reset = chosen.reset(&["pill.progress_background"]);
+        assert!(reset.pill.progress);
+        assert!(!reset.pill.fills_progress(false));
+        assert!(reset.text().unwrap().contains("progress_background = false"));
     }
     #[test]
     fn timers_of_ones_own_stay_sensible() {

@@ -1183,6 +1183,17 @@ pub fn music_color(st: &State) -> Color {
     st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && st.pal.edge.is_none()).unwrap_or(st.pal.accent)
 }
 
+/// A translucent tint behind the cover and words, clipped to the played part but drawn in the
+/// pill's full shape so only the outer corners are rounded.
+fn music_background(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, upright: bool) {
+    let area = ui.p.area();
+    let Some(played) = smooth_core::layout::played_area(area, t.now(), t.duration, upright) else { return };
+    let radius = super::radius(st, &What::Island(Island::Pill), (area.w, area.h));
+    ui.p.clip(ui.fixed(played, area));
+    ui.p.fill(area, radius, music_color(st).alpha(0.18));
+    ui.p.unclip();
+}
+
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
@@ -1318,7 +1329,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            if st.cfg.pill.progress && t.duration > 0.0 {
+            if st.cfg.pill.fills_progress(c.edge.is_some()) {
+                f.add(0.0, |ui, _| music_background(ui, st, t, false));
+            } else if st.cfg.pill.progress && t.duration > 0.0 {
                 f.add(0.0, |ui, _| {
                     // Along the straight part of the edge.
                     let a = ui.p.area();
@@ -1578,6 +1591,10 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
+            let background = st.cfg.pill.fills_progress(c.edge.is_some());
+            if background {
+                f.add(0.0, |ui, _| music_background(ui, st, t, true));
+            }
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
@@ -1586,7 +1603,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
-            if st.cfg.pill.progress && t.duration > 0.0 {
+            if !background && st.cfg.pill.progress && t.duration > 0.0 {
                 f.gap(5.0);
                 f.add(2.0, |ui, r| {
                     let r = r.center(26.0, 2.0);

@@ -661,6 +661,7 @@ Keys for the music = Gumbi za glazbu
 Previous, pause and next while you point at the pill = Prethodno, pauza i sljedeće, dok pokazuješ na kapsulu
 How far the song is = Dokle je stigla pjesma
 A thin line at the bottom of the pill = Tanka crta na donjem rubu kapsule
+Fill the pill background = Ispuni pozadinu kapsule
 The player on its own = Samo reproduktor
 A click on the music opens only the player instead of all of Home = Klik na glazbu otvara samo reproduktor umjesto cijele početne ploče
 Lyrics = Tekst pjesme

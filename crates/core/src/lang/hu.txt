@@ -656,6 +656,7 @@ Keys for the music = Gombok a zenéhez
 Previous, pause and next while you point at the pill = Előző, szünet és következő, amíg a pirulára mutatsz
 How far the song is = Hol tart a dal
 A thin line at the bottom of the pill = Vékony vonal a pirula alján
+Fill the pill background = A kapszula hátterének kitöltése
 The player on its own = Csak a lejátszó
 A click on the music opens only the player instead of all of Home = A zenére kattintva csak a lejátszó nyílik meg, nem az egész kezdőpanel
 Lyrics = Dalszöveg

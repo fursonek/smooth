@@ -662,6 +662,7 @@ Keys for the music = Nút điều khiển nhạc
 Previous, pause and next while you point at the pill = Trước, tạm dừng và tiếp theo khi trỏ vào nút trung tâm
 How far the song is = Tiến độ bài hát
 A thin line at the bottom of the pill = Một đường mảnh ở cuối nút trung tâm
+Fill the pill background = Tô nền nút trung tâm
 The player on its own = Chỉ trình phát
 A click on the music opens only the player instead of all of Home = Nhấp vào nhạc chỉ mở trình phát thay vì cả bảng chính
 Lyrics = Lời bài hát

@@ -658,6 +658,7 @@ Keys for the music = Knappar för musiken
 Previous, pause and next while you point at the pill = Föregående, paus och nästa när du pekar på kapseln
 How far the song is = Hur långt låten har kommit
 A thin line at the bottom of the pill = En tunn linje längst ned i kapseln
+Fill the pill background = Fyll pillrets bakgrund
 The player on its own = Bara spelaren
 A click on the music opens only the player instead of all of Home = Ett klick på musiken öppnar bara spelaren i stället för hela hempanelen
 Lyrics = Låttext

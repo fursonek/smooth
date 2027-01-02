@@ -664,6 +664,7 @@ Keys for the music = کلیدهای موسیقی
 Previous, pause and next while you point at the pill = قبلی، مکث و بعدی هنگام اشاره به کپسول
 How far the song is = میزان پیشرفت آهنگ
 A thin line at the bottom of the pill = خطی نازک در پایین کپسول
+Fill the pill background = پر کردن پس‌زمینهٔ کپسول
 The player on its own = پخش‌کننده به‌تنهایی
 A click on the music opens only the player instead of all of Home = کلیک روی موسیقی به‌جای کل پنل اصلی فقط پخش‌کننده را باز می‌کند
 Lyrics = متن آهنگ

@@ -658,6 +658,7 @@ Keys for the music = Muusikanupud
 Previous, pause and next while you point at the pill = Eelmine, paus ja järgmine, kui osutad kapslile
 How far the song is = Kui kaugel lugu on
 A thin line at the bottom of the pill = Peenike joon kapsli alumises servas
+Fill the pill background = Täida kapsli taust
 The player on its own = Ainult pleier
 A click on the music opens only the player instead of all of Home = Klõps muusikal avab ainult pleieri, mitte terve avapaneeli
 Lyrics = Laulusõnad

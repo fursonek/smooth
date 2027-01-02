@@ -660,6 +660,7 @@ Keys for the music = Mūzikas pogas
 Previous, pause and next while you point at the pill = Iepriekšējā, pauze un nākamā, kamēr rādi uz kapsulu
 How far the song is = Cik tālu ir dziesma
 A thin line at the bottom of the pill = Tieva līnija kapsulas apakšmalā
+Fill the pill background = Aizpildīt kapsulas fonu
 The player on its own = Tikai atskaņotājs
 A click on the music opens only the player instead of all of Home = Klikšķis uz mūzikas atver tikai atskaņotāju, nevis visu sākuma paneli
 Lyrics = Dziesmas vārdi

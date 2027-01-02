@@ -658,6 +658,7 @@ Keys for the music = 音楽のボタン
 Previous, pause and next while you point at the pill = ピルにカーソルを合わせると、前へ・一時停止・次へを表示します
 How far the song is = 曲の再生位置
 A thin line at the bottom of the pill = ピルの下に細い線で表示します
+Fill the pill background = ピルの背景を塗りつぶす
 The player on its own = プレーヤーだけ開く
 A click on the music opens only the player instead of all of Home = 音楽をクリックすると、ホーム全体ではなくプレーヤーだけを開きます
 Lyrics = 歌詞

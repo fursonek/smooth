@@ -657,6 +657,7 @@ Keys for the music = 음악 버튼
 Previous, pause and next while you point at the pill = 캡슐을 가리키면 이전, 일시 정지, 다음 버튼이 나타납니다
 How far the song is = 노래 진행 상황
 A thin line at the bottom of the pill = 캡슐 아래쪽에 가는 선으로 표시합니다
+Fill the pill background = 필 배경 채우기
 The player on its own = 플레이어만 열기
 A click on the music opens only the player instead of all of Home = 음악을 클릭하면 홈 패널 전체 대신 플레이어만 열립니다
 Lyrics = 가사

@@ -659,6 +659,7 @@ Keys for the music = Pulsanti per la musica
 Previous, pause and next while you point at the pill = Precedente, pausa e successivo quando punti la pillola
 How far the song is = Avanzamento del brano
 A thin line at the bottom of the pill = Una linea sottile in fondo alla pillola
+Fill the pill background = Riempi lo sfondo della capsula
 The player on its own = Solo il lettore
 A click on the music opens only the player instead of all of Home = Un clic sulla musica apre solo il lettore invece di tutta la Home
 Lyrics = Testo

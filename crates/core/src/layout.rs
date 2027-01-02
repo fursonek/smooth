@@ -77,6 +77,15 @@ pub fn bar_hit<T>(local: Option<(f32, f32)>, projected: impl FnOnce() -> Option<
     projected().map(|(x, y)| hit(x, y))
 }
 
+/// The played part of a music pill: left to right when lying down and top to bottom when upright.
+pub fn played_area(area: Rect, position: f64, duration: f64, upright: bool) -> Option<Rect> {
+    if !position.is_finite() || !duration.is_finite() || position <= 0.0 || duration <= 0.0 || area.w <= 0.0 || area.h <= 0.0 {
+        return None;
+    }
+    let fraction = (position / duration).min(1.0) as f32;
+    Some(if upright { rect(area.x, area.y, area.w, area.h * fraction) } else { rect(area.x, area.y, area.w * fraction, area.h) })
+}
+
 /// Left, top, right and bottom, in pixels.
 pub type Sides = [i32; 4];
 
@@ -287,6 +296,20 @@ pub fn above_keyboard(screen: (i32, i32, i32, i32), keyboard: (i32, i32, i32, i3
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn played_area_covers_only_the_elapsed_part() {
+        let horizontal = rect(5.0, 10.0, 240.0, 46.0);
+        let vertical = rect(5.0, 10.0, 46.0, 80.0);
+        assert_eq!(played_area(horizontal, 25.0, 100.0, false), Some(rect(5.0, 10.0, 60.0, 46.0)));
+        assert_eq!(played_area(vertical, 25.0, 100.0, true), Some(rect(5.0, 10.0, 46.0, 20.0)));
+        assert_eq!(played_area(horizontal, 100.0, 100.0, false), Some(horizontal));
+        assert_eq!(played_area(vertical, 150.0, 100.0, true), Some(vertical));
+        for (position, duration) in [(0.0, 100.0), (-1.0, 100.0), (1.0, 0.0), (1.0, -1.0), (f64::NAN, 100.0), (1.0, f64::INFINITY)] {
+            assert_eq!(played_area(horizontal, position, duration, false), None);
+            assert_eq!(played_area(vertical, position, duration, true), None);
+        }
+    }
+
     #[test]
     fn padding_does_not_interrupt_a_button_on_the_way_to_the_edge() {
         for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {

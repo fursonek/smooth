@@ -660,6 +660,7 @@ Keys for the music = Tlačidlá na hudbu
 Previous, pause and next while you point at the pill = Predošlá, pozastaviť a ďalšia, keď ukážete na pilulku
 How far the song is = Priebeh skladby
 A thin line at the bottom of the pill = Tenká čiara na spodku pilulky
+Fill the pill background = Vyplniť pozadie pilulky
 The player on its own = Samostatný prehrávač
 A click on the music opens only the player instead of all of Home = Kliknutie na hudbu otvorí len prehrávač, nie celý domovský panel
 Lyrics = Text skladby

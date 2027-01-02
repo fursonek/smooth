@@ -662,6 +662,7 @@ Keys for the music = Botons per a la música
 Previous, pause and next while you point at the pill = Anterior, pausa i següent quan passes el punter per la píndola
 How far the song is = Progrés de la cançó
 A thin line at the bottom of the pill = Una línia fina a la part inferior de la píndola
+Fill the pill background = Omple el fons de la càpsula
 The player on its own = El reproductor tot sol
 A click on the music opens only the player instead of all of Home = Un clic a la música obre només el reproductor en lloc de tot el tauler
 Lyrics = Lletra

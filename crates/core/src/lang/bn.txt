@@ -657,6 +657,7 @@ Keys for the music = মিউজিকের বোতাম
 Previous, pause and next while you point at the pill = পিলে পয়েন্ট করলে আগের, বিরতি আর পরের
 How far the song is = গান কতদূর
 A thin line at the bottom of the pill = পিলের নিচে একটি সরু রেখা
+Fill the pill background = ক্যাপসুলের পটভূমি পূরণ করুন
 The player on its own = শুধু প্লেয়ার
 A click on the music opens only the player instead of all of Home = মিউজিকে ক্লিক করলে পুরো হোম নয়, শুধু প্লেয়ার খোলে
 Lyrics = গানের কথা

@@ -658,6 +658,7 @@ Keys for the music = Knapper til musikken
 Previous, pause and next while you point at the pill = Forrige, pause og næste, mens du peger på pillen
 How far the song is = Hvor langt sangen er
 A thin line at the bottom of the pill = En tynd streg nederst i pillen
+Fill the pill background = Udfyld pillens baggrund
 The player on its own = Kun afspilleren
 A click on the music opens only the player instead of all of Home = Et klik på musikken åbner kun afspilleren i stedet for hele hjemmepanelet
 Lyrics = Sangtekst

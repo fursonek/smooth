@@ -548,6 +548,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agent-copilot" => st.agents = Some(vec![Agent { by: Maker::Copilot, ..agent("Dark theme for the settings", Phase::Approval) }]),
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
+                    "music-fill" => {
+                        st.cfg.pill.progress = true;
+                        st.cfg.pill.progress_background = true;
+                    }
                     "music-lyrics" => sing(st),
                     "music-keys" => st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false }),
                     "music-long" => {

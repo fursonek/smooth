@@ -658,6 +658,7 @@ Keys for the music = 音樂按鈕
 Previous, pause and next while you point at the pill = 指向膠囊列時顯示上一首、暫停和下一首
 How far the song is = 歌曲進度
 A thin line at the bottom of the pill = 膠囊列底部的一條細線
+Fill the pill background = 填滿膠囊背景
 The player on its own = 只開啟播放器
 A click on the music opens only the player instead of all of Home = 按一下音樂時只開啟播放器，而不是整個首頁
 Lyrics = 歌詞

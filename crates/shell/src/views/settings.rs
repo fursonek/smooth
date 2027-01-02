@@ -408,6 +408,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.music",
             "pill.keys",
             "pill.progress",
+            "pill.progress_background",
             "pill.player",
             "pill.lyrics",
             "home.new_songs",
@@ -903,7 +904,11 @@ fn pill(l: &mut List) {
     }
     if cfg.pill.music {
         l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
-        l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
+        let about = if cfg.pill.fills_progress(st.pal.edge.is_some()) { "" } else { tr("A thin line at the bottom of the pill") };
+        l.toggle(tr("How far the song is"), about, cfg.pill.progress, |c| c.pill.progress ^= true);
+        if cfg.pill.progress {
+            l.toggle(tr("Fill the pill background"), "", cfg.pill.progress_background, |c| c.pill.progress_background ^= true);
+        }
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
     }

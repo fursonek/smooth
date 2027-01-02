@@ -656,6 +656,7 @@ Keys for the music = Butoane pentru muzică
 Previous, pause and next while you point at the pill = Anterior, pauză și următorul când indici pastila
 How far the song is = Cât a trecut din melodie
 A thin line at the bottom of the pill = O linie subțire în partea de jos a pastilei
+Fill the pill background = Umple fundalul capsulei
 The player on its own = Doar playerul
 A click on the music opens only the player instead of all of Home = Un clic pe muzică deschide doar playerul, nu tot panoul Acasă
 Lyrics = Versuri

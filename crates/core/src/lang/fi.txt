@@ -659,6 +659,7 @@ Keys for the music = Musiikin painikkeet
 Previous, pause and next while you point at the pill = Edellinen, tauko ja seuraava, kun osoitat pilleriä
 How far the song is = Kappaleen eteneminen
 A thin line at the bottom of the pill = Ohut viiva pillerin alareunassa
+Fill the pill background = Täytä kapselin tausta
 The player on its own = Pelkkä soitin
 A click on the music opens only the player instead of all of Home = Musiikin napsautus avaa vain soittimen eikä koko kotipaneelia
 Lyrics = Sanoitukset

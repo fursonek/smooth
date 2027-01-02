@@ -654,6 +654,7 @@ Keys for the music = संगीत के बटन
 Previous, pause and next while you point at the pill = कैप्सूल पर पॉइंट करने पर पिछला, रोकें और अगला
 How far the song is = गाना कहाँ तक पहुँचा
 A thin line at the bottom of the pill = कैप्सूल के निचले किनारे पर पतली रेखा
+Fill the pill background = पिल की पृष्ठभूमि भरें
 The player on its own = सिर्फ़ प्लेयर
 A click on the music opens only the player instead of all of Home = संगीत पर क्लिक से पूरे होम पैनल के बजाय सिर्फ़ प्लेयर खुलता है
 Lyrics = गाने के बोल

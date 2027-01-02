@@ -661,6 +661,7 @@ Keys for the music = Бутони за музиката
 Previous, pause and next while you point at the pill = Предишна, пауза и следваща, докато сочиш капсулата
 How far the song is = Докъде е стигнала песента
 A thin line at the bottom of the pill = Тънка линия в долния край на капсулата
+Fill the pill background = Запълване на фона на капсулата
 The player on its own = Само плейърът
 A click on the music opens only the player instead of all of Home = Щракване върху музиката отваря само плейъра, а не целия начален панел
 Lyrics = Текст на песента
