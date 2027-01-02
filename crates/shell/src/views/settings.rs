@@ -1459,6 +1459,7 @@ mod tests {
             "bar.tray_pins",
             "bar.tray_order",
             "bar.by_tray",
+            "bar.launch_fresh",
             "bar.tray_hidden",
             "pill.words",
             "pill.quiet",

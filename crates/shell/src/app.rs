@@ -1916,7 +1916,7 @@ impl App {
             Msg::Taken(yes) => self.taken(yes),
             Msg::Unheard(id) => {
                 self.unanswered = None;
-                self.show(&id);
+                self.bring_any(&id);
             }
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
@@ -2474,6 +2474,7 @@ impl App {
             self.tray_hover.end();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.dirty |= topic::APPS;
             self.st.badges.clear();
             self.st.progress.clear();
         }
@@ -3179,7 +3180,7 @@ impl App {
             }
         }
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
-            self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
+            self.st.in_tray = self.windows_behind(id).is_empty() && (self.st.resident(id).is_some() || self.icon_behind(id).is_some());
         }
         if what == What::Menu(Menu::Fonts) {
             self.st.fonts = self.gfx.shared.families();
@@ -3330,7 +3331,7 @@ impl App {
     }
     /// The icon an app has in the notification area, unless it has several.
     pub fn icon_behind(&self, id: &str) -> Option<tray::Icon> {
-        let mut all = self.st.tray.iter().filter(|i| i.available() && self.app_behind(i) == id);
+        let mut all = self.st.tray.iter().filter(|i| i.target().is_some_and(|exe| self.st.app_of(exe.into()) == id));
         all.next().filter(|_| all.next().is_none()).cloned()
     }
     /// The screen that tells about what has just come; none if all of them do.
@@ -3470,6 +3471,11 @@ impl App {
                 let blank = |i: &tray::Icon| i.image.as_ref().is_some_and(|p| p.bgra.iter().all(|b| *b == 0));
                 let seen = |i: &tray::Icon| self.st.tray.iter().any(|o| (o.hwnd, o.uid) == (i.hwnd, i.uid) && !blank(o));
                 let gone: Vec<_> = v.iter().filter(|i| i.available() && blank(i) && seen(i)).cloned().collect();
+                // A tray registration may be the only sign that an app is running. A new tooltip or
+                // an animation on the same icon, however, need not redraw the app buttons.
+                if !self.st.tray.iter().map(|i| i.target()).eq(v.iter().map(|i| i.target())) {
+                    self.dirty |= topic::APPS;
+                }
                 self.st.tray = v;
                 gone.into_iter().for_each(|i| self.blank(i));
                 self.tray_pictures();

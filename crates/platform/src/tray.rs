@@ -25,6 +25,8 @@ pub struct Icon {
     guid: u128,
     /// Window handles, list positions and tooltips can all change during a session.
     pub pin_key: String,
+    /// Resolve once when registered. Do not open a process on every bar repaint.
+    exe: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -35,6 +37,15 @@ pub struct Icon {
 impl Icon {
     pub fn available(&self) -> bool {
         !self.hidden && !self.of_windows() && self.image.is_some()
+    }
+
+    /// Only a registered, interactive icon can stand in for a closed app window.
+    pub fn target(&self) -> Option<&str> {
+        (self.available() && self.callback != 0 && !self.exe.is_empty()).then_some(&self.exe)
+    }
+
+    pub fn still_owned(&self) -> bool {
+        self.target().is_some_and(|exe| crate::util::process_path(owner_pid(self)).is_some_and(|path| path.eq_ignore_ascii_case(exe)))
     }
 
     /// Volume, network, battery, notifications and microphone, which Windows itself puts there.
@@ -238,6 +249,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
+                if r.what == ADD || r.hwnd != o.hwnd {
+                    o.exe = crate::util::process_path(window_pid(r.hwnd)).unwrap_or_default();
+                }
                 (o.hwnd, o.uid) = (r.hwnd, r.uid);
             }
             if r.flags & NIF_MESSAGE.0 != 0 {
@@ -1399,6 +1413,19 @@ mod tests {
         assert_eq!(go(MODIFY, 1), (true, Some(255)));
     }
     #[test]
+    fn only_registered_clickable_icons_identify_a_running_application() {
+        let mut i = Icon { exe: r"C:\chat.exe".into(), callback: WM_APP + 6, ..Default::default() };
+        assert!(i.target().is_none());
+        i.image = Some(Pixels { w: 1, h: 1, bgra: vec![0; 4] }.into());
+        assert_eq!(i.target(), Some(r"C:\chat.exe"), "blinking still owns the icon");
+        i.hidden = true;
+        assert!(i.target().is_none());
+        i.hidden = false;
+        i.callback = 0;
+        assert!(i.target().is_none());
+        assert!(!i.still_owned());
+    }
+    #[test]
     fn an_icon_hears_of_the_pointer() {
         const CALLBACK: u32 = WM_APP + 8;
         thread_local!(static GOT: RefCell<Vec<(usize, isize)>> = const { RefCell::new(vec![]) });
@@ -1429,11 +1456,15 @@ mod tests {
         hover.to(&i, 5, 6, place);
         hover.rest();
         hover.end();
+        click(&i, Click::Double, 5, 6, place);
+        i.version = 4;
+        click(&i, Click::Left, 5, 6, place);
         let _ = unsafe { DestroyWindow(h) };
         let got = GOT.take();
         assert_eq!(got[0], (0x0014_FFE2, WM_MOUSEMOVE as isize));
         let said: Vec<u32> = got.iter().map(|g| g.1 as u32).collect();
-        assert_eq!(said, [WM_MOUSEMOVE, WM_MOUSEHOVER, NIN_POPUPOPEN, WM_MOUSELEAVE, NIN_POPUPCLOSE, WM_MOUSEMOVE, WM_MOUSEHOVER, WM_MOUSELEAVE]);
+        assert_eq!(&said[..8], [WM_MOUSEMOVE, WM_MOUSEHOVER, NIN_POPUPOPEN, WM_MOUSELEAVE, NIN_POPUPCLOSE, WM_MOUSEMOVE, WM_MOUSEHOVER, WM_MOUSELEAVE]);
+        assert_eq!(&said[8..], [WM_MOUSEMOVE, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT]);
         assert_eq!(got[5].0, 3);
     }
     #[test]

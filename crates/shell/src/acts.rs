@@ -199,7 +199,7 @@ impl App {
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
+            Act::Launch(id) => self.open_app(&id),
             Act::Admin(id) => self.launch(id, true),
             Act::Jump(exe, args) => {
                 self.expect();
@@ -229,7 +229,7 @@ impl App {
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
-            Act::StartTile(Tile::App(id)) => self.launch(id, false),
+            Act::StartTile(Tile::App(id)) => self.open_app(&id),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
             Act::EditFolder(id) => {
                 self.show_folder(Some(id));
@@ -470,7 +470,7 @@ impl App {
                         }
                     }
                     Some(notify::Note { click: Some(c), aumid, app, .. }) if !aumid.is_empty() => self.hand_over(aumid, &app, c),
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
+                    Some(n) if !n.aumid.is_empty() => self.bring_any(&self.st.sender(&n)),
                     _ => {}
                 }
             }
@@ -805,14 +805,22 @@ impl App {
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         if w.is_empty() {
-            let own = self.st.cfg.bar.by_tray.iter().any(|x| x == id);
-            let icon = self.st.blinking.get(id).cloned().or_else(|| own.then(|| self.icon_behind(id)).flatten());
-            return match icon {
-                Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
-                _ => self.launch(id.to_string(), false),
-            };
+            return self.open_app(id);
         }
         self.turn_to(id, &w);
+    }
+    /// App buttons, Start and search share this path. Explicit New Window and Run as administrator bypass it.
+    fn open_app(&mut self, id: &str) {
+        let resident = self.st.resident(id);
+        let flash = self.st.blinking.get(id).and_then(|b| self.st.tray.iter().find(|i| (i.hwnd, i.uid, i.target()) == (b.hwnd, b.uid, b.target())));
+        if self.st.cfg.bar.opens_by_tray(id, resident.is_some() || flash.is_some()) && self.windows_behind(id).is_empty() {
+            // Explicit opt-ins also support launchers that use a separate helper for the tray.
+            let icon = flash.or(resident).cloned().or_else(|| self.icon_behind(id));
+            if let Some(i) = icon.filter(|i| i.still_owned()) {
+                return self.call_back(id, &i);
+            }
+        }
+        self.launch(id.to_string(), false);
     }
     /// The same for some windows, front to back, and the picture they share.
     fn turn_to(&mut self, id: &str, w: &[isize]) {
@@ -853,27 +861,20 @@ impl App {
         });
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    pub fn show(&mut self, id: &str) {
-        match self.st.blinking.get(id).cloned() {
-            Some(i) if self.windows_behind(id).is_empty() => self.call_back(id, &i),
-            _ => self.bring_any(id),
-        }
-    }
-    /// The window of it that comes first, or a new one.
     pub fn bring_any(&mut self, id: &str) {
         self.bring(id, smooth_core::tasks::to_show(&self.windows_behind(id), self.st.active));
     }
-    /// Bring back a program that runs without a window: a click on its icon in the notification area. If nothing comes of
-    /// it, it is started like any other.
+    /// A slow tray response must never fall through to starting a second login process.
     fn call_back(&mut self, id: &str, i: &tray::Icon) {
-        let front = wins::foreground();
+        if self.unanswered.as_ref().is_some_and(|(pending, _)| pending == id) {
+            self.unanswered = None;
+        }
         self.expect();
         self.close(false);
         self.starts(id);
         let (x, y) = self.pointer();
-        tray::click(i, tray::Click::Left, x, y, windows::Win32::Foundation::RECT { left: x, top: y, right: x + 1, bottom: y + 1 });
-        self.unanswered = Some((id.into(), front));
-        self.later(Tick::Answer, 1000);
+        let click = if i.target().is_some_and(smooth_core::tasks::tray_double_click) { tray::Click::Double } else { tray::Click::Left };
+        tray::click(i, click, x, y, windows::Win32::Foundation::RECT { left: x, top: y, right: x + 1, bottom: y + 1 });
     }
     /// The windows of whoever said something, on whatever screen they are.
     pub fn windows_behind(&self, id: &str) -> Vec<isize> {
@@ -888,7 +889,7 @@ impl App {
     }
     fn bring(&mut self, id: &str, window: Option<isize>) {
         let Some(w) = window else {
-            return self.launch(id.to_string(), false);
+            return self.open_app(id);
         };
         self.pick_window(w);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));

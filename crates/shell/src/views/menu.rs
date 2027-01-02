@@ -72,8 +72,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::WINDOW, tr("Open"), Act::Launch(id.clone())));
             }
             if st.in_tray {
-                let (k, on) = (id.clone(), st.cfg.bar.by_tray.contains(id));
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if on { c.bar.by_tray.retain(|x| *x != k) } else { c.bar.by_tray.push(k.clone()) }));
+                let on = st.cfg.bar.opens_by_tray(id, st.resident(id).is_some());
+                if !open && !game && on {
+                    v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
+                }
+                let k = id.clone();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.set_by_tray(&k, !on)));
                 v.push(i(if on { g::CHECK } else { NONE }, tr("Open by its tray icon"), act));
             }
             if !game {
@@ -497,6 +501,20 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_tray_app_can_still_be_started_explicitly() {
+        let mut st = crate::ui::tests::state();
+        st.in_tray = true;
+        st.cfg.bar.set_by_tray("chat", true);
+        let actions = |st: &State| items(st, crate::ui::tests::screen(1080.0), &Menu::App("chat".into())).into_iter().flatten().map(|i| i.act).collect::<Vec<_>>();
+        let live = actions(&st);
+        assert!(live.iter().any(|a| matches!(a, Act::Launch(id) if id == "chat")));
+        assert!(live.iter().any(|a| matches!(a, Act::NewWindow(id) if id == "chat")));
+        assert!(!live.iter().any(|a| matches!(a, Act::CloseApp(_))));
+        st.in_tray = false;
+        assert!(!actions(&st).iter().any(|a| matches!(a, Act::NewWindow(_))));
+    }
+
     #[test]
     fn the_icon_of_one_window_ends_only_its_program() {
         let mut st = crate::ui::tests::state();

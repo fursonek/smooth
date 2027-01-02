@@ -1109,12 +1109,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 };
                 line(format!("dot:{key}"), (icon.w * p.percent as f32 / 100.0).max(4.0), col);
                 line(format!("line:{key}"), icon.w, c.faint.alpha(c.faint.a * 0.6));
-            } else if !t.windows.is_empty() && (alert || st.cfg.bar.marks != Marks::None) {
+            } else if (alert || st.cfg.bar.marks != Marks::None) && (!t.windows.is_empty() || st.resident(&t.id).is_some()) {
                 let lines = st.cfg.bar.marks == Marks::Lines;
                 let w = match t.windows.len() {
                     _ if lines => icon.w * if on || alert { 1.0 } else { 0.6 },
                     _ if on || alert => 16.0,
-                    1 => 4.0,
+                    0 | 1 => 4.0,
                     _ => 9.0,
                 };
                 let col = if alert {
