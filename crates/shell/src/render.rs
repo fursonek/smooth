@@ -21,6 +21,7 @@ use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::{Aside, Task};
+use smooth_core::thunderbolt::{Controller, Device, Link, Router};
 use smooth_core::usage::{Money, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
@@ -443,6 +444,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "power" => What::Quick(Quick::Power),
+        "thunderbolt" => What::Quick(Quick::Thunderbolt),
+        "thunderbolt-none" => {
+            st.thunderbolt.controllers[0].devices.clear();
+            What::Quick(Quick::Thunderbolt)
+        }
         "weather" | "weather-day" => {
             st.forecast = if name == "weather" { 0 } else { 2 };
             What::Weather
@@ -1095,6 +1101,17 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    let router = |model: &str, firmware: &str, version| Router { maker: "Acme".into(), model: model.into(), firmware: firmware.into(), version, ..Default::default() };
+    let dock = Router { link: Link::read(4, 2), ..router("Dock 40", "41.2", Some((1, 0))) };
+    let disk = Router { link: Link::read(4, 2), old: true, ..router("Speed Disk", "33.1", None) };
+    st.thunderbolt.guarded = Some(true);
+    st.thunderbolt.controllers = vec![Controller {
+        chip: (0x8086, 0x9a1b),
+        driver: "Microsoft 10.0.26100.1".into(),
+        problem: 0,
+        router: Some(Router { screens: Some((1, 2)), ..router("Laptop 14", "18.3", Some((1, 0))) }),
+        devices: vec![Device { router: dock, ..Default::default() }, Device { router: disk, behind: Some(0), ..Default::default() }],
+    }];
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.displays = [(1, "DELL U2723QE"), (2, "LG ULTRAGEAR (1)"), (3, "LG ULTRAGEAR (2)")].map(|(monitor, name)| Display { monitor, key: name.into(), name: name.into() }).to_vec();
     st.bars = vec![1, 2, 3];

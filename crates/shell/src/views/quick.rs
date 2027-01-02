@@ -1,9 +1,12 @@
 //! Quick settings: what the status island grows into.
 use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::details;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::Painter;
+use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Theme, Tile};
-use smooth_core::i18n::{pair, tr};
+use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::drives::Drive;
 use smooth_platform::net::{Bluetooth, Wifi};
@@ -237,6 +240,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
             PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
         }
+        Quick::Thunderbolt => (PAD * 2.0 + 48.0 + 76.0 + details::height(&details::thunderbolt(st)) + 46.0).min(720.0),
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -276,6 +280,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Thunderbolt => thunderbolt(ui, a),
     }
 }
 
@@ -529,6 +534,13 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    if st.cfg.quick.thunderbolt && !st.thunderbolt.controllers.is_empty() {
+        let (state, tone) = details::connected(st);
+        let r = foot.cut_right(36.0);
+        bolt(ui.p, r, 15.0, thunder_ink(c, tone));
+        let label = pair(details::family(st), state);
+        ui.spot(r, &label, r.h / 2.0, Act::Open(What::Quick(Quick::Thunderbolt))).tip = Some(label.clone());
+    }
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
         foot.cut_left(6.0);
@@ -538,13 +550,36 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.text(&text, foot.cut_left(w), 12.5, 400, c.dim);
         foot.cut_left(14.0);
     }
-    if let Some(m) = st.in_use.microphone.first() {
+    if let Some(m) = st.in_use.microphone.first().filter(|_| foot.w >= 20.0) {
+        let place = foot;
         ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
         foot.cut_left(6.0);
         let name = st.app_name(m);
         let whole = tr("{} is listening").replace("{}", &name);
-        // Next to the battery there is often only room for the name.
-        ui.text(if ui.p.measure(&whole, 12.5, 400) <= foot.w { &whole } else { &name }, foot, 12.5, 400, c.dim);
+        // Next to the battery there is often only room for the name, or not even for that.
+        let fits = ui.p.measure(&whole, 12.5, 400) <= foot.w;
+        if fits || foot.w > 24.0 {
+            ui.text(if fits { &whole } else { &name }, foot, 12.5, 400, c.dim);
+        }
+        let s = ui.spot(place, &whole, 0.0, Act::None);
+        (s.role, s.glow, s.tip) = (Role::Text, None, (!fits).then(|| whole.clone()));
+    }
+}
+
+/// The sign of Thunderbolt, which the icons of Windows do not have: a bolt with an arrow at its end, in parts of its height.
+fn bolt(p: &Painter, r: Rect, size: f32, col: Color) {
+    // In one go, or a colour that lets light through would be darker where two lines meet.
+    const BOLT: [(f32, f32); 7] = [(0.25, -0.48), (-0.27, -0.02), (0.23, -0.02), (-0.23, 0.47), (-0.23, 0.16), (-0.23, 0.47), (0.08, 0.47)];
+    // It looks the same in every language.
+    let across = if p.mirrored() { -size } else { size };
+    let at = |(x, y): (f32, f32)| (r.cx() + x * across, r.cy() + y * size);
+    p.line(&BOLT.map(at), size * 0.08, col);
+}
+fn thunder_ink(c: Palette, tone: details::Tone) -> Color {
+    match tone {
+        details::Tone::Plain => c.accent,
+        details::Tone::Faint => c.dim,
+        details::Tone::Warn => c.warn,
     }
 }
 
@@ -695,6 +730,26 @@ fn power(ui: &mut Ui, mut a: Rect) {
     ui.out.body = Some((a, st.plans.len() as f32 * 42.0));
 }
 
+/// Everything about the controllers for Thunderbolt and what is connected to them.
+fn thunderbolt(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    head(ui, &mut a, details::family(st), None);
+    let card = a.cut_top(64.0);
+    a.cut_top(12.0);
+    ui.card(card);
+    let mut r = card.inset(16.0, 0.0);
+    let (state, tone) = details::connected(st);
+    bolt(ui.p, r.cut_left(30.0), 26.0, thunder_ink(c, tone));
+    r.cut_left(14.0);
+    let names = details::names(st);
+    ui.text(&names, rect(r.x, r.cy() - 21.0, r.w, 22.0), 15.0, 600, c.text);
+    ui.text(&state, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, if tone == details::Tone::Warn { c.warn } else { c.dim });
+    ui.reading(card, &(names + comma() + &state));
+    ui.button(a.cut_bottom(36.0), None, tr("USB settings"), Kind::Normal, Act::Url("ms-settings:usb".into()));
+    a.cut_bottom(10.0);
+    ui.out.body = Some((a, details::height(&details::thunderbolt(st))));
+}
+
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     if on {
@@ -834,6 +889,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
             }
         }
+        Quick::Thunderbolt => details::draw(ui, a, &details::thunderbolt(st)),
         Quick::Main if st.mixer => sessions(ui, a),
         Quick::Main => small_tiles(ui, a),
     }
@@ -966,6 +1022,49 @@ mod tests {
         assert!(matches!(spot.role, Role::Button));
         assert!(matches!(&spot.act, Act::Url(path) if path == &smooth_platform::util::system("DisplaySwitch.exe")));
         assert!(matches!(&spot.alt, Act::Url(url) if url == "ms-settings:display"));
+    }
+    #[test]
+    fn the_bolt_is_there_when_the_computer_has_a_controller() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::thunderbolt::{Controller, Device, Router};
+        let (easel, mut st, ctx) = (Easel::new(), state(), screen(1080.0));
+        let bolt = |st: &State| {
+            let out = easel.draw(st, ctx, size(st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+            out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Quick(Quick::Thunderbolt)))).map(|s| s.label.clone())
+        };
+        assert_eq!(bolt(&st), None);
+        let dock = Router { maker: "Acme".into(), model: "Dock".into(), ..Default::default() };
+        st.thunderbolt.controllers = vec![Controller { chip: (0x8086, 0x9a1b), router: Some(Router::default()), ..Default::default() }];
+        assert_eq!(bolt(&st).unwrap(), "Thunderbolt: Nothing connected");
+        st.thunderbolt.controllers[0].devices = vec![Device { router: dock, ..Default::default() }];
+        assert_eq!(bolt(&st).unwrap(), "Thunderbolt: Acme Dock");
+        st.cfg.quick.thunderbolt = false;
+        assert_eq!(bolt(&st), None, "switched off");
+        // Its page has the sign, the facts that roll, and the way to Windows
+        let (w, h) = size(&st, ctx, Quick::Thunderbolt);
+        let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Quick::Thunderbolt));
+        assert!(out.spots.iter().any(|s| s.label == "Thunderbolt 4, Acme Dock"));
+        assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:usb")));
+        let (area, whole) = out.body.unwrap();
+        assert_eq!(area.h, whole);
+    }
+    #[test]
+    fn who_listens_is_told_even_where_there_is_little_room() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, mut st, ctx) = (Easel::new(), state(), screen(1080.0));
+        st.in_use.microphone = vec!["recorder.exe".into()];
+        let whole = tr("{} is listening").replace("{}", &st.app_name("recorder.exe"));
+        let mut ear = |minutes, controllers| {
+            st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes });
+            st.thunderbolt.controllers = controllers;
+            let out = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+            let s = out.spots.iter().find(|s| s.label == whole).unwrap();
+            let next = out.spots.iter().filter(|o| o.r.y == s.r.y && o.r.x > s.r.x).map(|o| o.r.x).fold(f32::MAX, f32::min);
+            assert!(s.r.right() <= next);
+            s.tip.is_some()
+        };
+        assert!(!ear(None, vec![]), "there is room for all of it");
+        assert!(ear(Some(312), vec![Default::default()]));
     }
     #[test]
     fn every_tile_that_was_chosen_is_there_and_answers() {

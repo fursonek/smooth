@@ -447,7 +447,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.remind_minutes",
             "home.ring",
         ],
-        Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
+        Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives", "quick.thunderbolt"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -1025,6 +1025,10 @@ fn quick(l: &mut List) {
         }
     }
     l.toggle(tr("Sticks and disks to eject"), tr("A line for each one, only while it is plugged in"), st.cfg.quick.drives, |c| c.quick.drives ^= true);
+    // An older controller is only there while something is connected to it. Once it is off it has to stay, for the way back.
+    if !st.cfg.quick.thunderbolt || !st.thunderbolt.controllers.is_empty() {
+        l.toggle(super::details::family(st), tr("A button that shows what is connected"), st.cfg.quick.thunderbolt, |c| c.quick.thunderbolt ^= true);
+    }
     l.section(tr("Sliders"));
     l.toggle(tr("Show percentages"), "", st.cfg.quick.percent, |c| c.quick.percent ^= true);
     l.toggle(tr("One brightness slider for all screens"), "", st.cfg.quick.all_screens, |c| c.quick.all_screens ^= true);
@@ -1443,6 +1447,18 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_switch_for_thunderbolt_is_there_when_it_has_a_use() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, mut st) = (Easel::new(), state());
+        let there = |st: &State| easel.draw(st, screen(1080.0), (W, 3000.0), |ui| body(ui, Page::Quick)).spots.iter().any(|s| s.label == "Thunderbolt");
+        assert!(!there(&st), "this computer has none");
+        st.thunderbolt.controllers = vec![smooth_core::thunderbolt::Controller { chip: (0x8086, 0x9a1b), ..Default::default() }];
+        assert!(there(&st));
+        st.cfg.quick.thunderbolt = false;
+        st.thunderbolt.controllers.clear();
+        assert!(there(&st), "or nobody could switch it on again");
+    }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.

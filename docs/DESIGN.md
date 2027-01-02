@@ -208,6 +208,23 @@ one Windows runs from. It is read when a letter comes or goes and when the quick
 manager of Windows for the whole device with all its letters. A card in a reader is locked and dismounted instead, or the reader would be gone with it.
 Windows refuses while a file is open, and the pill passes that on.
 
+## Thunderbolt and USB4
+
+Windows lists every router as a device: the one in the computer, and one for each thing that is connected. Their maker, their speed and the number of
+screens are properties of these devices. Those are not documented, but *USB4 hubs and devices* in the settings of Windows shows the same.
+`platform/thunderbolt.rs` reads the list, and `core/thunderbolt.rs` makes a tree of it.
+
+Windows does not know which controllers may be called Thunderbolt, nor with which number. So Intel's are recognised by their ids, which are those in the
+driver of Linux and in the [list of PCI ids](https://github.com/pciutils/pciids). All others are called USB4.
+
+Older computers with Thunderbolt 3 have a driver by Intel, which keeps to itself what is connected. Their controller may only be there while something
+is, and so is the button.
+
+*Memory access protection* is what the tool *System Information* calls Kernel DMA Protection.
+
+When something is plugged in, Windows only says that the devices have changed. The list is read then if quick settings are open. While the page itself
+is open, it is read every two seconds, because the speed changes without a word.
+
 ## Music in the pill
 
 Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)

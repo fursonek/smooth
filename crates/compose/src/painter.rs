@@ -495,6 +495,21 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// A line with corners.
+    pub fn line(&self, points: &[(f32, f32)], width: f32, col: Color) {
+        let g = points.split_first().and_then(|(first, rest)| {
+            self.path(|s| unsafe {
+                s.BeginFigure(v2(self.at_x(first.0), first.1), D2D1_FIGURE_BEGIN_HOLLOW);
+                for p in rest {
+                    s.AddLine(v2(self.at_x(p.0), p.1));
+                }
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+            })
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
     /// Closed outlines filled with a colour, counted from the corner of `a`. One inside of another is a hole.
     pub fn contours(&self, all: &[Vec<(f32, f32)>], a: Rect, col: Color) {
         let a = self.at(a);

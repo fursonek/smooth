@@ -1,10 +1,11 @@
 //! Small helpers shared by the other modules.
+use crate::Post;
 use smooth_core::color::{rgb, Contrast};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::*;
@@ -680,6 +681,18 @@ impl<T: Copy + Send + 'static> Question<T> {
     }
 }
 
+/// a thread that looks whenever it is asked to, and once for several requests
+pub fn looker<T: 'static>(name: &str, look: impl Fn() -> T + Send + 'static, post: Post<T>) -> Sender<()> {
+    let (tx, rx) = channel();
+    thread(name, move || {
+        while rx.recv().is_ok() {
+            while rx.try_recv().is_ok() {}
+            post(look());
+        }
+    });
+    tx
+}
+
 /// Ends the thread this runs on, here and now. What it holds stays as it is.
 pub fn end_thread() -> ! {
     unsafe { ExitThread(0) }
@@ -940,6 +953,28 @@ mod tests {
         let (say, q) = question(Duration::ZERO);
         say.send(1).unwrap();
         assert_eq!([q.ask(long), q.ask(moment)], [1, 0], "but not for ever");
+    }
+    #[test]
+    fn several_requests_need_only_one_look() {
+        use std::sync::{mpsc::channel, Arc};
+        let ((begin, begun), (go, wait), (tell, told)) = (channel(), channel(), channel());
+        let look = move || {
+            begin.send(()).unwrap();
+            wait.recv().unwrap()
+        };
+        let ask = super::looker("test", look, Arc::new(move |seen: i32| tell.send(seen).unwrap()));
+        ask.send(()).unwrap();
+        begun.recv().unwrap();
+        // While it looks, others want to know as well
+        for _ in 0..3 {
+            ask.send(()).unwrap();
+        }
+        for n in [1, 2] {
+            go.send(n).unwrap();
+            assert_eq!(told.recv(), Ok(n));
+        }
+        drop(ask);
+        assert_eq!(begun.iter().count(), 1, "one more look for all three");
     }
     #[test]
     fn no_whole_drive_goes_to_the_recycle_bin() {
