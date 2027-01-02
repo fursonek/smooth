@@ -563,6 +563,13 @@ impl Overlay {
     fn trace(&mut self, st: &State, motion: Motion) -> Result<()> {
         let (wanted, time) = (st.cfg.bar.line && !self.kept_off, motion.popover());
         if self.side == Side::Gone {
+            if self.kept_off {
+                if self.out {
+                    win::visible(self.show, false);
+                }
+            } else {
+                win::visible(self.show, true);
+            }
             if !wanted {
                 self.hide_at = self.hide_at.or((!self.out).then(|| Instant::now() + time));
             } else if self.out {
