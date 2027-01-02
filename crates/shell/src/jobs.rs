@@ -807,7 +807,7 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
             let k = SMALL / w.max(h).max(1) as f32;
             let p = os::wallpaper::pixels(&now, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
             if small.is_empty() {
-                accent = smooth_core::color::accent(&p.rgba());
+                accent = os::wallpaper::preview_accent(&now, id).or_else(|| smooth_core::color::accent(&p.rgba()));
             }
             small.push((id, p));
             if blur {
