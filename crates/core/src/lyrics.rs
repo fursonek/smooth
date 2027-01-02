@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
+    pub until: f64,
+    pub words: Vec<Word>,
     /// Seconds from the start.
     pub at: f64,
     /// Empty while nobody sings.
@@ -40,7 +42,7 @@ pub fn parse(lrc: &str) -> Vec<Line> {
             }
             rest = after.trim_start();
         }
-        out.extend(times.into_iter().map(|at| Line { at, text: rest.trim().to_string() }));
+        out.extend(times.into_iter().map(|at| Line { until: 0.0, words: vec![], at, text: rest.trim().to_string() }));
     }
     // A positive offset means the words come sooner.
     out.iter_mut().for_each(|l| l.at = (l.at - offset).max(0.0));
@@ -97,7 +99,7 @@ pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
 pub fn songs(json: &str) -> Vec<Song> {
     let v: Value = serde_json::from_str(json).unwrap_or_default();
     let song = |x: &Value| {
-        let lines = parse(x["syncedLyrics"].as_str()?);
+        let lines = decode(x["syncedLyrics"].as_str()?);
         (lines.len() > 1).then_some(Song { duration: x["duration"].as_f64()?, lines: lines.into() })
     };
     v.as_array().into_iter().flatten().filter_map(song).collect()
@@ -112,6 +114,176 @@ pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
     lines.partition_point(|l| l.at <= t).checked_sub(1)
 }
 
+/// Use a single filename component even when media metadata contains path separators.
+pub fn local_names(title: &str, artist: &str) -> [String; 2] {
+    let clean = |s: &str| s.trim().replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
+    let (title, artist) = (clean(title), clean(artist));
+    [format!("{artist} - {title}.lrc"), format!("{title}.lrc")]
+}
+
+#[test]
+fn local_names_stay_in_the_lyrics_folder() {
+    assert_eq!(local_names("歌:曲", "甲/乙"), ["甲_乙 - 歌_曲.lrc", "歌_曲.lrc"]);
+    assert_eq!(local_names("../x", "a")[1], ".._x.lrc");
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub at: f64,
+    pub end: f64,
+    pub start: usize,
+    pub stop: usize,
+}
+
+impl Line {
+    pub fn active(&self, now: f64) -> Option<&Word> {
+        self.words.iter().rev().find(|w| w.at <= now && now < w.end)
+    }
+}
+
+fn millis(s: &str) -> Option<f64> {
+    Some(s.trim().parse::<u32>().ok()? as f64 / 1000.0)
+}
+fn pair(s: &str) -> Option<(f64, f64)> {
+    let mut parts = s.split(',');
+    let at = millis(parts.next()?)?;
+    let len = millis(parts.next()?)?;
+    Some((at, at + len))
+}
+
+// A YRC timestamp precedes a syllable, a QRC timestamp follows it.
+fn timed(row: &str) -> Option<Line> {
+    let (header, mut tail) = row.trim().strip_prefix('[')?.split_once(']')?;
+    let (at, until) = pair(header)?;
+    let before = tail.starts_with('(');
+    let mut line = Line { until, at, text: String::new(), words: vec![] };
+    while !tail.is_empty() {
+        let (prefix, tagged) = tail.split_once('(')?;
+        let (stamp, rest) = tagged.split_once(')')?;
+        let (start, end) = pair(stamp)?;
+        let token = if before {
+            let i = rest.find('(').unwrap_or(rest.len());
+            tail = &rest[i..];
+            &rest[..i]
+        } else {
+            tail = rest;
+            prefix
+        };
+        let pos = line.text.len();
+        line.text.push_str(token);
+        if !token.is_empty() && end > start {
+            line.words.push(Word { at: start, end, start: pos, stop: line.text.len() });
+        }
+    }
+    (!line.words.is_empty()).then_some(line)
+}
+
+fn enhanced(line: &mut Line, offset: f64) {
+    let mut rest = line.text.as_str();
+    let mut text = String::new();
+    let mut stamps = vec![];
+    while let Some((prefix, after)) = rest.split_once('<') {
+        let Some((tag, tail)) = after.split_once('>') else { return };
+        let Some(t) = time(tag) else { return };
+        text.push_str(prefix);
+        stamps.push(((t - offset).max(0.0), text.len()));
+        rest = tail;
+    }
+    if stamps.is_empty() {
+        return;
+    }
+    text.push_str(rest);
+    for tags in stamps.windows(2) {
+        let [(at, start), (end, stop)] = [tags[0], tags[1]];
+        if end > at && stop > start {
+            line.words.push(Word { at, end, start, stop });
+        }
+    }
+    if stamps.last().is_some_and(|s| s.1 == text.len()) {
+        line.until = stamps.last().unwrap().0;
+    }
+    line.text = text;
+}
+
+pub fn decode(input: &str) -> Vec<Line> {
+    let input = input.trim_start_matches('\u{feff}');
+    let mut rows: Vec<_> = input.lines().filter_map(timed).collect();
+    if rows.is_empty() {
+        rows = parse(input);
+        let shift = input.lines().filter_map(|s| s.trim().strip_prefix("[offset:")?.strip_suffix(']')?.trim().parse::<i32>().ok()).next_back().unwrap_or(0);
+        for line in &mut rows {
+            enhanced(line, shift as f64 / 1000.0);
+        }
+    }
+    rows.sort_by(|a, b| a.at.total_cmp(&b.at));
+    rows
+}
+
+#[test]
+fn lyrics_real_timing() {
+    for raw in ["[1000,900]甲(1000,400)乙(1400,500)", "[1000,900](1000,400,0)甲(1400,500,0)乙", "[00:01]<00:01>甲<00:01.4>乙<00:01.9>"] {
+        let l = &decode(raw)[0];
+        assert_eq!(l.text, "甲乙");
+        assert_eq!(l.active(1.5).unwrap().start, 3);
+        assert!(l.active(2.0).is_none());
+        assert_eq!(l.active(1.1).unwrap().stop, 3);
+    }
+    assert!(decode("[00:01]普通文本")[0].words.is_empty());
+    assert!(decode("[1000,900](x,1)坏").is_empty());
+}
+
+/// One continuous sweep across the measured width of a line. No guessed word timings.
+pub fn fill_line_timings(song: &mut Song) {
+    let mut next = song.duration;
+    for row in Arc::make_mut(&mut song.lines).iter_mut().rev() {
+        let end = if row.until > row.at { row.until.min(next) } else { next };
+        row.until = end.max(row.at);
+        next = row.at;
+    }
+}
+
+impl Line {
+    pub fn progress(&self, now: f64) -> f32 {
+        if self.until <= self.at || now <= self.at {
+            return 0.0;
+        }
+        ((now - self.at) / (self.until - self.at)).clamp(0.0, 1.0) as f32
+    }
+}
+
+#[test]
+fn lyrics_duration_is_linear_even_for_mixed_text_and_seeks() {
+    let mut song = Song { duration: 20.0, lines: decode("[00:02]甲，AB乙\n[00:10]丙\n[00:12]\n[00:14]丁").into() };
+    fill_line_timings(&mut song);
+    let a = &song.lines[0];
+    assert_eq!(a.progress(1.0), 0.0);
+    assert_eq!(a.progress(6.0), 0.5);
+    assert_eq!(a.progress(8.0), 0.75);
+    assert_eq!(a.progress(4.0), 0.25);
+    assert_eq!(a.progress(11.0), 1.0);
+    assert_eq!(song.lines[1].progress(11.0), 0.5);
+    assert_eq!(song.lines[3].progress(17.0), 0.5);
+    let mut timed = Song { duration: 20.0, lines: decode("[1000,4000](1000,300,0)甲(4000,1000,0)乙").into() };
+    fill_line_timings(&mut timed);
+    assert_eq!(timed.lines[0].progress(3.0), 0.5);
+    assert_eq!(timed.lines[0].progress(6.0), 1.0);
+}
+
+/// Position of the incoming row in units of line height. Playback time also handles seeks.
+pub fn roll(elapsed: f64, span: f64) -> f32 {
+    let seconds = (span * 0.35).clamp(0.01, 0.36);
+    let t = (elapsed / seconds).clamp(0.0, 1.0);
+    (1.0 - t * t * (3.0 - 2.0 * t)) as f32
+}
+
+#[test]
+fn lyrics_roll_settles_without_overlapping_fast_lines() {
+    assert_eq!(roll(0.0, 4.0), 1.0);
+    assert_eq!(roll(0.18, 4.0), 0.5);
+    assert_eq!(roll(0.36, 4.0), 0.0);
+    assert_eq!(roll(0.09, 0.2), 0.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,7 +291,7 @@ mod tests {
     fn reads_lines_in_order() {
         let l = parse("[ar:Somebody]\n[00:12.50] First\n[01:02.00][00:30:25] Again \n[00:20.00]\nno time\n[99] [00:61.0] odd\n[00:01.5");
         let want = [(12.5, "First"), (20.0, ""), (30.25, "Again"), (62.0, "Again")];
-        assert_eq!(l, want.map(|(at, text)| Line { at, text: text.into() }));
+        assert_eq!(l, want.map(|(at, text)| Line { until: 0.0, words: vec![], at, text: text.into() }));
         assert_eq!(parse("[offset:500]\n[00:02.00]a\n[00:00.10]b").iter().map(|l| l.at).collect::<Vec<_>>(), [0.0, 1.5]);
         assert_eq!([0.0, 12.5, 29.0, 500.0].map(|t| line_at(&l, t)), [None, Some(0), Some(1), Some(3)]);
     }

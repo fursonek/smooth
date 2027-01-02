@@ -42,6 +42,24 @@ pub fn run(args: &[String]) -> Result<()> {
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
         smooth_core::i18n::set_language(args.iter().find(|a| smooth_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
         let gfx = Gfx::new()?;
+        if has("lyric-roll") {
+            let mut song = smooth_core::lyrics::Song {
+                duration: 12.0,
+                lines: smooth_core::lyrics::decode("[00:00]First line of the preview\n[00:04]A smooth change of colour\n[00:08]The next line moves up").into(),
+            };
+            smooth_core::lyrics::fill_line_timings(&mut song);
+            let (w, h) = (580, 480);
+            let bgra = gfx.offscreen(w, h, 1.0, |p| {
+                for (j, now) in [1.0, 3.0, 4.18, 6.0].into_iter().enumerate() {
+                    let y = j as f32 * 120.0;
+                    let i = usize::from(now >= 4.0);
+                    p.fill(rect(0.0, y, 580.0, 116.0), 10.0, rgb(0x161c24));
+                    rolling_pair(p, &song.lines, i, now, rect(10.0, y + 5.0, 560.0, 106.0), Color::WHITE, rgb(0x38eb92), true);
+                }
+            })?;
+            os::image::save_png(std::path::Path::new("lyric-roll.png"), &Pixels { w, h, bgra })?;
+            return Ok(());
+        }
         // `digits=٠` for the ones that the region of Windows would ask for.
         gfx.shared.set_locale(smooth_core::i18n::tag(), val("digits").and_then(|d| d.chars().next()).unwrap_or(smooth_core::i18n::zero()));
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
@@ -127,7 +145,7 @@ pub fn run(args: &[String]) -> Result<()> {
 /// Words made up for the picture.
 fn sing(st: &mut State) {
     let words = ["Lamps along the harbour", "Swaying in the rain", "", "Somebody is humming", "Waiting for a train", "All the windows glowing", "Someone waves goodbye"];
-    st.lyrics = Some(words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { at: 70.0 + 6.0 * i as f64, text: w.to_string() }).collect());
+    st.lyrics = Some(words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { until: 76.0 + 6.0 * i as f64, words: vec![], at: 70.0 + 6.0 * i as f64, text: w.to_string() }).collect());
     st.cfg.pill.lyrics = true;
     if let Some(t) = &mut st.track {
         t.position = 89.0;

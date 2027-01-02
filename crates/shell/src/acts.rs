@@ -381,6 +381,10 @@ impl App {
                     self.timer(Timer::new(5 * 60, focus));
                 }
             }
+            Act::CycleLyrics => {
+                self.set(|c| c.pill.lyric_display = (c.pill.lyric_display.min(2) + 1) % 3);
+                self.dirty |= topic::ALL;
+            }
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;

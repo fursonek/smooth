@@ -473,14 +473,49 @@ pub fn weather(link: &Link, t: &Town, air: bool) {
         link.send(Msg::Weather(turn, w))
     });
 }
-pub fn songs(link: &Link, key: String, url: String) {
+pub fn songs(link: &Link, key: String, title: String, artist: String, duration: f64, extra: bool) {
     let link = link.clone();
     thread("lyrics", move || {
-        let found = match os::web::get(&url) {
+        if duration > 0.0 && !title.trim().is_empty() {
+            let folder = os::util::data_dir().join("lyrics");
+            let [both, single] = lyrics::local_names(&title, &artist);
+            let reverse = lyrics::local_names(&artist, &title)[0].clone();
+            for name in [both, reverse, single].into_iter().flat_map(|n| ["yrc", "qrc", "lrc"].map(|ext| std::path::Path::new(&n).with_extension(ext))) {
+                let path = folder.join(name);
+                if !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024) {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(path) else { continue };
+                let lines = lyrics::decode(&text);
+                if lines.iter().filter(|l| !l.text.is_empty()).count() >= 2 {
+                    link.send(Msg::Songs(key, Some(vec![Song { duration, lines: lines.into() }])));
+                    return;
+                }
+            }
+        }
+        if extra && lyrics::address(&title, &artist, duration).is_some() {
+            let sources = [true, false];
+            let mut fallback = None;
+            for qq in sources {
+                if let Some(song) = text_lyrics(&title, &artist, duration, qq) {
+                    if song.lines.iter().any(|l| !l.words.is_empty()) {
+                        fallback = Some(song);
+                        break;
+                    }
+                    fallback.get_or_insert(song);
+                }
+            }
+            if let Some(song) = fallback {
+                link.send(Msg::Songs(key, Some(vec![song])));
+                return;
+            }
+        }
+        let fetch = |url: &str| match os::web::get(url) {
             Ok(j) => Some(lyrics::songs(&j)),
             Err(e) if os::web::missing(&e) => Some(vec![]),
             Err(_) => None,
         };
+        let found = lyrics::address(&title, &artist, duration).map_or_else(|| Some(vec![]), |url| fetch(&url));
         link.send(Msg::Songs(key, found))
     });
 }
@@ -860,6 +895,69 @@ pub fn load_settings(link: &Link) {
             link.send(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)));
         }
     });
+}
+
+fn lyric_match(title: &str, artist: &str, duration: f64, row: &serde_json::Value, qq: bool) -> Option<(u64, String)> {
+    let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let name = row[if qq { "songname" } else { "name" }].as_str()?;
+    if norm(name) != norm(title) || norm(title).is_empty() {
+        return None;
+    }
+    let singers = row[if qq { "singer" } else { "artists" }].as_array()?;
+    let matched = artist.split(['/', '、', '&', ',', '，']).any(|s| {
+        let key = norm(s);
+        !key.is_empty() && singers.iter().any(|v| v["name"].as_str().is_some_and(|n| norm(n) == key))
+    });
+    if !matched {
+        return None;
+    }
+    let seconds = if qq { row["interval"].as_f64()? } else { row["duration"].as_f64()? / 1000.0 };
+    let delta = (seconds - duration).abs();
+    if delta > 5.0 {
+        return None;
+    }
+    let id = if qq { row["songmid"].as_str()?.to_owned() } else { row["id"].as_u64()?.to_string() };
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(((delta * 1000.0) as u64, id))
+}
+
+fn text_lyrics(title: &str, artist: &str, duration: f64, qq: bool) -> Option<Song> {
+    let query = smooth_core::search::encode(&format!("{} {}", title.trim(), artist.split(['/', '、', '&']).next()?.trim()));
+    let url = if qq {
+        format!("https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?format=json&n=10&p=1&t=0&remoteplace=txt.yqq.song&platform=yqq.json&w={query}")
+    } else {
+        format!("https://music.163.com/api/search/get/web?s={query}&type=1&offset=0&limit=10")
+    };
+    let json = |url: &str| -> Option<serde_json::Value> { serde_json::from_str(&os::web::get_up_to(url, 1024 * 1024).ok()?).ok() };
+    let data = json(&url)?;
+    let rows = data.pointer(if qq { "/data/song/list" } else { "/result/songs" })?.as_array()?;
+    let (_, id) = rows.iter().filter_map(|row| lyric_match(title, artist, duration, row, qq)).min()?;
+    let url = if qq {
+        format!("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&platform=yqq&songmid={id}")
+    } else {
+        format!("https://music.163.com/api/song/lyric/v1?id={id}&lv=-1&yv=-1&kv=-1&tv=-1&rv=-1")
+    };
+    let result = json(&url)?;
+    for key in ["/yrc/lyric", "/qrc/lyric", "/lrc/lyric", "/lyric"] {
+        if let Some(raw) = result.pointer(key).and_then(|v| v.as_str()) {
+            let lines = lyrics::decode(raw);
+            if lines.iter().filter(|l| !l.text.trim().is_empty()).count() >= 2 {
+                return Some(Song { duration, lines: lines.into() });
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn lyrics_candidate_identity() {
+    let row = serde_json::json!({"songname":"测试","singer":[{"name":"乙"}],"interval":184,"songmid":"ABC1"});
+    assert!(lyric_match("测试", "甲/乙", 180.0, &row, true).is_some());
+    assert!(lyric_match("测试", "丙", 180.0, &row, true).is_none());
+    assert!(lyric_match("测试", "乙", 200.0, &row, true).is_none());
+    assert!(lyric_match("测试 (Live)", "乙", 180.0, &row, true).is_none());
 }
 
 #[cfg(test)]

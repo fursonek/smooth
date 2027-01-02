@@ -213,9 +213,9 @@ Windows refuses while a file is open, and the pill passes that on.
 Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)
 until the pointer leaves, also when the next song has another title. Otherwise the keys and the neighbours would run away from the pointer.
 
-The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then lrclib.net is asked once for each song, a little after it has begun,
-and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
-line, and only while it can be seen. All lines share one width in the pill.
+Lyrics are disabled until requested. In the lyrics folder under Smooth’s data directory, the worker looks for UTF-8 plain YRC, QRC and LRC files named Artist - Title, Title - Artist or Title. It accepts up to 1 MiB. Encrypted files are unsupported. An optional setting enables QQ Music and NetEase searches before LRCLIB. No audio is requested. Matches require the same normalized title, at least one artist and a close duration.
+
+The active line fills left to right until its explicit end or the next timestamp. When the track is playing and lyrics are visible the timer updates the fill and the short upward transition. A display button cycles between the bar, a click-through layer on the primary screen, and both. Desktop captions use the output window only and add no input region.
 
 ## Handing on the keyboard
 

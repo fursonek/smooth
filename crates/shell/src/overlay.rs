@@ -241,6 +241,8 @@ pub struct Overlay {
     /// The thin line where a hidden bar is, and its colour.
     line: Option<(Frame, Color)>,
     /// The islands, and what opens above them.
+    caption: Layer,
+    caption_on: bool,
     bars: ContainerVisual,
     panels: ContainerVisual,
     touch: Touch,
@@ -320,6 +322,9 @@ impl Overlay {
         feeler.SetOpacity(0.004)?;
         desk.Children()?.InsertAtTop(&feeler)?;
         desk.Children()?.InsertAtTop(&touch.visual)?;
+        let caption = gfx.layer()?;
+        caption.visual.SetIsVisible(false)?;
+        desk.Children()?.InsertAtTop(&caption.visual)?;
         desk.Children()?.InsertAtTop(&bars)?;
         desk.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
@@ -338,6 +343,8 @@ impl Overlay {
             band: None,
             line: None,
             filled: false,
+            caption,
+            caption_on: false,
             bars,
             panels,
             touch,
@@ -593,6 +600,7 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        self.captions(st)?;
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -1428,6 +1436,37 @@ impl Overlay {
             }
         }
     }
+    fn captions(&mut self, st: &State) -> Result<()> {
+        let playing = st.music().filter(|t| t.playing && st.cfg.pill.lyrics && st.cfg.pill.lyric_display != 0 && self.m.primary);
+        let rows = st.lyrics.as_deref().unwrap_or_default();
+        let now = playing.map_or(0.0, |t| t.now());
+        let index = rows.partition_point(|l| l.at <= now).checked_sub(1);
+        let current = index.filter(|&i| !rows[i].text.trim().is_empty());
+        if playing.is_none() || current.is_none() {
+            if self.caption_on {
+                self.caption.visual.SetIsVisible(false)?;
+                self.caption_on = false;
+            }
+            return Ok(());
+        }
+        let i = current.unwrap();
+        let tint = crate::ui::lyric_tint(st, true);
+        let w = (self.ctx.w * 0.82).clamp(120.0, 920.0);
+        let h = 116.0;
+        let bottom = if self.edge == Edge::Bottom { self.depth.max(58.0) } else { 58.0 };
+        let y = (self.ctx.h - bottom - h - 16.0).max(0.0);
+        let x = (self.ctx.w - w) * 0.5;
+        self.caption.visual.SetOffset(Vector3 { X: (x * self.scale).round(), Y: (y * self.scale).round(), Z: 0.0 })?;
+        self.caption.paint(w, h, self.scale, |p| {
+            let base = smooth_core::color::rgb(0x10151b).mix(tint, 0.12);
+            p.fill(rect(0.0, 0.0, w, h), 16.0, base.alpha(0.85));
+            crate::ui::rolling_pair(p, rows, i, now, rect(15.0, 5.0, w - 30.0, h - 10.0), Color::WHITE, tint, true);
+        })?;
+        self.caption.visual.SetIsVisible(true)?;
+        self.caption_on = true;
+        Ok(())
+    }
+
     fn span(&mut self, deep: i32) {
         if deep != self.reach {
             self.reach = deep;
@@ -1446,7 +1485,8 @@ impl Overlay {
             || self.held.is_some()
             || self.target.iter().flatten().any(|f| f.at().is_some());
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
-        let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
+        let furthest = if self.caption_on { furthest.max(self.depth.max(58.0) + 132.0) } else { furthest };
+        let rest = (!open && (!self.caption_on || self.edge == Edge::Bottom)).then(|| ((furthest + REACH) * self.scale).ceil() as i32);
         let full = if self.edge.upright() { self.m.w } else { self.m.h };
         let left = self.bar.iter().map(|b| b.1.glass.left(now)).max().unwrap_or_default();
         let h = |still| smooth_core::layout::show_height(self.reach, rest, full, still);

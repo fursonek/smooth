@@ -303,6 +303,7 @@ pub enum Act {
     Snooze,
     /// Go to a video call.
     Join(String),
+    CycleLyrics,
     Tab(Tab),
     /// Change the settings for this screen, or for all.
     Only(Option<String>),
