@@ -239,7 +239,7 @@ impl App {
                 self.st.drafts.insert(Field::FolderName, name);
                 self.set_field(Some(Field::FolderName));
             }
-            Act::TakePins => jobs::start_pins(&self.link),
+            Act::TakePins => jobs::start_pins(&self.link, false),
             Act::AppFolder(name) => {
                 if !self.st.open_folders.remove(&name) {
                     self.st.open_folders.insert(name);
