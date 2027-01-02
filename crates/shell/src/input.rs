@@ -684,7 +684,7 @@ impl App {
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
             if self.screens[n].on_band(&self.st, x, y) {
                 if button == Button::Right {
-                    self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                    self.open_menu(What::Menu(Menu::Bar(None)), self.screens[n].m.id, x, y);
                 } else if !self.panel().is_some_and(in_the_middle) {
                     self.close(true);
                 }
@@ -709,7 +709,7 @@ impl App {
             }
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
-                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                self.open_menu(What::Menu(Menu::Bar(island_of(slot))), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field().filter(|f| *f != Field::Find));
                 if let (Slot::Bar(i), Button::Left, true) = (slot, button, self.is_island(n, slot)) {
@@ -824,7 +824,7 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
-                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
+                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar(island_of(slot)))),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
                                 let pid = smooth_platform::tray::owner_pid(icon);
@@ -2425,6 +2425,14 @@ fn inside(slot: Slot, own: Option<Island>) -> bool {
     slot == Slot::Pop || matches!(slot, Slot::Bar(i) if own == Some(i))
 }
 
+/// The island in that place of the bar.
+fn island_of(slot: Slot) -> Option<Island> {
+    if let Slot::Bar(i) = slot {
+        Some(i)
+    } else {
+        None
+    }
+}
 /// The window a button is about.
 fn window_of(act: &Act) -> Option<isize> {
     match act {
