@@ -93,6 +93,11 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
+        What::Island(I::Weather) => WEATHER,
+        What::Island(I::Connection) => NET,
+        What::Island(I::Sound) => SOUND,
+        What::Island(I::Battery) => POWER,
+        What::Island(I::Clock) => CLOCK | SECOND,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Desktops) => APPS,

@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {
         let mut st = example();
-        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { offsets: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let panel = What::Widget(Island::Ai);
         assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + 210.0);
         for i in 1..=5 {
@@ -836,7 +836,7 @@ mod tests {
         let days: Vec<_> = (0..7).map(day).collect();
         st.weather = Some(Weather { at: (first, 0), temp: 1.0, feels: 1.0, wind: 1.0, humidity: 1.0, sky: Sky::Rain, day: true, air: None, hours: vec![], days });
         for (h, n) in [(1080.0, 7), (540.0, 6), (480.0, 4)] {
-            let ctx = Ctx { apps: 10, monitor: 1, w: 960.0, h };
+            let ctx = Ctx { offsets: Default::default(), apps: 10, monitor: 1, w: 960.0, h };
             let (w, tall) = size(&st, ctx, &What::Weather);
             let days: Vec<_> = easel.draw(&st, ctx, (w, tall), |ui| draw(ui, &What::Weather)).spots.into_iter().filter(|s| matches!(s.act, Act::Forecast(_))).collect();
             assert_eq!(days.len(), n, "on {h}");
@@ -854,7 +854,7 @@ mod tests {
         }
         let what = What::Windows("Player".into());
         for (w, cols) in [(1920.0, 4), (1080.0, 4), (900.0, 3), (720.0, 2), (400.0, 1)] {
-            let ctx = Ctx { apps: 10, monitor: 1, w, h: 1920.0 };
+            let ctx = Ctx { offsets: Default::default(), apps: 10, monitor: 1, w, h: 1920.0 };
             for (edge, off) in [(Edge::Left, 12.0), (Edge::Right, w - 12.0 - 38.0)] {
                 st.cfg.bar.edge = edge;
                 let s = size(&st, ctx, &what);
@@ -864,7 +864,7 @@ mod tests {
             }
         }
         st.cfg.bar.edge = Edge::Bottom;
-        assert_eq!(size(&st, Ctx { apps: 10, monitor: 1, w: 720.0, h: 1280.0 }, &what).0, 4.0 * 236.0 + 20.0);
+        assert_eq!(size(&st, Ctx { offsets: Default::default(), apps: 10, monitor: 1, w: 720.0, h: 1280.0 }, &what).0, 4.0 * 236.0 + 20.0);
     }
 
     fn example() -> State {
@@ -926,7 +926,7 @@ mod tests {
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
-        let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
+        let mut ctx = Ctx { offsets: Default::default(), w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
         let height = size(&st, ctx, &what).1;
         st.cfg.home.media = false;
@@ -943,7 +943,7 @@ mod tests {
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
         let gfx = smooth_compose::Gfx::new().unwrap();
-        let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
+        let ctx = Ctx { offsets: Default::default(), w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
         let shown = |st: &State| {
             let (w, h) = size(st, ctx, &what);
