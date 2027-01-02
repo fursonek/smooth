@@ -287,6 +287,13 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
     }
 }
 
+/// Where a package is installed for this user. Every update puts it into another folder.
+pub fn package_folders(family: &str) -> Vec<PathBuf> {
+    use windows::Management::Deployment::PackageManager;
+    let all = PackageManager::new().and_then(|m| m.FindPackagesByUserSecurityIdPackageFamilyName(&HSTRING::new(), &HSTRING::from(family)));
+    all.into_iter().flatten().filter_map(|p| Some(p.InstalledLocation().ok()?.Path().ok()?.to_os_string().into())).collect()
+}
+
 const STEAM: &str = "steam://rungameid/";
 fn steam_libs() -> Vec<PathBuf> {
     use smooth_core::feeds::vdf;
@@ -1000,6 +1007,12 @@ mod tests {
         }
         assert_eq!(listener(""), None);
         assert_eq!(listener("Smooth.No.Such.App"), None);
+    }
+    #[test]
+    fn knows_where_a_package_is() {
+        // The settings of Windows are one that everybody has.
+        assert!(package_folders("windows.immersivecontrolpanel_cw5n1h2txyewy").iter().any(|p| p.join("SystemSettings.exe").is_file()));
+        assert!(package_folders("Smooth.NoSuchApp_cw5n1h2txyewy").is_empty());
     }
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {

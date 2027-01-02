@@ -214,6 +214,15 @@ fn find_codex() -> Option<PathBuf> {
     for root in commands().iter().map(|d| d.join(r"node_modules\@openai")).chain(extensions("openai.chatgpt-").iter().map(|p| p.join("bin"))) {
         below(root, 8, &mut all);
     }
+    // The Codex app from the Microsoft Store keeps a copy of its own here, in a folder for the version.
+    if let Some(l) = var("LOCALAPPDATA") {
+        below(l.join(r"OpenAI\Codex\bin"), 2, &mut all);
+    }
+    // Some computers do not let others start the one in the package, so it must not take the place of one that works.
+    if all.is_empty() {
+        let packages = smooth_platform::apps::package_folders("OpenAI.Codex_2p2nqsd0c76g0").into_iter();
+        all.extend(packages.map(|p| p.join(r"app\resources\codex.exe")).filter(|p| p.is_file()));
+    }
     all.into_iter().filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p))).max().map(|x| x.1)
 }
 fn below(dir: PathBuf, deep: u32, found: &mut Vec<PathBuf>) {
