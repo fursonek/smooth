@@ -254,9 +254,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Screens => {
-            let now = st.only().map(|d| &d.key);
+            let now = st.only_display().map(|d| &d.key);
             let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));
-            [line(None, tr("All screens"))].into_iter().chain(st.choice().iter().map(|d| line(Some(&d.key), &d.name))).collect()
+            [line(None, tr("All screens"))].into_iter().chain(st.displays.iter().map(|d| line(Some(&d.key), &d.name))).collect()
         }
         Menu::Date => {
             let line = |d: DateShows| {
