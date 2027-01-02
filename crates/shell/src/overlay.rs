@@ -1,5 +1,6 @@
 //! One screen: its two windows, the islands and whatever is open above them.
 use crate::clips::Flight;
+use crate::hyperglass::{Backings, GlassSpot, Want};
 use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
@@ -218,7 +219,27 @@ fn ask_again(tries: &mut u8, lost: bool) -> bool {
     lost && *tries <= STRIP_TRIES
 }
 
+/// A window above `show`, for a folder or a menu that lies on other glass.
+struct Upper {
+    window: isize,
+    _target: windows::UI::Composition::Desktop::DesktopWindowTarget,
+    panels: ContainerVisual,
+    shown: bool,
+}
+
+impl Upper {
+    fn new(gfx: &Gfx, m: &Monitor) -> Result<Upper> {
+        let window = win::upper(m.x, m.y, m.w, m.h)?;
+        let c = &gfx.compositor;
+        let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(window), false)? };
+        let panels = c.CreateContainerVisual()?;
+        target.SetRoot(&panels)?;
+        Ok(Upper { window, _target: target, panels, shown: false })
+    }
+}
+
 pub struct Overlay {
+    uppers: [Upper; 2],
     pub m: Monitor,
     pub scale: f32,
     pub ctx: Ctx,
@@ -245,6 +266,8 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    /// HyperGlass, if that is the material.
+    glass: Option<Backings>,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
@@ -322,7 +345,9 @@ impl Overlay {
         desk.Children()?.InsertAtTop(&touch.visual)?;
         desk.Children()?.InsertAtTop(&bars)?;
         desk.Children()?.InsertAtTop(&panels)?;
+        let uppers = [Upper::new(gfx, m)?, Upper::new(gfx, m)?];
         let o = Overlay {
+            uppers,
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
@@ -342,6 +367,7 @@ impl Overlay {
             panels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge.inward(-1.0))?,
+            glass: None,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -432,7 +458,13 @@ impl Overlay {
     }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
-    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>, hyper: bool) -> Result<()> {
+        if !hyper {
+            self.glass = None;
+            self.show_through(&[]);
+        } else if self.glass.is_none() {
+            self.glass = Some(Backings::default());
+        }
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
             Some(b) => {
@@ -722,6 +754,7 @@ impl Overlay {
             self.freshen();
         }
         for (i, s) in old {
+            note(s.glass.see_through(false));
             note(s.glass.pop_out(motion.popover()));
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
             if let (Island::Pill, Some(c)) = (i, &c) {
@@ -773,7 +806,7 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
-                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
+                    let jump = matches!(p.what, What::Menu(_)) && s.what != p.what && !views::menu::kin(&s.what, &p.what);
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     note(s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) }));
@@ -785,13 +818,13 @@ impl Overlay {
                             let s = match self.leaving.iter().position(|(s, _)| s.what == p.what) {
                                 Some(i) => {
                                     let mut s = self.leaving.remove(i).0;
-                                    self.panels.Children()?.Remove(&s.glass.root)?;
+                                    s.glass.root.Parent()?.Children()?.Remove(&s.glass.root)?;
                                     s.update(&cx, &p.what, r, views::topic::ALL, motion.panel())?;
                                     s
                                 }
                                 None => Surface::new(&cx, &self.style, size, &p.what, r, anchor)?,
                             };
-                            self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                            self.uppers[0].panels.Children()?.InsertAtTop(&s.glass.root)?;
                             s.unfold(&cx, folder_icon)?;
                             Ok(s)
                         };
@@ -804,7 +837,7 @@ impl Overlay {
                     let make = || -> Result<Surface> {
                         let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                         // A notification must not cover what somebody has opened.
-                        let all = self.panels.Children()?;
+                        let all = if matches!(p.what, What::Menu(_)) { self.uppers[1].panels.Children()? } else { self.panels.Children()? };
                         if p.what == What::Note {
                             all.InsertAtBottom(&s.glass.root)?
                         } else {
@@ -1277,6 +1310,7 @@ impl Overlay {
         } else if was == Side::Gone {
             self.wake();
         }
+        self.sync_glass(st);
         self.mask(st);
     }
     fn wake(&mut self) {
@@ -1464,7 +1498,7 @@ impl Overlay {
         }
     }
     /// Finish what was scheduled. Returns when to look again.
-    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick(&mut self, st: &State, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soon = |t: Option<Instant>| {
             if let Some(t) = t {
@@ -1486,7 +1520,7 @@ impl Overlay {
                 gone |= !matches!(s.what, What::Tip(_));
                 let _ = match c {
                     Some(c) => self.bars.Children().and_then(|k| k.Remove(&c.visual)),
-                    None => self.panels.Children().and_then(|k| k.Remove(&s.glass.root)),
+                    None => s.glass.root.Parent().and_then(|p| p.Children()).and_then(|k| k.Remove(&s.glass.root)),
                 };
             }
             keep
@@ -1516,7 +1550,103 @@ impl Overlay {
         }
         soon(self.hide_at);
         soon(self.fit(now));
+        soon(self.sync_glass(st));
         next
+    }
+    /// Keep the windows of HyperGlass where the glass is. Returns when to look again.
+    pub fn sync_glass(&mut self, st: &State) -> Option<Instant> {
+        self.show_uppers();
+        self.glass.as_ref()?;
+        let now = Instant::now();
+        let mut wanted: Vec<Want> = vec![];
+        let (dark, shadow) = (st.pal.dark, Self::shadow(st).0);
+        // The engine draws on its own thread, about a frame behind, so it is told where things are going to be.
+        let at = now + crate::hyperglass::frame();
+        let want = |glass: &Glass, carrier: Option<&Carrier>, front: isize, key: Option<GlassSpot>| {
+            let (shape, mut opacity, mut moving) = glass.drawn(at);
+            let (mut r, mut radius) = (shape.rect, shape.radius);
+            if let Some(c) = carrier {
+                let (there, k, solid, on_the_way) = c.carried(r, at);
+                (r, radius, opacity, moving) = (there, radius * k, opacity * solid, moving || on_the_way);
+            }
+            // Only what is on this screen.
+            let cut = |r: Rect, whole: bool| {
+                let snap = |v: f32| if whole { v.round() } else { v };
+                let (x, y) = (snap(r.x.max(0.0)), snap(r.y.max(0.0)));
+                let (w, h) = (snap(r.right().min(self.m.w as f32)) - x, snap(r.bottom().min(self.m.h as f32)) - y);
+                (self.m.x as f32 + x, self.m.y as f32 + y, w, h)
+            };
+            // Whole pixels at rest, for a sharp rim.
+            let rect = cut(r, !moving);
+            let radius = radius.min(rect.2.min(rect.3) / 2.0);
+            let g = cut(glass.target().rect, true);
+            let g = if g.2 > 0.0 && g.3 > 0.0 { g } else { cut(r, true) };
+            let goal = (g.0 as i32, g.1 as i32, g.2 as i32, g.3 as i32);
+            let key = key.unwrap_or_else(|| spot(glass));
+            (rect.2 >= 1.0 && rect.3 >= 1.0).then_some(Want { key, rect, radius, goal, front, dark, shadow, opacity, moving })
+        };
+        let here = |g: &Glass| g.visible() || g.leaving();
+        let mut on_band = false;
+        if let Some(b) = self.band.as_ref().filter(|b| here(b)) {
+            on_band = b.visible() && self.whole(st);
+            wanted.extend(want(b, None, self.show, Some(GlassSpot::Strip)));
+        }
+        if !on_band {
+            for (i, s) in &self.bar {
+                let carrier = self.carriers.iter().find(|c| c.0 == *i).map(|c| &c.1);
+                // One that is sliding away keeps its glass until it is gone.
+                let sliding = carrier.is_some_and(|c| c.carried(s.rect, at).3);
+                if here(&s.glass) && (self.side.shows(*i) || sliding) {
+                    wanted.extend(want(&s.glass, carrier, self.show, None));
+                }
+            }
+        }
+        for s in [&self.pop, &self.sheet, &self.menu, &self.note].into_iter().flatten().filter(|s| here(&s.glass)) {
+            wanted.extend(want(&s.glass, None, self.front(&s.glass), None));
+        }
+        for (s, c) in self.leaving.iter().filter(|(s, _)| !matches!(s.what, What::Tip(_)) && here(&s.glass)) {
+            wanted.extend(want(&s.glass, c.as_ref(), self.front(&s.glass), None));
+        }
+        if self.out {
+            wanted.clear();
+        }
+        let (clear, next) = self.glass.as_mut()?.sync(&wanted, self.m.scale, now);
+        self.show_through(&clear);
+        next
+    }
+    /// The window a piece of glass is drawn in.
+    fn front(&self, glass: &Glass) -> isize {
+        let parent = glass.root.Parent().ok();
+        let upper = self.uppers.iter().find(|u| parent.as_ref() == Some(&u.panels));
+        upper.map_or(self.show, |u| u.window)
+    }
+    /// An upper window is on the screen only while something is in it.
+    fn show_uppers(&mut self) {
+        let mut changed = false;
+        for u in &mut self.uppers {
+            let used = !self.out && u.panels.Children().and_then(|c| c.Count()).is_ok_and(|n| n > 0);
+            if used != u.shown {
+                u.shown = used;
+                win::visible(u.window, used);
+                changed = true;
+            }
+        }
+        if changed {
+            self.lift_up(self.show);
+        }
+    }
+    fn show_through(&self, clear: &[GlassSpot]) {
+        let floating = [&self.pop, &self.sheet, &self.menu, &self.note].into_iter().flatten();
+        for s in self.bar.iter().map(|b| &b.1).chain(floating).chain(self.leaving.iter().map(|l| &l.0)) {
+            let _ = s.glass.see_through(clear.contains(&spot(&s.glass)));
+        }
+        if let Some(b) = &self.band {
+            let _ = b.see_through(clear.contains(&GlassSpot::Strip));
+        }
+    }
+    /// Why HyperGlass could not be drawn here, once.
+    pub fn glass_failure(&mut self) -> Option<String> {
+        self.glass.as_mut()?.failure.take()
     }
     pub fn raise(&self) {
         if !self.out {
@@ -1533,6 +1663,15 @@ impl Overlay {
             win::below(h, self.guest);
         } else {
             win::raise(h);
+        }
+        if h == self.show {
+            // In this order each one ends up above the one before.
+            for u in self.uppers.iter().filter(|u| u.shown) {
+                self.lift_up(u.window);
+            }
+            if let Some(g) = &self.glass {
+                g.restack();
+            }
         }
     }
     /// A screenshot tool has covered a screen. Nothing has to be done when it is gone again: we are still above all others.
@@ -1552,13 +1691,19 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.glass = None;
         self.thumbs.clear();
         self.strip = None;
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
         win::destroy(self.input);
         win::destroy(self.show);
+        self.uppers.iter().for_each(|u| win::destroy(u.window));
     }
+}
+
+fn spot(glass: &Glass) -> GlassSpot {
+    GlassSpot::Surface(windows::core::Interface::as_raw(&glass.root) as usize)
 }
 
 #[derive(Debug, PartialEq)]

@@ -60,7 +60,8 @@ pub enum Ev {
     Touch(isize, Touch, i32, i32),
     /// The keyboard on the screen came up over this part of the desktop (`left, top, right, bottom`), or went away.
     Keyboard(isize, Option<(i32, i32, i32, i32)>),
-    Key(u16),
+    /// A key went down; `true`: it has been down for a while and repeats.
+    Key(u16, bool),
     Char(char),
     Ime(Ime),
     Active(isize, bool),
@@ -290,7 +291,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
-                    push(Ev::Key(w.0 as u16));
+                    // Bit 30: the key was down before.
+                    push(Ev::Key(w.0 as u16, l.0 & (1 << 30) != 0));
                 }
                 // Alt+F4 must reach nobody, F10 must not open a menu.
                 if m == WM_KEYDOWN {
@@ -574,6 +576,37 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// A window above `show` for what lies on other glass, so that HyperGlass has a place in between. Every click goes
+/// through it. Hidden until something is in it.
+pub fn upper(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let window = CreateWindowExW(style, w!("Static"), w!(""), WS_POPUP, x, y, w, h, None, None, None, None)?;
+        if !smooth_platform::util::see_behind(id(window)) {
+            let _ = SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA);
+        }
+        let _ = SetPropW(window, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(window, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        Ok(id(window))
+    }
+}
+/// A window for glass that lies behind `show`, hidden until it has its place. Every click goes through it. Of a class
+/// of Windows, so that what is sent to all our windows does not arrive once more for each.
+pub fn backing() -> Result<isize> {
+    unsafe {
+        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let h = CreateWindowExW(style, w!("Static"), w!(""), WS_POPUP, 0, 0, 1, 1, None, None, None, None)?;
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+        let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        Ok(id(h))
+    }
+}
 fn takes_front(h: HWND) -> bool {
     unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 == 0 }
 }
@@ -676,6 +709,16 @@ pub fn release_cursor() {
         let _ = ClipCursor(None);
         if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
             SetCursor(Some(arrow));
+        }
+    }
+}
+/// A menu that answers to letters has no use for an input method, which would take them for the start of a word.
+pub fn input_method(h: isize, on: bool) {
+    unsafe {
+        if on {
+            let _ = ImmAssociateContextEx(hwnd(h), Default::default(), IACE_DEFAULT);
+        } else {
+            let _ = ImmAssociateContext(hwnd(h), Default::default());
         }
     }
 }

@@ -43,6 +43,10 @@ pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
+    /// HyperGlass is on the screen, or could not be.
+    Glass,
+    /// HyperGlass is too much for the graphics card.
+    GlassSlow,
     /// What is pinned in the Start menu of Windows, if it tells.
     StartPins(Option<Vec<smooth_core::tasks::Shortcut>>),
     Key(os::keys::Key),
@@ -85,6 +89,8 @@ pub enum Msg {
     Unheard(String),
     /// An app with that name could not open what was dropped on it.
     NotOpened(String),
+    /// A terminal did not start; `true`: one as administrator.
+    NotStarted(bool),
     /// To be pinned to the bar behind that app, or first of all.
     Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
     /// A file that could not be written.

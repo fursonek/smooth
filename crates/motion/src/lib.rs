@@ -110,6 +110,10 @@ impl Animated {
     pub fn settled(&self, now: Instant) -> bool {
         self.instant || now.saturating_duration_since(self.start).as_secs_f32() > self.spring.settle(0.0005)
     }
+    /// Set out with this speed, whatever it was.
+    pub fn push(&mut self, speed: f32) {
+        (self.velocity, self.instant) = (speed, false);
+    }
     pub fn set(&mut self, value: f32) {
         *self = Self { target: value, from: value, velocity: 0.0, instant: true, ..*self };
     }

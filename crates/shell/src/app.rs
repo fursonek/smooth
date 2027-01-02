@@ -91,6 +91,8 @@ fn clicked() -> bool {
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// The letters of a menu have been lit long enough.
+    WrongKey,
     Minute,
     Second,
     /// The next second on the clock of the bar.
@@ -172,6 +174,8 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
+    /// HyperGlass may be tried again.
+    Hyperglass,
     /// The sliders for the place and the size of the bar are at rest.
     Settled,
     Display,
@@ -366,6 +370,10 @@ pub struct App {
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    /// The menu that the open submenu came out of, and goes back to.
+    pub menu_back: Option<Panel>,
+    /// The line of the menu that gets the focus once it is painted.
+    pub focus_menu: Option<usize>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -412,6 +420,8 @@ pub struct App {
     failed: u32,
     /// How often in a row not everything could be painted.
     unpainted: u32,
+    /// Whether HyperGlass may be tried, after it failed.
+    hyper: smooth_core::material::Retry,
     /// What the pill of an upright bar has said last, see `State::pill_news`.
     told: Option<String>,
     pub tray_click: Option<(usize, Instant)>,
@@ -502,6 +512,8 @@ impl App {
         win::register()?;
         let host = win::host()?;
         let (link, rx) = Link::new(host);
+        let (changed, slow) = (link.post::<()>(|_| Msg::Glass), link.post::<()>(|_| Msg::GlassSlow));
+        crate::hyperglass::start(move || changed(()), move || slow(()));
         let gfx = patiently(Gfx::new)?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
@@ -582,6 +594,8 @@ impl App {
             flipped: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            menu_back: None,
+            focus_menu: None,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -608,6 +622,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             unpainted: 0,
+            hyper: Default::default(),
             told: None,
             tray_click: None,
             tray_hover: Default::default(),
@@ -771,7 +786,7 @@ impl App {
         let now = Instant::now();
         let mut next = None::<Instant>;
         for s in &mut self.screens {
-            if let Some(t) = s.tick(now) {
+            if let Some(t) = s.tick(&self.st, now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
@@ -982,6 +997,10 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::StartGroup => self.arm_start_group(),
+            Tick::WrongKey => {
+                self.st.wrong_key = false;
+                self.dirty |= topic::VIEW;
+            }
             Tick::Minute => {
                 self.st.now = util::local_now();
                 let was_day = self.reminded_at.div_euclid(86_400);
@@ -1243,6 +1262,7 @@ impl App {
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
+            Tick::Hyperglass => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
             Tick::Settled => {
@@ -1372,6 +1392,8 @@ impl App {
             }
             Ev::Plugged => self.after(Tick::Drives, 500),
             Ev::Resumed => {
+                self.hyper.reset();
+                self.after(Tick::Restyle, 800);
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -1730,8 +1752,18 @@ impl App {
     }
 
     pub fn message(&mut self, m: Msg) {
+        match m {
+            Msg::Glass => return self.glass_changed(),
+            Msg::GlassSlow => {
+                self.hyper.block();
+                self.st.glass_failure = Some("The graphics card does not keep up.".into());
+                return self.restyle();
+            }
+            _ => {}
+        }
         let st = &mut self.st;
         match m {
+            Msg::Glass | Msg::GlassSlow => {}
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
                 st.players = players;
@@ -1919,6 +1951,14 @@ impl App {
                 self.show(&id);
             }
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
+            Msg::NotStarted(admin) => {
+                // The keyboard may still be with us, from the menu that asked.
+                self.hand_back();
+                // As administrator, the likely reason is that the question of Windows was answered with no.
+                if !admin {
+                    self.say(tr("Terminal"), tr("That did not work"));
+                }
+            }
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
                 let picture = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -2208,18 +2248,37 @@ impl App {
         self.tray_pictures();
     }
     /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
+    /// The engine has drawn a glass for the first time, or given one up.
+    fn glass_changed(&mut self) {
+        let mut why = None;
+        for s in &mut self.screens {
+            s.sync_glass(&self.st);
+            why = why.or(s.glass_failure());
+        }
+        if let Some(why) = why {
+            if let Some(pause) = self.hyper.failed(Instant::now()) {
+                self.after(Tick::Hyperglass, pause.as_millis() as _);
+            }
+            self.st.glass_failure = Some(why);
+            self.restyle();
+        } else if self.st.glass_failure.take().is_some() {
+            self.dirty = topic::ALL;
+        }
+    }
     fn solid(&self) -> bool {
         !self.st.look.transparency || self.st.contrast.is_some() || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
+        self.st.cfg.look.glass == Glass::Wallpaper || (matches!(self.st.cfg.look.glass, Glass::Live | Glass::Hyperglass) && (!util::live_glass() || self.st.saving()))
     }
     pub fn restyle(&mut self) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
+        let hyper = self.st.cfg.look.glass == Glass::Hyperglass && !solid && !use_wall && self.hyper.allows(Instant::now());
+        crate::hyperglass::set_look(&self.st.cfg.look);
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let _ = s.restyle(&self.st, self.motion, solid, wall, hyper);
         }
         self.dirty = topic::ALL;
     }
@@ -3138,7 +3197,7 @@ impl App {
     }
 
     /// Return the keyboard to whoever had it, if it is still with us.
-    fn hand_back(&mut self) {
+    pub fn hand_back(&mut self) {
         let mine = wins::foreground();
         if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
             // The window that was in front may be the one that was just closed.
@@ -3155,7 +3214,10 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
-        if self.shown.menu.take().is_some() {
+        (self.menu_back, self.focus_menu) = (None, None);
+        self.st.wrong_key = false;
+        if let Some(menu) = self.shown.menu.take() {
+            self.menu_input_method(&menu, true);
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -3170,6 +3232,13 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        // Whoever opens a submenu says afterwards where it came from.
+        (self.menu_back, self.focus_menu) = (None, None);
+        self.st.wrong_key = false;
+        // One menu may take the place of another without that having been closed.
+        if let Some(old) = self.shown.menu.clone() {
+            self.menu_input_method(&old, true);
+        }
         // What was asked for another menu does not belong into this one.
         jobs::DOCUMENTS.next();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
@@ -3188,11 +3257,13 @@ impl App {
         self.cancel(Tick::Tip);
         self.show_focus(None);
         match what {
-            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
+            What::Menu(Menu::Power | Menu::SystemPower) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }
-        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        let menu = Panel { what, monitor, from: rect(x, y, 0.0, 0.0) };
+        self.menu_input_method(&menu, false);
+        self.shown.menu = Some(menu);
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
@@ -3735,7 +3806,17 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
+        if was.look.glass != now.look.glass {
+            // Chosen anew, so it is worth another try.
+            self.hyper.reset();
+            self.st.glass_failure = None;
+        }
+        // A dragged HyperGlass slider repaints nothing of ours.
+        if now.look.only_hg_differs(&was.look) {
+            crate::hyperglass::set_look(&now.look);
+            self.dirty = topic::ALL;
+        }
+        if (was.look != now.look && !now.look.only_hg_differs(&was.look)) || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
             }

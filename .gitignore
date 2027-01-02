@@ -1,3 +1,7 @@
 /target/
 *.pdb
 /out/
+# Release artifacts
+/release/
+/Smooth-Glass-v*-x64.zip
+/SHA256SUMS.txt

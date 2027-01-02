@@ -130,7 +130,10 @@ impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
+        // The menu that a submenu is about to come out of.
+        let mut from_menu = None;
         if chosen {
+            from_menu = self.shown.menu.clone();
             self.close_menu();
         }
         let done = chosen && brings_nothing(&a);
@@ -151,7 +154,9 @@ impl App {
                         }
                     }
                 }
-                self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
+                let up = crate::views::menu::above(&m).map(What::Menu);
+                self.open_menu(What::Menu(m), at.monitor, point.0, point.1);
+                self.menu_back = from_menu.filter(|p| Some(&p.what) == up.as_ref());
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -528,6 +533,9 @@ impl App {
                 // As in Windows, Shift with Restart leads to the recovery options.
                 let shift = win::held(VK_SHIFT);
                 self.close(false);
+                // From Win+X there is no panel whose closing hands the keyboard back, and after sleep or the lock screen it
+                // belongs to the program that had it.
+                self.hand_back();
                 self.save_now();
                 match s {
                     Session::Lock => util::session::lock(),
@@ -677,7 +685,13 @@ impl App {
                 util::thread("terminal", move || {
                     // Where Windows has no terminal of its own, there is PowerShell.
                     let own = std::env::var("LOCALAPPDATA").map(|d| d + r"\Microsoft\WindowsApps\wt.exe").ok().filter(|p| std::fs::symlink_metadata(p).is_ok());
-                    tell(&link, util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin), tr("Terminal"));
+                    let started = util::run(&own.unwrap_or_else(|| util::system(r"WindowsPowerShell\v1.0\powershell.exe")), "", admin);
+                    if !started && admin {
+                        // Most likely the question of Windows was answered with no: nothing to say, but the keyboard may still be with us.
+                        link.send(jobs::Msg::NotStarted(admin));
+                    } else {
+                        tell(&link, started, tr("Terminal"));
+                    }
                 });
             }
             Act::Url(u) => {

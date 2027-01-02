@@ -88,6 +88,8 @@ pub enum Menu {
     /// The tools of Windows, as under Win+X.
     System,
     Power,
+    /// Shutting down as a submenu of `System`: the same lines, with letters that choose them.
+    SystemPower,
     /// The languages to choose from.
     Language,
     /// The calendars to choose from, for the months and as the second one.
@@ -194,6 +196,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    /// One of `Look::hg`.
+    Hyperglass(u8),
     Shadows,
     Corners,
     IconSize,
@@ -607,6 +611,8 @@ pub struct State {
     pub rtl: bool,
     /// The day a week begins with in the region of Windows: 0 = Monday … 6 = Sunday.
     pub week: usize,
+    /// Why HyperGlass is chosen but not shown.
+    pub glass_failure: Option<String>,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
     pub pal: Palette,
@@ -670,6 +676,8 @@ pub struct State {
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub can_hibernate: bool,
+    /// A letter that no line has was typed into the Win+X menu a moment ago.
+    pub wrong_key: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     /// Whether Windows and the apps are dark.
@@ -851,6 +859,7 @@ impl State {
             rtl: false,
             week: 0,
             contrast: None,
+            glass_failure: None,
             accent,
             now,
             user: String::new(),
@@ -891,6 +900,7 @@ impl State {
             battery: None,
             saver: 0,
             can_hibernate: false,
+            wrong_key: false,
             screens: vec![],
             mode: None,
             all_dark: false,

@@ -96,7 +96,42 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// The CPU's copy of a timed animation, for what has to follow it from outside the compositor.
+#[derive(Clone, Copy)]
+pub struct Ramp {
+    pub start: Instant,
+    pub time: Duration,
+    pub from: f32,
+    pub to: f32,
+    /// The two control points of the easing: `x1, y1, x2, y2`.
+    pub ease: [f32; 4],
+}
+
+impl Ramp {
+    pub fn running(&self, now: Instant) -> bool {
+        now < self.start + self.time
+    }
+    pub fn value(&self, now: Instant) -> f32 {
+        if !self.running(now) {
+            return self.to;
+        }
+        let x = now.saturating_duration_since(self.start).as_secs_f32() / self.time.as_secs_f32();
+        let [x1, y1, x2, y2] = self.ease;
+        let curve = |a: f32, b: f32, t: f32| 3.0 * (1.0 - t) * (1.0 - t) * t * a + 3.0 * (1.0 - t) * t * t * b + t * t * t;
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..20 {
+            let mid = (low + high) / 2.0;
+            if curve(x1, x2, mid) < x { low = mid } else { high = mid }
+        }
+        self.from + (self.to - self.from) * curve(y1, y2, low)
+    }
+}
+
 pub struct Glass {
+    /// The zoom of `pop_in` and the point it is about.
+    popped: Cell<Option<(Ramp, (f32, f32))>>,
+    /// Since when and for how long it has been fading out.
+    faded_out: Cell<Option<(Instant, Duration)>>,
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
@@ -191,6 +226,8 @@ impl Glass {
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
+            popped: Cell::new(None),
+            faded_out: Cell::new(None),
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
@@ -199,6 +236,15 @@ impl Glass {
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
+    }
+
+    /// Leave only rim and content: the glass itself comes from a window behind this one. The shadow goes too, as it
+    /// lies under the whole shape.
+    pub fn see_through(&self, on: bool) -> Result<()> {
+        if let Some(frost) = self.frost.borrow().as_ref() {
+            frost.SetIsVisible(!on)?;
+        }
+        [&self.backdrop, &self.tint, &self.shadow].into_iter().try_for_each(|v| v.SetIsVisible(!on))
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
@@ -345,6 +391,20 @@ impl Glass {
         let (ax, ay) = self.anchor.get();
         Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
     }
+    /// The shape as it is on the screen, the zoom of `pop_in` included, how solid it is, and whether that is still changing.
+    pub fn drawn(&self, now: Instant) -> (Shape, f32, bool) {
+        let s = self.shape(now);
+        if let Some((since, time)) = self.faded_out.get() {
+            let gone = now.saturating_duration_since(since).as_secs_f32() / time.as_secs_f32().max(0.001);
+            return (s, (1.0 - gone).clamp(0.0, 1.0), gone < 1.0);
+        }
+        let Some((zoom, (cx, cy))) = self.popped.get().filter(|p| p.0.running(now)) else {
+            return (s, 1.0, !self.left(now).is_zero());
+        };
+        let (k, r) = (zoom.value(now), s.rect);
+        let solid = Ramp { from: 0.0, to: 1.0, ..zoom }.value(now);
+        (Shape { rect: rect(cx + (r.x - cx) * k, cy + (r.y - cy) * k, r.w * k, r.h * k), radius: s.radius * k }, solid, true)
+    }
     pub fn target(&self) -> Shape {
         let v = self.values.borrow();
         let [px, py, w, h, r] = [0, 1, 2, 3, 4].map(|i| v[i].target());
@@ -362,6 +422,8 @@ impl Glass {
         self.visible.get()
     }
     pub fn show(&self) -> Result<()> {
+        self.popped.set(None);
+        self.faded_out.set(None);
         self.visible.set(true);
         self.fade_until.set(None);
         self.root.SetIsVisible(true)?;
@@ -427,6 +489,8 @@ impl Glass {
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
+        let ramp = Ramp { start: Instant::now(), time, from: 0.93, to: 1.0, ease: [0.16, 1.0, 0.3, 1.0] };
+        self.popped.set(Some((ramp, from)));
         zoom(&self.root, Some(0.93), 1.0, time)
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
@@ -439,12 +503,14 @@ impl Glass {
     /// Appear in place. On its way out it turns around where it is.
     pub fn fade_in(&self, time: Duration) -> Result<()> {
         let from = (!self.leaving()).then_some(0.0);
+        self.faded_out.set(None);
         self.visible.set(true);
         self.fade_until.set(None);
         self.root.SetIsVisible(true)?;
         fade(&self.root, from, 1.0, time, Duration::ZERO)
     }
     pub fn fade_out(&self, time: Duration) -> Result<()> {
+        self.faded_out.set(Some((Instant::now(), time)));
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)

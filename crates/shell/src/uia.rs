@@ -47,6 +47,7 @@ struct Node {
     text: Option<String>,
     secret: bool,
     hidden: bool,
+    key: Option<char>,
 }
 
 #[derive(Default)]
@@ -118,7 +119,7 @@ pub fn publish(a: &App) {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
-            let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
+            let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false, key: None };
             out.nodes.push(node.clone());
             for p in f.page.order() {
                 let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
@@ -141,6 +142,7 @@ pub fn publish(a: &App) {
                     text: field.map(|x| if x == Field::WifiPassword { String::new() } else { a.st.draft(x).to_string() }),
                     secret: field == Some(Field::WifiPassword),
                     hidden,
+                    key: spot.key,
                 });
             }
         }
@@ -346,6 +348,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             UIA_IsEnabledPropertyId | UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
             UIA_IsOffscreenPropertyId => VARIANT::from(n.hidden),
             UIA_IsPasswordPropertyId => VARIANT::from(n.secret),
+            UIA_AccessKeyPropertyId => n.key.map_or_else(VARIANT::default, |k| VARIANT::from(k.to_string().as_str())),
             UIA_AutomationIdPropertyId => VARIANT::from(format!("{:x}", n.id).as_str()),
             _ => VARIANT::default(),
         })

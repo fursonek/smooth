@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+- A new background in Settings → Appearance: HyperGlass, which bends and frosts what is behind the bar (from RustyFiles). It needs
+  Windows 11 24H2. While an island moves, and in panels and menus, the live glass is used.
+
+### New
+
+- The menu of Win+X works from the keyboard with the letters of Windows 11, and each line shows its letter: Win+X, then T
+  opens Task Manager, and Win+X, then U and U shuts down. Arrows, Home, End, Enter and Escape work there too, and screen
+  readers are told the letters.
+
+### Fixed
+
+- What is typed right after Win+X goes to the menu, not to the window behind it.
+- After sleep or the lock screen from Win+X, and after answering no to Windows for Terminal (Admin), the keyboard goes back
+  to the program that had it.
 ## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.

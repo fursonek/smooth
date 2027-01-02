@@ -132,7 +132,7 @@ choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Wallpaper, Solid, Hyperglass });
 choice!(
     /// The thin line around the glass.
     Border { Normal, Clear, Off }
@@ -466,7 +466,31 @@ pub struct Look {
     pub marquee: bool,
     pub saving: Saving,
     pub album_colour: bool,
+    /// What HyperGlass looks like, each from 0 to 100.
+    pub hg_frost: f32,
+    pub hg_refraction: f32,
+    pub hg_tint: f32,
+    pub hg_saturation: f32,
+    pub hg_lighting: f32,
 }
+
+impl Look {
+    /// The HyperGlass settings, in the order they are listed.
+    pub fn hg_mut(&mut self) -> [&mut f32; 5] {
+        [&mut self.hg_frost, &mut self.hg_refraction, &mut self.hg_tint, &mut self.hg_saturation, &mut self.hg_lighting]
+    }
+    pub fn hg(&self) -> [f32; 5] {
+        [self.hg_frost, self.hg_refraction, self.hg_tint, self.hg_saturation, self.hg_lighting]
+    }
+    /// Whether nothing but the HyperGlass settings differs, which the engine applies by itself.
+    pub fn only_hg_differs(&self, was: &Look) -> bool {
+        let mut same = was.clone();
+        same.hg_mut().into_iter().zip(self.hg()).for_each(|(a, b)| *a = b);
+        self != was && *self == same
+    }
+}
+
+const HG_DEFAULT: [f32; 5] = [52.0, 67.0, 50.0, 62.0, 50.0];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1129,6 +1153,11 @@ impl Default for Look {
             saving: Saving::Windows,
             marquee: true,
             album_colour: true,
+            hg_frost: HG_DEFAULT[0],
+            hg_refraction: HG_DEFAULT[1],
+            hg_tint: HG_DEFAULT[2],
+            hg_saturation: HG_DEFAULT[3],
+            hg_lighting: HG_DEFAULT[4],
         }
     }
 }
@@ -1410,6 +1439,9 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        for (v, d) in self.look.hg_mut().into_iter().zip(HG_DEFAULT) {
+            *v = if v.is_finite() { v.clamp(0.0, 100.0) } else { d };
+        }
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
@@ -1981,5 +2013,38 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+}
+
+#[cfg(test)]
+mod hyperglass_tests {
+    use super::*;
+
+    #[test]
+    fn live_stays_the_default_and_the_settings_survive_a_round_trip_and_a_switch() {
+        let mut c = Config::default();
+        assert_eq!(c.look.glass, Glass::Live);
+        assert_eq!(c.look.hg(), HG_DEFAULT);
+        c.look.glass = Glass::Hyperglass;
+        c.look.hg_frost = 10.0;
+        c.look.hg_lighting = 400.0;
+        c.repair();
+        let text = toml::to_string(&c.look).unwrap();
+        assert!(text.contains("glass = \"hyperglass\""));
+        let mut back: Look = toml::from_str(&text).unwrap();
+        assert_eq!((back.glass, back.hg_frost, back.hg_lighting), (Glass::Hyperglass, 10.0, 100.0));
+        back.glass = Glass::Solid;
+        assert_eq!(back.hg_frost, 10.0);
+    }
+
+    #[test]
+    fn a_dragged_slider_is_told_from_other_changes() {
+        let was = Look::default();
+        let mut now = was.clone();
+        assert!(!now.only_hg_differs(&was));
+        now.hg_tint = 3.0;
+        assert!(now.only_hg_differs(&was));
+        now.corners = 3.0;
+        assert!(!now.only_hg_differs(&was));
     }
 }

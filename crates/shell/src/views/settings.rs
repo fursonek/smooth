@@ -351,6 +351,11 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Look => &[
             "look.theme",
             "look.glass",
+            "look.hg_frost",
+            "look.hg_refraction",
+            "look.hg_tint",
+            "look.hg_saturation",
+            "look.hg_lighting",
             "look.tint",
             "look.shadows",
             "look.corners",
@@ -578,10 +583,21 @@ fn look(l: &mut List) {
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid, tr("HyperGlass") => Glass::Hyperglass),
             );
-            if cfg.look.glass == Glass::Live && st.saving() {
+            if matches!(cfg.look.glass, Glass::Live | Glass::Hyperglass) && st.saving() {
                 l.note(tr("Power is being saved, so the glass is made from the wallpaper for now."));
+            }
+            if cfg.look.glass == Glass::Hyperglass {
+                l.note("HyperGlass uses the graphics card (GPU) and costs more power than live glass.");
+                if let Some(why) = &st.glass_failure {
+                    l.note(tr("HyperGlass cannot run here right now, so live glass is shown."));
+                    l.note(why);
+                }
+                let names = [tr("Frost"), tr("Refraction"), tr("Glass tint"), tr("Saturation"), tr("Lighting")];
+                for (k, (name, v)) in names.into_iter().zip(cfg.look.hg()).enumerate() {
+                    l.amount(name, &percent(v), v / 100.0, Slide::Hyperglass(k as u8));
+                }
             }
         } else {
             l.note(tr("Transparency effects are switched off in Windows, so the glass is solid."));
