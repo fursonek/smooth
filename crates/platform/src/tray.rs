@@ -362,18 +362,17 @@ impl Restart {
     }
 }
 
-/// The routine retries ask only programs without an icon, not ones that would take it away and add it
-/// again. After Explorer was in front, existing icons also need a one-time refresh.
-fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], who: impl Fn(isize) -> (u32, isize)) -> Vec<isize> {
-    let known: Vec<_> = icons.iter().map(|i| who(i.hwnd)).chain([(std::process::id(), 0)]).collect();
-    windows.into_iter().filter(|w| !known.contains(&who(*w))).collect()
+/// Explorer can have a different icon in each window. Message-only windows
+/// cannot hear the broadcast even if another window of their app does.
+#[derive(Clone, Copy)]
+struct Owner {
+    window: isize,
+    pid: u32,
+    independent: bool,
 }
-/// Who answers for the icon of a window: its program. Only the windows of Explorer know nothing of each other, such as those
-/// for Bluetooth and the volume, so there each answers for itself.
-fn who(explorer: u32, pid: impl Fn(isize) -> u32) -> impl Fn(isize) -> (u32, isize) {
-    move |w| match pid(w) {
-        p if p == explorer => (p, w),
-        p => (p, 0),
+impl Owner {
+    fn new(window: isize, pid: u32, explorer: u32, message_only: bool) -> Self {
+        Self { window, pid, independent: message_only || pid == explorer }
     }
 }
 
@@ -391,10 +390,21 @@ impl Asked {
         more
     }
     /// `windows` are all there are; the others are forgotten.
-    fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], who: impl Fn(isize) -> (u32, isize)) -> Vec<isize> {
-        let there: HashSet<isize> = windows.iter().copied().collect();
+    fn missing(&mut self, windows: Vec<Owner>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
+        let mut there: HashSet<_> = windows.iter().map(|w| w.window).collect();
         self.0.retain(|w, _| there.contains(w));
-        without_icon(windows, icons, who).into_iter().filter(|w| self.again(*w)).collect()
+        // Leave a working program's ordinary windows alone. They may take its icon away and add it again.
+        // Ask Explorer and message-only windows individually, at most once in this pass.
+        let known: HashSet<_> = icons.iter().map(|i| i.hwnd).collect();
+        let programs: HashSet<_> = known.iter().copied().map(pid).collect();
+        let ours = std::process::id();
+        windows
+            .into_iter()
+            .filter(|w| there.remove(&w.window) && w.pid != 0 && w.pid != ours)
+            .filter(|w| !known.contains(&w.window) && (w.independent || !programs.contains(&w.pid)))
+            .filter(|w| self.again(w.window))
+            .map(|w| w.window)
+            .collect()
     }
 }
 
@@ -445,7 +455,7 @@ impl Host {
     /// The windows to be asked for their icon once more.
     fn missing(&mut self) -> Vec<isize> {
         let explorer = explorer().map_or(0, crate::wins::pid);
-        self.asked.missing(owners(), &self.icons, who(explorer, window_pid))
+        self.asked.missing(owners(explorer), &self.icons, window_pid)
     }
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
@@ -711,8 +721,9 @@ const CALLS: [u32; 3] = [3, 12, 40];
 const LOOK: usize = 3;
 
 /// Windows that may have an icon. Many programs keep it in one that only takes messages, which no broadcast reaches.
-fn owners() -> Vec<isize> {
+fn owners(explorer: u32) -> Vec<Owner> {
     let mut all = crate::wins::all();
+    let ordinary = all.len();
     let mut last = None;
     while let Ok(h) = unsafe { FindWindowExW(Some(HWND_MESSAGE), last, None, None) } {
         all.push(h);
@@ -722,7 +733,7 @@ fn owners() -> Vec<isize> {
             break;
         }
     }
-    all.into_iter().map(id).collect()
+    all.into_iter().enumerate().map(|(at, h)| Owner::new(id(h), crate::wins::pid(h), explorer, at >= ordinary)).collect()
 }
 /// Ask programs to add their icon again. Posted, so one that hangs cannot hold us up.
 fn call(owners: Vec<isize>) {
@@ -961,7 +972,7 @@ pub fn start(post: Post<Event>) {
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
     });
 }
-/// Ask the programs without an icon once more, as long as they were not asked too often already.
+/// Ask the windows without an icon once more, as long as they were not asked too often already.
 pub fn ask_again() {
     let h = WINDOW.load(Relaxed);
     if h != 0 {
@@ -1273,10 +1284,25 @@ mod tests {
             3 | 4 => 8,
             _ => std::process::id(),
         };
-        let icons = [Icon { hwnd: 2, ..Default::default() }];
-        assert_eq!(without_icon(1..=5, &icons, who(0, owner)), [3, 4]);
-        assert_eq!(without_icon(1..=5, &[], who(0, owner)), [1, 2, 3, 4]);
-        assert_eq!(without_icon(1..=5, &icons, who(7, owner)), [1, 3, 4], "in Explorer, the icon of one window says nothing about another");
+        let icon = Icon { hwnd: 2, ..Default::default() };
+        let windows = |shell| (1..=5).map(|w| Owner::new(w, owner(w), shell, false)).collect();
+        let mut asked = Asked::default();
+        assert_eq!(asked.missing(windows(0), std::slice::from_ref(&icon), owner), [3, 4]);
+        assert_eq!(asked.missing(windows(0), &[], owner), [1, 2, 3, 4]);
+        assert_eq!(asked.missing(windows(7), &[icon], owner), [1, 3, 4], "in Explorer each window answers for itself");
+    }
+    #[test]
+    fn a_message_only_window_can_have_a_second_tray_icon() {
+        let pid = std::process::id() + 1;
+        let windows = || {
+            let message = |window| Owner::new(window, pid, 0, true);
+            vec![Owner::new(1, pid, 0, false), Owner::new(2, pid, 0, false), message(3), message(4), message(4), Owner { pid: std::process::id(), ..message(5) }, Owner { pid: 0, ..message(6) }]
+        };
+        let mut icons = vec![Icon { hwnd: 1, ..Default::default() }, Icon { hwnd: 3, hidden: true, ..Default::default() }];
+        let mut asked = Asked::default();
+        assert_eq!(asked.missing(windows(), &icons, |_| pid), [4]);
+        icons.push(Icon { hwnd: 4, ..Default::default() });
+        assert!(asked.missing(windows(), &icons, |_| pid).is_empty());
     }
     #[test]
     fn raising_after_explorer_refreshes_known_callbacks_without_using_up_missing_retries() {
@@ -1288,27 +1314,29 @@ mod tests {
             _ => own,
         };
         let icons = [Icon { hwnd: 42, ..Default::default() }, Icon { hwnd: 43, ..Default::default() }, Icon { hwnd: 60, ..Default::default() }];
+        let windows = || [41, 42, 43, 50, 60].map(|w| Owner::new(w, owner(w), owner(60), false)).to_vec();
         let mut asked = Asked::default();
         // Normal startup and panel-open retries still exclude the existing icons' processes.
-        assert_eq!(asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner)), [50]);
-        let missing = asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner));
+        assert_eq!(asked.missing(windows(), &icons, owner), [50]);
+        let missing = asked.missing(windows(), &icons, owner);
         let ask = smooth_core::tray_refresh::after_raise(vec![43], missing, icons.iter().map(|i| i.hwnd), own, owner(60), owner);
         assert_eq!(ask, [43, 50, 42], "refresh only callback windows, without repeating the Explorer or restart request");
         for _ in 2..TRIES {
-            assert_eq!(asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner)), [50]);
+            assert_eq!(asked.missing(windows(), &icons, owner), [50]);
         }
-        assert!(asked.missing(vec![41, 42, 43, 50, 60], &icons, who(0, owner)).is_empty());
+        assert!(asked.missing(windows(), &icons, owner).is_empty());
     }
     #[test]
     fn nobody_is_asked_for_an_icon_forever() {
         let mut asked = Asked::default();
-        let owner = |h| (h as u32 + 1_000_000, 0);
+        let owner = |h| h as u32 + 1_000_000;
+        let windows = |a: [isize; 2]| a.into_iter().map(|window| Owner::new(window, owner(window), 0, window == 2)).collect();
         for _ in 0..TRIES {
-            assert_eq!(asked.missing(vec![1, 2], &[], owner), [1, 2]);
+            assert_eq!(asked.missing(windows([1, 2]), &[], owner), [1, 2]);
         }
-        assert!(asked.missing(vec![1, 2], &[], owner).is_empty());
-        assert_eq!(asked.missing(vec![2, 3], &[], owner), [3], "a program that has just started");
-        assert_eq!(asked.missing(vec![1, 2], &[], owner), [1], "another window by the same name");
+        assert!(asked.missing(windows([1, 2]), &[], owner).is_empty());
+        assert_eq!(asked.missing(windows([2, 3]), &[], owner), [3], "a program that has just started");
+        assert_eq!(asked.missing(windows([1, 2]), &[], owner), [1], "another window by the same name");
     }
     #[test]
     fn skip_normal_deletes_returned_icons_and_reused_windows() {

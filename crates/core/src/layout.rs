@@ -201,6 +201,30 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     }
 }
 
+/// Quick settings has one scrolling area. Keep the tray in sight while there is
+/// still room to use the controls above it. The footer stays outside the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickScroll {
+    /// Only the small tiles or the volume mixer may need to scroll.
+    Middle,
+    /// Include the wide tiles and sliders too.
+    Controls,
+    /// The drives and tray icons have to scroll with the controls.
+    All,
+}
+
+pub fn quick_scroll(space: f32, tray: f32, top: f32, first_row: f32) -> QuickScroll {
+    let left = space - tray;
+    if left >= top + first_row {
+        QuickScroll::Middle
+    } else if left >= 96.0 {
+        // Leave at least two sliders' worth of space to scroll the controls.
+        QuickScroll::Controls
+    } else {
+        QuickScroll::All
+    }
+}
+
 /// Where a dragged thing belongs, given the centres of all things in order (its own included).
 /// A neighbour gives way only once the pointer passes its centre.
 pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
@@ -287,6 +311,14 @@ pub fn above_keyboard(screen: (i32, i32, i32, i32), keyboard: (i32, i32, i32, i3
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quick_settings_keeps_the_tray_in_sight_while_the_controls_fit() {
+        use QuickScroll::*;
+        let scroll = |tray| quick_scroll(328.0, tray, 192.0, 66.0);
+        assert_eq!([70.0, 71.0, 232.0, 233.0, 500.0].map(scroll), [Middle, Controls, Controls, All, All]);
+        // With no small tiles left there need not be a scrolling area at all.
+        assert_eq!(quick_scroll(208.0, 160.0, 48.0, 0.0), Middle);
+    }
     #[test]
     fn padding_does_not_interrupt_a_button_on_the_way_to_the_edge() {
         for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {

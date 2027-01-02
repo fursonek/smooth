@@ -1128,8 +1128,8 @@ impl App {
         }
         let act = place.filter(|_| matches!(slot, Slot::Bar(_))).and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| &s.act);
         match act {
-            // The program may turn something itself while the pointer is on its icon.
-            Some(Act::Tray(_)) => return,
+            // The program may turn something itself over a pinned icon. A panel in the same slot must scroll.
+            Some(Act::Tray(_)) if self.is_island(n, slot) => return,
             Some(act) if act.app().is_some() && self.st.cfg.bar.wheel != Wheel::Nothing => {
                 let (id, monitor) = (act.app().cloned().unwrap_or_default(), self.screens[n].m.id);
                 return self.wheel_over(id, monitor, turn.delta);
@@ -1180,6 +1180,8 @@ impl App {
         self.hover = None;
         if matches!(self.grab, Grab::Start { .. }) {
             self.drag_pin(n, x, y);
+        } else if matches!(self.grab, Grab::Tray) {
+            self.drag_tray();
         } else {
             self.point(n, Some((x, y)));
             self.point_clip();

@@ -698,6 +698,17 @@ pub mod tests {
     pub fn state() -> State {
         State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
+    pub fn tray_state(count: u32) -> State {
+        let mut st = state();
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        for n in 0..count {
+            icon.uid = n;
+            icon.pin_key = format!("app:chat:{n}");
+            st.tray.push(icon.clone());
+        }
+        st
+    }
     pub fn screen(h: f32) -> Ctx {
         Ctx { apps: 0, monitor: 0, w: 1920.0, h }
     }

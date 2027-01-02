@@ -206,6 +206,12 @@ fn within(ctx: Ctx, r: Rect) -> Rect {
     let near = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN));
     rect(near(r.x, ctx.w - r.w), near(r.y, ctx.h - r.h), r.w, r.h)
 }
+/// Space a floating panel can actually occupy, in screen coordinates.
+pub fn popover_room(st: &State, ctx: Ctx) -> (f32, f32) {
+    let edge = st.cfg.bar.edge;
+    let (width, height) = edge.turn((ctx.w, ctx.h));
+    edge.turn(((width - 2.0 * MARGIN).max(1.0), (height - inset(st, ctx.monitor) - MARGIN).max(1.0)))
+}
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     popover_at(st, ctx, from.center_point(), size)
 }
@@ -214,12 +220,12 @@ pub fn popover_middle(st: &State, ctx: Ctx, size: (f32, f32)) -> Rect {
     popover_at(st, ctx, (ctx.w / 2.0, ctx.h / 2.0), size)
 }
 fn popover_at(st: &State, ctx: Ctx, from: (f32, f32), size: (f32, f32)) -> Rect {
-    let (edge, inset) = (st.cfg.bar.edge, inset(st, ctx.monitor));
-    let ((width, height), (len, deep)) = (edge.turn((ctx.w, ctx.h)), edge.turn(size));
-    let len = len.min((width - 2.0 * MARGIN).max(1.0));
-    let deep = deep.min((height - inset - MARGIN).max(1.0));
+    let edge = st.cfg.bar.edge;
+    let width = edge.turn((ctx.w, ctx.h)).0;
+    let (w, h) = popover_room(st, ctx);
+    let (len, deep) = edge.turn((size.0.min(w), size.1.min(h)));
     let at = (edge.turn(from).0 - len / 2.0).clamp(MARGIN, (width - len - MARGIN).max(MARGIN));
-    edge.place((ctx.w, ctx.h), Seat { at, len, off: inset, deep })
+    edge.place((ctx.w, ctx.h), Seat { at, len, off: inset(st, ctx.monitor), deep })
 }
 
 /// A panel of size `s` that floats next to `from`, away from the edge.

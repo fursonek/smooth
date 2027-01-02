@@ -963,13 +963,21 @@ impl Page {
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
+        self.find_spot(x, y, |s, x, y| s.r.contains(x, y))
+    }
+    /// A tray drop includes the gutters between icons, even in a scrolled grid.
+    pub fn tray_at(&self, x: f32, y: f32) -> Option<String> {
+        let p = self.find_spot(x, y, |s, x, y| s.drag.is_some() && s.r.inset(-2.0, -2.0).contains(x, y))?;
+        self.spot(p)?.drag.clone()
+    }
+    fn find_spot(&self, x: f32, y: f32, hit: impl Fn(&Spot, f32, f32) -> bool) -> Option<Place> {
         for (b, place) in [(&self.body, Place::Body as fn(usize) -> Place), (&self.day, Place::Day)] {
             if let Some(b) = b.as_ref().filter(|b| b.area.contains(x, y)) {
                 let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-                return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(place);
+                return b.out.spots.iter().rposition(|s| hit(s, bx, by)).map(place);
             }
         }
-        self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+        self.out.spots.iter().rposition(|s| hit(s, x, y)).map(Place::Chrome)
     }
     /// Grid position including the gutters, in the same coordinates as the painted cells.
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
@@ -1346,6 +1354,43 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_last_tray_icon_can_be_focused_clicked_and_reordered() {
+        use crate::state::Quick;
+        use crate::ui::tests::{screen, tray_state, Easel};
+        use smooth_core::config::{Edge, Island};
+        let easel = Easel::new();
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx).unwrap();
+        let mut st = tray_state(97);
+        let key = &st.tray.last().unwrap().pin_key;
+        let ctx = screen(420.0);
+        for (arrow, edge, rtl) in [(false, Edge::Bottom, false), (true, Edge::Top, false), (false, Edge::Left, true), (true, Edge::Right, true)] {
+            st.cfg.bar.edge = edge;
+            st.rtl = rtl;
+            st.cfg.bar.tray_arrow = arrow;
+            let what = if arrow { What::Widget(Island::Tray) } else { What::Quick(Quick::Main) };
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+            for scale in [1.0, 110.0 / 96.0, 1.25, 1.5, 2.0] {
+                let motion = Motion { reduced: true, ..Default::default() };
+                let cx = Cx { gfx, st: &st, ctx, scale, motion, lens: &lens };
+                let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, scale, (0.0, 1.0), edge.inward(-1.0)).unwrap();
+                let mut s = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &what, rect(10.0, 10.0, w, h), (0.0, 0.0)).unwrap();
+                let page = &mut s.page;
+                let last = page.order().into_iter().find(|&p| matches!(page.spot(p).unwrap().act, Act::Tray(i) if i + 1 == st.tray.len())).unwrap();
+                assert!(!page.in_view(last, page.place(last).unwrap()));
+                page.focus(&cx, &what, Some(last)).unwrap();
+                let r = page.place(last).unwrap();
+                let area = page.body.as_ref().unwrap().area;
+                assert!(r.y >= area.y && r.bottom() <= area.bottom());
+                assert_eq!(page.hit(r.cx(), r.cy()), Some(last));
+                assert_eq!(page.tray_at(r.x - 1.0, r.cy()).as_ref(), Some(key));
+                assert!(page.tray_at(r.x, area.bottom() + 1.0).is_none());
+                assert!(page.finger(&cx, &what, None, Pull::By(-10000.0)).unwrap());
+                assert!(!page.in_view(last, page.place(last).unwrap()));
+            }
+        }
+    }
     #[test]
     fn what_got_stuck_on_its_way_is_put_in_place() {
         use crate::ui::tests::{screen, state, Easel};

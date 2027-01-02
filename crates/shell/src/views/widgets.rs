@@ -753,6 +753,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Widget(Island::Tray) {
+        return super::quick::tray_body(ui);
+    }
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
