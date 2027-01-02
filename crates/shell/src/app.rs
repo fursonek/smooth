@@ -2377,9 +2377,10 @@ impl App {
         (read || shown) && self.st.music().is_some_and(|t| t.playing)
     }
     fn next_line(&self) -> Option<u64> {
-        let now = self.st.music()?.now();
+        let song = self.st.music()?;
+        let now = song.now();
         let next = self.st.lyrics.as_ref()?.iter().find(|l| l.at > now)?;
-        Some(((next.at - now) * 1000.0) as u64 + 5)
+        Some((song.until(next.at) * 1000.0) as u64 + 5)
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {

@@ -1041,6 +1041,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         playing: true,
         position: 83.0,
         duration: 214.0,
+        rate: 1.0,
         at: Instant::now(),
         can_next: true,
         can_prev: true,

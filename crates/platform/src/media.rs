@@ -23,6 +23,8 @@ pub struct Track {
     /// Seconds at the moment `at`.
     pub position: f64,
     pub duration: f64,
+    /// How many seconds of it pass in one second.
+    pub rate: f64,
     pub at: Instant,
     pub can_next: bool,
     pub can_prev: bool,
@@ -33,12 +35,16 @@ pub struct Track {
 }
 impl Track {
     pub fn now(&self) -> f64 {
-        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() * self.rate } else { 0.0 };
         if self.duration > 0.0 {
             p.min(self.duration)
         } else {
             p
         }
+    }
+    /// In how many seconds it gets to that position.
+    pub fn until(&self, position: f64) -> f64 {
+        (position - self.now()) / self.rate
     }
 }
 impl PartialEq for Track {
@@ -50,7 +56,7 @@ impl PartialEq for Track {
         same_cover
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
-            && (self.source, self.sources) == (o.source, o.sources)
+            && (self.source, self.sources, self.rate) == (o.source, o.sources, o.rate)
             && (self.now() - o.now()).abs() < 1.5
     }
 }
@@ -286,6 +292,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    // Many players do not say.
+    let rate = i.PlaybackRate().and_then(|r| r.Value()).ok().filter(|r| *r > 0.0).unwrap_or(1.0);
     let start = (t.StartTime()?.Duration as f64 / TICKS).max(0.0);
     let end = t.EndTime()?.Duration as f64 / TICKS - start;
     // The position is as old as its timestamp says.
@@ -299,8 +307,9 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
             artist: song.1.clone(),
             cover: song.2.clone(),
             playing,
-            position: (t.Position()?.Duration as f64 / TICKS - start + age).max(0.0),
+            position: (t.Position()?.Duration as f64 / TICKS - start + age * rate).max(0.0),
             duration: end.max(0.0),
+            rate,
             at: Instant::now(),
             can_next: c.IsNextEnabled()?,
             can_prev: c.IsPreviousEnabled()?,
@@ -442,6 +451,33 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_video_at_double_speed_is_further_along() {
+        let at = Instant::now() - Duration::from_secs(10);
+        let track = |rate, playing| Track {
+            app: String::new(),
+            title: String::new(),
+            artist: String::new(),
+            cover: None,
+            playing,
+            position: 30.0,
+            duration: 100.0,
+            rate,
+            at,
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            source: None,
+            sources: 1,
+        };
+        let after = |rate, playing| track(rate, playing).now().round();
+        assert_eq!([after(1.0, true), after(2.0, true), after(0.5, true)], [40.0, 50.0, 35.0]);
+        assert_eq!(after(2.0, false), 30.0, "paused, it stays where it is");
+        assert_eq!(track(2.0, true).until(60.0).round(), 5.0, "the next line of the song comes sooner");
+        assert_eq!(after(20.0, true), 100.0, "and never goes past the end");
+        let now = |rate| Track { at: Instant::now(), ..track(rate, true) };
+        assert!(now(1.0) == now(1.0) && now(1.0) != now(2.0), "another speed is news, at the same place too");
+    }
     #[test]
     fn a_quiet_player_leaves_the_place_to_another() {
         let player = |app: &str, playing| Player { key: 0, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true };
