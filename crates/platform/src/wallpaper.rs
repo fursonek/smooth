@@ -1,7 +1,9 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
+mod engine;
 use crate::image::{self, Pixels};
 use crate::util::{take, thread};
 use crate::Post;
+pub use engine::preview_accent;
 use smooth_core::wallpaper::Span;
 use windows::core::*;
 use windows::Win32::Foundation::{CloseHandle, RECT, WAIT_OBJECT_0};
@@ -94,6 +96,7 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
 /// them to this registry key.
 pub fn watch(post: Post<()>) {
     thread("desktop", move || unsafe {
+        let _engine = engine::watch(post.clone());
         let mut k = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, w!(r"Control Panel\Desktop"), None, KEY_NOTIFY, &mut k).is_err() {
             return;

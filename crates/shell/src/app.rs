@@ -172,6 +172,7 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
+    Wallpaper,
     /// The sliders for the place and the size of the bar are at rest.
     Settled,
     Display,
@@ -1243,6 +1244,7 @@ impl App {
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
+            Tick::Wallpaper => self.wallpaper(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
             Tick::Settled => {
@@ -1337,7 +1339,7 @@ impl App {
             Ev::Settings(what) => {
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
-                    self.wallpaper();
+                    self.later(Tick::Wallpaper, 350);
                 }
                 // SPI_SETWORKAREA
                 if what == 0x2F && !self.run.trial {
@@ -2114,7 +2116,7 @@ impl App {
                     self.dirty |= topic::WALL;
                 }
             }
-            Msg::DesktopChanged => self.wallpaper(),
+            Msg::DesktopChanged => self.later(Tick::Wallpaper, 350),
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;

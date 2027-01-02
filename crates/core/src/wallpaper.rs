@@ -1,4 +1,5 @@
-//! Which part of a picture spanning the desktop belongs to one screen.
+//! Wallpaper sampling and the part of a shared picture that belongs to each screen.
+pub mod engine;
 
 /// Left, top, right and bottom in desktop coordinates. Screens can extend left of or above the main one.
 type Bounds = [i32; 4];
