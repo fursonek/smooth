@@ -496,7 +496,11 @@ const TRAY_PAIR: f32 = H / 2.0;
 fn tray_pair_capacity(budget: f32, count: usize, arrow: bool) -> usize {
     let capacity = |space: f32| ((space / TRAY_PAIR) as usize).max(1) * 2;
     let slots = capacity(budget);
-    if count > slots && !arrow { capacity(budget - 36.0) } else { count.min(slots) }
+    if count > slots && !arrow {
+        capacity(budget - 36.0)
+    } else {
+        count.min(slots)
+    }
 }
 
 #[test]
