@@ -9,10 +9,12 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
@@ -211,7 +213,8 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     // A program may have an icon named by GUID and one by number, with the same number in both. Only when a change fits none
     // of them is it for the one whose GUID was left out this time.
     let same = |i: &Icon| guid == 0 && r.what != ADD && (i.hwnd, i.uid) == (r.hwnd, r.uid);
-    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same));
+    let learned_guid = |i: &Icon| guid != 0 && r.what != ADD && r.hwnd != 0 && i.guid == 0 && (i.hwnd, i.uid) == (r.hwnd, r.uid);
+    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same)).or_else(|| list.iter().position(learned_guid));
     match r.what {
         DELETE => at.map(|i| {
             removed(list.remove(i));
@@ -235,6 +238,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             });
             let before = list[i].clone();
             let o = &mut list[i];
+            if guid != 0 && o.guid == 0 {
+                o.guid = guid;
+            }
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
@@ -377,6 +383,44 @@ fn who(explorer: u32, pid: impl Fn(isize) -> u32) -> impl Fn(isize) -> (u32, isi
     }
 }
 
+#[derive(Default)]
+struct ZGuard {
+    last_reclaim: Option<Instant>,
+    last_refresh: Option<Instant>,
+    blocked: bool,
+}
+impl ZGuard {
+    const HOOK_DEBOUNCE: Duration = Duration::from_millis(50);
+    const BLOCKED_BACKOFF: Duration = Duration::from_millis(1500);
+    const REFRESH_COOLDOWN: Duration = Duration::from_secs(2);
+
+    fn can_reclaim(&self, now: Instant) -> bool {
+        let wait = if self.blocked { Self::BLOCKED_BACKOFF } else { Self::HOOK_DEBOUNCE };
+        self.last_reclaim.is_none_or(|t| now.saturating_duration_since(t) >= wait)
+    }
+
+    fn recovered(&mut self, now: Instant, succeeded: bool) -> bool {
+        self.last_reclaim = Some(now);
+        self.blocked = !succeeded;
+        if succeeded && self.last_refresh.is_none_or(|t| now.saturating_duration_since(t) >= Self::REFRESH_COOLDOWN) {
+            self.last_refresh = Some(now);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn icon_pixels(hicon: isize) -> Option<Pixels> {
+    if hicon == 0 {
+        return None;
+    }
+    image::from_hicon(HICON(hicon as _)).or_else(|| {
+        let zero = hicon as u32 as usize as isize;
+        (zero != hicon).then(|| image::from_hicon(HICON(zero as _))).flatten()
+    })
+}
+
 /// How often each window was asked for its icon. Most programs never had one, so there has to be an end to it. What is new
 /// since is asked like any other.
 #[derive(Default)]
@@ -438,6 +482,7 @@ struct Host {
     asked: Asked,
     /// The last picture of icons that were removed, in case they come back without one.
     retired: Vec<Icon>,
+    zguard: ZGuard,
     /// How many of `CALLS` are over.
     calls: usize,
 }
@@ -709,6 +754,77 @@ const CALL: usize = 2;
 const CALLS: [u32; 3] = [3, 12, 40];
 /// Somebody looks at the icons, and one may be missing.
 const LOOK: usize = 3;
+/// Reclaim front Z-order for `Shell_TrayWnd` on demand (e.g. before clicking a tray icon).
+const RECLAIM: u32 = WM_APP + 1;
+
+/// Ensure our `Shell_TrayWnd` is in front. Returns `(in_front, recovered_now, should_refresh_existing)`.
+fn reclaim_front(h: HWND, from_hook: bool) -> (bool, bool, bool) {
+    unsafe {
+        if FindWindowW(w!("Shell_TrayWnd"), None).ok() == Some(h) {
+            HOST.with_borrow_mut(|host| {
+                if let Some(host) = host {
+                    host.zguard.blocked = false;
+                }
+            });
+            return (true, false, false);
+        }
+        let now = Instant::now();
+        if from_hook {
+            let allowed = HOST.with_borrow(|host| host.as_ref().is_some_and(|h| h.zguard.can_reclaim(now)));
+            if !allowed {
+                return (false, false, false);
+            }
+        }
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let in_front = FindWindowW(w!("Shell_TrayWnd"), None).ok() == Some(h);
+        let should_refresh = HOST.with_borrow_mut(|host| host.as_mut().is_some_and(|h| h.zguard.recovered(now, in_front)));
+        (in_front, in_front, should_refresh)
+    }
+}
+
+fn recovery_targets(host: &mut Host, mut pending: Vec<isize>, bar: isize, should_refresh: bool) -> Vec<isize> {
+    let missing = host.missing();
+    if should_refresh {
+        // Even an icon already here may have missed a change while Explorer was first.
+        // Ask its callback window once for this recovery (rate-limited by ZGuard), not at each ordinary timer tick.
+        smooth_core::tray_refresh::after_raise(pending, missing, host.icons.iter().map(|i| i.hwnd), std::process::id(), window_pid(bar), window_pid)
+    } else {
+        for w in missing {
+            if !pending.contains(&w) {
+                pending.push(w);
+            }
+        }
+        pending
+    }
+}
+
+fn recover_front(h: HWND, from_hook: bool) {
+    let (_, back, should_refresh) = reclaim_front(h, from_hook);
+    if back {
+        let bar = explorer().map_or(0, id);
+        let ask = HOST.with_borrow_mut(|host| host.as_mut().map(|host| recovery_targets(host, vec![], bar, should_refresh))).unwrap_or_default();
+        call(ask);
+    }
+}
+
+unsafe extern "system" fn z_hook(_: HWINEVENTHOOK, ev: u32, hwnd_ev: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if obj != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    let ours = WINDOW.load(Relaxed);
+    if ours == 0 {
+        return;
+    }
+    let h = hwnd(ours);
+    let check = match ev {
+        EVENT_OBJECT_SHOW => hwnd_ev != h && crate::wins::class(hwnd_ev) == "Shell_TrayWnd",
+        EVENT_OBJECT_REORDER => unsafe { FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(h) },
+        _ => false,
+    };
+    if check {
+        recover_front(h, true);
+    }
+}
 
 /// Windows that may have an icon. Many programs keep it in one that only takes messages, which no broadcast reaches.
 fn owners() -> Vec<isize> {
@@ -744,12 +860,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         return LRESULT(at);
                     }
                 }
+                let parsed = if c.dwData == 1 && !c.lpData.is_null() {
+                    let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                    parse(bytes)
+                } else {
+                    None
+                };
+                // Capture the icon bitmap before forwarding, in case the sender frees or replaces its HICON while Explorer handles it.
+                let pre_image = parsed.as_ref().filter(|r| r.what <= MODIFY && r.flags & NIF_ICON.0 != 0 && r.hicon != 0).and_then(|r| icon_pixels(r.hicon));
                 let through = if c.dwData == 0 { answer_appbar(w, c) } else { forward(m, w, l) };
-                if c.dwData != 1 || c.lpData.is_null() {
-                    return through;
+                if c.dwData == 1 && FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(h) {
+                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
-                let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                let Some(r) = parse(bytes) else { return through };
+                let Some(r) = parsed else { return through };
                 let mut ok = through;
                 let mut events = vec![];
                 let mut ask = vec![];
@@ -757,7 +880,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
                     let Host { icons, post, restart, retired, asked, .. } = host;
-                    let image = |i| image::from_hicon(HICON(i as _));
+                    let image = |i| if i == r.hicon { pre_image.clone().or_else(|| icon_pixels(i)) } else { icon_pixels(i) };
                     let result = apply(&mut *icons, &r, image, crate::wins::exists, |i| {
                         remember_icon(retired, &i);
                         restart.remember(&i, window_pid);
@@ -838,6 +961,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 call(HOST.with_borrow_mut(|host| host.as_mut().map(Host::missing)).unwrap_or_default());
                 LRESULT(0)
             }
+            RECLAIM => {
+                recover_front(h, false);
+                LRESULT(0)
+            }
             WM_TIMER => {
                 let bar = explorer().map_or(0, id);
                 // A new Explorer has a new list.
@@ -849,13 +976,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 });
                 HOST.with_borrow_mut(|host| host.iter_mut().for_each(|host| host.progress.retain(|w, _| crate::wins::exists(*w))));
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
-                let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                let mut back = false;
-                if first.is_some_and(|f| f != h) {
-                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                    back = first == Some(h);
-                }
+                let (in_front, back, should_refresh) = reclaim_front(h, false);
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
@@ -864,12 +985,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
                     }
-                    ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
+                    ask = host.restart.tick(bar, in_front, &host.icons, window_pid);
                     if back {
-                        // Even an icon already here may have missed a change while Explorer was first.
-                        // Ask its callback window once for this recovery, not at each ordinary timer tick.
-                        let more = host.missing();
-                        ask = smooth_core::tray_refresh::after_raise(std::mem::take(&mut ask), more, host.icons.iter().map(|i| i.hwnd), std::process::id(), window_pid(bar), window_pid);
+                        ask = recovery_targets(host, std::mem::take(&mut ask), bar, should_refresh);
                     }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
@@ -909,7 +1027,17 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), retired: vec![], calls: 0 }));
+        HOST.set(Some(Host {
+            icons: vec![],
+            badges: Badges::new(),
+            progress: HashMap::new(),
+            post,
+            restart: Restart::default(),
+            asked: Asked::default(),
+            retired: vec![],
+            zguard: ZGuard::default(),
+            calls: 0,
+        }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -941,6 +1069,7 @@ pub fn start(post: Post<Event>) {
         });
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
+        let hooks = [EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER].map(|ev| SetWinEventHook(ev, ev, None, Some(z_hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS));
         SetTimer(Some(h), RAISE, 2000, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
         // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
@@ -951,6 +1080,11 @@ pub fn start(post: Post<Event>) {
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
+        }
+        for hook in hooks {
+            if !hook.is_invalid() {
+                let _ = UnhookWinEvent(hook);
+            }
         }
         if let Some(t) = tasks {
             LIST.store(0, Relaxed);
@@ -1067,6 +1201,10 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
     unsafe {
         if !reachable(i) {
             return;
+        }
+        let w = WINDOW.load(Relaxed);
+        if w != 0 {
+            let _ = PostMessageW(Some(hwnd(w)), RECLAIM, WPARAM(0), LPARAM(0));
         }
         *CLICKED.lock().unwrap() = Some(Located::new(i, place));
         let _ = AllowSetForegroundWindow(owner_pid(i));
@@ -1264,6 +1402,34 @@ mod tests {
         assert!(restart.tick(12, true, &list, owner).is_empty());
         assert_eq!(restart.tick(12, true, &list, owner), [42], "one message even for two icons");
         assert!(restart.tick(12, true, &list, owner).is_empty());
+    }
+    #[test]
+    fn zguard_debounces_backs_off_and_rate_limits_refresh() {
+        let mut g = ZGuard::default();
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        assert!(g.can_reclaim(t0));
+        assert!(g.recovered(t0, true));
+        assert!(!g.can_reclaim(at(20)), "hook debounced");
+        assert!(g.can_reclaim(at(50)));
+        assert!(!g.recovered(at(60), true), "refresh rate-limited");
+        assert!(g.recovered(at(2000), true), "refresh allowed after cooldown");
+        assert!(!g.recovered(at(4500), false));
+        assert!(!g.can_reclaim(at(5000)), "backed off while blocked");
+        assert!(g.can_reclaim(at(6000)));
+    }
+    #[test]
+    fn modify_with_guid_updates_icon_registered_without_guid() {
+        let mut l = vec![];
+        let mut add = parse(&wire(ADD, 7, NIF_TIP.0 | NIF_MESSAGE.0, "Off")).unwrap();
+        add.hwnd = 42;
+        assert_eq!(apply(&mut l, &add, |_| None, |_| true, drop), Some(true));
+        assert_eq!(l[0].guid, 0);
+        let mut modify = parse(&wire(MODIFY, 7, NIF_GUID.0 | NIF_TIP.0, "On")).unwrap();
+        modify.hwnd = 42;
+        modify.guid = 0x1234;
+        assert_eq!(apply(&mut l, &modify, |_| None, |_| true, drop), Some(true));
+        assert_eq!((l.len(), l[0].guid, l[0].tip.as_str()), (1, 0x1234, "On"));
     }
     #[test]
     fn ask_again_only_who_has_no_icon() {
