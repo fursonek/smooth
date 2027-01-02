@@ -16,7 +16,10 @@ use windows::Win32::System::Threading::{GetCurrentThreadId, GetCurrentThreadStac
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::Pointer::GetPointerType;
-use windows::Win32::UI::Input::{GetCurrentInputMessageSource, IMDT_TOUCHPAD, INPUT_MESSAGE_SOURCE};
+use windows::Win32::UI::Input::{
+    GetCurrentInputMessageSource, GetRawInputData, RegisterRawInputDevices, HRAWINPUT, IMDT_TOUCHPAD, INPUT_MESSAGE_SOURCE, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEMOUSE,
+};
 use windows::Win32::UI::Shell::{FrameworkInputPane, IFrameworkInputPane, IFrameworkInputPaneHandler, IFrameworkInputPaneHandler_Impl};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -50,6 +53,8 @@ pub enum Ime {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
     Move(isize, i32, i32),
+    /// Relative mouse delta `(dx, dy)` while watching pressure at a hidden edge.
+    RawMouse(i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
     Release(isize, Button, i32, i32),
@@ -169,6 +174,11 @@ fn queue(q: &mut VecDeque<Ev>, e: Ev) {
             *was = Wheel { delta: was.delta + new.delta, fine: was.fine || new.fine };
             return;
         }
+        (Ev::RawMouse(dx, dy), Some(Ev::RawMouse(wx, wy))) if wx.signum() == dx.signum() && wy.signum() == dy.signum() => {
+            *wx = wx.saturating_add(*dx);
+            *wy = wy.saturating_add(*dy);
+            return;
+        }
         _ => {}
     }
     q.push_back(e);
@@ -229,6 +239,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 let (sx, sy) = screen(x, y);
                 push(Ev::Move(me, sx, sy));
+            }
+            WM_INPUT => {
+                let mut raw = RAWINPUT::default();
+                let mut size = size_of::<RAWINPUT>() as u32;
+                let got = GetRawInputData(HRAWINPUT(l.0 as _), RID_INPUT, Some(&mut raw as *mut _ as _), &mut size, size_of::<RAWINPUTHEADER>() as u32);
+                if got != u32::MAX && raw.header.dwType == RIM_TYPEMOUSE.0 {
+                    let mouse = raw.data.mouse;
+                    if (mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0) == 0 && (mouse.lLastX != 0 || mouse.lLastY != 0) {
+                        push(Ev::RawMouse(mouse.lLastX, mouse.lLastY));
+                    }
+                }
+                return DefWindowProcW(h, m, w, l);
             }
             // WM_MOUSELEAVE
             0x02A3 => {
@@ -519,6 +541,21 @@ pub fn rehook() {
         unsafe {
             let _ = PostMessageW(Some(hwnd(h)), REHOOK, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+/// Listen for relative raw mouse motion on `host` while the pointer rests at a hidden screen edge.
+pub fn raw_mouse(host: isize, on: bool) {
+    const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
+    const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
+    let dev = RAWINPUTDEVICE {
+        usUsagePage: HID_USAGE_PAGE_GENERIC,
+        usUsage: HID_USAGE_GENERIC_MOUSE,
+        dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+        hwndTarget: if on { hwnd(host) } else { HWND::default() },
+    };
+    unsafe {
+        let _ = RegisterRawInputDevices(&[dev], size_of::<RAWINPUTDEVICE>() as u32);
     }
 }
 
@@ -836,6 +873,16 @@ mod tests {
         queue(&mut q, step(1));
         let all: Vec<_> = q.iter().map(|e| if let Ev::Wheel(_, w, ..) = e { w.delta } else { 0 }).collect();
         assert_eq!(all, [-120, 1], "turning back is a step of its own");
+    }
+    #[test]
+    fn raw_mouse_deltas_coalesce_only_in_the_same_direction() {
+        let mut q = VecDeque::new();
+        queue(&mut q, Ev::RawMouse(0, 10));
+        queue(&mut q, Ev::RawMouse(0, 15));
+        queue(&mut q, Ev::RawMouse(5, 15));
+        queue(&mut q, Ev::RawMouse(0, -4));
+        let all: Vec<_> = q.into_iter().collect();
+        assert_eq!(all, [Ev::RawMouse(0, 25), Ev::RawMouse(5, 15), Ev::RawMouse(0, -4)]);
     }
     #[test]
     fn a_notch_scrolls_as_far_as_windows_says() {
