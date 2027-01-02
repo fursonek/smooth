@@ -757,6 +757,15 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
+/// Whether something can be pasted into a window. The desktop and the taskbar have no place for it, but the folders of Explorer,
+/// which usually belong to the same process, have an address, a search and names to type into. So has the box of Win+R.
+pub fn takes_paste(h: isize) -> bool {
+    let w = hwnd(h);
+    exists(h) && (!is_shell(pid(w)) || is_typed_into(&class(w)))
+}
+fn is_typed_into(class: &str) -> bool {
+    matches!(class, "CabinetWClass" | "ExploreWClass" | "#32770")
+}
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)
@@ -1639,6 +1648,11 @@ mod tests {
         assert!(!overlay_style(WS_EX_TOOLWINDOW | WS_EX_TOPMOST), "some players show a film in one");
         assert!(!overlay_style(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_APPWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn folders_take_what_is_pasted_and_the_desktop_does_not() {
+        assert!(["CabinetWClass", "#32770"].into_iter().all(is_typed_into));
+        assert!(!["Progman", "WorkerW", "Shell_TrayWnd"].into_iter().any(is_typed_into));
     }
     #[test]
     fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {
