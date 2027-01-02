@@ -137,7 +137,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), (a.w, a.h)), whole.1);
         let toast = st.toast.as_ref().filter(|_| i == Island::Pill && st.pill(ctx.monitor) == Pill::Toast);
-        s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Bar)));
+        s.alt = toast.and_then(|t| super::note::about(st, &t.note, t.to == To::Flash)).unwrap_or(Act::Open(What::Menu(Menu::Bar(Some(i)))));
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
@@ -648,7 +648,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = f.since(from, 4.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::Bar(Some(Island::Status))));
                     s.detail = detail;
                     s.tip = tip;
                 }

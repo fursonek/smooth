@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, Island};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -43,6 +43,10 @@ pub fn ending(st: &State, p: &Process) -> String {
 /// What can be done with a program from a list of the hungriest: nothing with most of what belongs to Windows.
 pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
+}
+/// Whether an island can be taken off the bar. That of the tray is there for as long as something is pinned to it.
+fn may_go(st: &State, i: Island) -> bool {
+    !i.fixed() && i != Island::Tray && st.cfg.bar.zone(i).is_some()
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
@@ -172,7 +176,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Bar => {
+        Menu::Bar(island) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
@@ -180,9 +184,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
+            v.extend([i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))), i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
+            v.extend(island.filter(|n| may_go(st, *n)).map(|n| i(g::HIDE, tr("Remove from the bar"), Act::TakeOff(n))));
             v.extend([
-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -284,6 +288,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::CLOSE, tr("Close desktop"), Act::CloseDesktop));
             }
             v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
+            v.extend(may_go(st, Island::Desktops).then(|| i(g::HIDE, tr("Remove from the bar"), Act::TakeOff(Island::Desktops))));
             v
         }
         Menu::Drive => {
@@ -512,6 +517,24 @@ mod tests {
         assert_eq!(ends(Menu::App("a".into())), [100, 200]);
         assert_eq!((ends(Menu::One("a".into(), 10)), ends(Menu::One("a".into(), 11))), (vec![100], vec![200]));
         assert!(ends(Menu::One("a".into(), 13)).is_empty(), "one that is gone takes no other along");
+    }
+    #[test]
+    fn only_an_island_the_bar_can_do_without_is_offered_to_be_removed() {
+        let mut st = crate::ui::tests::state();
+        for i in Island::ALL {
+            if st.cfg.bar.zone(*i).is_none() {
+                st.cfg.bar.put(*i, Some(smooth_core::config::Zone::Middle));
+            }
+        }
+        let goes = |st: &State, m: &Menu| items(st, crate::ui::tests::screen(1080.0), m).into_iter().flatten().find_map(|i| if let Act::TakeOff(n) = i.act { Some(n) } else { None });
+        for i in Island::ALL.iter().copied() {
+            let stays = matches!(i, Island::Pill | Island::Apps | Island::Status | Island::Tray);
+            assert_eq!(goes(&st, &Menu::Bar(Some(i))), (!stays).then_some(i), "{i:?}");
+        }
+        assert_eq!(goes(&st, &Menu::Bar(None)), None, "beside the islands");
+        assert_eq!(goes(&st, &Menu::Desktops), Some(Island::Desktops));
+        st.cfg.bar.put(Island::Memory, None);
+        assert_eq!(goes(&st, &Menu::Bar(Some(Island::Memory))), None, "it has gone already");
     }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {

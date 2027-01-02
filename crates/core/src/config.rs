@@ -644,6 +644,13 @@ impl Bar {
     pub fn zone(&self, i: Island) -> Option<Zone> {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
     }
+    /// Where an island is: its row, and the one before it there. `move_to` brings it back to that place.
+    pub fn place(&self, i: Island) -> Option<(Zone, Option<Island>)> {
+        let z = self.zone(i)?;
+        let row = self.row(z);
+        let at = row.iter().position(|x| *x == i)?;
+        Some((z, at.checked_sub(1).map(|n| row[n])))
+    }
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
@@ -1735,6 +1742,26 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn an_island_taken_off_the_bar_comes_back_to_its_place() {
+        use Island::*;
+        let was = Config::parse("[bar]\nleft = ['disk', 'github']\norder = ['memory', 'pill', 'apps', 'cpu']\nright = ['network', 'status']").bar;
+        for i in [Disk, Github, Memory, Cpu, Network] {
+            let mut b = was.clone();
+            let (zone, after) = b.place(i).unwrap();
+            b.put(i, None);
+            assert_eq!((b.zone(i), b.place(i)), (None, None));
+            b.move_to(i, zone, after);
+            assert_eq!(b, was, "{i:?}");
+        }
+        // The one before it has gone as well in the meantime.
+        let mut b = was.clone();
+        let (zone, after) = b.place(Github).unwrap();
+        b.put(Github, None);
+        b.put(Disk, None);
+        b.move_to(Github, zone, after);
+        assert_eq!(b.left, [Github]);
     }
     #[test]
     fn an_island_is_in_one_row_only() {

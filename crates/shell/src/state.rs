@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop, Zone};
 use smooth_core::date::{countdown, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -84,7 +84,8 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
-    Bar,
+    /// With the island that was clicked, if it was one.
+    Bar(Option<Island>),
     /// The tools of Windows, as under Win+X.
     System,
     Power,
@@ -273,6 +274,9 @@ pub enum Act {
     MoveOut(u32, String),
     Uninstall(String),
     HideApp(String),
+    /// Take an island off the bar, and bring back the one the pill speaks of.
+    TakeOff(Island),
+    PutBack,
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -490,6 +494,8 @@ pub enum To {
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+    /// An island that was taken off the bar, and the place it had there.
+    Island(Island, Zone, Option<Island>),
 }
 
 /// What is known about new versions.

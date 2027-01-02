@@ -74,6 +74,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::StartPin(..)
             | Act::ResetIcon(_)
             | Act::HideApp(_)
+            | Act::TakeOff(_)
             | Act::CloseApp(_)
             | Act::EndTask(..)
             | Act::EndProcess(_)
@@ -272,6 +273,23 @@ impl App {
                     }
                     c.bar.profiles.extend(profile.map(|p| (id, p)));
                 });
+            }
+            Act::TakeOff(i) => {
+                let Some((zone, after)) = self.st.cfg.bar.place(i) else { return };
+                self.set(|c| c.bar.put(i, None));
+                self.say(crate::views::settings::island_name(i), tr("Removed from the bar"));
+                if let Some(t) = &mut self.st.toast {
+                    t.to = To::Island(i, zone, after);
+                }
+            }
+            Act::PutBack => {
+                if let Some(Toast { to: To::Island(i, zone, after), .. }) = self.st.toast {
+                    self.dismiss(0);
+                    // It may have been switched on again in the settings.
+                    if self.st.cfg.bar.zone(i).is_none() {
+                        self.set(|c| c.bar.move_to(i, zone, after));
+                    }
+                }
             }
             Act::ChooseIcon(id) => {
                 self.close(false);

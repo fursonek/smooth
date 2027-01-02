@@ -9,7 +9,7 @@ use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{rgb, Color, Contrast};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Edge, Engine, Island, Layout, Several, Showing, StartButton, StartSize, Zone};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -477,7 +477,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
-        "menu-bar" => What::Menu(Menu::Bar),
+        "menu-bar" => What::Menu(Menu::Bar(None)),
+        "menu-island" => What::Menu(Menu::Bar(Some(Island::Memory))),
         "menu-date" => What::Menu(Menu::Date),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),
@@ -537,6 +538,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "soon" => {
                         let note = os::notify::Note { title: "Design review".into(), body: format!("{}  Small room", st.clock(990)), ..over(st).note };
                         st.toast = Some(Toast { note, until: soon, to: To::Event(Some("https://meet.jit.si/a".into())) });
+                    }
+                    "removed" => {
+                        let note = os::notify::Note { title: tr("Memory").into(), body: tr("Removed from the bar").into(), ..over(st).note };
+                        st.toast = Some(Toast { note, until: soon, to: To::Island(Island::Memory, Zone::Middle, None) });
                     }
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "download" => {
