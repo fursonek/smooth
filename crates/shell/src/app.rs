@@ -386,6 +386,9 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// The screen whose hidden edge is waiting for pointer pressure, and the pressure built up there.
+    pub pressure_on: Option<isize>,
+    pub pressure: smooth_core::pressure::Pressure,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -593,6 +596,8 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            pressure_on: None,
+            pressure: smooth_core::pressure::Pressure::new(),
             game: false,
             xbox: false,
             explorer: taskbar::main_bar(),
@@ -1383,6 +1388,9 @@ impl App {
                 self.refresh_power();
             }
             Ev::Visible(on) => {
+                if !on {
+                    self.disarm_pressure();
+                }
                 self.screen_time();
                 self.visible = on;
                 self.look_at_keyboard();
@@ -2304,6 +2312,7 @@ impl App {
         self.after(Tick::Display, 2000);
     }
     pub fn start_over(&mut self) {
+        self.disarm_pressure();
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
@@ -2784,14 +2793,38 @@ impl App {
                 news: pointed || shot || self.news(id, full),
             });
             if s.side != side {
+                if side == Side::Here && self.pressure_on == Some(id) {
+                    self.disarm_pressure();
+                }
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
+            }
+            if full && self.pressure_on == Some(id) {
+                self.disarm_pressure();
             }
             if pointed {
                 self.after(Tick::Look, 400);
             }
         }
+    }
+    /// Watch raw mouse motion while the pointer sits at the hidden edge of `monitor`.
+    pub fn arm_pressure(&mut self, monitor: isize) {
+        if self.pressure_on == Some(monitor) {
+            return;
+        }
+        let was = self.pressure_on.replace(monitor);
+        self.pressure.reset();
+        if was.is_none() {
+            win::raw_mouse(self.host, true);
+        }
+    }
+    /// Stop watching raw mouse motion and clear any partial edge pressure.
+    pub fn disarm_pressure(&mut self) {
+        if self.pressure_on.take().is_some() {
+            win::raw_mouse(self.host, false);
+        }
+        self.pressure.reset();
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
     /// unless notifications are wanted there too.
@@ -3753,6 +3786,9 @@ impl App {
                 self.open(p.what, Some(p.monitor), None);
             }
         }
+        if was.bar.pressure != now.bar.pressure && !now.bar.pressure || was.bar.edge != now.bar.edge {
+            self.disarm_pressure();
+        }
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
@@ -3946,6 +3982,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.disarm_pressure();
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

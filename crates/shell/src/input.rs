@@ -139,7 +139,13 @@ impl App {
                 self.touched = None;
                 self.moved(h, x, y)
             }
+            Ev::RawMouse(dx, dy) => self.raw_mouse(dx, dy),
             Ev::Leave(h) => {
+                if let Some(n) = self.index(h) {
+                    if self.pressure_on == Some(self.screens[n].m.id) {
+                        self.disarm_pressure();
+                    }
+                }
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping {
                     if let Some(n) = self.index(h) {
@@ -165,14 +171,26 @@ impl App {
     // The mouse.
 
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
-    fn at_the_edge(&mut self, n: usize) {
+    /// `instant`: touch and drag-and-drop reveal without requiring mouse edge pressure.
+    fn at_the_edge(&mut self, n: usize, instant: bool) {
+        let id = self.screens[n].m.id;
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&id) {
+            if self.pressure_on == Some(id) {
+                self.disarm_pressure();
+            }
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
         if !self.at_edge(&self.screens[n]) {
+            if self.pressure_on == Some(id) {
+                self.disarm_pressure();
+            }
+            return;
+        }
+        if self.st.cfg.bar.pressure && !instant && !self.run.hands_off {
+            self.arm_pressure(id);
             return;
         }
         if self.st.cfg.bar.edge_glow {
@@ -180,6 +198,36 @@ impl App {
             self.screens[n].touched(self.motion, at);
         }
         self.after(Tick::Reveal, 30);
+    }
+    /// Accumulate outward raw mouse pushes against a hidden edge and reveal once pressure crosses the threshold.
+    fn raw_mouse(&mut self, dx: i32, dy: i32) {
+        let Some(id) = self.pressure_on else { return };
+        if !self.st.cfg.bar.pressure {
+            self.disarm_pressure();
+            return;
+        }
+        let Some(n) = self.screens.iter().position(|s| s.m.id == id) else {
+            self.disarm_pressure();
+            return;
+        };
+        if self.screens[n].side == Side::Here || self.covered.contains(&id) || !self.at_edge(&self.screens[n]) {
+            self.disarm_pressure();
+            return;
+        }
+        if self.pressure.push(self.screens[n].edge, dx, dy, self.st.cfg.bar.pressure_threshold, Instant::now()) {
+            self.disarm_pressure();
+            // A window may have come into the corner or gone full screen by now.
+            self.look_around();
+            if let Some(n) = self.screens.iter().position(|s| s.m.id == id && s.side != Side::Here && !self.covered.contains(&id) && self.at_edge(s)) {
+                self.last = self.pointer();
+                if self.st.cfg.bar.edge_glow {
+                    let at = self.screens[n].along(self.last);
+                    self.screens[n].touched(self.motion, at);
+                }
+                self.revealed = Some(id);
+                self.look_around();
+            }
+        }
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -192,7 +240,7 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
-        self.at_the_edge(n);
+        self.at_the_edge(n, false);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
         let at = along((x, y));
@@ -951,6 +999,9 @@ impl App {
                 }
             }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
+            Slide::Pressure => self.set(|c| {
+                c.bar.pressure_threshold = ((Bar::PRESSURE_MIN + (Bar::PRESSURE_MAX - Bar::PRESSURE_MIN) * v) / Bar::PRESSURE_STEP).round() * Bar::PRESSURE_STEP;
+            }),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {
                 self.st.size = Some(General::size_at(v));
@@ -2110,7 +2161,7 @@ impl App {
                 return;
             }
             self.last = (sx, sy);
-            self.at_the_edge(n);
+            self.at_the_edge(n, true);
             self.point(n, None);
             let on = self.screens[n].hit(&self.st, at.0, at.1);
             let spot = on.and_then(|(s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| (matches!(s.act, Act::Slide(_)), s.take.is_some()));
@@ -2252,7 +2303,7 @@ impl App {
         match at {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
-                self.at_the_edge(n);
+                self.at_the_edge(n, true);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 self.dropping = true;
                 self.point(n, Some((x, y)));

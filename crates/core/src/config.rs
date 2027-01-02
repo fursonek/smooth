@@ -486,6 +486,10 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// Push against the screen edge to bring a hidden bar back.
+    pub pressure: bool,
+    /// How much outward pointer movement against the edge is needed to reveal a hidden bar.
+    pub pressure_threshold: f32,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
     /// A thin line stays at the edge while the bar is hidden.
@@ -771,6 +775,11 @@ impl Bar {
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.pressure_threshold = if self.pressure_threshold.is_finite() {
+            (self.pressure_threshold.clamp(Bar::PRESSURE_MIN, Bar::PRESSURE_MAX) / Bar::PRESSURE_STEP).round() * Bar::PRESSURE_STEP
+        } else {
+            Bar::PRESSURE_DEFAULT
+        };
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -829,6 +838,10 @@ impl Profile {
 
 impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
+    pub const PRESSURE_MIN: f32 = 10.0;
+    pub const PRESSURE_MAX: f32 = 500.0;
+    pub const PRESSURE_DEFAULT: f32 = 120.0;
+    pub const PRESSURE_STEP: f32 = 5.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GROWTH_MIN: f32 = 1.1;
@@ -1146,6 +1159,8 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            pressure: false,
+            pressure_threshold: Bar::PRESSURE_DEFAULT,
             edge_glow: true,
             line: false,
             on_alert: false,
@@ -1516,6 +1531,22 @@ mod tests {
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
         assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
+    }
+    #[test]
+    fn pressure_threshold_stays_in_range() {
+        let d = Config::default();
+        assert!(!d.bar.pressure && d.bar.pressure_threshold == Bar::PRESSURE_DEFAULT);
+        let c = Config::parse("[bar]\npressure = true\npressure_threshold = 999\n");
+        assert!(c.bar.pressure && c.bar.pressure_threshold == Bar::PRESSURE_MAX);
+        let low = Config::parse("[bar]\npressure = true\npressure_threshold = 2\n");
+        assert_eq!(low.bar.pressure_threshold, Bar::PRESSURE_MIN);
+        let mid = Config::parse("[bar]\npressure = true\npressure_threshold = 173\n");
+        assert_eq!(mid.bar.pressure_threshold, 175.0);
+        let mut nan = Config::default();
+        nan.bar.pressure_threshold = f32::NAN;
+        nan.repair();
+        assert_eq!(nan.bar.pressure_threshold, Bar::PRESSURE_DEFAULT);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&mid).unwrap()).bar.pressure_threshold, 175.0);
     }
     #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {

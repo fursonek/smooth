@@ -371,6 +371,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.apps_on",
             "bar.floating_panels",
             "bar.hide",
+            "bar.pressure",
+            "bar.pressure_threshold",
             "bar.edge_glow",
             "bar.line",
             "bar.on_alert",
@@ -688,6 +690,11 @@ fn bar(l: &mut List) {
     }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+        l.toggle(tr("Require pressure to unhide"), tr("Push the pointer against the screen edge to bring the bar back"), cfg.bar.pressure, |c| c.bar.pressure ^= true);
+        if cfg.bar.pressure {
+            let v = (cfg.bar.pressure_threshold - Bar::PRESSURE_MIN) / (Bar::PRESSURE_MAX - Bar::PRESSURE_MIN);
+            l.amount(tr("Extra push distance"), &format!("{} px", cfg.bar.pressure_threshold as u32), v, Slide::Pressure);
+        }
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
