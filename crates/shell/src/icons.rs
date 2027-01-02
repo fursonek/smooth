@@ -18,6 +18,17 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// What the picture of an app is made from. Slow, too. Other pictures are not looked at again.
+pub fn source(key: &str) -> Option<String> {
+    let other = key.is_empty() || ["steam:", "preview:", BIG, "wall:", FACE, "tray:"].iter().any(|p| key.starts_with(p));
+    let file = key.contains(":\\") && !key.to_lowercase().ends_with(".lnk");
+    if other || file {
+        None
+    } else {
+        apps::icon_source(key)
+    }
+}
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     // Windows cannot look into the pictures that were copied.

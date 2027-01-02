@@ -9,7 +9,10 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, GetDriveTypeW, FILE_NOTIFY_CHANGE, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE,
+};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
@@ -486,6 +489,29 @@ fn apart<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T>
 fn on_a_drive(place: &str) -> bool {
     place.strip_prefix("file:///").unwrap_or(place).get(1..2) == Some(":")
 }
+/// What the icon of an app is made from: the folder of its package, which is another one with each version, or the file it
+/// is in, which one there, and when that file was last written. Nothing while that file is missing or has just been written, as
+/// during an update: half of it would give a blank icon.
+pub fn icon_source(id: &str) -> Option<String> {
+    let it = item(id).ok()?;
+    if id.contains('!') && !id.contains('\\') {
+        return Some(prop(&it.cast().ok()?, &PACKAGE_PLACE));
+    }
+    let (mut path, mut index, mut flags) = ([0u16; 1024], 0, 0);
+    unsafe {
+        let x: IExtractIconW = it.BindToHandler(None, &BHID_SFUIObject).ok()?;
+        x.GetIconLocation(GIL_FORSHELL, &mut path, &mut index, &mut flags).ok()?;
+    }
+    let path = crate::util::text(&path);
+    // Asking for a file on the network could wake a computer that sleeps, also where it has a letter here.
+    let drive = path.get(..3).filter(|d| d.ends_with(":\\"));
+    let fixed = drive.is_some_and(|d| unsafe { GetDriveTypeW(&HSTRING::from(d)) } == crate::stats::FIXED);
+    let written = if fixed { Some(std::fs::metadata(&path).ok()?.modified().ok()?) } else { None };
+    if written.and_then(|t| t.elapsed().ok()).is_some_and(|t| t < std::time::Duration::from_secs(2)) {
+        return None;
+    }
+    Some(format!("{path}|{index}|{written:?}"))
+}
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
 /// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
 /// With `near` only from a drive: a shortcut that was downloaded must not lead to a computer of somebody else.
@@ -876,17 +902,22 @@ enum Source {
     Desktop(HANDLE, PathBuf, Vec<PathBuf>),
     Reg(HKEY, HANDLE),
 }
+const NAMES: FILE_NOTIFY_CHANGE = FILE_NOTIFY_CHANGE(FILE_NOTIFY_CHANGE_FILE_NAME.0 | FILE_NOTIFY_CHANGE_DIR_NAME.0);
 impl Source {
-    fn dir(path: &Path, subtree: bool) -> Option<Source> {
-        Source::changes(path, subtree).map(Source::Dir)
+    fn dir(path: &Path) -> Option<Source> {
+        Source::changes(path, false, NAMES).map(Source::Dir)
+    }
+    /// The Start menu. A shortcut that gets another icon keeps its name and is only written.
+    fn menu(path: &Path) -> Option<Source> {
+        Source::changes(path, true, NAMES | FILE_NOTIFY_CHANGE_LAST_WRITE).map(Source::Dir)
     }
     fn desktop(path: PathBuf) -> Option<Source> {
-        let h = Source::changes(&path, false)?;
+        let h = Source::changes(&path, false, NAMES)?;
         let there = shortcuts(&path);
         Some(Source::Desktop(h, path, there))
     }
-    fn changes(path: &Path, subtree: bool) -> Option<HANDLE> {
-        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
+    fn changes(path: &Path, subtree: bool, what: FILE_NOTIFY_CHANGE) -> Option<HANDLE> {
+        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, what) }.ok()?;
         (!h.is_invalid()).then_some(h)
     }
     fn reg(root: HKEY, path: &str) -> Option<Source> {
@@ -966,17 +997,17 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
     }
 }
 
-/// Reports whenever apps are installed, removed or pinned to the taskbar; sleeps in between.
+/// Reports whenever apps are installed, changed, removed or pinned to the taskbar; sleeps in between.
 pub fn watch(post: Post<()>) {
     crate::util::thread("apps-watch", move || {
         let mut sources = vec![];
         for id in [&FOLDERID_StartMenu, &FOLDERID_CommonStartMenu] {
             if let Some(dir) = known_dir(id) {
-                sources.extend(Source::dir(&dir, true));
+                sources.extend(Source::menu(&dir));
             }
         }
         for dir in steam_dirs() {
-            sources.extend(Source::dir(&dir, false));
+            sources.extend(Source::dir(&dir));
         }
         sources.extend(desktops().filter_map(Source::desktop));
         const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
@@ -1166,6 +1197,37 @@ mod tests {
         let (is, should) = (is.unwrap(), should.unwrap());
         assert!((is.w, is.h) == (should.w, should.h) && is.bgra == should.bgra);
     }
+
+    #[test]
+    fn another_icon_of_a_shortcut_shows_in_its_source() {
+        let file = std::env::temp_dir().join(format!("smooth-icon-{}.lnk", std::process::id()));
+        let id = file.to_string_lossy();
+        let source = |icon| unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            l.SetPath(w!(r"C:\Windows\System32\cmd.exe")).unwrap();
+            l.SetIconLocation(icon, 0).unwrap();
+            l.cast::<IPersistFile>().unwrap().Save(&HSTRING::from(file.as_os_str()), true).unwrap();
+            icon_source(&id)
+        };
+        let (explorer, notepad) = (w!(r"C:\Windows\explorer.exe"), w!(r"C:\Windows\notepad.exe"));
+        let first = source(explorer);
+        assert!(first.is_some());
+        assert_eq!(first, source(explorer), "written, but with the same icon");
+        assert_ne!(first, source(notepad));
+        assert_eq!(source(w!(r"C:\Windows\not there.exe")), None, "Windows would give a blank one");
+        // While an update writes it, a file can be there and have no icon yet.
+        let new = file.with_extension("ico");
+        std::fs::write(&new, "half of it").unwrap();
+        let name = HSTRING::from(new.as_os_str());
+        assert_eq!(source(PCWSTR(name.as_ptr())), None);
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&new).unwrap().set_modified(earlier).unwrap();
+        assert!(icon_source(&id).is_some());
+        std::fs::remove_file(&new).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(icon_source(&id), None);
+    }
     #[test]
     fn a_document_is_forgotten_but_not_deleted() {
         let dir = std::env::temp_dir().join(format!("smooth-recent-{}", std::process::id()));
@@ -1194,7 +1256,7 @@ mod tests {
         assert_eq!(left, ["Other.lnk", "Plan.txt", "Plan.txt.bak"]);
     }
     #[test]
-    fn dir_watcher_hears_added_and_removed_shortcuts() {
+    fn dir_watcher_hears_added_changed_and_removed_shortcuts() {
         use std::sync::mpsc::channel;
         use std::time::Duration;
         use windows::Win32::System::Threading::SetEvent;
@@ -1207,7 +1269,7 @@ mod tests {
         let (ready_tx, ready_rx) = channel();
         let watch_dir = dir.clone();
         let handle = std::thread::spawn(move || {
-            let src = Source::dir(&watch_dir, true).unwrap();
+            let src = Source::menu(&watch_dir).unwrap();
             let _ = ready_tx.send(());
             wait_loop(
                 vec![src],
@@ -1221,6 +1283,9 @@ mod tests {
         let file = dir.join("demo.lnk");
         std::fs::write(&file, b"x").unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "adding a shortcut notifies");
+        while rx.try_recv().is_ok() {}
+        std::fs::write(&file, b"xy").unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "changing a shortcut notifies");
         while rx.try_recv().is_ok() {}
         std::fs::remove_file(&file).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "removing a shortcut notifies");

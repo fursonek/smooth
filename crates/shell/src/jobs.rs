@@ -15,6 +15,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -173,23 +174,39 @@ impl Link {
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+pub struct Loader(Sender<(String, Option<isize>, bool)>);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<(String, Option<isize>)>();
+        let (tx, rx) = channel::<(String, Option<isize>, bool)>();
         let rx = Arc::new(Mutex::new(rx));
+        // What the icons of apps were made from.
+        let sources = Arc::new(Mutex::new(HashMap::<String, String>::new()));
         for _ in 0..4 {
-            let (rx, link) = (rx.clone(), link.clone());
+            let (rx, link, sources) = (rx.clone(), link.clone(), sources.clone());
             thread("pictures", move || loop {
-                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
+                let Ok((key, window, again)) = rx.lock().unwrap().recv() else { return };
+                let now = crate::icons::source(&key);
+                let new = now.is_some_and(|s| sources.lock().unwrap().insert(key.clone(), s.clone()) != Some(s));
+                if again && !new {
+                    continue;
+                }
                 let p = crate::icons::load(&key, window);
+                // An old picture is better than none. The next look tries again.
+                if again && p.is_none() {
+                    sources.lock().unwrap().remove(&key);
+                    continue;
+                }
                 link.send(Msg::Icon(key, p));
             });
         }
         Loader(tx)
     }
     pub fn load(&self, key: String, window: Option<isize>) {
-        let _ = self.0.send((key, window));
+        let _ = self.0.send((key, window, false));
+    }
+    /// Load the icon of an app once more if it is not made from the same as before.
+    pub fn renew(&self, key: String, window: Option<isize>) {
+        let _ = self.0.send((key, window, true));
     }
 }
 
@@ -955,5 +972,36 @@ mod tests {
             Some("c".into())
         });
         assert_eq!(text, "c");
+    }
+    #[test]
+    fn an_icon_is_loaded_again_only_when_it_is_another_one() {
+        let file = std::env::temp_dir().join(format!("smooth-renew-{}.lnk", std::process::id()));
+        // The icon of a shortcut is that of its program.
+        let lead_to = |exe: &'static str| {
+            let file = file.clone();
+            let (tx, rx) = channel();
+            thread("link", move || tx.send(os::apps::write_link(&file, exe, "", "").is_ok()).unwrap());
+            assert!(rx.recv().unwrap());
+        };
+        let (link, rx) = Link::new(0);
+        let loader = Loader::new(&link);
+        let key = file.to_string_lossy().into_owned();
+        let picture = |wait| match rx.recv_timeout(Duration::from_millis(wait)) {
+            Ok(Msg::Icon(k, p)) if k == key => p.map(|p| p.bgra),
+            _ => None,
+        };
+        lead_to(r"C:\Windows\notepad.exe");
+        loader.load(key.clone(), None);
+        let first = picture(5000);
+        assert!(first.is_some());
+        loader.renew(key.clone(), None);
+        assert_eq!(picture(500), None, "still the same");
+        lead_to(r"C:\Windows\explorer.exe");
+        loader.renew(key.clone(), None);
+        let second = picture(5000);
+        assert!(second.is_some() && second != first);
+        std::fs::remove_file(&file).unwrap();
+        loader.renew(key.clone(), None);
+        assert_eq!(picture(500), None, "the old one stays");
     }
 }
