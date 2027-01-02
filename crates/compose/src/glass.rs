@@ -106,10 +106,12 @@ pub struct Glass {
     veil: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
-    /// Clipped to the shape; its origin is the overlay's origin.
+    /// Clipped to the shape; its origin is the top-left corner of the shape.
     pub content: ContainerVisual,
-    /// Not clipped; its origin is the overlay's origin too.
+    /// Not clipped; its origin is the overlay's origin.
     pub above: ContainerVisual,
+    overlay: Cell<(f32, f32)>,
+    wallpaper: Cell<bool>,
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
@@ -135,28 +137,25 @@ impl Glass {
             x.SetReferenceParameter(h!("g"), &props)?;
             Ok(x)
         };
-        const POS: &str = "Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)";
-        let pos2 = expr(&HSTRING::from(POS))?;
-        let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
+        let pos3 = expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
         let radius = expr(h!("Vector2(Min(g.r, Min(g.w, g.h) / 2), Min(g.r, Min(g.w, g.h) / 2))"))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
-        geo.StartAnimation(h!("Offset"), &pos2)?;
         geo.StartAnimation(h!("Size"), &size)?;
         geo.StartAnimation(h!("CornerRadius"), &radius)?;
 
         let root = c.CreateContainerVisual()?;
         let shadow = c.CreateSpriteVisual()?;
         let body = c.CreateContainerVisual()?;
-        body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        body.StartAnimation(h!("Offset"), &pos3)?;
+        body.StartAnimation(h!("Size"), &size)?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         let (backdrop, tint, veil) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         veil.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 1, R: 255, G: 255, B: 255 })?)?;
         veil.SetOpacity(0.0)?;
         for v in [&backdrop, &tint, &veil] {
-            v.StartAnimation(h!("Offset"), &pos3)?;
-            v.StartAnimation(h!("Size"), &size)?;
+            v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             body.Children()?.InsertAtTop(v)?;
         }
         let content = c.CreateContainerVisual()?;
@@ -164,9 +163,10 @@ impl Glass {
         let above = c.CreateContainerVisual()?;
 
         let rim = c.CreateShapeVisual()?;
-        rim.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        rim.StartAnimation(h!("Offset"), &pos3)?;
+        rim.StartAnimation(h!("Size"), &size)?;
         let line = c.CreateRoundedRectangleGeometry()?;
-        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
+        line.SetOffset(Vector2 { X: 0.5, Y: 0.5 })?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
         line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
@@ -190,6 +190,8 @@ impl Glass {
             rim,
             content,
             above,
+            overlay: Cell::new(overlay),
+            wallpaper: Cell::new(false),
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
@@ -205,8 +207,7 @@ impl Glass {
     /// without this the text underneath would shine through. Call it before `style`.
     pub fn over(&self) -> Result<()> {
         let v = self.gfx.compositor.CreateSpriteVisual()?;
-        v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-        v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+        v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
         self.frost.replace(Some(v));
         Ok(())
@@ -246,16 +247,20 @@ impl Glass {
             }
             f.SetIsVisible(live)?;
         }
-        // The wallpaper is drawn as if the sprite were the whole screen.
+        // The wallpaper is drawn as if the sprite were the whole screen, counter-offset inside `body`.
         let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) = s.backdrop {
-            self.backdrop.StopAnimation(h!("Offset"))?;
-            self.backdrop.StopAnimation(h!("Size"))?;
-            self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
+        let wall = matches!(s.backdrop, Backdrop::Wallpaper(_));
+        self.wallpaper.set(wall);
+        self.backdrop.StopAnimation(h!("Offset"))?;
+        if wall {
+            self.backdrop.SetRelativeSizeAdjustment(Vector2::default())?;
+            let (ow, oh) = self.overlay.get();
+            self.backdrop.SetSize(Vector2 { X: ow, Y: oh })?;
+            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(-(g.px - g.w * g.ax), -(g.py - g.h * g.ay), 0)"))?)?;
         } else {
-            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-            self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+            self.backdrop.SetOffset(Vector3::default())?;
+            self.backdrop.SetSize(Vector2::default())?;
+            self.backdrop.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         }
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
@@ -281,13 +286,23 @@ impl Glass {
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
-        let s = Vector2 { X: w, Y: h };
-        self.rim.SetSize(s)?;
-        self.content.Parent()?.cast::<Visual>()?.SetSize(s)
+        self.overlay.set((w, h));
+        if self.wallpaper.get() {
+            self.backdrop.SetSize(Vector2 { X: w, Y: h })?;
+        }
+        Ok(())
     }
 
-    /// Tie content of size `w`×`h` to the resting point: while the glass grows from its bottom
-    /// edge the content stays on that edge and is only uncovered.
+    /// Tie content of size `w`×`h` inside `body` to the resting point: while the glass grows from
+    /// its anchor edge the content stays on that edge and is only uncovered. At rest its offset is `(0, 0)`.
+    pub fn pin_content(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3((g.w - {w}) * g.ax, (g.h - {h}) * g.ay, 0)")))?;
+        x.SetReferenceParameter(h!("g"), &self.props)?;
+        v.StartAnimation(h!("Offset"), &x)
+    }
+
+    /// Tie content of size `w`×`h` to the resting point in overlay coordinates (for `above`).
     pub fn pin(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
         v.SetSize(Vector2 { X: w, Y: h })?;
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax, g.py - {h} * g.ay, 0)")))?;
@@ -385,6 +400,14 @@ impl Glass {
         }
         let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+    }
+    pub fn is_bare(&self) -> bool {
+        self.bare.get()
+    }
+    /// Show or hide the live backdrop visual directly (used on Win10 so bare islands under `band`
+    /// do not sample a second host backdrop).
+    pub fn set_backdrop_visible(&self, on: bool) -> Result<()> {
+        self.backdrop.SetIsVisible(on)
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {

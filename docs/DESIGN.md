@@ -35,7 +35,8 @@ Each monitor has a pair of windows:
 
 One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without its window changing size on the
 way: it has the whole screen before the first frame and until the last. With *Floating panels* enabled, the same pair draws the panel
-separately and leaves the islands in place.
+separately and leaves the islands in place. On Windows 10 (2004+), each live piece of glass gets its own compact click-through window
+while the showing window shrinks to `1×1` except for thumbnails and transient overlays; Windows 11 keeps the single showing window.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
@@ -66,6 +67,9 @@ blur between backdrop and tint that takes care of those (`Glass::over`).
 
 Windows draws a live backdrop again only where something in front of it changes. After a panel has closed, the islands could stay grey until the
 pointer passed over them, so they get a veil too faint to see for a moment (`Glass::freshen`).
+
+Windows 10 shares one backdrop cache per window and clamps partial updates across neighbouring pieces of glass. There, each live piece sits in
+its own window without `Glass::over`, `feeler`, or `freshen`, and glass falls back to the plain colour until the wallpaper picture is ready.
 
 ## Movement
 

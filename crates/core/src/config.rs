@@ -133,6 +133,27 @@ choice!(
     DateShows { Day, Windows, Full, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+
+/// Which glass backdrop can actually be drawn right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassUse {
+    Live,
+    Wallpaper,
+    Solid,
+}
+
+/// Decide the backdrop to draw. Never falls back to live blur when the wallpaper is not ready yet.
+pub fn glass_use(glass: Glass, solid: bool, live: bool, wallpaper_ready: bool) -> GlassUse {
+    if solid || glass == Glass::Solid {
+        GlassUse::Solid
+    } else if glass == Glass::Live && live {
+        GlassUse::Live
+    } else if wallpaper_ready {
+        GlassUse::Wallpaper
+    } else {
+        GlassUse::Solid
+    }
+}
 choice!(
     /// The thin line around the glass.
     Border { Normal, Clear, Off }
@@ -1981,5 +2002,15 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn glass_falls_back_to_solid_until_wallpaper_is_ready() {
+        assert_eq!(glass_use(Glass::Live, false, true, false), GlassUse::Live);
+        assert_eq!(glass_use(Glass::Live, false, false, false), GlassUse::Solid);
+        assert_eq!(glass_use(Glass::Live, false, false, true), GlassUse::Wallpaper);
+        assert_eq!(glass_use(Glass::Wallpaper, false, true, false), GlassUse::Solid);
+        assert_eq!(glass_use(Glass::Wallpaper, false, true, true), GlassUse::Wallpaper);
+        assert_eq!(glass_use(Glass::Live, true, true, true), GlassUse::Solid);
+        assert_eq!(glass_use(Glass::Solid, false, true, true), GlassUse::Solid);
     }
 }

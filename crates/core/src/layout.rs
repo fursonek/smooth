@@ -269,6 +269,68 @@ pub fn show_height(now: i32, rest: Option<i32>, full: i32, still: bool) -> i32 {
     }
 }
 
+/// Extra room an isolated live-glass window reserves for motion while it is not resting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostMove {
+    Rest,
+    /// Carrier entry/exit travel off the bar edge.
+    Travel,
+    /// Dragging an island along the bar axis.
+    AlongBar,
+    /// Dragging a floating panel or window preview anywhere on the monitor.
+    Free,
+}
+
+/// Compute the compact monitor-relative window envelope `(x, y, w, h)` for a live glass surface.
+/// Grows immediately to cover `current ∪ target` plus padding; shrinks only once `settled == true`.
+#[allow(clippy::too_many_arguments)]
+pub fn host_bounds(prev: (i32, i32, i32, i32), current: Rect, target: Rect, margin: i32, extra_x: i32, extra_y: i32, settled: bool, screen: (i32, i32)) -> (i32, i32, i32, i32) {
+    let (sw, sh) = (screen.0.max(1), screen.1.max(1));
+    let clamp = |l: i32, t: i32, r: i32, b: i32| -> (i32, i32, i32, i32) {
+        let l = l.clamp(0, sw - 1);
+        let t = t.clamp(0, sh - 1);
+        let r = r.clamp(l + 1, sw);
+        let b = b.clamp(t + 1, sh);
+        (l, t, r - l, b - t)
+    };
+    let want = clamp(
+        current.x.min(target.x).floor() as i32 - margin - extra_x,
+        current.y.min(target.y).floor() as i32 - margin - extra_y,
+        current.right().max(target.right()).ceil() as i32 + margin + extra_x,
+        current.bottom().max(target.bottom()).ceil() as i32 + margin + extra_y,
+    );
+    if prev == (0, 0, 0, 0) || settled {
+        return want;
+    }
+    let (pl, pt, pr, pb) = (prev.0, prev.1, prev.0 + prev.2, prev.1 + prev.3);
+    let (wl, wt, wr, wb) = (want.0, want.1, want.0 + want.2, want.1 + want.3);
+    clamp(pl.min(wl), pt.min(wt), pr.max(wr), pb.max(wb))
+}
+
+/// Extra horizontal and vertical padding for an isolated live-glass window during movement.
+pub fn host_extra(edge: Edge, scale: f32, screen: (i32, i32), current: Rect, target: Rect, pill_h: f32, motion: HostMove) -> (i32, i32) {
+    match motion {
+        HostMove::Rest => (0, 0),
+        HostMove::Travel => {
+            let along = (170.0 * scale).ceil() as i32;
+            let perp = if edge.upright() { (current.w.max(target.w).max(pill_h * scale) + 48.0 * scale).ceil() as i32 } else { (100.0 * scale).ceil() as i32 };
+            if edge.upright() {
+                (perp, along)
+            } else {
+                (along, perp)
+            }
+        }
+        HostMove::AlongBar => {
+            if edge.upright() {
+                (0, screen.1)
+            } else {
+                (screen.0, 0)
+            }
+        }
+        HostMove::Free => (screen.0, screen.1),
+    }
+}
+
 /// How much of a screen's height is left above the keyboard on it, both as `left, top, right, bottom`.
 /// A small keyboard that floats somewhere, or one on another screen, takes nothing.
 pub fn above_keyboard(screen: (i32, i32, i32, i32), keyboard: (i32, i32, i32, i32)) -> i32 {
@@ -322,6 +384,52 @@ mod tests {
             assert_eq!(edge.slide(r, 7.0), edge.place(screen, Seat { at: 7.0, ..seat }));
         }
         assert_eq!((seat.end(), seat.middle(), seat.far()), (142.0, 121.0, 54.0));
+    }
+    #[test]
+    fn host_bounds_grows_immediately_and_shrinks_only_when_settled() {
+        let screen = (1920, 1080);
+        let r1 = rect(1000.0, 980.0, 300.0, 60.0);
+        let initial = host_bounds((0, 0, 0, 0), r1, r1, 50, 0, 0, false, screen);
+        assert_eq!(initial, (950, 930, 400, 150));
+
+        // Grow target while unsettled: expands right immediately without shrinking left.
+        let r2 = rect(1020.0, 980.0, 400.0, 60.0);
+        let grown = host_bounds(initial, r1, r2, 50, 0, 0, false, screen);
+        assert_eq!(grown, (950, 930, 520, 150));
+
+        // Shrink target while unsettled: keeps previous envelope (no per-frame tearing).
+        let r3 = rect(1100.0, 990.0, 150.0, 40.0);
+        assert_eq!(host_bounds(grown, r3, r3, 50, 0, 0, false, screen), grown);
+
+        // Once settled: shrinks tightly around target + margin.
+        assert_eq!(host_bounds(grown, r3, r3, 50, 0, 0, true, screen), (1050, 940, 250, 140));
+    }
+    #[test]
+    fn host_bounds_clamps_to_screen_and_applies_extra_padding() {
+        let screen = (1920, 1080);
+        let edge = rect(1800.0, 1020.0, 200.0, 80.0);
+        assert_eq!(host_bounds((0, 0, 0, 0), edge, edge, 50, 170, 100, true, screen), (1580, 870, 340, 210));
+
+        // Completely off-screen rect still produces a valid 1x1 box inside screen bounds.
+        let off = rect(2500.0, 1500.0, 100.0, 40.0);
+        assert_eq!(host_bounds((0, 0, 0, 0), off, off, 0, 0, 0, true, screen), (1919, 1079, 1, 1));
+
+        // Negative origin clamps to (0, 0).
+        let neg = rect(-20.0, -10.0, 100.0, 40.0);
+        assert_eq!(host_bounds((0, 0, 0, 0), neg, neg, 20, 0, 0, true, screen), (0, 0, 100, 50));
+    }
+    #[test]
+    fn host_extra_expands_for_travel_and_drag() {
+        let screen = (1920, 1080);
+        let r = rect(100.0, 980.0, 200.0, 60.0);
+        assert_eq!(host_extra(Edge::Bottom, 1.0, screen, r, r, 46.0, HostMove::Rest), (0, 0));
+        assert_eq!(host_extra(Edge::Bottom, 1.25, screen, r, r, 46.0, HostMove::Travel), (213, 125));
+        assert_eq!(host_extra(Edge::Bottom, 1.0, screen, r, r, 46.0, HostMove::AlongBar), (1920, 0));
+        assert_eq!(host_extra(Edge::Right, 1.0, screen, r, r, 46.0, HostMove::AlongBar), (0, 1080));
+        assert_eq!(host_extra(Edge::Bottom, 1.0, screen, r, r, 46.0, HostMove::Free), (1920, 1080));
+        // Upright travel perpendicular padding scales with island width.
+        let wide = rect(10.0, 400.0, 180.0, 60.0);
+        assert_eq!(host_extra(Edge::Left, 1.0, screen, wide, wide, 46.0, HostMove::Travel), (228, 170));
     }
     #[test]
     fn a_docked_keyboard_takes_room_and_a_floating_one_does_not() {

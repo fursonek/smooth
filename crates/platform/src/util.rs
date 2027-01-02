@@ -134,14 +134,38 @@ pub fn build() -> u32 {
     static BUILD: OnceLock<u32> = OnceLock::new();
     *BUILD.get_or_init(|| reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse().ok()).unwrap_or(0))
 }
+const WIN10_LIVE_MIN_BUILD: u32 = 19041;
+
+fn set_window_composition_attribute() -> Option<unsafe extern "system" fn() -> isize> {
+    static FN: OnceLock<Option<unsafe extern "system" fn() -> isize>> = OnceLock::new();
+    *FN.get_or_init(|| unsafe { GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, s!("SetWindowCompositionAttribute"))) })
+}
+
+fn win10_live_capable_for(build: u32, has_wca: bool) -> bool {
+    (WIN10_LIVE_MIN_BUILD..22000).contains(&build) && has_wca
+}
+
+fn live_glass_for(build: u32, has_wca: bool, blind: bool) -> bool {
+    build >= 22000 || win10_live_capable_for(build, has_wca) && !blind
+}
+
+/// Whether a newly created window on Windows 10 (2004+) can attempt the live host backdrop.
+/// Unlike `live_glass`, this ignores whether an earlier window failed so a later attempt can clear `BLIND`.
+pub fn win10_live_capable() -> bool {
+    win10_live_capable_for(build(), set_window_composition_attribute().is_some())
+}
+
 /// Whether glass can show the windows behind it. Windows 10 needs a call without documentation for that, see `see_behind`.
 pub fn live_glass() -> bool {
-    win11() || build() >= 19041 && !BLIND.load(Ordering::Relaxed)
+    live_glass_for(build(), set_window_composition_attribute().is_some(), BLIND.load(Ordering::Relaxed))
 }
-/// Set when that call has failed.
+/// Set when the last attempt on Windows 10 failed. Cleared again once a later window succeeds.
 static BLIND: AtomicBool = AtomicBool::new(false);
 /// Let a new window of Windows 10 show what is behind it. Has to come before anything is drawn there. Says whether it worked.
 pub fn see_behind(h: isize) -> bool {
+    if h == 0 || !win10_live_capable() {
+        return false;
+    }
     #[repr(C)]
     struct Accent {
         state: i32,
@@ -159,12 +183,7 @@ pub fn see_behind(h: isize) -> bool {
     // WCA_ACCENT_POLICY and ACCENT_ENABLE_HOSTBACKDROP.
     let mut accent = Accent { state: 5, flags: 0, colour: 0, animation: 0 };
     let mut what = Attribute { which: 19, data: &mut accent, size: size_of::<Accent>() };
-    let ok = !win11()
-        && live_glass()
-        && unsafe {
-            let set = GetModuleHandleW(w!("user32.dll")).ok().and_then(|m| GetProcAddress(m, s!("SetWindowCompositionAttribute")));
-            set.is_some_and(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f)(hwnd(h), &mut what).as_bool())
-        };
+    let ok = set_window_composition_attribute().is_some_and(|f| unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f)(hwnd(h), &mut what).as_bool() });
     BLIND.store(!ok, Ordering::Relaxed);
     ok
 }
@@ -1036,5 +1055,22 @@ mod tests {
         super::renew_environment();
         assert_eq!(std::env::var("SMOOTH_OWN").as_deref(), Ok("1"), "what only we have stays");
         assert!(std::env::var("PATH").is_ok_and(|p| p.to_lowercase().contains("system32")));
+    }
+    #[test]
+    fn win10_live_glass_follows_build_api_and_blind_state() {
+        assert!(!super::win10_live_capable_for(18363, true));
+        assert!(super::win10_live_capable_for(19041, true));
+        assert!(!super::win10_live_capable_for(19041, false));
+        assert!(!super::win10_live_capable_for(22000, true));
+
+        assert!(super::live_glass_for(22000, false, true));
+        assert!(super::live_glass_for(19045, true, false));
+        assert!(!super::live_glass_for(19045, true, true));
+        assert!(!super::live_glass_for(19045, false, false));
+        assert!(!super::live_glass_for(19040, true, false));
+    }
+    #[test]
+    fn see_behind_rejects_null_hwnd() {
+        assert!(!super::see_behind(0));
     }
 }

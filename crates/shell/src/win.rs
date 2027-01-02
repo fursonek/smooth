@@ -545,33 +545,56 @@ pub fn host() -> Result<isize> {
     }
 }
 
+/// Create a click-through layered visual window. When `live_backdrop` is true, requests host
+/// backdrop blur before anything is drawn on it (Win10 `see_behind` or Win11 DWM attribute).
+pub fn visual(x: i32, y: i32, w: i32, h: i32, live_backdrop: bool) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let show = CreateWindowExW(ex, CLASS, w!(""), WS_POPUP, x, y, w.max(1), h.max(1), None, None, Some(hi.into()), None)?;
+        if live_backdrop {
+            // On Windows 10 `SetLayeredWindowAttributes` would take the blur away again.
+            if !smooth_platform::util::see_behind(id(show)) {
+                let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+            }
+        } else {
+            let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        }
+        // Not a fullscreen app: without this mark Windows turns on Do Not Disturb by itself, and notifications arrive without a sound.
+        let _ = SetPropW(show, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        if smooth_platform::util::win11() {
+            let _ = DwmSetWindowAttribute(show, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        }
+        // Never shows up in Win+Tab, and "show desktop" leaves it alone.
+        let _ = DwmSetWindowAttribute(show, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(show, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4);
+        Ok(id(show))
+    }
+}
+
 /// A pair of windows for one screen: one covering it that shows things and lets every click through,
 /// and one invisible window sized tightly to its active region so fullscreen detectors (such as live
 /// wallpaper engines and Windows itself) do not mistake a focused panel for a fullscreen app.
 pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
-        let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
-        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
-        // On Windows 10 this would take the blur away again.
-        if !smooth_platform::util::see_behind(id(show)) {
-            let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
-        }
+        let show = visual(x, y, w, h, smooth_platform::util::win11())?;
         // From Explorer, see `host`.
-        let _ = ChangeWindowMessageFilterEx(show, STRIP, MSGFLT_ALLOW, None);
-        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        let _ = ChangeWindowMessageFilterEx(hwnd(show), STRIP, MSGFLT_ALLOW, None);
+        let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(show))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
-        for h in [show, input] {
-            // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
-            // turns on "do not disturb" by itself, and notifications arrive without a sound.
-            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
-            let on = BOOL(1);
-            use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
-            // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
-            let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        let _ = SetPropW(input, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        if smooth_platform::util::win11() {
+            let _ = DwmSetWindowAttribute(input, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
         }
-        Ok((id(show), id(input)))
+        let _ = DwmSetWindowAttribute(input, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(input, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4);
+        Ok((show, id(input)))
     }
 }
 fn takes_front(h: HWND) -> bool {
@@ -636,6 +659,88 @@ pub fn below(h: isize, other: isize) {
 /// Right behind a window that stays on top, and on top of everything else.
 pub fn behind(h: isize, other: isize) {
     let _ = unsafe { SetWindowPos(hwnd(h), Some(hwnd(other)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+}
+
+/// Probe whether Windows 10 (2004+) allows live host backdrop on a brand-new window before
+/// `restyle` or `wallpaper` chooses a backdrop mode.
+pub fn probe_see_behind() -> bool {
+    if !smooth_platform::util::win10_live_capable() {
+        return false;
+    }
+    if let Ok(h) = visual(0, 0, 1, 1, true) {
+        destroy(h);
+    }
+    smooth_platform::util::live_glass()
+}
+
+/// Where `stack` should anchor the bottom-to-top window sequence.
+#[derive(Clone, Copy)]
+pub enum StackBelow {
+    Top,
+    Behind(isize),
+    Guest(isize),
+}
+
+/// Atomically stack `order_bottom_to_top` so the last window sits topmost (or just below
+/// `SysDragImage` if visible and topmost, behind a screenshot overlay, or below `guest`
+/// matching `below()` semantics).
+pub fn stack(order_bottom_to_top: &[isize], under: StackBelow) {
+    if order_bottom_to_top.is_empty() {
+        return;
+    }
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let anchor = match under {
+            StackBelow::Guest(g) => {
+                let non_topmost_guest = (GetWindowLongW(hwnd(g), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0).then_some(g);
+                for &h in order_bottom_to_top.iter().rev() {
+                    if GetWindowLongW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+                        let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+                    }
+                }
+                non_topmost_guest.map_or(HWND_NOTOPMOST, hwnd)
+            }
+            StackBelow::Behind(c) => hwnd(c),
+            StackBelow::Top => {
+                // `DeferWindowPos` after another topmost HWND does not restore `WS_EX_TOPMOST` on a
+                // window that was demoted to `HWND_NOTOPMOST` while a tray popup was open.
+                for &h in order_bottom_to_top {
+                    if GetWindowLongW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+                        let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                    }
+                }
+                let top = |w: &HWND| IsWindowVisible(*w).as_bool() && GetWindowLongW(*w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+                FindWindowW(w!("SysDragImage"), None).ok().filter(top).unwrap_or(HWND_TOPMOST)
+            }
+        };
+        let mut ok = false;
+        if let Ok(mut dwp) = BeginDeferWindowPos(order_bottom_to_top.len() as i32) {
+            let mut after = anchor;
+            ok = true;
+            for &h in order_bottom_to_top.iter().rev() {
+                match DeferWindowPos(dwp, hwnd(h), Some(after), 0, 0, 0, 0, flags) {
+                    Ok(next) => {
+                        dwp = next;
+                        after = hwnd(h);
+                    }
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                ok = EndDeferWindowPos(dwp).is_ok();
+            }
+        }
+        if !ok {
+            let mut after = anchor;
+            for &h in order_bottom_to_top.iter().rev() {
+                let _ = SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, flags);
+                after = hwnd(h);
+            }
+        }
+    }
 }
 pub fn destroy(h: isize) {
     let _ = HOOK.compare_exchange(h, 0, Ordering::AcqRel, Ordering::Relaxed);

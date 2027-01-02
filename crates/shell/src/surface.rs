@@ -14,6 +14,7 @@ use smooth_core::date::Date;
 use smooth_core::start::{Target, Tile, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -69,6 +70,9 @@ const DRAG_SIZE: f32 = views::start::ICON_SIZE + 8.0;
 pub struct DragIcon {
     host: ContainerVisual,
     layer: Layer,
+    /// Positioned directly in monitor coordinates (used on Win10 so it is not clipped to a panel HWND).
+    screen: bool,
+    alive: Option<Rc<Cell<usize>>>,
 }
 
 impl DragIcon {
@@ -76,16 +80,30 @@ impl DragIcon {
         let _ = fade(&self.layer.visual, None, if on { 0.0 } else { 0.85 }, motion.content_in(), Duration::ZERO);
     }
 
-    pub fn move_to(&self, x: f32, y: f32, scale: f32) {
+    pub fn move_to(&self, x: f32, y: f32, origin: Rect, scale: f32) {
+        let (lx, ly) = if self.screen { (x, y) } else { (x - origin.x, y - origin.y) };
         let half = DRAG_SIZE / 2.0;
-        let _ = self.layer.visual.SetOffset(Vector3 { X: ((x - half) * scale).round(), Y: ((y - half - 10.0) * scale).round(), Z: 0.0 });
+        let _ = self.layer.visual.SetOffset(Vector3 { X: ((lx - half) * scale).round(), Y: ((ly - half - 10.0) * scale).round(), Z: 0.0 });
     }
 }
 
 impl Drop for DragIcon {
     fn drop(&mut self) {
         let _ = self.host.Children().and_then(|c| c.Remove(&self.layer.visual));
+        if let Some(alive) = &self.alive {
+            alive.set(alive.get().saturating_sub(1));
+        }
     }
+}
+
+/// Create a dragged Start icon on an external overlay container in monitor coordinates.
+pub fn drag_icon_on(cx: &Cx, host: &ContainerVisual, tile: &smooth_core::start::Tile, alive: Rc<Cell<usize>>) -> Result<DragIcon> {
+    let layer = cx.gfx.layer()?;
+    layer.paint(DRAG_SIZE, DRAG_SIZE, cx.scale, |p| views::start::drag_icon(&Ui::new(p, cx.st, cx.ctx), tile))?;
+    layer.visual.SetOpacity(0.85)?;
+    host.Children()?.InsertAtTop(&layer.visual)?;
+    alive.set(alive.get().saturating_add(1));
+    Ok(DragIcon { host: host.clone(), layer, screen: true, alive: Some(alive) })
 }
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
@@ -579,7 +597,7 @@ impl Page {
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
-            glass.pin(&self.root, p.w, p.h)?;
+            glass.pin_content(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
@@ -949,7 +967,7 @@ impl Page {
         layer.paint(DRAG_SIZE, DRAG_SIZE, cx.scale, |p| views::start::drag_icon(&Ui::new(p, cx.st, cx.ctx), tile))?;
         layer.visual.SetOpacity(0.85)?;
         self.above.Children()?.InsertAtTop(&layer.visual)?;
-        Ok(DragIcon { host: self.above.clone(), layer })
+        Ok(DragIcon { host: self.above.clone(), layer, screen: false, alive: None })
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -1205,10 +1223,11 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// `anchor`: the point that stays while the glass grows.
-    pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
+    /// `anchor`: the point that stays while the glass grows. `isolated`: on Win10 each panel lives
+    /// in its own HWND, so its live backdrop already blurs the panel below without `Glass::over`.
+    pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32), isolated: bool) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
-        if matches!(what, What::Menu(_) | What::StartFolder(_)) {
+        if !isolated && matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;
@@ -1280,7 +1299,7 @@ impl Surface {
                     f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
                     next.root.Children()?.InsertAtTop(&f.visual)?;
                     next.size = px(r, cx.scale);
-                    self.glass.pin(&next.root, next.size.w, next.size.h)?;
+                    self.glass.pin_content(&next.root, next.size.w, next.size.h)?;
                     self.glass.pin(&next.above, next.size.w, next.size.h)?;
                     next.ring = Some(f);
                 }
@@ -1354,7 +1373,7 @@ mod tests {
         let (st, lens, k) = (state(), Lens::new(&easel.gfx).unwrap(), 1.5);
         let cx = Cx { gfx: &easel.gfx, st: &st, motion: Motion::default(), ctx: screen(1080.0), scale: k, lens: &lens };
         let style = GlassStyle::new(&easel.gfx, smooth_compose::Backdrop::Solid, k, (1.0, 1.0), (0.0, 1.0)).unwrap();
-        let s = Surface::new(&cx, &style, (2880.0, 1620.0), &What::Island(smooth_core::config::Island::Apps), rect(100.0, 1000.0, 60.0, 48.0), (0.5, 0.5)).unwrap();
+        let s = Surface::new(&cx, &style, (2880.0, 1620.0), &What::Island(smooth_core::config::Island::Apps), rect(100.0, 1000.0, 60.0, 48.0), (0.5, 0.5), false).unwrap();
         let island = play::Carrier::new(&easel.gfx, &s.glass).unwrap();
         let mark = &s.page.sprites[views::bar::START];
         let (holder, picture) = mark.pic.as_ref().unwrap();

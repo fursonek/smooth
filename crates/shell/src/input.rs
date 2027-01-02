@@ -216,7 +216,7 @@ impl App {
                     let (slot, place, pin) = (*slot, *place, pin.clone());
                     self.hide_tip();
                     self.feel(n, slot, place, None);
-                    let icon = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.drag_icon(cx, &pin)).and_then(Result::ok);
+                    let icon = self.screens[n].drag_icon(&self.st, self.motion, slot, &pin);
                     self.point(n, None);
                     self.st.pin_drag = Drag::new(&self.st.start_pins(), self.st.start_folder, &pin);
                     self.grab = Grab::Start { win: h, slot, icon };
@@ -704,6 +704,7 @@ impl App {
                     self.keep_open(h);
                 }
                 win::capture(Some(h));
+                self.screens[n].drag_sheet(true);
                 self.grab = Grab::Sheet((x, y), self.st.settings_at);
                 return;
             }
@@ -866,6 +867,11 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            Grab::Sheet(..) => {
+                for s in &mut self.screens {
+                    s.drag_sheet(false);
+                }
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -906,7 +912,12 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Sheet(..) => {
+                for s in &mut self.screens {
+                    s.drag_sheet(false);
+                }
+            }
+            Grab::Text(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -987,7 +998,7 @@ impl App {
         }
         let Some(s) = screen.surface(*slot) else { return };
         if let Some(icon) = icon {
-            icon.move_to(x - s.rect.x, y - s.rect.y, screen.scale);
+            icon.move_to(x, y, s.rect, screen.scale);
         }
         let cell = s.page.pin_cell(x - s.rect.x, y - s.rect.y);
         let outside = self.st.start_folder.is_some() && !s.rect.contains(x, y) && screen.hit(&self.st, x, y).is_some_and(|(slot, _)| screen.surface(slot).is_some_and(|s| s.what == What::Start));
