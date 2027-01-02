@@ -549,6 +549,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
                     "music-lyrics" => sing(st),
+                    "music-keys-stay" => st.cfg.pill.keys_stay = true,
                     "music-keys" => st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false }),
                     "music-long" => {
                         st.track.as_mut()?.title = "Northern Lights over the Old Harbour".into();

@@ -173,7 +173,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
             },
             match st.keys {
                 _ if st.pill(monitor) != Pill::Media => String::new(),
-                Some(k) if k.monitor == monitor => "keys".into(),
+                Some(k) if k.monitor == monitor && !st.cfg.pill.keys_stay => "keys".into(),
                 _ => {
                     if bar::singing(st) {
                         "words".into()
