@@ -410,8 +410,8 @@ fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Option<Da
     let named = days.into_iter().enumerate().filter_map(|(wd, of)| {
         let n = phrase(say, of, low, at)?;
         let short = has(say, |w| &w.short, &low[at]);
-        // "Tuesday, January 5" is one day. A short form can also be a name: "Dinner with Sam Jan 5".
-        let next = at + n + phrase(say, |w| &w.date_joiners, low, at + n).unwrap_or(0);
+        // "Tuesday, January 5" is one day, and so is "tirsdag den 5. januar". A short form can also be a name: "Dinner with Sam Jan 5".
+        let next = at + n + phrase(say, |w| &w.date_joiners, low, at + n).max(phrase(say, |w| &w.joiners, low, at + n)).unwrap_or(0);
         if let Some((d, more)) = date_at(say, low, next, today, true) {
             if !short || d.is_some_and(|d| d.weekday() == wd) || joined(say, low, at) {
                 return Some((d, next + more - at, true));
@@ -1303,6 +1303,18 @@ mod tests {
             ("en", "Trip May 5, 2028", "Trip", "2028-05-05", None),
             ("en", "Trip 2027-05-05 9:00", "Trip", "2027-05-05", Some(540)),
             ("en", "Dentist Tuesday, January 5", "Dentist", "2027-01-05", None),
+            // The day of the week and the date with a word between them, as many languages write it.
+            ("en", "Dentist Tuesday on January 5", "Dentist", "2027-01-05", None),
+            ("da", "Tandlæge tirsdag den 5. januar kl. 15", "Tandlæge", "2027-01-05", Some(900)),
+            ("da", "Tandlæge tirsdag d. 5. januar", "Tandlæge", "2027-01-05", None),
+            ("nb", "Tannlege tirsdag den 5. januar", "Tannlege", "2027-01-05", None),
+            ("sv", "Tandläkare tisdag den 5 januari", "Tandläkare", "2027-01-05", None),
+            ("de", "Zahnarzt Dienstag, den 5. Januar", "Zahnarzt", "2027-01-05", None),
+            ("de", "Zahnarzt am Dienstag, dem 5. Januar, um 15 Uhr", "Zahnarzt", "2027-01-05", Some(900)),
+            ("fr", "Dentiste mardi le 5 janvier", "Dentiste", "2027-01-05", None),
+            ("ro", "Dentist marți pe 5 ianuarie", "Dentist", "2027-01-05", None),
+            ("el", "Οδοντίατρος Τρίτη στις 5 Ιανουαρίου", "Οδοντίατρος", "2027-01-05", None),
+            ("th", "หมอ วันอังคารที่ 5 มกราคม", "หมอ", "2027-01-05", None),
             ("en", "Birthday Feb 29", "Birthday", "2028-02-29", None),
             ("en", "Jan 5 dentist", "dentist", "2027-01-05", None),
             ("en", "Party sat Jan 9 with Sam", "Party with Sam", "2027-01-09", None),

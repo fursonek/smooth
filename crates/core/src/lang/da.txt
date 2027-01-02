@@ -15,7 +15,7 @@
 @add_short = man, tir, tirs, ons, tor, tors, fre, lør, søn
 @add_months = jan | feb | mar | apr | | | | aug | sep, sept | okt | nov | dec
 @add_ordinals = .
-@add_joiners = kl, kl., klokken, på, den, d.
+@add_joiners = kl, kl., klokken, på, den, d
 @add_at = kl, kl., klokken
 @add_am = om morgenen, om formiddagen
 @add_pm = om eftermiddagen, om aftenen, aften
