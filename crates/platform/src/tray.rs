@@ -473,6 +473,13 @@ fn pass(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     LRESULT(out as isize)
 }
+/// Explorer raises its taskbar when a tray message reaches it, and whoever is in front gets the icons.
+/// Take the front back at once, before the program's next message.
+unsafe fn front(h: HWND) {
+    if unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok() != Some(h) {
+        let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -705,6 +712,8 @@ pub(crate) fn badges_wanted() -> bool {
 
 const RAISE: usize = 1;
 const CALL: usize = 2;
+/// Explorer raises its taskbar now and then, also after a tray message reaches it. Keep the front.
+const FRONT: usize = 4;
 /// Not every program hears the first call, above all while Windows is still starting. Seconds between the ones after it.
 const CALLS: [u32; 3] = [3, 12, 40];
 /// Somebody looks at the icons, and one may be missing.
@@ -722,14 +731,22 @@ fn owners() -> Vec<isize> {
             break;
         }
     }
-    all.into_iter().map(id).collect()
+    // Explorer's own windows are not owners of tray icons we show: asking them with TaskbarCreated
+    // makes Explorer raise its taskbar above ours, so every later icon lands there instead.
+    let explorer = explorer().map_or(0, crate::wins::pid);
+    all.into_iter().filter(|h| explorer == 0 || crate::wins::pid(*h) != explorer).map(id).collect()
 }
-/// Ask programs to add their icon again. Posted, so one that hangs cannot hold us up.
-fn call(owners: Vec<isize>) {
-    let created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+/// Tell programs about a taskbar message. Posted, so one that hangs cannot hold us up. Explorer's own
+/// windows are left out: it raises its taskbar when it hears `TaskbarCreated`, above ours.
+fn announce(owners: Vec<isize>, message: PCWSTR) {
+    let told = unsafe { RegisterWindowMessageW(message) };
     for w in owners {
-        let _ = unsafe { PostMessageW(Some(hwnd(w)), created, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(hwnd(w)), told, WPARAM(0), LPARAM(0)) };
     }
+}
+/// Ask programs to add their icon again.
+fn call(owners: Vec<isize>) {
+    announce(owners, w!("TaskbarCreated"));
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -745,6 +762,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                 }
                 let through = if c.dwData == 0 { answer_appbar(w, c) } else { forward(m, w, l) };
+                front(h);
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
                 }
@@ -776,6 +794,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                                         fallback = Some((key, icon.hwnd));
                                     }
                                 }
+                            }
+                            if r.what == DELETE {
+                                // It may come back from a program whose add went elsewhere. Let it be asked again.
+                                asked.0.remove(&r.hwnd);
                             }
                             if changed {
                                 events.push((post.clone(), Event::Icons(icons.clone())));
@@ -832,6 +854,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     Some(host.missing())
                 });
                 call(ask.unwrap_or_default());
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == FRONT => {
+                front(h);
                 LRESULT(0)
             }
             WM_TIMER if w.0 == LOOK => {
@@ -894,7 +920,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             // Everything else that programs ask of the taskbar goes to the real one.
-            _ if m >= WM_USER => forward(m, w, l),
+            _ if m >= WM_USER => {
+                let r = forward(m, w, l);
+                front(h);
+                r
+            }
             _ => DefWindowProcW(h, m, w, l),
         }
     }
@@ -942,9 +972,10 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        SetTimer(Some(h), FRONT, 50, None);
+        announce(owners(), w!("TaskbarCreated"));
         // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarButtonCreated")), WPARAM(0), LPARAM(0));
+        announce(owners(), w!("TaskbarButtonCreated"));
         // What is maximised may have asked Explorer already.
         crate::taskbar::look_again();
         SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
