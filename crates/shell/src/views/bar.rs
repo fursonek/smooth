@@ -149,7 +149,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
-            i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
+            i if i.meter() && (upright || st.cfg.bar.form(i) != Meters::Full || i == Island::Cpu && st.joined(ctx.monitor)) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot => Some(s.label.clone()),
@@ -170,17 +170,14 @@ pub fn draw(ui: &mut Ui, i: Island) {
 /// The meters, which need no new picture while what they say stays the same.
 pub fn meters(st: &State) -> [(u32, String); 5] {
     use super::topic::*;
-    [(MEMORY, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
+    let memory = if st.cfg.bar.together { MEMORY | CPU } else { MEMORY };
+    [(memory, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
 }
 /// Those with a curve. It moves on even then.
 pub fn curves(st: &State) -> u32 {
     use super::topic::*;
-    match st.cfg.bar.meters {
-        _ if st.cfg.bar.edge.upright() => 0,
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
-        Meters::Full => CPU,
-        _ => 0,
-    }
+    let full = |i, topic| if st.cfg.bar.form(i) == Meters::Full { topic } else { 0 };
+    full(Island::Cpu, CPU) | if gpu(st).1 == GpuShows::Load { full(Island::Gpu, GPU) } else { 0 }
 }
 /// The letter of all drives together.
 const ALL: char = '*';
@@ -588,7 +585,8 @@ fn desks(f: &mut Flow, st: &State) {
     f.gap(8.0);
 }
 
-/// One number with a ring around the sign, or all by itself. Then its colour has to say when it is too much.
+/// One number with a ring around the sign, or one of the two by itself. Without the ring the colour of the number has to say when it
+/// is too much.
 fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str) {
     let c = f.c;
     if form == Meters::Number {
@@ -596,6 +594,9 @@ fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str
         return f.add(w, |ui, r| ui.center(says, r, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text }));
     }
     gauge(f, v, glyph);
+    if form == Meters::Ring {
+        return;
+    }
     f.step(6.0);
     f.sized(says, like, 13.0, 600, c.text);
 }
@@ -750,24 +751,44 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    let form = match i.meter() {
-        true if f.down => Meters::Compact,
-        true => st.cfg.bar.meters,
-        false => Meters::Full,
-    };
+    let form = if i.meter() { st.cfg.bar.form(i) } else { Meters::Full };
     // A ring is as far from the round end as from the edges.
-    let (before, after) = match form {
-        _ if f.down => (8.0, 9.0),
+    let down = f.down;
+    let room = |i, form| match form {
+        Meters::Ring => (8.0, 8.0),
+        _ if down => (8.0, 9.0),
         Meters::Full => (10.0, 14.0),
         Meters::Compact if i != Island::Network => (8.0, 11.0),
         _ => (12.0, 12.0),
     };
+    let (before, mut after) = room(i, form);
     f.gap(before);
     match i {
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
-        Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
+        Island::Cpu => {
+            busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu);
+            if st.joined(ctx.monitor) {
+                let form = st.cfg.bar.form(Island::Memory);
+                let end = room(Island::Memory, form).1;
+                f.gap(if form == Meters::Ring { 6.0 } else { 10.0 });
+                let from = f.x;
+                filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total);
+                after = end;
+                // A part of the island with a panel of its own.
+                let r = f.since(from, 4.0);
+                let r = if down { rect(r.x, r.y - 3.0, r.w, r.h + 3.0 + after - 4.0) } else { rect(r.x - 4.0, r.y, r.w + after, r.h) };
+                if let Some(ui) = &mut f.ui {
+                    let detail = detail(st, Island::Memory, ctx.monitor);
+                    let s = ui.spot(r, tr("Memory"), 16.0, Act::Toggle(What::Widget(Island::Memory)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.tip = Some(format!("{} · {detail}", tr("Memory")));
+                    s.detail = detail;
+                }
+            }
+        }
         Island::Gpu => match gpu(st) {
             (Some(g), GpuShows::Memory) => filled(f, form, CARD, g.used, g.total),
+            (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) if form == Meters::Ring => gauge(f, t / 100.0, CARD),
             (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => {
                 if form != Meters::Number {
                     f.gap(12.0 - before);
@@ -797,6 +818,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&percent(d.busy), &percent(1.0), 13.0, 600, c.text);
                 }
             }
+        }
+        // What comes in, and what goes out.
+        Island::Network if form == Meters::Ring => {
+            let (down, up) = st.fastest.share(st.stats.down, st.stats.up);
+            gauge(f, down, g::IN);
+            f.gap(6.0);
+            gauge(f, up, g::OUT);
         }
         // The unit has a line of its own.
         Island::Network if f.down => {
@@ -1932,11 +1960,39 @@ mod tests {
                     st.cfg.bar.meters = form;
                     size(&st, &sh, ctx, i).0
                 };
-                let [full, compact, number] = [Meters::Full, Meters::Compact, Meters::Number].map(&mut width);
+                let [full, compact, number, ring] = [Meters::Full, Meters::Compact, Meters::Number, Meters::Ring].map(&mut width);
+                assert_eq!(ring, if i == Island::Network { H + 30.0 } else { H }, "a ring is a round island: {i:?}");
                 assert!(compact < full || *shows == GpuShows::Temperature && i == Island::Gpu, "{i:?} {compact} {full}");
                 assert!(number < compact || i == Island::Network, "{i:?} {number} {compact}");
             }
         }
+    }
+
+    #[test]
+    fn the_processor_and_the_memory_can_share_an_island() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let ctx = crate::ui::tests::screen(1080.0);
+        let mut st = State::new(Default::default(), plain());
+        (st.cfg.bar.order, st.cfg.bar.left, st.cfg.bar.right) = (vec![Island::Memory, Island::Pill, Island::Cpu, Island::Status, Island::Apps], vec![], vec![]);
+        assert_eq!(st.islands_on(1).count(), 5);
+        st.cfg.bar.together = true;
+        assert!(!st.islands_on(1).any(|i| i == Island::Memory) && st.islands_on(1).count() == 4);
+        for (form, edge) in Meters::ALL.iter().flat_map(|f| [(*f, Edge::Bottom), (*f, Edge::Left)]) {
+            (st.cfg.bar.meters, st.cfg.bar.edge) = (form, edge);
+            let size = size(&st, &smooth_compose::Gfx::fonts().unwrap(), ctx, Island::Cpu);
+            let out = easel.draw(&st, ctx, size, |ui| draw(ui, Island::Cpu));
+            let [all, memory] = &out.spots[..] else { panic!("{form:?} {edge:?}") };
+            assert!(matches!((&all.act, &memory.act), (Act::Toggle(What::Widget(Island::Cpu)), Act::Toggle(What::Widget(Island::Memory)))));
+            assert!(memory.r.x > 0.0 && memory.r.y > 0.0 && memory.r.right() <= size.0 && memory.r.bottom() <= size.1, "{form:?} {edge:?} {:?} in {size:?}", memory.r);
+        }
+        // Each panel grows out of the island that is there.
+        assert_eq!(crate::overlay::grows_from(&st, &What::Widget(Island::Memory)), None, "beside an upright bar");
+        st.cfg.bar.edge = Edge::Bottom;
+        assert_eq!(crate::overlay::grows_from(&st, &What::Widget(Island::Memory)), Some(Island::Cpu));
+        st.cfg.bar.put(Island::Cpu, None);
+        assert!(st.islands_on(1).any(|i| i == Island::Memory), "alone it has its own");
+        assert_eq!(crate::overlay::grows_from(&st, &What::Widget(Island::Memory)), Some(Island::Memory));
     }
 
     #[test]

@@ -102,6 +102,7 @@ Memory, processor and the like = Памʼять, процесор тощо
 Full = Повні
 Compact = Стислі
 Only the number = Лише число
+Processor and memory together = Процесор і памʼять разом
 AI limits = Ліміти ШІ
 today = сьогодні
 Start = Пуск

@@ -103,6 +103,7 @@ Memory, processor and the like = Atmintis, procesorius ir panašiai
 Full = Išsamiai
 Compact = Glaustai
 Only the number = Tik skaičius
+Processor and memory together = Procesorius ir atmintis kartu
 AI limits = DI limitai
 today = šiandien
 Start = Pradėti

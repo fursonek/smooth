@@ -101,6 +101,7 @@ Memory, processor and the like = Μνήμη, επεξεργαστής και π�
 Full = Πλήρεις
 Compact = Συμπαγείς
 Only the number = Μόνο ο αριθμός
+Processor and memory together = Επεξεργαστής και μνήμη μαζί
 AI limits = Όρια AI
 today = σήμερα
 Start = Έναρξη

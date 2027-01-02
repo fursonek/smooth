@@ -106,6 +106,7 @@ Memory, processor and the like = حافظه، پردازنده و مانند آ�
 Full = کامل
 Compact = فشرده
 Only the number = فقط عدد
+Processor and memory together = پردازنده و حافظه با هم
 AI limits = سهمیه هوش مصنوعی
 today = امروز
 Start = استارت

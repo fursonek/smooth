@@ -101,6 +101,7 @@ Memory, processor and the like = Hukommelse, processor og lignende
 Full = Fuld
 Compact = Kompakt
 Only the number = Kun tallet
+Processor and memory together = Processor og hukommelse samlet
 AI limits = AI-grænser
 today = i dag
 Start = Start

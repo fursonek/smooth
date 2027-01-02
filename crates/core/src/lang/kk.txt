@@ -102,6 +102,7 @@ Memory, processor and the like = Жад, процессор және сол си
 Full = Толық
 Compact = Ықшам
 Only the number = Тек сан
+Processor and memory together = Процессор пен жад бірге
 AI limits = ЖИ лимиттері
 today = бүгін
 Start = Бастау

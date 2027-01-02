@@ -104,6 +104,7 @@ Memory, processor and the like = Памет, процесор и подобни
 Full = Пълни
 Compact = Компактни
 Only the number = Само числото
+Processor and memory together = Процесор и памет заедно
 AI limits = Лимити за ИИ
 today = днес
 Start = Старт

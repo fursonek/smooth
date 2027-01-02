@@ -103,6 +103,7 @@ Memory, processor and the like = Pamäť, procesor a podobne
 Full = Úplné
 Compact = Kompaktné
 Only the number = Len číslo
+Processor and memory together = Procesor a pamäť spolu
 AI limits = Limity AI
 today = dnes
 Start = Štart

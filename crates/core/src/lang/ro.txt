@@ -99,6 +99,7 @@ Memory, processor and the like = Memorie, procesor și altele asemenea
 Full = Complete
 Compact = Compacte
 Only the number = Doar cifra
+Processor and memory together = Procesorul și memoria împreună
 AI limits = Limite AI
 today = azi
 Start = Start

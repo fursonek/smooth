@@ -106,6 +106,7 @@ Memory, processor and the like = Memória, processador e afins
 Full = Completos
 Compact = Compactos
 Only the number = Só o número
+Processor and memory together = Processador e memória juntos
 AI limits = Limites de IA
 today = hoje
 Start = Iniciar

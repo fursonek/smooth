@@ -103,6 +103,7 @@ Memory, processor and the like = Pomnilnik, procesor in podobno
 Full = Polno
 Compact = Strnjeno
 Only the number = Samo številka
+Processor and memory together = Procesor in pomnilnik skupaj
 AI limits = Omejitve UI
 today = danes
 Start = Začetek

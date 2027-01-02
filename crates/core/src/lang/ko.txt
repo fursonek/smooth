@@ -99,6 +99,7 @@ Memory, processor and the like = 메모리, 프로세서 등
 Full = 전체
 Compact = 간단히
 Only the number = 숫자만
+Processor and memory together = 프로세서와 메모리를 함께 표시
 AI limits = AI 사용량 한도
 today = 오늘
 Start = 시작

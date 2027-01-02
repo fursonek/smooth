@@ -378,7 +378,7 @@ At the left or the right edge the bar is as narrow as it is high elsewhere, and 
 these words and turned into `x` and `y` at the end, so there is one bar and not four. Another edge begins all windows anew (`App::start_over`).
 
 - Text is never turned. `Flow` in `views/bar.rs` puts the parts of an island next to each other or below each other, and where that is not enough
-  the upright form stands next to the lying one. Meters are always compact there, and names next to icons are left out.
+  the upright form stands next to the lying one. Meters are always rings there, with a number or without, and names next to icons are left out.
 - The pill has a short form in the column. When it has something to tell it lies down into the screen, in the form it has everywhere, over the
   windows (`State::pill_lies`), and none of its neighbours moves. What lasts, such as music or a timer, lies there for 3.5 seconds when it is new and
   while the pointer is on it. Where a panel is open, the short form has to do.
@@ -583,6 +583,11 @@ desktop, by a service or by Smooth. The number of a process that ended is given 
 A click on one of them offers to end it, after a question. By then the list may be old, so a process is ended only if its number still belongs to the one
 that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
 Windows, unless it has a window.
+
+How much a meter says is one choice for all of them (`bar.meters`), and each can differ from it (`bar.forms`, asked through `Bar::form`). The processor
+and the memory can share the processor's island (`State::joined`). The memory is a spot of its own in there, and its panel grows out of that island.
+
+Nobody knows how fast a connection can be, so its rings are full at the fastest it has been since Smooth began (`core/stats.rs`, `Fastest`).
 
 ## Uninstalling
 

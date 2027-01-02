@@ -101,6 +101,7 @@ Memory, processor and the like = Bellek, işlemci ve benzerleri
 Full = Tam
 Compact = Kompakt
 Only the number = Yalnızca sayı
+Processor and memory together = İşlemci ve bellek birlikte
 AI limits = Yapay zekâ limitleri
 today = bugün
 Start = Başlat

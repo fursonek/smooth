@@ -102,6 +102,7 @@ Memory, processor and the like = หน่วยความจำ โปรเ�
 Full = แบบเต็ม
 Compact = กะทัดรัด
 Only the number = เฉพาะตัวเลข
+Processor and memory together = รวมตัวประมวลผลกับหน่วยความจำ
 AI limits = โควตา AI
 today = วันนี้
 Start = เมนูเริ่ม

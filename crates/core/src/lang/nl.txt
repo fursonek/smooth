@@ -102,6 +102,7 @@ Memory, processor and the like = Geheugen, processor en dergelijke
 Full = Volledig
 Compact = Compact
 Only the number = Alleen het getal
+Processor and memory together = Processor en geheugen samen
 AI limits = AI-limieten
 today = vandaag
 Start = Start

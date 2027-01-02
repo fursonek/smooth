@@ -690,6 +690,7 @@ pub struct State {
     /// The load of the graphics card that is shown.
     pub gpu: smooth_core::gpu::Past,
     pub traffic: VecDeque<(f32, f32)>,
+    pub fastest: smooth_core::stats::Fastest,
     /// Those to choose from, as they were when somebody last wanted to.
     pub adapters: Vec<os::stats::Adapter>,
     pub top: Vec<os::stats::Process>,
@@ -905,6 +906,7 @@ impl State {
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),
+            fastest: Default::default(),
             adapters: vec![],
             top: vec![],
             notes: vec![],
@@ -1213,8 +1215,13 @@ impl State {
     }
     /// The islands of a screen, from left to right.
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
-        let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        let (key, joined) = (self.key(monitor), self.joined(monitor));
+        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key) && !(joined && *i == Island::Memory))
+    }
+    /// Whether the memory is part of the processor's island there.
+    pub fn joined(&self, monitor: isize) -> bool {
+        let (bar, key) = (&self.cfg.bar, self.key(monitor));
+        bar.together && [Island::Cpu, Island::Memory].iter().all(|i| bar.zone(*i).is_some() && bar.is_on(*i, key))
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {

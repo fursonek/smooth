@@ -101,6 +101,7 @@ Memory, processor and the like = Mälu, protsessor ja muu selline
 Full = Täielik
 Compact = Kompaktne
 Only the number = Ainult number
+Processor and memory together = Protsessor ja mälu koos
 AI limits = TI limiidid
 today = täna
 Start = Start

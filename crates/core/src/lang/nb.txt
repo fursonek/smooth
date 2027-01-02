@@ -102,6 +102,7 @@ Memory, processor and the like = Minne, prosessor og lignende
 Full = Fullstendige
 Compact = Kompakte
 Only the number = Bare tallet
+Processor and memory together = Prosessor og minne samlet
 AI limits = AI-grenser
 today = i dag
 Start = Start

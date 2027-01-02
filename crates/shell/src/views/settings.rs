@@ -385,6 +385,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.left",
             "bar.right",
             "bar.meters",
+            "bar.forms",
+            "bar.together",
             "bar.disk",
             "bar.drive",
             "bar.adapter",
@@ -808,17 +810,18 @@ fn islands(l: &mut List) {
                 picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
             );
         }
+        if i.meter() && now.is_some() {
+            l.choose(tr("How should it look?"), "", &forms(cfg, Some(i)));
+        }
+        if i == Island::Cpu && now.is_some() && cfg.bar.zone(Island::Memory).is_some() {
+            l.toggle(tr("Processor and memory together"), "", cfg.bar.together, |c| c.bar.together ^= true);
+        }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
-    // On an upright bar there is only room for the compact form.
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
-        l.pick(
-            tr("Meters"),
-            tr("Memory, processor and the like"),
-            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
-        );
+    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) {
+        l.choose(tr("Meters"), tr("Memory, processor and the like"), &forms(cfg, None));
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
@@ -873,6 +876,21 @@ fn islands(l: &mut List) {
         l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
     }
     pill(l);
+}
+
+/// How much a meter can say, or all of them together. On an upright bar there is only room for a ring, with the number or without.
+fn forms(cfg: &Config, of: Option<Island>) -> Vec<(String, bool, Act)> {
+    let meters = || Island::ALL.iter().copied().filter(|i| i.meter() && cfg.bar.zone(*i).is_some());
+    let now = |f| of.map_or_else(|| meters().all(|i| cfg.bar.form(i) == f), |i| cfg.bar.form(i) == f);
+    let all = [(tr("Full"), Meters::Full), (tr("Compact"), Meters::Compact), (tr("Only the number"), Meters::Number), (tr("Only rings"), Meters::Ring)];
+    let fits = |f| !cfg.bar.edge.upright() || matches!(f, Meters::Compact | Meters::Ring);
+    let set = |f| {
+        Act::Set(Rc::new(move |c: &mut Config| match of {
+            Some(i) => c.bar.set_form(i, f),
+            None => (c.bar.meters, c.bar.forms) = (f, Default::default()),
+        }))
+    };
+    all.into_iter().filter(|(_, f)| fits(*f)).map(|(name, f)| (name.to_string(), now(f), set(f))).collect()
 }
 
 fn pill(l: &mut List) {

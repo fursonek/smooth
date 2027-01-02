@@ -103,6 +103,7 @@ Memory, processor and the like = Atmiņa, procesors un tamlīdzīgi
 Full = Pilni
 Compact = Kompakti
 Only the number = Tikai skaitlis
+Processor and memory together = Procesors un atmiņa kopā
 AI limits = MI limiti
 today = šodien
 Start = Sākt

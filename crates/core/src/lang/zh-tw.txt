@@ -100,6 +100,7 @@ Memory, processor and the like = 記憶體、處理器等
 Full = 完整
 Compact = 精簡
 Only the number = 只有數字
+Processor and memory together = 同時顯示處理器和記憶體
 AI limits = AI 額度
 today = 今天
 Start = 開始

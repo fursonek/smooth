@@ -98,6 +98,7 @@ Memory, processor and the like = Memória, processzor és hasonlók
 Full = Teljes
 Compact = Kompakt
 Only the number = Csak a szám
+Processor and memory together = Processzor és memória együtt
 AI limits = AI-korlátok
 today = ma
 Start = Start

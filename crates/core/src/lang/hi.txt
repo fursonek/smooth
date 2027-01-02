@@ -97,6 +97,7 @@ Memory, processor and the like = मेमोरी, प्रोसेसर �
 Full = पूरे
 Compact = संक्षिप्त
 Only the number = सिर्फ़ संख्या
+Processor and memory together = प्रोसेसर और मेमोरी एक साथ
 AI limits = AI सीमाएँ
 today = आज
 Start = स्टार्ट

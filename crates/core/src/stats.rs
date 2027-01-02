@@ -191,6 +191,26 @@ pub fn may_end(p: &Process, windows: &str, own: &str) -> bool {
     exe.contains('\\') && !desktop && !name(&exe).eq_ignore_ascii_case(name(own)) && (p.window || !exe.starts_with(&windows))
 }
 
+/// How much of a connection is in use. What it can do is not known, as the speed Windows tells is that of the cable or the Wi-Fi.
+/// So the fastest it has been so far counts as all of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fastest {
+    down: f64,
+    up: f64,
+}
+impl Fastest {
+    /// Bytes in a second. Less than this is not much for anybody, or the first page would already be a full ring.
+    const LEAST: Fastest = Fastest { down: 2e6, up: 5e5 };
+    pub fn saw(&mut self, down: f64, up: f64) {
+        (self.down, self.up) = (self.down.max(down), self.up.max(up));
+    }
+    /// 0-1, of what comes in and of what goes out.
+    pub fn share(&self, down: f64, up: f64) -> (f32, f32) {
+        let of = |v: f64, most: f64, least: f64| (v / most.max(least)).clamp(0.0, 1.0) as f32;
+        (of(down, self.down, Self::LEAST.down), of(up, self.up, Self::LEAST.up))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +227,14 @@ mod tests {
         (exe.into(), cpu, memory)
     }
 
+    #[test]
+    fn a_connection_is_measured_by_its_fastest_moment() {
+        let mut f = Fastest::default();
+        assert_eq!(f.share(1e6, 0.0), (0.5, 0.0), "before there was anything to compare with");
+        f.saw(1e7, 1e6);
+        f.saw(3e6, 2e6);
+        assert_eq!((f.share(5e6, 1e6), f.share(9e9, 9e9)), ((0.5, 0.5), (1.0, 1.0)));
+    }
     #[test]
     fn helpers_and_their_helpers_count_to_the_app() {
         // In no order, as Windows lists them.

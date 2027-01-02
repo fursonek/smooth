@@ -105,6 +105,7 @@ Memory, processor and the like = Memòria, processador i similars
 Full = Complet
 Compact = Compacte
 Only the number = Només el nombre
+Processor and memory together = El processador i la memòria junts
 AI limits = Límits d'IA
 today = avui
 Start = Inici

@@ -106,6 +106,7 @@ Memory, processor and the like = الذاكرة والمعالج وغيرها
 Full = كامل
 Compact = موجز
 Only the number = الرقم فقط
+Processor and memory together = المعالج والذاكرة معًا
 AI limits = حدود الذكاء الاصطناعي
 today = اليوم
 Start = ابدأ
