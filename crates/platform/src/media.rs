@@ -20,6 +20,7 @@ pub struct Track {
     pub artist: String,
     pub cover: Option<Arc<Pixels>>,
     pub playing: bool,
+    pub rate: f64,
     /// Seconds at the moment `at`.
     pub position: f64,
     pub duration: f64,
@@ -33,7 +34,7 @@ pub struct Track {
 }
 impl Track {
     pub fn now(&self) -> f64 {
-        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() * self.rate } else { 0.0 };
         if self.duration > 0.0 {
             p.min(self.duration)
         } else {
@@ -51,7 +52,8 @@ impl PartialEq for Track {
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
             && (self.source, self.sources) == (o.source, o.sources)
-            && (self.now() - o.now()).abs() < 1.5
+            && self.rate == o.rate
+            && (self.now() - o.now()).abs() < if self.playing { 0.10 } else { 0.001 }
     }
 }
 
@@ -288,6 +290,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
     let start = (t.StartTime()?.Duration as f64 / TICKS).max(0.0);
     let end = t.EndTime()?.Duration as f64 / TICKS - start;
+    let rate = i.PlaybackRate().and_then(|v| v.Value()).ok().filter(|r| r.is_finite() && *r > 0.0).unwrap_or(1.0);
     // The position is as old as its timestamp says.
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
@@ -299,7 +302,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
             artist: song.1.clone(),
             cover: song.2.clone(),
             playing,
-            position: (t.Position()?.Duration as f64 / TICKS - start + age).max(0.0),
+            rate,
+            position: (t.Position()?.Duration as f64 / TICKS - start + age * rate).max(0.0),
             duration: end.max(0.0),
             at: Instant::now(),
             can_next: c.IsNextEnabled()?,

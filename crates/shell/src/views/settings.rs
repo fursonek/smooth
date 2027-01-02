@@ -410,6 +410,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.progress",
             "pill.player",
             "pill.lyrics",
+            "pill.extra_lyrics",
+            "pill.lyric_display",
             "home.new_songs",
         ],
         Page::Apps => &[
@@ -906,6 +908,10 @@ fn pill(l: &mut List) {
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
+        if cfg.pill.lyrics {
+            let label = tr("Title and artist of what plays go to lrclib.net").replace("lrclib.net", "QQ Music / NetEase");
+            l.toggle("QQ Music / NetEase", &label, cfg.pill.extra_lyrics, |c| c.pill.extra_lyrics ^= true);
+        }
     }
     if st.bright.is_some() {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
@@ -1365,6 +1371,9 @@ fn privacy(l: &mut List) {
     );
     l.section(tr("What goes online"));
     l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+    if cfg.pill.extra_lyrics {
+        l.note(&tr("Title and artist of what plays go to lrclib.net").replace("lrclib.net", "QQ Music / NetEase"));
+    }
     l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
     l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);

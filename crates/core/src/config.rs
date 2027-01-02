@@ -908,6 +908,10 @@ pub struct PillCfg {
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
     pub lyrics: bool,
+    /// 0 bar, 1 desktop, 2 both.
+    pub lyric_display: u8,
+    /// Allow the title and artist to be sent to QQ Music and NetEase.
+    pub extra_lyrics: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1222,7 +1226,20 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+            lyric_display: 0,
+            extra_lyrics: false,
+        }
     }
 }
 impl Default for Home {
@@ -1981,5 +1998,19 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+}
+
+#[test]
+fn lyrics_mode_survives_restart() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.pill.lyric_display, 0);
+    assert!(!cfg.pill.extra_lyrics);
+    cfg.pill.extra_lyrics = true;
+    for mode in [2, 0, 1] {
+        cfg.pill.lyric_display = mode;
+        let loaded = Config::parse(&cfg.text().unwrap());
+        assert_eq!(loaded.pill.lyric_display, mode);
+        assert!(loaded.pill.extra_lyrics);
     }
 }

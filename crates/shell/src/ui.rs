@@ -322,6 +322,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
     }
+    pub fn karaoke(&mut self, l: &smooth_core::lyrics::Line, now: f64, r: Rect, size: f32, centered: bool) {
+        sweep_text(self.p, l, now, r, size, 600, self.c.text, lyric_tint(self.st, self.c.dark), centered);
+    }
     pub fn text(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
         self.p.text(s, r, Self::style(size, weight, color, Align::Left));
     }
@@ -655,6 +658,75 @@ pub fn tenths(v: f64) -> String {
         None if smooth_core::i18n::decimal_comma() => s.replace('.', ","),
         None => s,
     }
+}
+
+/// Paint both passes at precisely the same origin so a syllable can be half lit.
+#[allow(clippy::too_many_arguments)]
+fn sweep_text(p: &mut Painter, line: &smooth_core::lyrics::Line, now: f64, r: Rect, size: f32, weight: u16, ink: Color, tint: Color, centered: bool) {
+    let measured = p.measure(&line.text, size, weight);
+    let width = measured + 3.0;
+    let progress = line.sweep_width(now, measured, |prefix| p.measure(prefix, size, weight));
+    let shift = (progress - r.w * 0.55).clamp(0.0, (width - r.w).max(0.0));
+    let offset = if centered { (r.w - width).max(0.0) * 0.5 } else { 0.0 };
+    let x = r.x + offset - shift;
+    let area = rect(x, r.y, width, r.h);
+    p.clip(r);
+    p.text(&line.text, area, Ui::style(size, weight, ink.alpha(ink.a * 0.68), Align::Left));
+    if progress > 0.0 {
+        p.clip(rect(x, r.y, progress, r.h));
+        p.text(&line.text, area, Ui::style(size, weight, tint, Align::Left));
+        p.unclip();
+    }
+    p.unclip();
+}
+
+pub fn lyric_tint(st: &State, dark: bool) -> Color {
+    if st.pal.edge.is_some() {
+        return st.pal.accent;
+    }
+    let cover = st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour);
+    let (h, s, _) = cover.unwrap_or(smooth_core::color::rgb(0x00b861)).hsl();
+    let hue = if s < 0.08 { 148.0 } else { h };
+    let mut color = Color::from_hsl(hue, s.clamp(0.67, 0.95), if dark { 0.58 } else { 0.36 });
+    let (bg, fg) = if dark { (smooth_core::color::rgb(0x202027), Color::WHITE) } else { (smooth_core::color::rgb(0xf3f3f3), Color::BLACK) };
+    for _ in 0..14 {
+        if color.contrast(bg) >= 4.5 {
+            break;
+        }
+        color = color.mix(fg, 0.09);
+    }
+    color
+}
+
+/// Both rows travel together. The former preview becomes the new leading row.
+#[allow(clippy::too_many_arguments)]
+pub fn rolling_pair(p: &mut Painter, rows: &[smooth_core::lyrics::Line], i: usize, now: f64, area: Rect, ink: Color, tint: Color, large: bool) {
+    let Some(current) = rows.get(i) else { return };
+    let prev = rows[..i].iter().rev().find(|l| !l.text.trim().is_empty());
+    let next = rows[i + 1..].iter().find(|l| !l.text.trim().is_empty());
+    let dy = if prev.is_some() && !rows[i - 1].text.trim().is_empty() { smooth_core::lyrics::roll(now - current.at, current.until - current.at) } else { 0.0 };
+    let height = area.h * 0.5;
+    p.clip(area);
+    for (slot, row) in [(-1, prev), (0, Some(current)), (1, next)] {
+        let Some(l) = row else { continue };
+        if slot == -1 && dy == 0.0 {
+            continue;
+        }
+        let y = area.y + (slot as f32 + dy) * height;
+        let r = rect(area.x, y, area.w, height);
+        let sizes = if large { [33.0, 30.0, 27.0, 24.0] } else { [13.5, 12.5, 11.5, 11.0] };
+        let weight = if large { 700 } else { 600 };
+        let size = sizes.into_iter().find(|&s| p.measure(&l.text, s, weight) + 3.0 <= area.w).unwrap_or(sizes[3]);
+        let fade = match slot {
+            -1 => dy,
+            1 => 1.0 - dy,
+            _ => 1.0,
+        };
+        if fade > 0.0 {
+            sweep_text(p, l, if slot == 0 { now } else { -1.0 }, r, size, weight, ink.alpha(fade), tint, true);
+        }
+    }
+    p.unclip();
 }
 
 #[cfg(test)]

@@ -304,6 +304,16 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     if has_lyrics(st) {
         let on = tab(st) == Some(Tab::Lyrics);
+        let mode = st.cfg.pill.lyric_display.min(2) as usize;
+        let desktop = tr("Desktop {}").replace("{}", "");
+        let names = [tr("Bar"), desktop.trim(), "2×"];
+        let slot = top.cut_right(44.0);
+        let button = rect(slot.cx() - 14.0, slot.y - 3.0, 28.0, 28.0);
+        if mode != 0 {
+            ui.p.fill(button, 14.0, tint.alpha(0.3));
+        }
+        ui.icon_button(button, g::SCREEN, &format!("{}: {} / {} / 2×", tr("Lyrics"), tr("Bar"), desktop.trim()), Act::CycleLyrics);
+        ui.center(names[mode], rect(slot.x, slot.y + 24.0, slot.w, 13.0), 10.0, 600, c.text);
         let b = top.cut_right(34.0);
         let b = rect(b.x, b.y - 3.0, 28.0, 28.0);
         if on {
@@ -543,7 +553,11 @@ pub fn body(ui: &mut Ui) {
                     ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(l.at));
                 }
                 let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
-                ui.text(words, r.inset(12.0, 0.0), size, weight, color);
+                if now == Some(i) && !l.text.is_empty() {
+                    ui.karaoke(l, st.music().map_or(0.0, |t| t.now()), r.inset(12.0, 0.0), size, false);
+                } else {
+                    ui.text(words, r.inset(12.0, 0.0), size, weight, color);
+                }
             }
         }
         Tab::Notes => {
@@ -740,6 +754,7 @@ mod tests {
             artist: String::new(),
             cover: None,
             playing: false,
+            rate: 1.0,
             position: 30.0,
             duration: 200.0,
             at: now,
@@ -856,6 +871,7 @@ mod tests {
             artist: String::new(),
             cover: None,
             playing: false,
+            rate: 1.0,
             position: 0.0,
             duration: 60.0,
             at: std::time::Instant::now(),

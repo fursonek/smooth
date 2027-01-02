@@ -1746,7 +1746,10 @@ impl App {
                     self.track(t);
                 }
             }
-            Msg::Songs(key, found) => {
+            Msg::Songs(key, mut found) => {
+                for song in found.iter_mut().flatten() {
+                    lyrics::fill_line_timings(song);
+                }
                 if found.is_some() {
                     self.songs.insert(key, found);
                 } else {
@@ -2353,18 +2356,15 @@ impl App {
             self.dirty |= topic::MEDIA;
         }
     }
-    /// Once for each song.
+    /// Cache the result for this song.
     fn ask_lyrics(&mut self) {
         let key = std::mem::take(&mut self.wish);
         let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
-        let url = lyrics::address(&t.title, lyrics::lookup_artist(&t.app, &t.artist), t.duration);
         if self.songs.len() > 200 {
             self.songs.clear();
         }
-        self.songs.insert(key.clone(), if url.is_some() { None } else { Some(vec![]) });
-        if let Some(url) = url {
-            jobs::songs(&self.link, key, url);
-        }
+        self.songs.insert(key.clone(), None);
+        jobs::songs(&self.link, key, t.title.clone(), lyrics::lookup_artist(&t.app, &t.artist).to_owned(), t.duration, self.st.cfg.pill.extra_lyrics);
         self.lyrics();
     }
     /// Whether a panel with the music card is open.
@@ -2374,12 +2374,18 @@ impl App {
     fn sings(&self) -> bool {
         let read = self.music_card() && self.st.tab == Tab::Lyrics;
         let shown = self.sees_music() && crate::views::singing(&self.st);
-        (read || shown) && self.st.music().is_some_and(|t| t.playing)
+        (read || shown || (self.st.cfg.pill.lyric_display != 0 && self.visible && self.st.cfg.pill.lyrics)) && self.st.music().is_some_and(|t| t.playing)
     }
     fn next_line(&self) -> Option<u64> {
-        let now = self.st.music()?.now();
-        let next = self.st.lyrics.as_ref()?.iter().find(|l| l.at > now)?;
-        Some(((next.at - now) * 1000.0) as u64 + 5)
+        let track = self.st.music()?;
+        let now = track.now();
+        let rows = self.st.lyrics.as_ref()?;
+        let i = rows.partition_point(|l| l.at <= now);
+        let next = rows.get(i).map(|l| l.at);
+        if i > 0 && now < rows[i - 1].until && !rows[i - 1].text.is_empty() {
+            return Some(if now - rows[i - 1].at < 0.36 { 16 } else { 33 });
+        }
+        Some(((next? - now) * 1000.0 / track.rate) as u64 + 3)
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
@@ -3781,6 +3787,9 @@ impl App {
             if now.alerts.downloads {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
             }
+        }
+        if was.pill.extra_lyrics != now.pill.extra_lyrics {
+            self.songs.clear();
         }
         if was.pill != now.pill {
             self.lyrics();

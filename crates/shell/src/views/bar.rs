@@ -1219,20 +1219,18 @@ pub fn singing(st: &State) -> bool {
 /// lyrics goes back to its title.
 pub fn lyric_room(st: &State) -> bool {
     let waiting = st.cfg.pill.lyrics && st.music().is_some_and(|t| t.playing && t.duration > 0.0) && st.lyrics.is_none();
-    singing(st) || waiting
+    st.cfg.pill.lyric_display != 1 && (singing(st) || waiting)
 }
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
-    let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
-    let song = [t.title.as_str(), t.artist.as_str()];
-    let (line, below) = match line {
-        Some(l) => (l, song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
-        None => (song[0], song[1].to_string()),
-    };
-    // A long line is written smaller before it is cut short.
-    let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
-    let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
-    ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    if let (Some(rows), Some(i)) = (&st.lyrics, st.line()) {
+        if rows.get(i).is_some_and(|l| !l.text.trim().is_empty()) {
+            let tint = crate::ui::lyric_tint(st, ui.c.dark);
+            crate::ui::rolling_pair(ui.p, rows, i, t.now(), rect(r.x, 3.0, r.w, 40.0), ui.c.text, tint, false);
+            return;
+        }
+    }
+    ui.center(&t.title, rect(r.x, 5.0, r.w, 20.0), 13.5, 600, ui.c.text);
+    ui.center(&t.artist, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
@@ -1756,6 +1754,7 @@ mod tests {
             artist: "Artist".into(),
             cover: None,
             playing: true,
+            rate: 1.0,
             position: 0.0,
             duration: 180.0,
             at: std::time::Instant::now(),
@@ -1766,7 +1765,7 @@ mod tests {
             sources: 1,
         });
         assert!(!singing(&st) && lyric_room(&st), "waiting for the lyrics keeps the lyric width");
-        st.lyrics = Some(vec![Line { at: 1.0, text: "la".into() }].into());
+        st.lyrics = Some(vec![Line { until: 0.0, words: vec![], at: 1.0, text: "la".into() }].into());
         assert!(singing(&st) && lyric_room(&st));
         st.lyrics = Some(Vec::new().into());
         assert!(!singing(&st) && !lyric_room(&st), "a song without lyrics goes back to its title");
