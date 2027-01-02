@@ -3853,7 +3853,12 @@ impl App {
             self.looks = 0;
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.growth != now.bar.growth || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons
+            || was.bar.magnify != now.bar.magnify
+            || was.bar.growth != now.bar.growth
+            || was.bar.neighbours != now.bar.neighbours
+            || was.bar.icon_size != now.bar.icon_size
+        {
             self.after(Tick::Restyle, 0);
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {

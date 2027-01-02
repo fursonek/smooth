@@ -515,6 +515,7 @@ Middle = وسط
 Right = يمين
 Magnify icons = تكبير الأيقونات
 How much they grow = مقدار التكبير
+Neighbours grow too = تكبير الأيقونات المجاورة أيضًا
 Let icons hop = السماح بقفز الأيقونات
 On a click, while an app starts and when it wants attention = عند النقر وبدء التطبيق وطلب انتباهك
 Round off square icons = تدوير زوايا الأيقونات المربعة

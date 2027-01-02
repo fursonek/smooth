@@ -362,13 +362,15 @@ impl Caret {
 /// How far the pointer reaches: icons near it grow. One per bar.
 pub struct Lens {
     pub props: CompositionPropertySet,
+    /// Where it was sent last.
+    sent: Cell<f32>,
 }
 impl Lens {
     pub fn new(gfx: &Gfx) -> Result<Lens> {
         let props = gfx.compositor.CreatePropertySet()?;
         props.InsertScalar(h!("x"), 0.0)?;
         props.InsertScalar(h!("k"), 0.0)?;
-        Ok(Lens { props })
+        Ok(Lens { props, sent: Cell::new(0.0) })
     }
     /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times. `down`: the icons stand below each
     /// other, and `x` is a height.
@@ -383,7 +385,15 @@ impl Lens {
         v.StartAnimation(h!("Scale"), &e)
     }
     pub fn follow(&self, x: f32) -> Result<()> {
+        self.sent.set(x);
         self.props.InsertScalar(h!("x"), x)
+    }
+    /// Send it to a place instead, on a spring or at once.
+    pub fn send(&self, x: f32, on: Option<Spring>) -> Result<()> {
+        if self.sent.replace(x) == x {
+            return Ok(());
+        }
+        go(&self.props, h!("x"), None, x, on, Duration::ZERO)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
     pub fn strength(&self, k: f32, time: Duration) -> Result<()> {

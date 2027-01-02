@@ -411,7 +411,7 @@ impl App {
         self.point_at_tray(n, hit, at);
         if hit == self.hover {
             if let (true, Some(at)) = (over_apps, at) {
-                self.screens[n].lens_to(at);
+                self.screens[n].lens_to(&self.st, at, self.motion.follow());
             }
             return;
         }
@@ -425,7 +425,7 @@ impl App {
                     self.screens[k].lift(i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(&self.st, None, self.motion);
                 }
             }
         }
@@ -435,7 +435,9 @@ impl App {
                 self.screens[n].lift(i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at, self.motion);
+                self.screens[n].magnify(&self.st, at, self.motion);
+            } else if let (true, Some(at)) = (over_apps, at) {
+                self.screens[n].lens_to(&self.st, at, self.motion.follow());
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -1767,6 +1769,10 @@ impl App {
                 if hit == over {
                     if let Some((_, slot, place)) = over {
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+                        // The icon may have moved under a pointer that rests.
+                        if slot == Slot::Bar(Island::Apps) {
+                            self.screens[n].lens_to(&self.st, (x, y), self.motion.follow());
+                        }
                     }
                 } else {
                     self.point(n, Some((x, y)));

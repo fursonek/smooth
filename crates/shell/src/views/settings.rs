@@ -416,6 +416,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.icon_size",
             "bar.magnify",
             "bar.growth",
+            "bar.neighbours",
             "bar.hop",
             "bar.round_icons",
             "bar.recycle_bin",
@@ -945,6 +946,7 @@ fn apps(l: &mut List) {
     if cfg.bar.magnify {
         let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
         l.amount(tr("How much they grow"), &smooth_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
+        l.toggle(tr("Neighbours grow too"), "", cfg.bar.neighbours, |c| c.bar.neighbours ^= true);
     }
     if cfg.look.style == MotionStyle::Springy {
         l.toggle(tr("Let icons hop"), tr("On a click, while an app starts and when it wants attention"), cfg.bar.hop, |c| c.bar.hop ^= true);

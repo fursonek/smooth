@@ -3,7 +3,7 @@ use crate::clips::Flight;
 use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
-use crate::ui::{Ctx, Spot};
+use crate::ui::{Ctx, Out, Spot};
 use crate::views;
 use crate::win;
 use smooth_compose::painter::Shared;
@@ -14,7 +14,7 @@ use smooth_core::color::Color;
 use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::layout::Seat;
 use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
+use smooth_motion::{Motion, Spring};
 use smooth_platform::taskbar::{strip_rect, Strip};
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
@@ -113,6 +113,17 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
         _ => layout::above(st, ctx, p.from, s, 10.0),
     }
+}
+
+/// The middle of the icon whose button is closest to a point along the bar.
+fn pointed_at(out: &Out, edge: Edge, x: f32) -> f32 {
+    let far = |r: Rect| {
+        let (from, len) = (edge.turn((r.x, r.y)).0, edge.turn((r.w, r.h)).0);
+        (from - x).max(x - from - len)
+    };
+    let Some(s) = out.spots.iter().min_by(|a, b| far(a.r).total_cmp(&far(b.r))) else { return x };
+    let icon = out.sprites.iter().find(|i| Some(&i.key) == s.pic.as_ref());
+    edge.turn(icon.map_or(s.r, |i| i.r).center_point()).0
 }
 
 /// Start can open in the middle of the screen too.
@@ -1194,15 +1205,21 @@ impl Overlay {
     }
 
     /// The pointer is over the apps, there on the screen in units of the interface, or no longer.
-    pub fn magnify(&self, at: Option<(f32, f32)>, motion: Motion) {
+    pub fn magnify(&self, st: &State, at: Option<(f32, f32)>, motion: Motion) {
         if let Some(at) = at {
-            self.lens_to(at);
+            self.lens_to(st, at, None);
         }
         let _ = self.lens.strength(at.is_some() as u8 as f32, motion.popover());
     }
-    pub fn lens_to(&self, (x, y): (f32, f32)) {
-        let r = self.island(Island::Apps).unwrap_or_default();
-        let _ = self.lens.follow(self.edge.turn((x - r.x, y - r.y)).0 * self.scale);
+    /// Where only one icon grows, the growth goes on a spring from one to the next: the pointer may cross from icon to icon in
+    /// a single step.
+    pub fn lens_to(&self, st: &State, (x, y): (f32, f32), on: Option<Spring>) {
+        if !st.cfg.bar.magnify {
+            return;
+        }
+        let Some(s) = self.surface(Slot::Bar(Island::Apps)) else { return };
+        let x = self.edge.turn((x - s.rect.x, y - s.rect.y)).0;
+        let _ = if st.cfg.bar.neighbours { self.lens.follow(x * self.scale) } else { self.lens.send(pointed_at(&s.page.out, self.edge, x) * self.scale, on) };
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -1633,6 +1650,24 @@ mod tests {
         // If the preview device is lost (`shown == false`), a refresh schedules recovery immediately.
         assert_eq!(plan_thumbs(&a, false, None, &[], t0 + Duration::from_secs(5), delay), ThumbPlan::Wait(t0 + Duration::from_secs(5) + delay));
         assert_eq!(plan_thumbs(&[], false, Some(t0 + delay), &a, t0, delay), ThumbPlan::Clear);
+    }
+    #[test]
+    fn a_single_icon_grows_for_the_whole_of_its_button() {
+        use crate::ui::{tests, Drawn, Sprite};
+        let out = tests::Easel::new().draw(&tests::state(), tests::screen(1080.0), (300.0, 40.0), |ui| {
+            // Start, an app with its title, and a button without an icon that could grow.
+            for (key, at, wide) in [("start", 5.0, 42.0), ("app", 47.0, 142.0), ("", 189.0, 42.0)] {
+                ui.spot(rect(at + 2.0, 3.0, wide - 4.0, 34.0), key, 11.0, Act::None).pic = (!key.is_empty()).then(|| key.into());
+                if !key.is_empty() {
+                    ui.out.sprites.push(Sprite { key: key.into(), r: rect(at + 8.0, 7.0, 26.0, 26.0), draw: Drawn::Mark, badge: None, magnify: true });
+                }
+            }
+        });
+        // At both ends, in the gaps, on the icon and far out on its title.
+        for (x, to) in [(0.0, 26.0), (26.0, 26.0), (46.0, 26.0), (48.0, 68.0), (68.0, 68.0), (180.0, 68.0), (192.0, 210.0), (400.0, 210.0)] {
+            assert_eq!(pointed_at(&out, Edge::Bottom, x), to, "{x}");
+        }
+        assert_eq!(pointed_at(&Out::default(), Edge::Left, 7.0), 7.0);
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {

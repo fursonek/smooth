@@ -509,6 +509,7 @@ Middle = Στη μέση
 Right = Δεξιά
 Magnify icons = Μεγέθυνση εικονιδίων
 How much they grow = Πόσο μεγαλώνουν
+Neighbours grow too = Μεγαλώνουν και τα διπλανά
 Let icons hop = Τα εικονίδια αναπηδούν
 On a click, while an app starts and when it wants attention = Με κλικ, όσο ξεκινά μια εφαρμογή και όταν ζητά προσοχή
 Round off square icons = Στρογγύλεμα τετράγωνων εικονιδίων

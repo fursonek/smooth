@@ -509,6 +509,7 @@ Middle = 中央
 Right = 右
 Magnify icons = アイコンを拡大する
 How much they grow = 拡大する大きさ
+Neighbours grow too = 隣のアイコンも拡大
 Let icons hop = アイコンを跳ねさせる
 On a click, while an app starts and when it wants attention = クリック時、アプリの起動中、通知があるとき
 Round off square icons = 四角いアイコンの角を丸める

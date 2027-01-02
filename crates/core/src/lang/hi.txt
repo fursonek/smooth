@@ -505,6 +505,7 @@ Middle = बीच में
 Right = दाएँ
 Magnify icons = आइकन बड़े करें
 How much they grow = ये कितने बड़े हों
+Neighbours grow too = पास के आइकन भी बढ़ें
 Let icons hop = आइकन उछलें
 On a click, while an app starts and when it wants attention = क्लिक पर, ऐप शुरू होते समय और जब उसे आपकी ज़रूरत हो
 Round off square icons = चौकोर आइकन गोल करें

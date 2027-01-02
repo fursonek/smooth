@@ -513,6 +513,7 @@ Middle = Centre
 Right = Dreta
 Magnify icons = Amplia les icones
 How much they grow = Quant creixen
+Neighbours grow too = Les icones veïnes també creixen
 Let icons hop = Fes saltar les icones
 On a click, while an app starts and when it wants attention = Amb un clic, mentre s'obre una aplicació i quan reclama atenció
 Round off square icons = Arrodoneix les icones quadrades

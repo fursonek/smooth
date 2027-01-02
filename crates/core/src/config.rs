@@ -502,6 +502,8 @@ pub struct Bar {
     pub magnify: bool,
     /// How many times its size an icon has under the pointer.
     pub growth: f32,
+    /// Those next to it grow with it, the closer the more.
+    pub neighbours: bool,
     /// Icons hop on a click, while an app starts and when it wants attention.
     pub hop: bool,
     /// Icons that are full squares, such as those of many games, get round corners.
@@ -1155,6 +1157,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
+            neighbours: true,
             hop: true,
             round_icons: false,
             recycle_bin: false,

@@ -512,6 +512,7 @@ Middle = В средата
 Right = Вдясно
 Magnify icons = Увеличаване на иконите
 How much they grow = Колко да растат
+Neighbours grow too = Съседните също растат
 Let icons hop = Иконите да подскачат
 On a click, while an app starts and when it wants attention = При щракване, докато приложение стартира и когато иска внимание
 Round off square icons = Заобляне на квадратните икони
