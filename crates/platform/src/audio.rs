@@ -477,7 +477,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
             }
             if now != last {
-                last = now.clone();
+                // A step is news even if nothing changed, as at 100%.
+                last = Sound { stepped: None, ..now.clone() };
                 post(now);
             }
             next = match kept.take() {

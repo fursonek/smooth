@@ -704,8 +704,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
-    /// The app whose volume the pill shows, and how loud it is, if it is not that of everything.
-    pub louder: Option<(String, f32)>,
+    /// The app whose volume was just changed over its button, how loud it is, and until when its bubble says so.
+    pub louder: Option<(String, f32, Instant)>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
     /// Until then the pill of an upright bar lies down for what has begun, see `pill_news`.
@@ -1158,6 +1158,16 @@ impl State {
     pub fn app_of(&self, exe: String) -> String {
         let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         smooth_core::tasks::match_app("", &exe, &apps).map_or(exe, |i| self.apps[i].id.clone())
+    }
+    /// How loud an app is, for a moment after that was changed over its button.
+    pub fn loudness(&self, id: &str) -> Option<String> {
+        let (_, v, _) = self.louder.as_ref().filter(|l| l.0 == id && l.2 > Instant::now())?;
+        Some(format!("{} · {}", self.app_name(id), crate::views::bar::percent(*v)))
+    }
+    /// What a bubble that is there already says from now on. An app that shows its windows has none with its name.
+    pub fn bubble(&self, act: &Act, tip: Option<&String>, monitor: isize) -> Option<String> {
+        let named = !matches!(act, Act::App(id) if self.previewed(id, monitor));
+        act.app().and_then(|id| self.loudness(id)).or_else(|| tip.filter(|_| named).cloned())
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
@@ -1676,6 +1686,23 @@ pub mod tests {
         // The volume belongs to whoever turns it, wherever they look.
         st.volume_until = Some(until);
         assert_eq!([st.pill(1), st.pill(2)], [Pill::Volume, Pill::Volume]);
+    }
+    #[test]
+    fn the_volume_of_an_app_is_said_at_its_button_and_not_in_the_pill() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let rest = st.pill(1);
+        st.louder = Some(("player".into(), 0.4, Instant::now() + Duration::from_secs(60)));
+        assert_eq!((st.loudness("player").as_deref(), st.loudness("other")), (Some("player · 40%"), None));
+        // The pill would push the button away from under the pointer.
+        assert_eq!(st.pill(1), rest);
+        // It takes the place of the name, which comes back only where the app does not show its windows instead.
+        let (act, name) = (Act::App("player".into()), "player".to_string());
+        assert_eq!(st.bubble(&act, Some(&name), 1).as_deref(), Some("player · 40%"));
+        st.louder = Some(("player".into(), 0.4, Instant::now()));
+        assert_eq!(st.bubble(&act, Some(&name), 1), Some(name.clone()));
+        st.wins.push(os::wins::Win { hwnd: 1, title: "x".into(), aumid: "player".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
+        st.owner.insert(1, "player".into());
+        assert_eq!(st.bubble(&act, Some(&name), 1), None);
     }
     #[test]
     fn a_stopwatch_counts_up_and_never_ends() {

@@ -940,11 +940,12 @@ impl App {
         }
         let light = self.tells_brightness();
         smooth_platform::indicator::replace(light, || self.link.post(Msg::Brightness));
-        // When does what the pill shows run out?
+        // When does what the pill or the bubble of an app shows run out?
         let now = Instant::now();
         let st = &self.st;
         let ends = [
             st.volume_until,
+            st.louder.as_ref().map(|l| l.2),
             st.keyboard_until,
             st.song_until,
             st.told_until,
@@ -1769,7 +1770,7 @@ impl App {
                 }
             }
             Msg::Sound(mut s) => {
-                let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
+                let stepped = s.stepped.take();
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
@@ -1787,9 +1788,8 @@ impl App {
                         self.instead_of_bubble();
                     }
                 }
-                if louder.is_some() {
-                    self.volume_shown();
-                    self.st.louder = louder;
+                if let Some((exe, v)) = stepped {
+                    self.app_volume_shown(&exe, v);
                 }
             }
             // One connection is reported many times.

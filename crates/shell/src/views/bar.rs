@@ -1480,22 +1480,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Volume => {
             f.gap(16.0);
-            let v = match &st.louder {
-                Some((id, v)) => {
-                    f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(18.0, 18.0)));
-                    *v
-                }
-                None => {
-                    f.icon(volume_glyph(st), 16.0, c.text);
-                    if st.sound.muted {
-                        0.0
-                    } else {
-                        st.sound.volume
-                    }
-                }
-            };
+            f.icon(volume_glyph(st), 16.0, c.text);
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, if st.sound.muted { 0.0 } else { st.sound.volume }, wide);
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
@@ -1634,7 +1621,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             let Some(t) = &st.toast else { return };
             f.add(PILL_H, |ui, r| super::note::face(ui, t, r));
         }
-        Pill::Volume => level(f, volume_glyph(st), st.louder.as_ref().map_or(if st.sound.muted { 0.0 } else { st.sound.volume }, |l| l.1)),
+        Pill::Volume => level(f, volume_glyph(st), if st.sound.muted { 0.0 } else { st.sound.volume }),
         Pill::Light => level(f, g::SUN, st.light.map_or(0.0, |l| l.0)),
         Pill::Keyboard => {
             let l = st.keyboard.layout().map_or("", |l| &l.short);

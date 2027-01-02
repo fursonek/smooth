@@ -499,6 +499,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Note
         }
         "tip" => What::Tip("Visual Studio Code".into()),
+        "tip-volume" => {
+            let id = st.tasks.get(1)?.id.clone();
+            st.louder = Some((id.clone(), 0.4, std::time::Instant::now() + std::time::Duration::from_secs(60)));
+            What::Tip(st.loudness(&id)?)
+        }
         "tip-status" => What::Tip(views::bar::status(st).join(" · ")),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
@@ -563,7 +568,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
                     }
                     "volume" => st.volume_until = Some(soon),
-                    "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
                     "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),

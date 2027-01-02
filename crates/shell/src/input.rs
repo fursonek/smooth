@@ -565,9 +565,19 @@ impl App {
     /// What a bubble says can change while it is there, such as the speed an icon tells about. Returns whether it did.
     pub fn renew_tip(&mut self) -> bool {
         let Some(What::Tip(old)) = self.shown.tip.as_ref().map(|p| &p.what) else { return false };
-        let now = self.hover.and_then(|(win, slot, place)| self.screens[self.index(win)?].spot(slot, place?)).and_then(|(s, r)| Some((s.tip.clone()?, r)));
+        let now = self.hover.and_then(|(win, slot, place)| {
+            let screen = &self.screens[self.index(win)?];
+            let (s, r) = screen.spot(slot, place?)?;
+            Some((self.st.bubble(&s.act, s.tip.as_ref(), screen.m.id), r, s.act.app().is_some()))
+        });
+        let said = matches!(now, Some((None, _, true)));
+        let now = now.and_then(|(t, r, _)| Some((t?, r)));
         if now.as_ref().is_some_and(|(t, _)| t == old) {
             return false;
+        }
+        if said {
+            // How loud it is has been said, and the pictures of its windows come back.
+            self.after(Tick::Tip, 250);
         }
         let tip = self.shown.tip.take();
         self.shown.tip = tip.zip(now).map(|(p, (t, from))| Panel { what: What::Tip(t), from, ..p });
@@ -1248,8 +1258,29 @@ impl App {
     pub fn volume_shown(&mut self) {
         self.st.hush();
         self.st.volume_until = Some(Instant::now() + LEVEL);
-        self.st.louder = None;
         self.dirty |= topic::SOUND | topic::PILL;
+    }
+    /// Say how loud an app is now in a bubble at its button, where the wheel was turned. What the pill says can move the others.
+    pub fn app_volume_shown(&mut self, exe: &str, v: f32) {
+        let Some((win, slot @ Slot::Bar(_), Some(place))) = self.hover else { return };
+        let Some(n) = self.index(win) else { return };
+        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
+            return;
+        }
+        let Some((Some(id), from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.act.app().cloned(), r)) else { return };
+        if !self.st.wins.iter().any(|w| w.exe == exe && self.st.owner.get(&w.hwnd) == Some(&id)) {
+            return;
+        }
+        // The pictures of its windows would be in the same place. Any other panel stays, and without a bubble on top of it.
+        if self.soft || matches!(self.panel(), Some(What::Windows(_))) {
+            self.close(!self.soft);
+        } else if self.shown.panel.is_some() {
+            return;
+        }
+        self.cancel(Tick::Tip);
+        self.st.louder = Some((id.clone(), v, Instant::now() + LEVEL));
+        self.shown.tip = self.st.loudness(&id).map(|t| Panel { what: What::Tip(t), monitor: self.screens[n].m.id, from });
+        self.dirty |= topic::VIEW;
     }
     pub fn brightness_shown(&mut self, percent: u8) {
         self.st.hush();
