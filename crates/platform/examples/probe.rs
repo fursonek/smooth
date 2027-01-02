@@ -92,7 +92,7 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                let ask = stats::Ask { disks: true, disk_activity: true, gpu: true, celsius: true, ..Default::default() };
+                let ask = stats::Ask { disks: true, disk_activity: true, disk_temperature: true, gpu: true, celsius: true, ..Default::default() };
                 s.sample(&ask);
                 s.top(5, stats::By::Cpu, &Default::default());
                 wait(500);

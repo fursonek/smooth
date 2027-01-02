@@ -1111,6 +1111,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         mem_used: 27 * GB,
         mem_total: 32 * GB,
         disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        temperatures: vec![
+            os::stats::DriveTemperature { letters: "C".into(), composite: Some(76), sensors: vec![], warning: Some(72), critical: Some(90) },
+            os::stats::DriveTemperature { letters: "D".into(), composite: Some(63), sensors: vec![(1, 63), (2, 58)], warning: Some(90), critical: Some(95) },
+        ],
         down: 1.4e6,
         up: 9.2e4,
         adapter: String::new(),

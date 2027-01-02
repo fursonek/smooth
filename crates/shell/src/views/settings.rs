@@ -387,6 +387,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.meters",
             "bar.disk",
             "bar.drive",
+            "bar.temperature_drive",
             "bar.adapter",
             "bar.bits",
             "bar.gpu",
@@ -762,9 +763,18 @@ fn islands(l: &mut List) {
             }
         }
         if i == Island::Disk && now.is_some() {
-            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            l.pick(
+                tr("On the disk island"),
+                "",
+                picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity, tr("Temperature") => DiskShows::Temperature),
+            );
             // Known since the island measures them.
-            if st.stats.disks.len() > 1 {
+            if cfg.bar.disk == DiskShows::Temperature {
+                let choices = super::menu::temperature_drives(st);
+                let widest = choices.iter().map(|(_, name)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);
+                let name = choices.iter().find(|(id, _)| *id == cfg.bar.temperature_drive).unwrap_or(&choices[0]);
+                l.select(tr("Drive"), "", &name.1, widest, Menu::Drive);
+            } else if st.stats.disks.len() > 1 {
                 let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
                 let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
                 let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {

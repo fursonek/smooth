@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, DiskShows, Engine};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -28,6 +28,22 @@ const NOTE: char = '\u{1}';
 const NOTE_H: f32 = 22.0;
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
+
+/// The same labels are used for the selected value and the open menu.
+pub(super) fn temperature_drives(st: &State) -> Vec<(String, String)> {
+    let selected = &st.cfg.bar.temperature_drive;
+    let mut choices = vec![(String::new(), tr("Highest temperature").into()), (Bar::ALL_DRIVES.into(), tr("Show all").into())];
+    for drive in &st.stats.temperatures {
+        let Some(first) = drive.letters.chars().next() else { continue };
+        let id = if selected.len() == 1 && drive.letters.contains(selected) { selected.clone() } else { first.into() };
+        let name = drive.letters.chars().map(|l| format!("{l}:")).collect::<Vec<_>>().join(" / ");
+        choices.push((id, name));
+    }
+    if selected.len() == 1 && !choices.iter().any(|(id, _)| id == selected) {
+        choices.push((selected.clone(), format!("{selected}: —")));
+    }
+    choices
+}
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -286,6 +302,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
             v
         }
+        Menu::Drive if st.cfg.bar.disk == DiskShows::Temperature => temperature_drives(st)
+            .into_iter()
+            .map(|(id, name)| {
+                let mark = if id == st.cfg.bar.temperature_drive { g::CHECK } else { NONE };
+                i(mark, &name, Act::Set(std::rc::Rc::new(move |c| c.bar.temperature_drive = id.clone())))
+            })
+            .collect(),
         Menu::Drive => {
             let bar = &st.cfg.bar;
             let line = |to: String, label: &str, now| i(if now { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.bar.drive = to.clone())));
@@ -497,6 +520,24 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_temperature_menu_selects_a_physical_drive_without_changing_the_space_meter() {
+        use smooth_platform::stats::DriveTemperature;
+        let mut st = crate::ui::tests::state();
+        st.cfg.bar.disk = DiskShows::Temperature;
+        st.cfg.bar.drive = Bar::ALL_DRIVES.into();
+        st.stats.temperatures = ["CE", "D"].map(|letters| DriveTemperature { letters: letters.into(), ..Default::default() }).into();
+        let menu = items(&st, crate::ui::tests::screen(1080.0), &Menu::Drive).into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(menu.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), ["Highest temperature", "Show all", "C: / E:", "D:"]);
+        assert_eq!(menu[0].glyph, g::CHECK);
+        for (item, expected) in menu.iter().zip(["", "all", "C", "D"]) {
+            let Act::Set(set) = &item.act else { panic!() };
+            set(&mut st.cfg);
+            assert_eq!(st.cfg.bar.temperature_drive, expected);
+            assert_eq!(st.cfg.bar.drive, "all");
+        }
+    }
+
     #[test]
     fn the_icon_of_one_window_ends_only_its_program() {
         let mut st = crate::ui::tests::state();

@@ -5,7 +5,7 @@ pub use crate::gpu::Gpu;
 use crate::util::{process_path, text};
 use smooth_core::flow::{Count, Flow};
 use smooth_core::stats::{entries, Entry, Sample};
-pub use smooth_core::stats::{By, Instance, Process};
+pub use smooth_core::stats::{By, DriveTemperature, Instance, Process};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -44,6 +44,7 @@ pub struct Stats {
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
+    pub temperatures: Vec<DriveTemperature>,
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
@@ -57,6 +58,7 @@ pub struct Stats {
 pub struct Ask {
     pub disks: bool,
     pub disk_activity: bool,
+    pub disk_temperature: bool,
     /// Which network adapter; empty for the one that leads to the internet.
     pub adapter: String,
     pub gpu: bool,
@@ -74,6 +76,8 @@ pub struct Sampler {
     net_at: Option<Instant>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
+    /// Include failed queries so an unsupported drive is not polled on every tick.
+    temperatures: HashMap<u32, (Instant, DriveTemperature)>,
     /// How long each process worked, and its path, for `top()`.
     per_process: HashMap<Instance, (u64, String)>,
     answer: Vec<u64>,
@@ -83,6 +87,7 @@ pub struct Sampler {
     utility: Option<Utility>,
     /// As they were when somebody last looked.
     disks: Vec<Disk>,
+    last_temperatures: Vec<DriveTemperature>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -139,13 +144,14 @@ impl Sampler {
         let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
         let (down, up) = self.net.speed(traffic, secs);
         // An island that had no room for a moment comes back with what it showed, not with 0 KB.
-        let mut list = if ask.disks { disks() } else { std::mem::take(&mut self.disks) };
-        if ask.disk_activity && !list.is_empty() {
-            self.activity(&mut list);
+        if ask.disks {
+            let mut list = disks();
+            self.last_temperatures = self.measure_drives(&mut list, ask, now);
+            self.disks = list;
         } else {
             self.drives.clear();
+            self.temperatures.clear();
         }
-        self.disks = list.clone();
         let gpus = if ask.gpu {
             self.cards.sample(ask.celsius, &ask.card)
         } else {
@@ -153,25 +159,47 @@ impl Sampler {
             vec![]
         };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, adapter, gpus }
+        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: self.disks.clone(), temperatures: self.last_temperatures.clone(), down, up, adapter, gpus }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {
+        self.temperatures.clear();
         self.cards.rest();
         self.utility = None;
         self.clear_top();
     }
 
-    /// Partitions of one drive share its activity, as in Task Manager.
-    fn activity(&mut self, disks: &mut [Disk]) {
-        let mut seen = std::collections::HashMap::new();
+    /// Partitions of one drive share its activity and its sensors.
+    fn measure_drives(&mut self, disks: &mut [Disk], ask: &Ask, now: Instant) -> Vec<DriveTemperature> {
+        if !ask.disk_activity && !ask.disk_temperature {
+            self.drives.clear();
+            self.temperatures.clear();
+            return vec![];
+        }
+        let mut seen = HashMap::new();
+        let mut temperatures = HashMap::new();
+        let mut order = Vec::new();
         for d in disks {
             let Some(n) = drive(d.letter) else { continue };
-            let Some(now) = seen.get(&n).copied().or_else(|| drive_times(n)) else { continue };
-            seen.insert(n, now);
-            d.busy = self.drives.get(&n).map_or(0.0, |was| busy(*was, now));
+            if ask.disk_temperature {
+                let (_, temperature) = temperatures.entry(n).or_insert_with(|| {
+                    order.push(n);
+                    let cached = self.temperatures.remove(&n).filter(|(at, _)| now.duration_since(*at) < Duration::from_secs(10));
+                    let (at, mut t) = cached.unwrap_or_else(|| (now, drive_temperature(n).unwrap_or_default()));
+                    t.letters.clear();
+                    (at, t)
+                });
+                temperature.letters.push(d.letter);
+            }
+            if ask.disk_activity {
+                let Some(times) = seen.get(&n).copied().or_else(|| drive_times(n)) else { continue };
+                seen.insert(n, times);
+                d.busy = self.drives.get(&n).map_or(0.0, |was| busy(*was, times));
+            }
         }
         self.drives = seen;
+        self.temperatures = temperatures;
+        order.into_iter().map(|n| self.temperatures[&n].1.clone()).collect()
     }
 
     /// Drop cached per-process timings so reopening the widget starts fresh.
@@ -316,13 +344,17 @@ pub(crate) fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
     ask_with::<(), T>(path, code, None)
 }
 pub(crate) fn ask_with<Q, T: Default>(path: &str, code: u32, question: Option<&Q>) -> Option<T> {
+    let mut out = T::default();
+    query(path, code, question, &mut out)?;
+    Some(out)
+}
+fn query<Q, T>(path: &str, code: u32, question: Option<&Q>, out: &mut T) -> Option<usize> {
     unsafe {
         let h = CreateFileW(&HSTRING::from(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
-        let (mut out, mut n) = (T::default(), 0u32);
-        let done =
-            DeviceIoControl(h, code, question.map(|q| q as *const Q as _), question.map_or(0, |_| size_of::<Q>() as u32), Some(&mut out as *mut T as _), size_of::<T>() as u32, Some(&mut n), None);
+        let mut n = 0u32;
+        let done = DeviceIoControl(h, code, question.map(|q| q as *const Q as _), question.map_or(0, |_| size_of::<Q>() as u32), Some(out as *mut T as _), size_of::<T>() as u32, Some(&mut n), None);
         let _ = CloseHandle(h);
-        done.ok().map(|_| out)
+        done.ok().map(|_| n as usize)
     }
 }
 /// The number of the drive a letter is on. A volume over several drives has none.
@@ -331,6 +363,12 @@ pub(crate) fn drive(letter: char) -> Option<u32> {
 }
 fn drive_times(n: u32) -> Option<(i64, i64)> {
     ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
+}
+fn drive_temperature(n: u32) -> Option<DriveTemperature> {
+    let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceTemperatureProperty, QueryType: PropertyStandardQuery, ..Default::default() };
+    let mut data = [0u8; 4096];
+    let bytes = query(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_STORAGE_QUERY_PROPERTY, Some(&q), &mut data)?;
+    DriveTemperature::from_descriptor(data.get(..bytes)?)
 }
 
 /// What Windows calls a disk that stays where it is.
@@ -346,7 +384,13 @@ pub(crate) fn fixed() -> Vec<char> {
     letters().into_iter().filter(|l| l.1 == FIXED).map(|l| l.0).collect()
 }
 pub fn disks() -> Vec<Disk> {
-    fixed().into_iter().filter_map(disk).collect()
+    fixed().into_iter().filter(|&letter| local_volume(letter)).filter_map(disk).collect()
+}
+/// A WebDAV redirector can advertise a fixed drive. Check the DOS mapping before opening the volume.
+fn local_volume(letter: char) -> bool {
+    let mut path = [0; 512];
+    let len = unsafe { QueryDosDeviceW(&HSTRING::from(format!("{letter}:")), Some(&mut path)) };
+    len > 0 && text(&path).starts_with(r"\Device\HarddiskVolume")
 }
 pub(crate) fn disk(letter: char) -> Option<Disk> {
     unsafe {
@@ -437,19 +481,26 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
+        s.temperatures.insert(0, (Instant::now(), DriveTemperature::default()));
         let out = s.sample(&Ask::default());
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
+        assert!(s.temperatures.is_empty());
     }
     #[test]
     fn disks_nobody_looks_at_keep_their_last_reading() {
         let seen = vec![Disk { letter: 'C', free: 5 << 30, total: 9 << 30, ..Default::default() }];
-        let mut s = Sampler { disks: seen.clone(), ..Default::default() };
+        let temperatures = vec![DriveTemperature { letters: "C".into(), composite: Some(58), ..Default::default() }];
+        let mut s = Sampler { disks: seen.clone(), last_temperatures: temperatures.clone(), ..Default::default() };
         // Twice: the reading is not handed out once and then lost.
         for _ in 0..2 {
-            assert_eq!(s.sample(&Ask::default()).disks, seen);
+            let stats = s.sample(&Ask::default());
+            assert_eq!(stats.disks, seen);
+            assert_eq!(stats.temperatures, temperatures);
         }
         // Looked at again, they are read anew, and a drive that is gone is gone.
-        assert!(s.sample(&Ask { disks: true, ..Default::default() }).disks.iter().all(|d| d.total != 9 << 30));
+        let stats = s.sample(&Ask { disks: true, ..Default::default() });
+        assert!(stats.disks.iter().all(|d| d.total != 9 << 30));
+        assert!(stats.temperatures.is_empty());
     }
 }
