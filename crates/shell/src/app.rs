@@ -1859,6 +1859,7 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::MenuPopup) => self.place_below_menus(),
             Msg::Windows(wins::Change::Banner) => {
                 self.to.notes(notify::Cmd::Look);
                 if self.banner.shown(Instant::now()) {
@@ -2489,6 +2490,17 @@ impl App {
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+        }
+        self.place_below_menus();
+    }
+
+    fn place_below_menus(&mut self) {
+        let menus = wins::foreground_menus();
+        for s in &mut self.screens {
+            let area = s.area(&self.st);
+            // The lowest intersecting popup also leaves any submenus above us.
+            let menu = menus.iter().rev().copied().find(|&h| wins::reaches(h, s.m.id, area));
+            s.yield_to_menu(menu.unwrap_or(0));
         }
     }
 

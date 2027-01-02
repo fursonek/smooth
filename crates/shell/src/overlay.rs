@@ -284,6 +284,8 @@ pub struct Overlay {
     spared: i32,
     /// What a tray icon has opened, while this is to stay below it.
     guest: isize,
+    /// An application's popup menu overlapping this bar.
+    external_menu: isize,
     /// The picture of a screenshot tool, which this stays below for as long as it is there.
     capture: isize,
     hide_at: Option<Instant>,
@@ -370,6 +372,7 @@ impl Overlay {
             covers: false,
             spared: 0,
             guest: 0,
+            external_menu: 0,
             capture: 0,
             hide_at: None,
             out: false,
@@ -1529,10 +1532,16 @@ impl Overlay {
     fn lift_up(&self, h: isize) {
         if smooth_platform::wins::captures(self.capture, self.m.id) {
             win::behind(h, self.capture);
-        } else if self.guest != 0 && smooth_platform::wins::exists(self.guest) {
-            win::below(h, self.guest);
+        } else if let Some(above) = [self.guest, self.external_menu].into_iter().find(|&w| w != 0 && smooth_platform::wins::exists(w)) {
+            win::below(h, above);
         } else {
             win::raise(h);
+        }
+    }
+    pub fn yield_to_menu(&mut self, menu: isize) {
+        if std::mem::replace(&mut self.external_menu, menu) != menu {
+            self.lift_up(self.show);
+            self.lift_up(self.input);
         }
     }
     /// A screenshot tool has covered a screen. Nothing has to be done when it is gone again: we are still above all others.

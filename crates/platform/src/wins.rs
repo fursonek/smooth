@@ -317,6 +317,49 @@ pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
         open || !known(h) && IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool()
     }
 }
+
+fn menu_popup(h: HWND, name: &str) -> bool {
+    if name == "#32768" {
+        return true;
+    }
+    if matches!(name, "tooltips_class32" | "SysShadow" | "SysDragImage") {
+        return false;
+    }
+    unsafe {
+        // Apps can draw a menu in a borderless popup of their own.
+        let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        style.contains(WS_POPUP)
+            && !style.contains(WS_CAPTION)
+            && (style & (WS_CHILD | WS_THICKFRAME)).0 == 0
+            && !ex.contains(WS_EX_APPWINDOW)
+            && !click_through(ex)
+            && GetWindow(h, GW_OWNER).is_ok_and(|owner| !owner.is_invalid())
+    }
+}
+
+fn menu_from(h: HWND, root: isize, thread: u32) -> bool {
+    let name = class(h);
+    if name == "#32768" {
+        return unsafe { GetWindowThreadProcessId(h, None) } == thread;
+    }
+    root_owner(id(h)) == root && menu_popup(h, &name)
+}
+
+/// Visible menus of the foreground app, in window stacking order.
+pub fn foreground_menus() -> Vec<isize> {
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut process = 0;
+        let thread = GetWindowThreadProcessId(front, Some(&mut process));
+        if thread == 0 || process == GetCurrentProcessId() {
+            return vec![];
+        }
+        let root = root_owner(id(front));
+        all().into_iter().filter(|&h| IsWindowVisible(h).as_bool() && menu_from(h, root, thread) && !cloaked(h)).map(id).collect()
+    }
+}
+
 /// The process behind an app window `h`, looking inside a Store app frame and returning 0 for desktop shell windows.
 pub fn app_pid(h: isize) -> u32 {
     if h == 0 {
@@ -1122,6 +1165,8 @@ pub enum Change {
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
+    /// The visible menus of the app in front may have changed.
+    MenuPopup,
     /// A taskbar window of Explorer was shown.
     Taskbar,
     /// A banner of Windows was put away.
@@ -1191,6 +1236,7 @@ thread_local! {
     static BANNERS: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static MENUS: RefCell<HashSet<isize>> = RefCell::default();
 }
 
 /// Top-level window that could appear on the taskbar, shown without a shell-hook event.
@@ -1207,6 +1253,12 @@ pub fn watch(post: Post<Change>) {
         let what = match ev {
             EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED if (NO_BANNERS.load(Relaxed) || BANNERS.get().is_some()) && is_banner(h) => return banner(h, ev == EVENT_OBJECT_UNCLOAKED),
             EVENT_SYSTEM_FOREGROUND => {
+                if MENUS.with_borrow(|menus| !menus.is_empty()) {
+                    tell(Change::MenuPopup);
+                }
+                if pid(h) == unsafe { GetCurrentProcessId() } {
+                    return;
+                }
                 follow(h);
                 Change::Foreground
             }
@@ -1224,9 +1276,14 @@ pub fn watch(post: Post<Change>) {
                 if captures(id(h), monitor_of(id(h))) {
                     return tell(Change::Capture(id(h)));
                 }
-                match class(h).as_str() {
+                let name = class(h);
+                match name.as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    _ if menu_popup(h, &name) => {
+                        MENUS.with_borrow_mut(|menus| menus.insert(id(h)));
+                        return tell(Change::MenuPopup);
+                    }
                     _ if shown_app_window(h) => return tell(Change::List),
                     _ => return,
                 }
@@ -1240,6 +1297,13 @@ pub fn watch(post: Post<Change>) {
                 crate::taskbar::cover();
                 Change::Taskbar
             }
+            EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
+                if !MENUS.with_borrow_mut(|menus| menus.remove(&id(h))) {
+                    return;
+                }
+                Change::MenuPopup
+            }
+            EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED if MENUS.with_borrow(|menus| menus.contains(&id(h))) => Change::MenuPopup,
             _ => Change::List,
         };
         tell(what);
@@ -1293,9 +1357,16 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
         ] {
-            SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            // Our own windows can take the foreground from a menu as well.
+            let flags = if a == EVENT_SYSTEM_FOREGROUND { WINEVENT_OUTOFCONTEXT } else { WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS };
+            SetWinEventHook(a, b, None, Some(hook), 0, 0, flags);
+        }
+        let own = GetCurrentProcessId();
+        MENUS.set(all().into_iter().filter(|&h| IsWindowVisible(h).as_bool() && pid(h) != own && menu_popup(h, &class(h))).map(id).collect());
+        if MENUS.with_borrow(|menus| !menus.is_empty()) {
+            tell(Change::MenuPopup);
         }
         follow(GetForegroundWindow());
         let mut m = MSG::default();
@@ -1337,6 +1408,26 @@ pub fn says(exe: &str, what: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_popup_of_the_foreground_window_can_cover_the_bar() {
+        unsafe {
+            let make = |style, ex, owner| CreateWindowExW(ex, w!("STATIC"), None, style, 0, 0, 10, 10, owner, None, None, None).unwrap();
+            let front = make(WS_OVERLAPPEDWINDOW, WINDOW_EX_STYLE(0), None);
+            let other = make(WS_OVERLAPPEDWINDOW, WINDOW_EX_STYLE(0), None);
+            let popup = make(WS_POPUP | WS_BORDER, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, Some(front));
+            let dialog = make(WS_POPUP | WS_CAPTION, WINDOW_EX_STYLE(0), Some(front));
+            let overlay = make(WS_POPUP, WS_EX_TRANSPARENT | WS_EX_LAYERED, Some(front));
+            let thread = GetWindowThreadProcessId(front, None);
+            assert!(menu_from(popup, id(front), thread));
+            assert!(!menu_from(popup, id(other), thread));
+            assert!(!menu_from(dialog, id(front), thread));
+            assert!(!menu_from(overlay, id(front), thread));
+            for h in [popup, dialog, overlay, other, front] {
+                DestroyWindow(h).unwrap();
+            }
+        }
+    }
 
     #[test]
     fn a_pending_switch_does_not_follow_a_new_choice() {
