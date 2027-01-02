@@ -16,6 +16,7 @@
 @add_months = jan | feb | mär, mrz | apr | | jun | jul | aug | sep, sept | okt | nov | dez
 @add_joiners = um, am, für
 @add_at = um
+@add_date_joiners = den, dem
 @add_clock = uhr
 @add_am = morgens, vormittags, früh, früh um, vormittag, vormittag um, am morgen, am morgen um, am vormittag, am vormittag um
 @add_pm = nachmittags, abends, abends um, nachmittag, nachmittag um, abend, abend um, am nachmittag, am nachmittag um, am abend, am abend um
