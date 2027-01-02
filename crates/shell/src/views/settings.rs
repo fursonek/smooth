@@ -717,7 +717,7 @@ fn islands(l: &mut List) {
             return;
         }
         l.section(tr("On the bar of this screen"));
-        for i in cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray())) {
+        for i in cfg.bar.islands().filter(|i| *i != Island::Tray || cfg.bar.has_tray()) {
             let (on, key) = (cfg.bar.is_on(i, &key), key.clone());
             let act = Act::Set(Rc::new(move |c: &mut Config| {
                 c.bar.on_screen(&key, |s| {
@@ -745,7 +745,7 @@ fn islands(l: &mut List) {
         let now = cfg.bar.zone(i);
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
-        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
+        let places = places.iter().filter(|p| p.1.is_some() || (!i.fixed() && i != Island::Tray) || i == Island::Pill);
         let places: Vec<_> = places
             .map(|(name, z)| {
                 (*name, now == *z, {
