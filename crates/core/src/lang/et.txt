@@ -482,6 +482,7 @@ All on main = Kõik põhiekraanil
 Only its own = Ainult enda omad
 Floating panels = Hõljuvad paneelid
 Open panels without moving the icons on the bar = Ava paneelid riba ikoone nihutamata
+Reverse volume scrolling on the touchpad = Pööra puuteplaadil helitugevuse kerimissuund ümber
 Mouse wheel over the bar = Hiireratas riba kohal
 Switch desktops = Vahetab töölaudu
 Hide by itself = Peida automaatselt

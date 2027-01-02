@@ -483,6 +483,7 @@ All on main = Principale: tutte
 Only its own = Solo le proprie
 Floating panels = Pannelli fluttuanti
 Open panels without moving the icons on the bar = Apri i pannelli senza spostare le icone sulla barra
+Reverse volume scrolling on the touchpad = Inverti lo scorrimento del volume sul touchpad
 Mouse wheel over the bar = Rotellina del mouse sulla barra
 Switch desktops = Cambia desktop
 Hide by itself = Nascondi automaticamente

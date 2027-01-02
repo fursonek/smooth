@@ -481,6 +481,7 @@ All on main = Semua di utama
 Only its own = Hanya miliknya
 Floating panels = Panel melayang
 Open panels without moving the icons on the bar = Buka panel tanpa memindahkan ikon di bilah
+Reverse volume scrolling on the touchpad = Balik arah gulir volume pada panel sentuh
 Mouse wheel over the bar = Roda mouse di atas bilah
 Switch desktops = Ganti desktop
 Hide by itself = Sembunyikan otomatis

@@ -483,6 +483,7 @@ All on main = Усі на головному
 Only its own = Лише свої
 Floating panels = Плавучі панелі
 Open panels without moving the icons on the bar = Відкривати панелі без зсуву піктограм
+Reverse volume scrolling on the touchpad = Змінити напрямок регулювання гучності на тачпаді
 Mouse wheel over the bar = Коліщатко миші над панеллю
 Switch desktops = Робочі столи
 Hide by itself = Ховати автоматично

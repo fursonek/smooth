@@ -483,6 +483,7 @@ All on main = Alle på hovedskjermen
 Only its own = Bare sine egne
 Floating panels = Svevende paneler
 Open panels without moving the icons on the bar = Åpne paneler uten å flytte ikonene på linjen
+Reverse volume scrolling on the touchpad = Snu rulleretningen for volum på styreflaten
 Mouse wheel over the bar = Musehjulet over linjen
 Switch desktops = Bytt skrivebord
 Hide by itself = Skjul automatisk

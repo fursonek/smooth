@@ -484,6 +484,7 @@ All on main = Visos pagrindiniame
 Only its own = Tik savos
 Floating panels = Plaukiojantys skydeliai
 Open panels without moving the icons on the bar = Atidaryti skydelius nejudinant juostos piktogramų
+Reverse volume scrolling on the touchpad = Apgręžti garsumo slinkimo kryptį jutikliniame kilimėlyje
 Mouse wheel over the bar = Pelės ratukas virš juostos
 Switch desktops = Perjungia darbalaukius
 Hide by itself = Slėpti automatiškai

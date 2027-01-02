@@ -483,6 +483,7 @@ All on main = ทั้งหมดบนจอหลัก
 Only its own = เฉพาะของจอนั้น
 Floating panels = แผงลอย
 Open panels without moving the icons on the bar = เปิดแผงโดยไม่ขยับไอคอนบนแถบ
+Reverse volume scrolling on the touchpad = กลับทิศทางการเลื่อนเพื่อปรับระดับเสียงบนทัชแพด
 Mouse wheel over the bar = ล้อเมาส์เหนือแถบ
 Switch desktops = สลับเดสก์ท็อป
 Hide by itself = ซ่อนอัตโนมัติ

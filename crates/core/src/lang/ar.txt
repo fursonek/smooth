@@ -488,6 +488,7 @@ All on main = الكل على الرئيسية
 Only its own = تطبيقاتها فقط
 Floating panels = لوحات عائمة
 Open panels without moving the icons on the bar = فتح اللوحات دون تحريك أيقونات الشريط
+Reverse volume scrolling on the touchpad = عكس اتجاه ضبط الصوت بالتمرير على لوحة اللمس
 Mouse wheel over the bar = عجلة الماوس فوق الشريط
 Switch desktops = تبديل أسطح المكتب
 Hide by itself = إخفاء تلقائي

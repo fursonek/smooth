@@ -484,6 +484,7 @@ All on main = Все на главном
 Only its own = Только свои
 Floating panels = Плавающие панели
 Open panels without moving the icons on the bar = Открывать панели без сдвига значков
+Reverse volume scrolling on the touchpad = Обратить направление регулировки громкости на тачпаде
 Mouse wheel over the bar = Колесо мыши над панелью
 Switch desktops = Рабочие столы
 Hide by itself = Скрывать автоматически

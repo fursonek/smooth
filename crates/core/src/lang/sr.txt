@@ -485,6 +485,7 @@ All on main = Sve na glavnom
 Only its own = Samo svoje
 Floating panels = Plutajuće table
 Open panels without moving the icons on the bar = Otvori table bez pomeranja ikona na traci
+Reverse volume scrolling on the touchpad = Обрни смер померања за јачину звука на додирној табли
 Mouse wheel over the bar = Točkić miša iznad trake
 Switch desktops = Menja radnu površinu
 Hide by itself = Automatski sakrij

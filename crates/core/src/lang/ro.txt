@@ -480,6 +480,7 @@ All on main = Toate pe principal
 Only its own = Doar ale lui
 Floating panels = Panouri flotante
 Open panels without moving the icons on the bar = Deschide panourile fără a muta pictogramele de pe bară
+Reverse volume scrolling on the touchpad = Inversează direcția de derulare pentru volum pe touchpad
 Mouse wheel over the bar = Rotița mouse-ului deasupra barei
 Switch desktops = Schimbă desktopul
 Hide by itself = Ascundere automată

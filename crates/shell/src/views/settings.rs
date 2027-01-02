@@ -379,6 +379,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.backing",
             "bar.locked",
             "bar.scrolling",
+            "bar.reverse_touchpad_volume",
         ],
         Page::Islands => &[
             "bar.order",
@@ -707,6 +708,7 @@ fn bar(l: &mut List) {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
     }
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
+    l.toggle(tr("Reverse volume scrolling on the touchpad"), "", cfg.bar.reverse_touchpad_volume, |c| c.bar.reverse_touchpad_volume ^= true);
 }
 
 fn islands(l: &mut List) {

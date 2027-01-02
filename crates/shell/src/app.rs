@@ -360,6 +360,7 @@ pub struct App {
     pub keyboard: Option<isize>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    pub volume_wheel: smooth_core::wheel::Volume,
     /// The wheel where a whole swipe is one step.
     pub steps: smooth_core::wheel::Steps,
     /// The window the wheel went to last, and when.
@@ -578,6 +579,7 @@ impl App {
             keyboard: None,
             key_used: false,
             turned: 0,
+            volume_wheel: Default::default(),
             steps: Default::default(),
             flipped: None,
             grab: crate::input::Grab::None,
