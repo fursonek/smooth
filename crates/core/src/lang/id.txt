@@ -414,6 +414,7 @@ Second calendar = Kalender kedua
 Such as lunar days, below those of the month = Misalnya tanggal lunar di bawah tanggal bulan
 Gregorian calendar = Kalender Gregorian
 Persian calendar = Kalender Persia
+Bikram Sambat calendar = Kalender Bikram Sambat
 Islamic calendar = Kalender Islam
 Hebrew calendar = Kalender Ibrani
 Chinese lunar calendar = Kalender lunar Tionghoa

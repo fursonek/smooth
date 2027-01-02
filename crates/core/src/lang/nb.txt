@@ -416,6 +416,7 @@ Second calendar = Ekstra kalender
 Such as lunar days, below those of the month = For eksempel månekalenderens dager under månedens
 Gregorian calendar = Gregoriansk kalender
 Persian calendar = Persisk kalender
+Bikram Sambat calendar = Bikram Sambat-kalender
 Islamic calendar = Islamsk kalender
 Hebrew calendar = Hebraisk kalender
 Chinese lunar calendar = Kinesisk månekalender

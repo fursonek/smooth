@@ -155,11 +155,11 @@ choice!(
 );
 choice!(
     /// The calendars a day can be shown in. `Off` is only for the second one.
-    Calendar { Off, Gregorian, Persian, Islamic, Hebrew, Chinese, Vietnamese, Korean }
+    Calendar { Off, Gregorian, Persian, Islamic, Hebrew, BikramSambat, Chinese, Vietnamese, Korean }
 );
 impl Calendar {
     /// Those whose months can be the ones on show.
-    pub const MAIN: [Self; 4] = [Self::Gregorian, Self::Persian, Self::Islamic, Self::Hebrew];
+    pub const MAIN: [Self; 5] = [Self::Gregorian, Self::Persian, Self::Islamic, Self::Hebrew, Self::BikramSambat];
 }
 choice!(Units { Celsius, Fahrenheit });
 choice!(

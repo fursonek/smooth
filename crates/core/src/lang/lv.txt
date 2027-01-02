@@ -417,6 +417,7 @@ Second calendar = Otrs kalendārs
 Such as lunar days, below those of the month = Piemēram, Mēness kalendāra dienas zem mēneša dienām
 Gregorian calendar = Gregora kalendārs
 Persian calendar = Persiešu kalendārs
+Bikram Sambat calendar = Bikram Sambat kalendārs
 Islamic calendar = Islāma kalendārs
 Hebrew calendar = Ebreju kalendārs
 Chinese lunar calendar = Ķīniešu Mēness kalendārs

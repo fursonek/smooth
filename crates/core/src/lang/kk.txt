@@ -416,6 +416,7 @@ Second calendar = Екінші күнтізбе
 Such as lunar days, below those of the month = Мысалы, ай күндерінің астында ай күнтізбесінің күндері
 Gregorian calendar = Григориан күнтізбесі
 Persian calendar = Парсы күнтізбесі
+Bikram Sambat calendar = Бикрам Самбат күнтізбесі
 Islamic calendar = Ислам күнтізбесі
 Hebrew calendar = Еврей күнтізбесі
 Chinese lunar calendar = Қытай ай күнтізбесі

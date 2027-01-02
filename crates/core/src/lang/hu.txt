@@ -412,6 +412,7 @@ Second calendar = Második naptár
 Such as lunar days, below those of the month = Például a holdnaptár napjai a hónap napjai alatt
 Gregorian calendar = Gergely-naptár
 Persian calendar = Perzsa naptár
+Bikram Sambat calendar = Bikram Sambat naptár
 Islamic calendar = Iszlám naptár
 Hebrew calendar = Héber naptár
 Chinese lunar calendar = Kínai holdnaptár

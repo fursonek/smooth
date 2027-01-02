@@ -411,6 +411,7 @@ Second calendar = दूसरा कैलेंडर
 Such as lunar days, below those of the month = जैसे चंद्र तिथियाँ, महीने की तारीखों के नीचे
 Gregorian calendar = ग्रेगोरियन कैलेंडर
 Persian calendar = फ़ारसी कैलेंडर
+Bikram Sambat calendar = बिक्रम संवत कैलेंडर
 Islamic calendar = इस्लामी कैलेंडर
 Hebrew calendar = हिब्रू कैलेंडर
 Chinese lunar calendar = चीनी चंद्र कैलेंडर

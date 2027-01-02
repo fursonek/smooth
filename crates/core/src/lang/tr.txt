@@ -415,6 +415,7 @@ Second calendar = İkinci takvim
 Such as lunar days, below those of the month = Örneğin ay takvimi günleri, ayın günlerinin altında
 Gregorian calendar = Miladi takvim
 Persian calendar = İran takvimi
+Bikram Sambat calendar = Bikram Sambat takvimi
 Islamic calendar = Hicri takvim
 Hebrew calendar = İbrani takvimi
 Chinese lunar calendar = Çin ay takvimi

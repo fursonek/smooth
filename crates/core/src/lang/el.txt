@@ -415,6 +415,7 @@ Second calendar = Δεύτερο ημερολόγιο
 Such as lunar days, below those of the month = Όπως σεληνιακές ημέρες κάτω από του μήνα
 Gregorian calendar = Γρηγοριανό ημερολόγιο
 Persian calendar = Περσικό ημερολόγιο
+Bikram Sambat calendar = Ημερολόγιο Bikram Sambat
 Islamic calendar = Ισλαμικό ημερολόγιο
 Hebrew calendar = Εβραϊκό ημερολόγιο
 Chinese lunar calendar = Κινεζικό σεληνιακό ημερολόγιο

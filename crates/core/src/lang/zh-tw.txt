@@ -414,6 +414,7 @@ Second calendar = 附加曆法
 Such as lunar days, below those of the month = 例如農曆，顯示在國曆日期下方
 Gregorian calendar = 國曆
 Persian calendar = 波斯曆
+Bikram Sambat calendar = 維克拉姆桑瓦特曆
 Islamic calendar = 伊斯蘭曆
 Hebrew calendar = 希伯來曆
 Chinese lunar calendar = 中國農曆
