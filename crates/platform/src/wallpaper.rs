@@ -2,6 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{take, thread};
 use crate::Post;
+use smooth_core::wallpaper::Span;
 use windows::core::*;
 use windows::Win32::Foundation::{CloseHandle, RECT, WAIT_OBJECT_0};
 use windows::Win32::System::Com::*;
@@ -13,12 +14,19 @@ fn desktop() -> Result<IDesktopWallpaper> {
     unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
 }
 
-/// The screen at a point of the desktop, by the name this interface has for it.
-fn monitor(d: &IDesktopWallpaper, x: i32, y: i32) -> Option<HSTRING> {
+/// The screen at a point of the desktop, and its part of a shared image.
+fn monitor(d: &IDesktopWallpaper, x: i32, y: i32) -> Option<(HSTRING, Option<Span>)> {
     unsafe {
         let all: Vec<HSTRING> = (0..d.GetMonitorDevicePathCount().ok()?).filter_map(|i| Some(HSTRING::from(take(d.GetMonitorDevicePathAt(i).ok()?)))).collect();
         let rects: Vec<RECT> = all.iter().map(|m| d.GetMonitorRECT(m).unwrap_or_default()).collect();
-        rects.iter().position(|r| holds(r, x, y)).map(|i| all[i].clone())
+        let i = rects.iter().position(|r| holds(r, x, y))?;
+        let span = if d.GetPosition().ok() == Some(DWPOS_SPAN) {
+            let bounds = |r: &RECT| [r.left, r.top, r.right, r.bottom];
+            Span::new(bounds(&rects[i]), rects.iter().map(bounds))
+        } else {
+            None
+        };
+        Some((all[i].clone(), span))
     }
 }
 fn holds(r: &RECT, x: i32, y: i32) -> bool {
@@ -27,25 +35,25 @@ fn holds(r: &RECT, x: i32, y: i32) -> bool {
 
 /// The picture shown at a point of the desktop, or a plain colour if there is none.
 pub enum Picture {
-    File(String),
+    File(String, Option<Span>),
     Colour(u8, u8, u8),
 }
 pub fn current(x: i32, y: i32) -> Picture {
     let read = || -> Result<Picture> {
         unsafe {
             let d = desktop()?;
-            let mut path = monitor(&d, x, y).and_then(|m| d.GetWallpaper(&m).ok()).map(take).unwrap_or_default();
+            let (mut path, span) = monitor(&d, x, y).map(|(m, span)| (d.GetWallpaper(&m).ok().map(take).unwrap_or_default(), span)).unwrap_or_default();
             if path.is_empty() {
                 path = d.GetWallpaper(PCWSTR::null()).map(take).unwrap_or_default();
             }
             if !path.is_empty() && std::path::Path::new(&path).is_file() {
-                return Ok(Picture::File(path));
+                return Ok(Picture::File(path, span));
             }
             // Live wallpapers leave a copy of a frame here, and so does Windows itself.
             if let Some(a) = std::env::var_os("APPDATA") {
                 let p = std::path::Path::new(&a).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
                 if !path.is_empty() && p.is_file() {
-                    return Ok(Picture::File(p.to_string_lossy().into_owned()));
+                    return Ok(Picture::File(p.to_string_lossy().into_owned(), span));
                 }
             }
             let c = d.GetBackgroundColor()?.0;
@@ -60,7 +68,7 @@ pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
     let plain = |r: u8, g: u8, b: u8| Pixels { w, h, bgra: [b, g, r, 255].repeat((w * h) as usize) };
     match p {
         Picture::Colour(r, g, b) => plain(*r, *g, *b),
-        Picture::File(f) => match image::load(f, w.max(h) * 2) {
+        Picture::File(f, span) => match image::load_region(f, w.max(h) * 2, |width, height| span.and_then(|s| s.region(width, height))) {
             Ok(i) => crop(&i, w, h),
             Err(_) => plain(20, 22, 30),
         },
@@ -115,7 +123,7 @@ pub fn watch(post: Post<()>) {
 /// Change the picture of the screen at that point only.
 pub fn set(path: &str, x: i32, y: i32) -> bool {
     let change = |d: IDesktopWallpaper| match monitor(&d, x, y) {
-        Some(m) => unsafe { d.SetWallpaper(&m, &HSTRING::from(path)) },
+        Some((m, _)) => unsafe { d.SetWallpaper(&m, &HSTRING::from(path)) },
         None => unsafe { d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path)) },
     };
     desktop().and_then(change).is_ok()
@@ -124,7 +132,7 @@ pub fn set(path: &str, x: i32, y: i32) -> bool {
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
 pub fn choices(max: usize) -> Vec<String> {
     let mut dirs = vec![];
-    if let Picture::File(f) = current(0, 0) {
+    if let Picture::File(f, _) = current(0, 0) {
         dirs.extend(std::path::Path::new(&f).parent().filter(|p| !p.ends_with("Themes")).map(|p| p.to_path_buf()));
     }
     if let Some(h) = std::env::var_os("USERPROFILE") {
@@ -158,6 +166,25 @@ pub fn choices(max: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spanned_wallpaper_is_clipped_before_downsampling() {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let path = std::env::temp_dir().join(format!("smooth-wallpaper-{:?}.png", GUID::new().unwrap()));
+        let (blue, red) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+        let row = [blue.repeat(61), red.repeat(59)].concat();
+        image::save_png(&path, &Pixels { w: 120, h: 40, bgra: row.repeat(40) }).unwrap();
+        let screens = [[0, 0, 61, 40], [61, 0, 120, 40]];
+        let sample = |span| pixels(&Picture::File(path.to_string_lossy().into_owned(), span), 6, 4);
+        let [first, second] = screens.map(|s| sample(Span::new(s, screens)));
+        let whole = sample(None);
+        std::fs::remove_file(path).unwrap();
+        unsafe { CoUninitialize() };
+        assert_eq!(first.bgra, blue.repeat(24));
+        assert_eq!(second.bgra, red.repeat(24));
+        assert_ne!(whole.bgra, first.bgra);
+        assert_ne!(whole.bgra, second.bgra);
+    }
 
     #[test]
     fn a_point_belongs_to_one_screen() {

@@ -150,7 +150,7 @@ fn main() {
             }
             "wall" => {
                 let p = wallpaper::current(100, 100);
-                if let wallpaper::Picture::File(f) = &p {
+                if let wallpaper::Picture::File(f, _) = &p {
                     println!("{f}");
                 }
                 let mut x = wallpaper::pixels(&p, 320, 180);

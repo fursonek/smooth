@@ -2225,9 +2225,16 @@ impl App {
     }
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
-        // The accent colour needs the main screen only.
-        let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
-        let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
+        let mut v: Vec<_> = self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
+        // The first picture sets the accent, even when the main screen has no bar.
+        if self.screens.first().is_some_and(|s| !s.m.primary) {
+            if let Some(m) = util::monitors().into_iter().find(|m| m.primary) {
+                v.insert(0, (m.id, m.x, m.y, m.w, m.h));
+            }
+        }
+        if !glass && self.st.cfg.bar.zone(Island::Wallpaper).is_none() {
+            v.truncate(1);
+        }
         jobs::wallpaper(&self.link, v, glass);
     }
 
