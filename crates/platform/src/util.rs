@@ -917,6 +917,53 @@ pub fn give_back() {
     }
 }
 
+/// Read one line from a local byte pipe. Keep other sources responsive if the server stalls.
+pub fn pipe_line(path: &str, request: &[u8]) -> Option<String> {
+    use std::io::Write;
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::System::Pipes::PeekNamedPipe;
+    let mut file = None;
+    for delay in [0, 50, 150, 300] {
+        std::thread::sleep(Duration::from_millis(delay));
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .security_qos_flags(0x10000) // SECURITY_IDENTIFICATION
+            .open(path)
+        {
+            Ok(f) => {
+                file = Some(f);
+                break;
+            }
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => continue,
+            Err(_) => return None,
+        }
+    }
+    let mut f = file?;
+    f.write_all(request).ok()?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut line = Vec::new();
+    while Instant::now() < deadline {
+        let mut bytes = 0u32;
+        // We own the only reader of this handle. Read only bytes already available.
+        unsafe { PeekNamedPipe(HANDLE(f.as_raw_handle()), None, 0, None, Some(&mut bytes), None) }.ok()?;
+        if bytes == 0 {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+        let at = line.len();
+        if bytes as usize > (1 << 20) - at {
+            return None;
+        }
+        line.resize(at + bytes as usize, 0);
+        f.read_exact(&mut line[at..]).ok()?;
+        if line.ends_with(b"\n") {
+            return String::from_utf8(line).ok();
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

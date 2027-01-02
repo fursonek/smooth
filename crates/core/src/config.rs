@@ -1061,6 +1061,10 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Ask CC Switch for managed Codex accounts over its local pipe.
+    pub cc_codex: bool,
+    /// Count local Codex session usage independently of the quota source.
+    pub codex_tokens: bool,
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
@@ -1318,6 +1322,8 @@ impl Default for Ai {
     fn default() -> Self {
         Self {
             t3: true,
+            cc_codex: false,
+            codex_tokens: false,
             claude: true,
             codex: true,
             ask_claude: false,

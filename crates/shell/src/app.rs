@@ -2072,7 +2072,11 @@ impl App {
                     (st.accounts, st.found) = (accounts, found);
                     self.dirty |= topic::LIMITS;
                 }
+                let pending = st.cfg.ai.cc_codex && st.accounts.iter().any(|p| p.cc.as_ref().is_some_and(|m| m.status == "pending"));
                 self.limits();
+                if pending {
+                    self.after(Tick::Limits, 6000);
+                }
             }
             // Not at once, as many write in pieces.
             Msg::MoreLimits => self.after(Tick::Limits, 1000),

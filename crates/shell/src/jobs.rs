@@ -570,6 +570,8 @@ pub struct Found {
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    pub cc: Option<(usize, usize)>,
+    pub tokens: Option<crate::cc::Week>,
     /// The same for Orca.
     pub orca: Option<usize>,
     /// The Claude app writes its limits down here.
@@ -641,6 +643,15 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
             all.extend(asked.filter(|_| cfg.ask_codex));
         }
     }
+    let cc = cfg
+        .cc_codex
+        .then(|| {
+            let plans = crate::cc::query()?;
+            let result = (plans.iter().filter(|p| !p.windows.is_empty()).count(), plans.len());
+            all.extend(plans);
+            Some(result)
+        })
+        .flatten();
     let files = os::agents::limits(cfg.t3);
     let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
     // It reads all accounts together, so one that stayed behind was removed there.
@@ -650,6 +661,8 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let mut found = Found {
         codex_since,
         t3: files.map(|_| t3.len()),
+        cc,
+        tokens: cfg.codex_tokens.then(codex_home).flatten().map(|p| crate::cc::week(&p)),
         orca: orca.as_ref().map(Vec::len),
         claude,
         own: vec![],
