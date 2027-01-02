@@ -16,6 +16,7 @@ use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
+use smooth_core::wifi::Login;
 use smooth_core::{feeds, quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -577,16 +578,16 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::Ask(id, connect));
             }
             Act::Connect(ssid, ask) => {
-                (self.st.wifi_open, self.st.wifi_forget, self.st.wifi_show) = (None, None, false);
+                self.forget_password();
                 if ask {
-                    self.st.drafts.insert(Field::WifiPassword, TextBox::default());
+                    let first = if self.st.wants_login(&ssid) { Field::WifiUser } else { Field::WifiPassword };
                     self.st.wifi_ask = Some(ssid);
-                    self.set_field(Some(Field::WifiPassword));
-                    self.dirty |= topic::VIEW;
+                    self.set_field(None);
+                    self.set_field(Some(first));
                 } else {
-                    self.st.wifi_ask = None;
                     let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
                 }
+                self.dirty |= topic::VIEW;
             }
             Act::Network(ssid) => {
                 let open = (self.st.wifi_open.as_ref() != Some(&ssid)).then_some(ssid);
@@ -1051,13 +1052,17 @@ impl App {
                     self.timer(Timer::new(s, false));
                 }
             }
+            Field::WifiUser => self.set_field(Some(Field::WifiPassword)),
             Field::WifiPassword => {
-                if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                let Some(ssid) = self.st.wifi_ask.clone() else { return };
+                let user = self.st.draft(Field::WifiUser).trim().to_string();
+                if user.is_empty() && self.st.wants_login(&ssid) {
+                    return self.set_field(Some(Field::WifiUser));
                 }
-                clear(self);
-                self.st.wifi_show = false;
+                let password = self.st.draft(f).to_string();
+                let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(Login { user, password })));
                 self.set_field(None);
+                self.forget_password();
                 self.dirty |= topic::VIEW;
             }
             Field::Town => {

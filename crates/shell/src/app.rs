@@ -3152,7 +3152,7 @@ impl App {
     pub fn forget_password(&mut self) {
         (self.st.wifi_ask, self.st.wifi_open, self.st.wifi_forget) = (None, None, None);
         self.st.wifi_show = false;
-        self.st.drafts.remove(&Field::WifiPassword);
+        self.st.drafts.retain(|f, _| !matches!(f, Field::WifiUser | Field::WifiPassword));
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {

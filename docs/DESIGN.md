@@ -193,6 +193,24 @@ No message tells other programs of a change. The hook gives a hint after the key
 `HSHELL_LANGUAGE`, and another window in front is a reason too. Each time a thread of its own looks twice, 60 and 240 ms later. How an input
 method writes (あ or A) has to be asked of the other window; that waits 100 ms at most, and only happens for languages that have such a thing.
 
+## Signing in to Wi-Fi
+
+Windows has a profile for every network it can join. For the ones of companies and schools, `core/wifi.rs` writes it the way Windows does (PEAP with
+MSCHAPv2). The profile is for everybody who uses the computer. Windows keeps the name and the password apart from it, for the one who has typed them.
+Others, such as the makers of geteduroam, have found that it does not work the other way round.
+
+No network is trusted unasked. The profile tells Windows to check who is at the other end, and to ask when it does not know them. That question is up
+to Windows: there is no documented way for a program to hear that it is being asked, or to answer it. So `platform/net.rs` only waits for the end. If
+that has not come after five seconds, the list says that Windows may be waiting, and a button opens the list of Windows, which is where it asks such
+things. It says "may", because bad reception can take as long. If it does not work, a new network is forgotten again, so a wrong password does not
+stay. A saved one stays, for it holds whom to trust. Only its name and password are replaced, and Smooth asks for them once they have failed.
+
+Windows also says which networks have Passpoint, and lists them once for each provider that gets somebody in. Smooth makes one of them. It takes the
+provider in use, or else one whose own network this is, before one that is only a guest there. They are joined by the name of the profile, because the
+profile of a provider does not know what the network is called. A new one gets a profile for itself, with TTLS, which is what Passpoint has for names
+and passwords. The name goes out only once the connection is encrypted. Before that, everybody around can read along, and the network hears no more
+than `anonymous@example.com`, which is enough to find the provider.
+
 ## Batteries of devices
 
 Windows keeps the battery of a headset, and of anything with the battery service of Bluetooth, as a property of a device that its driver has made.
@@ -637,7 +655,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [scroll=300] [set=status.seconds=true] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
+  `month`, `calendar`, `notes`, `notes-many`, `note`, `start`, `start-insert`, `start-new-folder`, `start-folders`, `start-folder`, `start-rename`, `search`, `clips`, `clips-pictures`, `clips-large`, `shot`, `quick`, `wifi`, `wifi-login`, `wifi-asks`, `wifi-passpoint`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-weather`, `pill-music-lyrics`, `lyrics`, `bar-quiet`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

@@ -45,6 +45,7 @@ pub mod tray_menu;
 pub mod tray_refresh;
 pub mod usage;
 pub mod wheel;
+pub mod wifi;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 

@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Wi-Fi of companies and schools: a click on such a network asks for your user name and your password. Windows asks you before it trusts one it does
+  not know, and if that may be what it is waiting for, a button in the list leads there. Behind "Other ways to sign in" is the list of Windows, which
+  also takes certificates and SIM cards.
+- The Wi-Fi list marks networks with Passpoint, also called Hotspot 2.0, and names the provider that gets you in. You can sign in to new ones with a
+  user name and a password too.
+
+### Better
+
+- If several providers get you into a network, Smooth takes the one you are with before one that is only a guest there.
+
 ## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.

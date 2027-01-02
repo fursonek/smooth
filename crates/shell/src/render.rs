@@ -25,6 +25,7 @@ use smooth_core::usage::{Money, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
+use smooth_platform::net::Wants;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -397,6 +398,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
+        "wifi-passpoint" => {
+            // One that a provider gets somebody into, and one nobody has been to yet
+            let near = os::net::Wifi { ssid: "Ferry Terminal".into(), signal: 90, secure: true, wants: Wants::Other, passpoint: true, known: true, connected: true, profile: "Harbour Mobile".into() };
+            let new = os::net::Wifi { ssid: "Airport".into(), signal: 60, secure: true, wants: Wants::Login, passpoint: true, ..Default::default() };
+            (st.wifi_ask, st.net.networks) = (Some(new.ssid.clone()), vec![near, new]);
+            What::Quick(Quick::Wifi)
+        }
+        "wifi-login" | "wifi-asks" => {
+            // The network of a company, and what comes after a sign-in when Windows does not know whom to trust there
+            let office = os::net::Wifi { ssid: "Harbour Office".into(), signal: 80, secure: true, wants: Wants::Login, ..Default::default() };
+            let ssid = office.ssid.clone();
+            st.net.networks.insert(1, office);
+            if name == "wifi-login" {
+                st.wifi_ask = Some(ssid);
+                st.drafts.insert(Field::WifiUser, TextBox::new("anna@example.com"));
+                st.field = Some(Field::WifiPassword);
+            } else {
+                (st.wifi_ask, st.net.joining) = (None, Some(os::net::Joining { ssid, asks: true }));
+            }
+            What::Quick(Quick::Wifi)
+        }
         "wifi-password" => {
             st.drafts.insert(Field::WifiPassword, TextBox::new("correct horse battery"));
             (st.field, st.wifi_show) = (Some(Field::WifiPassword), true);
@@ -408,7 +430,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Wifi)
         }
         "wifi-joining" => {
-            (st.wifi_ask, st.wifi_open, st.net.joining) = (None, Some("Lighthouse".into()), Some("Library".into()));
+            (st.wifi_ask, st.wifi_open, st.net.joining) = (None, Some("Lighthouse".into()), Some(os::net::Joining { ssid: "Library".into(), asks: false }));
             What::Quick(Quick::Wifi)
         }
         "bluetooth" => What::Quick(Quick::Bluetooth),
@@ -1059,7 +1081,15 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
         stepped: None,
     };
-    let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
+    let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi {
+        ssid: s.into(),
+        signal,
+        secure,
+        wants: if secure { Wants::Password } else { Wants::Nothing },
+        known,
+        connected,
+        ..Default::default()
+    };
     let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4 };
     let vpn = |name: &str, connected| os::vpn::Vpn { name: name.into(), connected };
     st.net = os::net::Net {
