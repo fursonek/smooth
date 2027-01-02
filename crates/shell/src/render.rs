@@ -432,6 +432,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Vpn)
         }
         "sound" => What::Quick(Quick::Sound),
+        "sound-outputs" => {
+            st.outputs = true;
+            What::Quick(Quick::Sound)
+        }
         "player-lyrics" => {
             sing(st);
             st.tab = Tab::Lyrics;
