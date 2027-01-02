@@ -102,7 +102,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let open = val("open").and_then(|name| pick(&mut st, name)).and_then(|v| v.into_iter().next()).filter(|w| !matches!(w, What::Island(_)));
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
-            let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
+            let ctx = Ctx { apps: 0, title: 0.0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
             st.keys = Some(Keys { width: views::bar::pill_width(&st, &gfx.shared, ctx), ..k });
         }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
@@ -694,7 +694,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { apps: 10, title: 0.0, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -870,7 +870,7 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
+    let mut ctx = Ctx { apps: 10, title: 0.0, monitor: 1, w: screen.0, h: screen.1 };
     let edge = st.cfg.bar.edge;
     let (mut all, mut beside) = (vec![], None);
     let (w, h) = match list.first() {

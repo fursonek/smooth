@@ -7,7 +7,7 @@ use crate::layout::GAP;
 use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{DragIcon, Place, Poke, Pull};
-use crate::ui::{g, Role};
+use crate::ui::{g, Ctx, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev, Touch};
@@ -1076,6 +1076,8 @@ impl App {
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
         let item = |i: Island, r: Rect| match i {
             Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
+            // With titles it is as wide as its row allows, and would jump between two of them.
+            Island::Apps if s.ctx.title > 0.0 => Item { kind: i, w: crate::views::bar::size(&self.st, &self.gfx.shared, Ctx { title: 0.0, ..s.ctx }, i).0 },
             _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };

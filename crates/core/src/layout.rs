@@ -1,7 +1,7 @@
 //! Where the islands go: side by side, a row in the middle of the screen and one at each end. On an upright bar a row is
 //! a column, and what is a width here is a height there.
 
-use crate::config::{Edge, Island};
+use crate::config::{Edge, Island, Zone};
 use crate::{rect, Rect};
 
 /// A place as the bar sees it: where along the bar it begins and how long it is, how far from the edge of the screen it
@@ -127,6 +127,21 @@ pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32) 
         }
     }
     out
+}
+
+/// How wide one more island in the row `zone` can be before it moves another row. `parts` are the widths of the three rows
+/// without it, with the gap behind each of their islands.
+pub fn room_for(parts: [f32; 3], zone: Zone, width: f32, gap: f32, margin: f32) -> f32 {
+    let [left, middle, right] = parts;
+    let all = width - margin * 2.0 - left - middle - right;
+    // The middle row stands in the middle of the screen.
+    let half = (width - middle - gap) / 2.0 - margin;
+    all.min(match zone {
+        Zone::Middle => width - margin * 2.0 - middle - left.max(right) * 2.0,
+        _ if middle == 0.0 => all,
+        Zone::Left => half - left,
+        Zone::Right => half - right,
+    })
 }
 
 /// Where a dragged island belongs, held with its middle at `x`: of all the places it could have, the one closest to
@@ -305,6 +320,25 @@ mod tests {
         assert_eq!(bar_hit(Some((1.0, 2.0)), || panic!(), |_, y| Some(y)), Some(Some(2.0)));
         assert_eq!(bar_hit(Some((1.0, 2.0)), || None, |_, _| None::<u8>), Some(None));
         assert_eq!(bar_hit(None, || None, |_, _| None::<u8>), None);
+    }
+
+    #[test]
+    fn an_island_grows_until_it_would_move_another_row() {
+        let sides = [100.0, 200.0, 300.0];
+        for (i, zone) in crate::config::Bar::ZONES.into_iter().enumerate() {
+            let free = room_for(sides, zone, 2000.0, 8.0, 8.0);
+            let place = |w: f32| {
+                let mut parts = sides.map(|s| vec![Item { kind: 0, w: s - 8.0 }]);
+                parts[i].push(Item { kind: 1, w });
+                let all = rows([&parts[0], &parts[1], &parts[2]], 2000.0, 8.0, 8.0);
+                // Where the middle row is, and whether it is in the middle.
+                let mine: Vec<_> = if i == 1 { all[1..3].to_vec() } else { all.iter().filter(|p| (p.w - 192.0).abs() < 0.1).copied().collect() };
+                (mine[0].x + mine[mine.len() - 1].x + mine[mine.len() - 1].w) / 2.0
+            };
+            assert!((place(free) - 1000.0).abs() <= 1.0, "{zone:?}");
+            assert!((place(free + 40.0) - 1000.0).abs() > 10.0, "{zone:?}");
+        }
+        assert_eq!(room_for([100.0, 0.0, 300.0], Zone::Left, 2000.0, 8.0, 8.0), 1584.0, "nothing in the middle");
     }
     #[test]
     fn a_place_is_the_same_seen_from_every_edge() {

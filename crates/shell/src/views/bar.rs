@@ -1011,16 +1011,17 @@ pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
     }
 }
 
-/// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
-/// screen, and go when that is too little to read.
-pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
+/// Narrower than this a title says nothing.
+pub const TITLE_MIN: f32 = 44.0;
+/// How wide the title next to an icon is, and all of them together. They share `room`, and go when that is too little to
+/// read.
+pub fn titles(st: &State, ctx: Ctx, room: f32) -> (f32, f32) {
     if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart || st.cfg.bar.edge.upright() {
         return (0.0, 0.0);
     }
-    let all = st.tasks_on(ctx.monitor);
-    let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
-    let each = ((ctx.w * 0.42 - all.len() as f32 * SLOT) / n.max(1.0)).min(130.0).floor();
-    if each < 44.0 {
+    let n = st.tasks_on(ctx.monitor).iter().filter(|t| !t.windows.is_empty()).count() as f32;
+    let each = (room / n.max(1.0)).min(130.0).floor();
+    if each < TITLE_MIN {
         (0.0, 0.0)
     } else {
         (each, each * n)
@@ -1030,7 +1031,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
-    let title = titles(st, ctx).0;
+    let title = ctx.title;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
     // Without the button there has to be another way to Start, and something else on the island.
@@ -1838,7 +1839,7 @@ mod tests {
             st.cfg.bar.desktops = look;
             let w = [0, 1, 2].map(|n| {
                 st.desks.shown = n;
-                size(&st, &sh, Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
+                size(&st, &sh, Ctx { apps: 4, title: 0.0, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
             });
             assert!(w[0] == w[1] && w[1] == w[2], "{w:?}");
         }
@@ -1909,7 +1910,7 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         st.cfg.bar.recycle_bin = true;
         st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
-        let mut ctx = Ctx { apps: 0, monitor: 1, w: 900.0, h: 600.0 };
+        let mut ctx = Ctx { apps: 0, title: 0.0, monitor: 1, w: 900.0, h: 600.0 };
         let all = crate::layout::islands(&st, &sh, &mut ctx, None);
         assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
         let wide = size(&st, &sh, ctx, Island::Apps).0;
@@ -1922,7 +1923,7 @@ mod tests {
         use super::*;
         use smooth_core::config::GpuShows;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 0, title: 0.0, monitor: 1, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.stats.gpus = vec![Gpu { celsius: Some(50.0), total: 8 << 30, ..Default::default() }];
         for shows in GpuShows::ALL {
@@ -1943,7 +1944,7 @@ mod tests {
     fn nothing_on_an_upright_bar_is_wider_than_the_bar() {
         use super::*;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 4, title: 0.0, monitor: 0, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.cfg.status.seconds = true;
         st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
@@ -2004,7 +2005,7 @@ mod tests {
         assert_eq!(says(&st), "Recorder is listening");
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 0, title: 0.0, monitor: 1, w: 1920.0, h: 1080.0 };
         st.cfg.status.date = smooth_core::config::DateShows::Off;
         st.cfg.status.hidden = vec![Symbol::Clock];
         let whole = size(&st, &sh, ctx, Island::Status).0;
@@ -2039,7 +2040,7 @@ mod tests {
             smooth_platform::wins::Win { hwnd: 2, title: "Beta".into(), aumid: String::new(), exe: String::new(), pid: 2, minimized: false, monitor: 0 },
         ];
         st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: vec![1], ..Default::default() }, smooth_core::tasks::Task { id: "b".into(), windows: vec![2], ..Default::default() }];
-        let ctx = Ctx { apps: 2, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 2, title: 130.0, monitor: 0, w: 1920.0, h: 1080.0 };
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let (w, h) = size(&st, &sh, ctx, Island::Apps);
         let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Island::Apps));

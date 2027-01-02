@@ -323,7 +323,7 @@ impl Overlay {
         desk.Children()?.InsertAtTop(&bars)?;
         desk.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx: Ctx { apps: 0, title: 0.0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
             show,
@@ -1664,7 +1664,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.cfg.bar.floating_panels = true;
-        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 4, title: 0.0, monitor: 0, w: 1920.0, h: 1080.0 };
         let from = rect(200.0, 1040.0, 120.0, 40.0);
         let r = place_of(&st, &sh, ctx, &Panel { what: What::Home, monitor: 0, from }, None);
         assert!((r.x + r.w / 2.0 - ctx.w / 2.0).abs() <= 1.0, "{r:?}");
@@ -1675,7 +1675,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         for (edge, w, h) in [(Edge::Left, 1920.0, 1080.0), (Edge::Right, 1920.0, 1080.0), (Edge::Left, 1366.0, 768.0), (Edge::Right, 1080.0, 1920.0)] {
             let mut st = State::new(Default::default(), look);
-            let mut ctx = Ctx { apps: 0, monitor: 0, w, h };
+            let mut ctx = Ctx { apps: 0, title: 0.0, monitor: 0, w, h };
             st.cfg.bar.edge = edge;
             st.volume_until = Some(Instant::now() + Duration::from_secs(60));
             let place = |all: &[(Island, Rect)], i: Island| all.iter().find(|p| p.0 == i).map(|p| p.1).unwrap();

@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
-use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use smooth_core::layout::{fit_apps, grow, make_room, room_for, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -60,7 +60,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // The apps take what the others leave.
     let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
     let owner = grown.map(|(i, _)| i);
-    let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
+    let n = st.tasks_on(ctx.monitor).len();
+    let icons = n as f32 * bar::SLOT;
+    // Titles are worth a good part of the bar, also where that costs a widget its place.
+    let (title, titles) = bar::titles(st, *ctx, width * 0.42 - icons);
+    ctx.title = title;
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
@@ -75,12 +79,29 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
     }
-    for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = long(*ctx, Island::Apps);
+    if ctx.apps == n {
+        // Past that they take what is empty. The row in the middle stays there while they can be read that way.
+        let of = |z: Zone| items.iter().filter(|i| i.kind != Island::Apps && bar.zone(i.kind) == Some(z)).map(|i| i.w + GAP).sum::<f32>();
+        let sides = Bar::ZONES.map(of);
+        let all = width - margin * 2.0 - sides.iter().sum::<f32>();
+        // The pill is there and gone again, and says something longer. No title moves for that.
+        let pill = items.iter().find(|i| i.kind == Island::Pill).map_or(0.0, |i| i.w + GAP);
+        let spare = if order.contains(&Island::Pill) { (PILL_ROOM + GAP - pill).max(0.0) } else { 0.0 };
+        let spared = Bar::ZONES.map(|z| of(z) + if bar.zone(Island::Pill) == Some(z) { spare } else { 0.0 });
+        let still = bar.zone(Island::Apps).map_or(0.0, |z| room_for(spared, z, width, GAP, margin));
+        let fit = |room: f32| bar::titles(st, *ctx, room - 10.0 - always - icons).0;
+        ctx.title = title.max(fit(still)).max(fit(all - spare).min(bar::TITLE_MIN));
     }
-    let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], width, GAP, margin);
-    if let Some((i, s)) = grown {
+    let lay = |title: f32| {
+        let ctx = Ctx { title, ..*ctx };
+        let row = |z: Zone| {
+            let mut row: Vec<_> = items.iter().filter(|i| bar.zone(i.kind) == Some(z)).copied().collect();
+            row.iter_mut().filter(|i| i.kind == Island::Apps).for_each(|i| i.w = long(ctx, i.kind));
+            row
+        };
+        let [left, middle, right] = Bar::ZONES.map(row);
+        let placed = rows([&left, &middle, &right], width, GAP, margin);
+        let Some((i, s)) = grown else { return placed };
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match bar.zone(i) {
             Some(Zone::Left) => 0.0,
@@ -92,7 +113,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
                 Ordering::Greater => 0.0,
             },
         };
-        placed = grow(&placed, i, s.0, hold, width, GAP, margin);
+        grow(&placed, i, s.0, hold, width, GAP, margin)
+    };
+    let mut placed = lay(ctx.title);
+    if ctx.title > 0.0 && placed.len() < items.len() {
+        // Rather no titles than an island less next to an open panel.
+        let bare = lay(0.0);
+        if bare.len() > placed.len() {
+            (ctx.title, placed) = (0.0, bare);
+        }
     }
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
@@ -114,6 +143,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     out
 }
+/// As wide as most of what the pill tells.
+const PILL_ROOM: f32 = 320.0;
 /// Whether the pill tells something next to an upright bar that has no place for it at rest.
 fn tells_beside(st: &State, monitor: isize) -> bool {
     st.cfg.pill.at_rest == AtRest::Nothing && st.pill_rest() == Pill::Idle && st.pill_lies(monitor)
@@ -271,7 +302,7 @@ mod tests {
     use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { apps: 0, title: 0.0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -602,7 +633,51 @@ mod tests {
         };
         assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
         assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
-        assert_eq!(wide(16, true), wide(16, false), "too many to read any");
+        assert_eq!(wide(40, true), wide(40, false), "too many to read any");
+    }
+    #[test]
+    fn titles_take_what_is_empty_and_move_nobody() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(3072.0, 1728.0);
+        st.cfg.bar.arrange(smooth_core::config::Layout::Windows);
+        (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
+        for zone in Bar::ZONES {
+            st.cfg.bar.put(Island::Apps, Some(zone));
+            for n in [3, 18, 23] {
+                st.tasks = (1..=n).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: vec![i], pinned: false }).collect();
+                let mut look = |on, grown| {
+                    st.cfg.bar.titles = on;
+                    let all = islands(&st, &sh, &mut ctx, grown);
+                    (all.clone(), ctx.title)
+                };
+                let ((with, title), (without, none)) = (look(true, None), look(false, None));
+                assert!(title >= 44.0 && none == 0.0, "{zone:?} {n}: {title}");
+                assert_eq!(with.len(), without.len(), "{zone:?} {n}");
+                assert!(with.windows(2).all(|w| w[0].1.right() < w[1].1.x) && with.iter().all(|i| i.1.x >= 8.0 && i.1.right() <= 3064.0), "{zone:?} {n}: {with:?}");
+                let grown = Some((Island::Pill, (640.0, 615.0)));
+                assert!(look(true, grown).0.len() >= look(false, grown).0.len(), "{zone:?} {n}: titles cost no island beside a panel");
+            }
+        }
+    }
+    #[test]
+    fn a_pill_that_comes_and_goes_leaves_the_titles_as_they_are() {
+        let sh = shared();
+        for (w, zone) in [1920.0, 3072.0].into_iter().flat_map(|w| Bar::ZONES.map(|z| (w, z))) {
+            let (mut ctx, mut st) = screen(w, 1080.0);
+            st.cfg.bar.arrange(smooth_core::config::Layout::Windows);
+            st.cfg.bar.put(Island::Apps, Some(zone));
+            (st.cfg.bar.several, st.cfg.bar.titles) = (smooth_core::config::Several::Apart, true);
+            // Also where they only just fit.
+            for n in 1..=40 {
+                st.tasks = (1..=n).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: vec![i], pinned: false }).collect();
+                let mut title = |at_rest| {
+                    st.cfg.pill.at_rest = at_rest;
+                    islands(&st, &sh, &mut ctx, None);
+                    ctx.title
+                };
+                assert_eq!(title(AtRest::Nothing), title(AtRest::Dot), "{w} {zone:?} {n}");
+            }
+        }
     }
     #[test]
     fn knows_when_there_are_more_apps() {

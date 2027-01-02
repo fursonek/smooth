@@ -515,7 +515,7 @@ mod tests {
         for size in [StartSize::Small, StartSize::Normal, StartSize::Large] {
             st.cfg.search.start_size = size;
             for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (960.0, 540.0)] {
-                let ctx = Ctx { apps: 0, monitor: 0, w, h };
+                let ctx = Ctx { apps: 0, title: 0.0, monitor: 0, w, h };
                 st.drafts.clear();
                 let start = middle(&st, ctx, super::size(&st, ctx));
                 st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
