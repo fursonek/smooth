@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, device_color, device_glyph, net_glyph, percent};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Theme, Tile};
@@ -307,7 +307,19 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
     ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
+    let icon_col = if on { c.on_accent } else { c.text };
+    if t == Tile::Network {
+        let n = &ui.st.net;
+        if n.wifi.is_some() && (n.wireless || n.name.is_empty()) {
+            super::bar::draw_wifi(ui, i, n.bars, icon_col, on && n.online);
+        } else if !n.name.is_empty() && !n.wireless {
+            super::bar::draw_ethernet(ui, i, icon_col);
+        } else {
+            super::bar::draw_wifi(ui, i, n.bars, icon_col, on && n.online);
+        }
+    } else {
+        ui.p.icon(glyph, i, 16.0, icon_col);
+    }
     a.cut_left(10.0);
     if let Some(m) = more {
         let b = a.cut_right(22.0);
@@ -488,7 +500,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let button = volume.cut_right(38.0);
     volume.cut_right(6.0);
     let loud = if st.sound.muted { 0.0 } else { st.sound.volume };
-    ui.slider(volume, loud, Some(volume_glyph(st)), tr("Volume"), Slide::Volume).alt = Act::Open(What::Quick(Quick::Sound));
+    ui.slider(volume, loud, None, tr("Volume"), Slide::Volume).alt = Act::Open(What::Quick(Quick::Sound));
+    let no_dev = st.sound.device.is_empty() && st.sound.devices.is_empty();
+    super::bar::draw_volume(ui, rect(volume.x, volume.y, volume.h, volume.h), st.vol_shown(), st.mute_shown(), no_dev, c.on_accent);
     level(ui, volume, loud, &if st.sound.muted { tr("Muted").to_string() } else { percent(loud) });
     a.cut_top(10.0);
 
@@ -530,7 +544,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
+        let col = battery_color(b, &c, c.text);
+        super::bar::draw_battery(ui, foot.cut_left(24.0), b, col, c.text, st.charge_shown());
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         let text = smooth_core::i18n::percent(b.percent) + &left;
@@ -748,7 +763,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
                 }
                 let mut r = r.inset(12.0, 0.0);
-                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
+                super::bar::draw_wifi(ui, r.cut_left(22.0), (w.signal as u8).div_ceil(25).clamp(1, 4), if w.connected { c.accent } else { c.text }, true);
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);

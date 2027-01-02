@@ -125,6 +125,8 @@ pub enum Tick {
     StartGroup,
     /// The pointer left a preview.
     Unhover,
+    /// Smoothly ease the volume waves and mute crossfade on the status icon and volume slider.
+    VolumeAnim,
     /// Nothing has come of what was started.
     Passing,
     /// Check the last window switch after the other thread has handled it.
@@ -1152,6 +1154,41 @@ impl App {
             Tick::Hold => self.finger_held(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::VolumeAnim => {
+                let muted = self.st.sound_muted();
+                let tv = if muted { 0.0 } else { self.st.sound.volume };
+                let tm = if muted { 1.0 } else { 0.0 };
+                let tc = if self.st.battery.is_some_and(|b| b.plugged) { 1.0 } else { 0.0 };
+                let v = self.st.vol_shown();
+                let m = self.st.mute_shown();
+                let ch = self.st.charge_shown();
+                let nv = v + (tv - v) * 0.24;
+                let nm = m + (tm - m) * 0.24;
+                let nc = ch + (tc - ch) * 0.22;
+                let sound_done = (tv - nv).abs() < 0.006 && (tm - nm).abs() < 0.006;
+                let charge_done = (tc - nc).abs() < 0.006;
+                if sound_done {
+                    self.st.vol_anim = Some(tv);
+                    self.st.mute_anim = Some(tm);
+                } else {
+                    self.st.vol_anim = Some(nv);
+                    self.st.mute_anim = Some(nm);
+                }
+                if charge_done {
+                    self.st.charge_anim = Some(tc);
+                } else {
+                    self.st.charge_anim = Some(nc);
+                }
+                if !sound_done || !charge_done {
+                    self.after(Tick::VolumeAnim, 16);
+                }
+                if (tv - v).abs() > 0.001 || (tm - m).abs() > 0.001 {
+                    self.dirty |= topic::SOUND;
+                }
+                if (tc - ch).abs() > 0.001 {
+                    self.dirty |= topic::POWER;
+                }
+            }
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -1774,11 +1811,22 @@ impl App {
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
+                    let prev_v = st.vol_shown();
+                    let prev_m = st.mute_shown();
                     smooth_platform::indicator::volume_ends(s.volume <= 0.0 || s.volume >= 1.0);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
                     // The first news only says how things are.
                     let there = std::mem::replace(&mut self.output, self.st.sound.device.clone());
+                    if there.is_empty() && self.st.vol_anim.is_none() {
+                        let muted = self.st.sound_muted();
+                        self.st.vol_anim = Some(if muted { 0.0 } else { self.st.sound.volume });
+                        self.st.mute_anim = Some(if muted { 1.0 } else { 0.0 });
+                    } else if turned || there != self.st.sound.device {
+                        self.st.vol_anim = Some(prev_v);
+                        self.st.mute_anim = Some(prev_m);
+                        self.after(Tick::VolumeAnim, 16);
+                    }
                     if let Some(d) = self.st.sound.devices.iter().find(|d| !there.is_empty() && d.id != there && d.id == self.st.sound.device) {
                         let (glyph, name) = (if d.headphones { g::HEADPHONES } else { g::SPEAKER }, d.name.clone());
                         self.hint(glyph, &name, "");
@@ -2839,6 +2887,14 @@ impl App {
         let before = self.st.battery;
         let b = with_saver(power::battery(), self.st.saver);
         if b != before {
+            let was_plugged = before.is_some_and(|x| x.plugged);
+            let now_plugged = b.is_some_and(|x| x.plugged);
+            if before.is_some() && was_plugged != now_plugged {
+                self.st.charge_anim = Some(self.st.charge_shown());
+                self.after(Tick::VolumeAnim, 16);
+            } else if before.is_none() {
+                self.st.charge_anim = Some(if now_plugged { 1.0 } else { 0.0 });
+            }
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }

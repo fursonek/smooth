@@ -664,6 +664,10 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
+    /// Animated volume level, mute crossfade, and battery charging bolt entrance (`0.0..=1.0`).
+    pub vol_anim: Option<f32>,
+    pub mute_anim: Option<f32>,
+    pub charge_anim: Option<f32>,
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
@@ -886,6 +890,9 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
+            vol_anim: None,
+            mute_anim: None,
+            charge_anim: None,
             mixer: false,
             net: Default::default(),
             battery: None,
@@ -1245,6 +1252,18 @@ impl State {
         } else {
             id.to_string()
         }
+    }
+    pub fn sound_muted(&self) -> bool {
+        self.sound.device.is_empty() || self.sound.muted || (self.sound.volume * 100.0).round() as u32 == 0
+    }
+    pub fn vol_shown(&self) -> f32 {
+        self.vol_anim.unwrap_or_else(|| if self.sound_muted() { 0.0 } else { self.sound.volume })
+    }
+    pub fn mute_shown(&self) -> f32 {
+        self.mute_anim.unwrap_or(if self.sound_muted() { 1.0 } else { 0.0 })
+    }
+    pub fn charge_shown(&self) -> f32 {
+        self.charge_anim.unwrap_or(if self.battery.is_some_and(|b| b.plugged) { 1.0 } else { 0.0 })
     }
     /// The pinned tray icons, as they would be if the one on the pointer were let go now.
     pub fn tray_pins(&self) -> Vec<usize> {
