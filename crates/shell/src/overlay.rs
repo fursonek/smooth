@@ -1110,6 +1110,12 @@ impl Overlay {
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
+    /// Start as it would be here, without showing it.
+    pub fn rehearse(&self, st: &State, motion: Motion) -> Result<Surface> {
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let (w, h) = views::size(st, &self.gfx.shared, self.ctx, &What::Start);
+        Surface::new(&cx, &self.style, (self.m.w as f32, self.m.h as f32), &What::Start, rect(0.0, 0.0, w, h), (0.5, 0.5))
+    }
     /// Do something to a surface that may paint.
     pub fn with<R>(&mut self, st: &State, motion: Motion, s: Slot, f: impl FnOnce(&Cx, &mut Surface) -> R) -> Option<R> {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };

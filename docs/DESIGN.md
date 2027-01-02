@@ -115,6 +115,8 @@ the compositor on the graphics card either way. The device can be lost at any ti
 Icons are taken straight from the files they are in. The usual way, `IShellItemImageFactory`, leaves every icon it has touched in a list of the shell's, at
 256×256 and for as long as the process lives, which made 48 MB for some 230 apps.
 A program with no icon in its file is asked for the one its window shows, and so is a shortcut to one.
+Icons that come shortly after each other are shown together, and Start is painted once unseen soon after the program has begun, as its first
+time takes some 20 ms and every icon it has to wait for paints it again.
 
 ## The loop
 

@@ -15,6 +15,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -173,7 +174,11 @@ impl Link {
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+pub struct Loader {
+    tx: Sender<(String, Option<isize>)>,
+    /// How many are on their way.
+    coming: Cell<usize>,
+}
 impl Loader {
     pub fn new(link: &Link) -> Loader {
         let (tx, rx) = channel::<(String, Option<isize>)>();
@@ -186,10 +191,16 @@ impl Loader {
                 link.send(Msg::Icon(key, p));
             });
         }
-        Loader(tx)
+        Loader { tx, coming: Cell::new(0) }
     }
     pub fn load(&self, key: String, window: Option<isize>) {
-        let _ = self.0.send((key, window));
+        self.coming.set(self.coming.get() + 1);
+        let _ = self.tx.send((key, window));
+    }
+    /// One has arrived. Was it the last?
+    pub fn arrived(&self) -> bool {
+        self.coming.set(self.coming.get().saturating_sub(1));
+        self.coming.get() == 0
     }
 }
 
@@ -899,6 +910,17 @@ mod tests {
         assert_eq!(files[0].0, 200);
         assert_eq!(after.unwrap().seen, 200);
         assert!(switched.is_none());
+    }
+
+    #[test]
+    fn pictures_know_which_is_the_last() {
+        let pictures = Loader { tx: channel().0, coming: Cell::new(0) };
+        for k in ["a", "b", "c"] {
+            pictures.load(k.into(), None);
+        }
+        assert_eq!([(); 3].map(|()| pictures.arrived()), [false, false, true]);
+        // One more than was asked for holds nothing up.
+        assert!(pictures.arrived());
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke, LEAP};
+use crate::surface::{Place, Poke, Surface, LEAP};
 use crate::ui::g;
 use crate::update::Answer;
 use crate::views::{self, bar, topic};
@@ -171,6 +171,10 @@ pub enum Tick {
     /// What an update has left behind can go.
     Clean,
     Save,
+    /// Show the pictures that have come so far.
+    Pictures,
+    /// Paint Start ahead of its first time.
+    Rehearse,
     Restyle,
     /// The sliders for the place and the size of the bar are at rest.
     Settled,
@@ -202,6 +206,9 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How long the pill of an upright bar lies there for what has just begun.
 const TOLD: Duration = Duration::from_millis(3500);
+/// How long pictures wait for each other, in milliseconds. With each of them on its own, Start would be painted again
+/// some twenty times while it opens.
+const TOGETHER: u64 = 50;
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -446,6 +453,8 @@ pub struct App {
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
+    /// Start, painted where nobody sees it. The compositor has to get it once before it goes.
+    rehearsal: Option<Surface>,
     /// When the settings file was written that we know.
     config_at: Option<SystemTime>,
     devices: Devices,
@@ -629,6 +638,7 @@ impl App {
             written: None,
             apps_at: None,
             apps_again: vec![],
+            rehearsal: None,
             config_at,
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
@@ -1242,6 +1252,8 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
+            Tick::Pictures => self.dirty |= topic::ICONS,
+            Tick::Rehearse => self.rehearse(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
@@ -1922,8 +1934,10 @@ impl App {
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
                 let picture = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
-                if apply_icon(&mut st.icons.borrow_mut(), &mut self.icon_retries, k, picture, Instant::now()) {
-                    self.dirty |= topic::ICONS;
+                let new = apply_icon(&mut st.icons.borrow_mut(), &mut self.icon_retries, k, picture, Instant::now());
+                let last = self.to.loader.arrived();
+                if new {
+                    self.after(Tick::Pictures, if last { 0 } else { TOGETHER });
                 }
                 self.schedule_icon_retry();
             }
@@ -1964,6 +1978,12 @@ impl App {
                 self.schedule_icon_retry();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
+                if first && !self.st.cfg.search.windows_start {
+                    if self.st.cfg.search.recent {
+                        jobs::recent(&self.link);
+                    }
+                    self.after(Tick::Rehearse, 2000);
+                }
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
@@ -2984,6 +3004,24 @@ impl App {
         }
         if std::mem::replace(&mut self.watched, net) != net {
             let _ = self.to.net.send(net::Cmd::Watch(net));
+        }
+    }
+    /// The first time is the slow one: nothing has a picture yet, and the compositor makes room for a page this large.
+    /// So Start is painted once while nobody is waiting for it.
+    fn rehearse(&mut self) {
+        if self.rehearsal.take().is_some() {
+            // Painting has left some 28 MB at hand.
+            return self.after(Tick::Trim, 1000);
+        }
+        // A film or a game comes first, and nobody opens Start on a locked screen.
+        if self.panel().is_some() || self.game || !self.visible || wins::fullscreen(wins::foreground()).is_some() {
+            return;
+        }
+        self.st.user_picture = util::account_picture();
+        if let Some(Ok(s)) = self.screens.first().map(|s| s.rehearse(&self.st, self.motion)) {
+            self.rehearsal = Some(s);
+            self.fetch();
+            self.after(Tick::Rehearse, 1000);
         }
     }
     /// Have ready what a panel is going to show.
