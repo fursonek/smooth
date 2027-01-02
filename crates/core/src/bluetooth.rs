@@ -65,6 +65,19 @@ pub fn kind(class: Option<(u16, u16)>, appearance: Option<u16>) -> DeviceKind {
     }
 }
 
+/// The kind from the categories Windows gives a device. One that is in several is the first of these, whatever their order.
+pub fn category(ids: impl IntoIterator<Item = impl AsRef<str>>) -> DeviceKind {
+    let classes = ["Input.Gaming", "Input.Keyboard", "Input.Mouse", "Audio.Headset", "Audio.Headphone", "Communication.Headset"];
+    let rank = |id: &str| classes.iter().position(|prefix| id.starts_with(prefix));
+    match ids.into_iter().filter_map(|id| rank(id.as_ref())).min() {
+        Some(0) => DeviceKind::Gamepad,
+        Some(1) => DeviceKind::Keyboard,
+        Some(2) => DeviceKind::Mouse,
+        Some(_) => DeviceKind::Headphones,
+        None => DeviceKind::Other,
+    }
+}
+
 /// Every device once, those that are connected first. `sound` are the outputs and microphones that belong to one of them, and
 /// whether each is there right now.
 pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) -> Vec<Bluetooth> {
@@ -153,6 +166,24 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_keyboard_can_also_report_a_mouse() {
+        assert_eq!(kind(None, Some(0)), DeviceKind::Other);
+        assert_eq!(category(["Input.Keyboard", "Input.Mouse"]), DeviceKind::Keyboard);
+        assert_eq!(category(["Input.Mouse", "Input.Keyboard"]), DeviceKind::Keyboard);
+        assert_eq!(category(["Input.Mouse"]), DeviceKind::Mouse);
+        assert_eq!(category(["Input.Gaming"]), DeviceKind::Gamepad);
+        assert_eq!(category(["Communication.Headset.Bluetooth"]), DeviceKind::Headphones);
+        assert_eq!(category(["Unknown"]), DeviceKind::Other);
+    }
+    #[test]
+    fn category_priority_is_independent_of_enumeration_order() {
+        let ids = ["Audio.Headset", "Audio.Headphone", "Input.Mouse", "Input.Keyboard", "Input.Gaming.Controller"];
+        for (i, expected) in [DeviceKind::Headphones, DeviceKind::Headphones, DeviceKind::Mouse, DeviceKind::Keyboard, DeviceKind::Gamepad].into_iter().enumerate() {
+            assert_eq!(category(&ids[..=i]), expected);
+            assert_eq!(category(ids[..=i].iter().rev()), expected);
+        }
+    }
     fn paired(name: &str, container: u128, low_energy: bool, connected: bool) -> Paired {
         Paired { name: name.into(), container, low_energy, connected, kind: DeviceKind::Other }
     }

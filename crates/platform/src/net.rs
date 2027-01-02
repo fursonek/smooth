@@ -2,7 +2,7 @@
 use crate::vpn::{self, Vpn};
 use crate::{headset, hotspot, Post};
 pub use smooth_core::bluetooth::Bluetooth;
-use smooth_core::bluetooth::{devices, kind, Level, Paired};
+use smooth_core::bluetooth::{category, devices, kind, DeviceKind, Level, Paired};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -152,6 +152,8 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    /// One is no longer paired, so what is known about them may be wrong.
+    DeviceRemoved,
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -480,7 +482,34 @@ fn sorts() -> [(bool, Result<HSTRING>); 2] {
     [(false, BluetoothDevice::GetDeviceSelectorFromPairingState(true)), (true, BluetoothLEDevice::GetDeviceSelectorFromPairingState(true))]
 }
 
-fn paired() -> Vec<Bluetooth> {
+/// What Windows says about those that do not introduce themselves, asked once until the devices change.
+#[derive(Default)]
+struct Categories {
+    devices: Vec<(u128, bool)>,
+    kinds: HashMap<u128, DeviceKind>,
+}
+impl Categories {
+    fn fill(&mut self, list: &mut [Bluetooth], mut lookup: impl FnMut(GUID) -> Result<DeviceKind>) {
+        let mut devices: Vec<_> = list.iter().map(|d| (d.container, d.connected)).collect();
+        devices.sort_unstable();
+        if self.devices != devices {
+            self.devices = devices;
+            self.kinds.clear();
+        }
+        for d in list {
+            if d.kind == DeviceKind::Other && d.container != 0 {
+                if let Some(&kind) = self.kinds.get(&d.container) {
+                    d.kind = kind;
+                } else if let Ok(kind) = lookup(GUID::from_u128(d.container)) {
+                    self.kinds.insert(d.container, kind);
+                    d.kind = kind;
+                }
+            }
+        }
+    }
+}
+
+fn paired(categories: &mut Categories) -> Vec<Bluetooth> {
     const DEVICE: &HSTRING = h!("System.Devices.Aep.ContainerId");
     const PRESENT: &HSTRING = h!("System.Devices.Aep.IsPresent");
     const MAJOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
@@ -508,7 +537,41 @@ fn paired() -> Vec<Bluetooth> {
     let all: Vec<Paired> = sorts().into_iter().flat_map(|(le, s)| ask(le, s).unwrap_or_default()).collect();
     let levels = if all.iter().any(|d| d.connected) { levels().unwrap_or_default() } else { vec![] };
     let sound: Vec<_> = headset::ends().iter().map(|e| (e.of, e.open)).collect();
-    devices(all, &levels, &sound)
+    let mut list = devices(all, &levels, &sound);
+    categories.fill(&mut list, container_kind);
+    list
+}
+fn container_kind(id: GUID) -> Result<DeviceKind> {
+    const CATEGORY: &HSTRING = h!("System.Devices.CategoryIds");
+    let d = DeviceInformation::CreateFromIdAsyncWithKindAndAdditionalProperties(&format!("{{{id:?}}}").into(), &names(&[CATEGORY]), DeviceInformationKind::DeviceContainer)?.join()?;
+    let ids = d.Properties()?.Lookup(CATEGORY)?.cast::<windows::Foundation::IReferenceArray<HSTRING>>()?.Value()?;
+    let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
+    let kind = category(&ids);
+    if kind == DeviceKind::Keyboard && ids.iter().any(|id| id.starts_with("Input.Mouse")) && mouse_only(id)? {
+        return Ok(DeviceKind::Mouse);
+    }
+    Ok(kind)
+}
+/// A mouse with keys for media is in the category of keyboards too. Its usages tell: 2 is a mouse, 6 a keyboard.
+fn mouse_only(id: GUID) -> Result<bool> {
+    const HARDWARE: &HSTRING = h!("System.Devices.HardwareIds");
+    let selector = HSTRING::from(format!(r#"System.Devices.ContainerId:="{{{id:?}}}" AND System.Devices.DeviceInstanceId:~<"HID""#));
+    let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&selector, &names(&[HARDWARE]), DeviceInformationKind::Device)?.join()?;
+    let node = |d: DeviceInformation| {
+        let hardware = d.Properties().ok()?.Lookup(HARDWARE).ok()?.cast::<windows::Foundation::IReferenceArray<HSTRING>>().ok()?.Value().ok()?;
+        Some(hardware.iter().map(ToString::to_string).collect())
+    };
+    Ok(only_mouse_usage(all.into_iter().map(node)))
+}
+fn only_mouse_usage(nodes: impl IntoIterator<Item = Option<Vec<String>>>) -> bool {
+    let mut mouse = false;
+    for id in nodes.into_iter().flatten().flatten() {
+        if id.ends_with("UP:0001_U:0006") {
+            return false;
+        }
+        mouse |= id.ends_with("UP:0001_U:0002");
+    }
+    mouse
 }
 /// What Windows knows about batteries hangs on the devices its drivers have made: of headsets, and of what has the battery
 /// service, which it reads by itself. Nothing is asked of the device.
@@ -524,7 +587,7 @@ fn levels() -> Result<Vec<Level>> {
     Ok(all.into_iter().filter_map(one).collect())
 }
 /// Says when a paired device connects or leaves, for as long as the watchers are kept.
-fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {
+fn watch_devices(changed: &Post<()>, tx: &Sender<Cmd>) -> Vec<DeviceWatcher> {
     let start = |selector: Result<HSTRING>| -> Result<DeviceWatcher> {
         let w = DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED]))?;
         let (added, updated, removed) = (changed.clone(), changed.clone(), changed.clone());
@@ -542,7 +605,9 @@ fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {
             }
             Ok(())
         }))?;
+        let tx = tx.clone();
         w.Removed(&TypedEventHandler::new(move |_, _| {
+            let _ = tx.send(Cmd::DeviceRemoved);
             removed(());
             Ok(())
         }))?;
@@ -596,6 +661,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         watch_airplane(own.clone());
         let mut watch = Watch::default();
         let mut watchers: Vec<DeviceWatcher> = vec![];
+        let mut categories = Categories::default();
         let mut net = Net::default();
         let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
@@ -669,12 +735,14 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         devices = true;
                     }
                 }
+                Cmd::DeviceRemoved => categories = Categories::default(),
                 Cmd::WatchDevices(on) => {
+                    categories = Categories::default();
                     for w in std::mem::take(&mut watchers) {
                         let _ = w.Stop();
                     }
                     if on {
-                        watchers = watch_devices(&changed);
+                        watchers = watch_devices(&changed, &own);
                     }
                 }
                 Cmd::Connect(ssid, pw) => {
@@ -753,9 +821,10 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             }
             net.scanning = pending.is_some();
             if net.bluetooth != Some(true) {
+                categories = Categories::default();
                 net.listed(vec![]);
             } else if devices {
-                net.listed(paired());
+                net.listed(paired(&mut categories));
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
@@ -778,6 +847,57 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn categories_are_read_once_until_devices_change() {
+        let mut cache = Categories::default();
+        let unknown = Bluetooth { container: 1, connected: true, ..Default::default() };
+        let mut list = [unknown.clone()];
+        cache.fill(&mut list, |_| Ok(DeviceKind::Keyboard));
+        list[0] = Bluetooth { battery: Some(50), ..unknown.clone() };
+        cache.fill(&mut list, |_| panic!("battery refresh"));
+        assert_eq!(list[0].kind, DeviceKind::Keyboard);
+        cache.fill(&mut [], |_| unreachable!());
+        list[0] = unknown;
+        cache.fill(&mut list, |_| Ok(DeviceKind::Mouse));
+        assert_eq!(list[0].kind, DeviceKind::Mouse);
+    }
+
+    #[test]
+    fn a_failed_category_lookup_is_retried_on_the_next_poll() {
+        let mut cache = Categories::default();
+        let mut list = [Bluetooth { container: 1, connected: true, ..Default::default() }];
+        cache.fill(&mut list, |_| Err(Error::from(E_FAIL)));
+        assert_eq!(list[0].kind, DeviceKind::Other);
+        cache.fill(&mut list, |_| Ok(DeviceKind::Keyboard));
+        assert_eq!(list[0].kind, DeviceKind::Keyboard);
+    }
+
+    #[test]
+    fn a_missing_hardware_id_does_not_hide_sibling_usages() {
+        let mouse = Some(vec![r"HID\VID_1EA8&UP:0001_U:0002".into()]);
+        let keyboard = Some(vec![r"HID\VID_1EA8&UP:0001_U:0006".into()]);
+        assert!(only_mouse_usage([None, mouse.clone()]));
+        assert!(!only_mouse_usage([mouse, None, keyboard]));
+    }
+
+    #[test]
+    fn mouse_usage_distinguishes_media_keys_from_a_keyboard() {
+        let mouse = r"HID\VID_1EA8&UP:0001_U:0002".to_owned();
+        let keyboard = r"HID\VID_1EA8&UP:0001_U:0006".to_owned();
+        assert!(only_mouse_usage([Some(vec![mouse.clone(), r"HID\VID_1EA8&UP:000C_U:0001".into()])]));
+        assert!(!only_mouse_usage([Some(vec![mouse, keyboard])]));
+        assert!(!only_mouse_usage([]));
+    }
+
+    #[test]
+    fn mouse_class_or_appearance_beats_keyboard_media_keys() {
+        for kind in [kind(Some((5, 0x20)), None), kind(None, Some(0x3c2))] {
+            let mut list = [Bluetooth { container: 1, kind, ..Default::default() }];
+            Categories::default().fill(&mut list, |_| Ok(category(["Input.Keyboard", "Input.Mouse"])));
+            assert_eq!(list[0].kind, DeviceKind::Mouse);
+        }
+    }
 
     #[test]
     fn an_older_attempt_leaves_a_newer_one_alone() {
