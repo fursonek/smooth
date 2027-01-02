@@ -543,6 +543,9 @@ pub struct Bar {
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// Pinned launcher id to the full path of the program that owns its windows.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub launchers: BTreeMap<String, String>,
     /// The profiles of browsers among the pins and `hidden_apps`, for when they have no window to ask.
     pub profiles: BTreeMap<String, Profile>,
     /// Start follows the bar until its first edit.
@@ -1182,6 +1185,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
+            launchers: BTreeMap::new(),
             start_button: StartButton::Smooth,
             profiles: BTreeMap::new(),
             start_pins: None,
@@ -1647,6 +1651,7 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.always_show.push("chat".into());
+        c.bar.launchers.insert("a".into(), r"C:\Apps\ExampleChat\ExampleChat.exe".into());
         c.bar.profiles.insert("a".into(), Profile { name: "Work".into(), command: "\"C:\\b.exe\" --profile=2".into(), ..Default::default() });
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;

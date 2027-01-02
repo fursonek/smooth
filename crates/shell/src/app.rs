@@ -2576,7 +2576,7 @@ impl App {
                     Some(i) if profile(apps[i].0) => &w.aumid,
                     Some(i) => apps[i].0,
                     // A pinned program that is not in the app list goes by its path.
-                    None if !w.exe.is_empty() => &w.exe,
+                    None if !w.exe.is_empty() => smooth_core::tasks::launcher_pin(&w.aumid, &w.exe, &pins, &st.cfg.bar.launchers, &apps).unwrap_or(&w.exe),
                     None => &w.aumid,
                 };
                 smooth_core::tasks::pinned_as(app, &pins, &st.shortcuts).to_string()
@@ -3838,7 +3838,12 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
+        if was.bar.pins != now.bar.pins
+            || was.bar.launchers != now.bar.launchers
+            || was.bar.hidden_apps != now.bar.hidden_apps
+            || was.bar.always_show != now.bar.always_show
+            || was.bar.recent != now.bar.recent
+        {
             self.windows();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {

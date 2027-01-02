@@ -426,6 +426,17 @@ pub fn icon_file(icon: &str) -> &str {
     file.trim().trim_matches('"')
 }
 
+/// A program with no app id of its own can be assigned to one pinned launcher.
+pub fn launcher_pin<'a>(aumid: &str, exe: &str, pins: &'a [String], launchers: &std::collections::BTreeMap<String, String>, apps: &[(&str, &str)]) -> Option<&'a str> {
+    if launchers.is_empty() || !aumid.is_empty() || exe.is_empty() || pins.iter().any(|p| p.eq_ignore_ascii_case(exe)) {
+        return None;
+    }
+    let mut matching = pins.iter().filter(|p| launchers.get(*p).is_some_and(|target| target.eq_ignore_ascii_case(exe)));
+    let pin = matching.next()?;
+    // A shared program whose title did not say which app it belongs to stays separate.
+    (matching.next().is_none() && match_app("", exe, apps).is_none()).then_some(pin)
+}
+
 /// The pin an app is on the bar as. It can be the file of a shortcut that has the name of the app, and then its windows
 /// go there instead of next to it. Two such shortcuts, say of two profiles, leave open which one is meant.
 pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -> &'a str {
@@ -725,6 +736,26 @@ mod tests {
         assert_eq!(own_shortcut("Browser", &shortcuts, &apps), None, "an app of its own");
         assert_eq!(own_shortcut("", &shortcuts, &apps), None);
         assert_eq!(own_shortcut("Browser.UserData.Profile3", &shortcuts, &apps), None);
+    }
+    #[test]
+    fn a_launcher_and_its_windows_share_one_button() {
+        let exe = r"C:\Apps\ExampleChat\ExampleChat.exe";
+        let pins = s(&["Chat", "Other"]);
+        let mut launchers = std::collections::BTreeMap::from([("Chat".into(), exe.to_lowercase())]);
+        let apps = [("Chat", r"C:\Apps\ExampleChat\ExampleChatLauncher.exe")];
+        let owner = launcher_pin("", exe, &pins, &launchers, &apps).unwrap_or(exe);
+        let tasks = arrange(&mut vec![], &pins, &[(1, owner.into()), (2, owner.into())], &[]);
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].id, "Chat");
+        assert_eq!(tasks[0].windows, [1, 2]);
+        assert_eq!(launcher_pin("Profile.2", exe, &pins, &launchers, &apps), None);
+        assert_eq!(launcher_pin("", r"C:\Apps\ExampleChat\Other.exe", &pins, &launchers, &apps), None);
+        assert_eq!(launcher_pin("", r"C:\New\ExampleChat.exe", &pins, &launchers, &apps), None);
+        assert_eq!(launcher_pin("", exe, &s(&["Chat", exe]), &launchers, &apps), None);
+        assert_eq!(launcher_pin("", exe, &[], &launchers, &apps), None);
+        assert_eq!(launcher_pin("", exe, &pins, &launchers, &[("Shared", exe)]), None);
+        launchers.insert("Other".into(), exe.into());
+        assert_eq!(launcher_pin("", exe, &pins, &launchers, &apps), None, "two possible launchers");
     }
     #[test]
     fn windows_go_to_the_shortcut_their_app_is_pinned_as() {
