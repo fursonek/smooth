@@ -3,7 +3,17 @@
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
-![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/UI-1.png" width="49%" alt="Smooth user interface screenshot 1">
+  <img src="docs/images/UI-2.png" width="49%" alt="Smooth user interface screenshot 2">
+</p>
+
+<p align="center">
+  <img src="docs/images/Settings-1.png" width="49%" alt="Smooth settings screenshot 1">
+  <img src="docs/images/Settings-2.png" width="49%" alt="Smooth settings screenshot 2">
+</p>
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
