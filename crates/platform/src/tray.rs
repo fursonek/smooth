@@ -205,13 +205,18 @@ const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
-/// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, alive: impl Fn(isize) -> bool, removed: impl FnOnce(Icon)) -> Option<bool> {
+/// Which icon a request is about.
+fn find(list: &[Icon], r: &Request) -> Option<usize> {
     let guid = r.named();
     // A program may have an icon named by GUID and one by number, with the same number in both. Only when a change fits none
     // of them is it for the one whose GUID was left out this time.
     let same = |i: &Icon| guid == 0 && r.what != ADD && (i.hwnd, i.uid) == (r.hwnd, r.uid);
-    let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same));
+    list.iter().position(|i| i.matches(guid, r.hwnd, r.uid)).or_else(|| list.iter().position(same))
+}
+/// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
+fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, alive: impl Fn(isize) -> bool, removed: impl FnOnce(Icon)) -> Option<bool> {
+    let guid = r.named();
+    let at = find(list, r);
     match r.what {
         DELETE => at.map(|i| {
             removed(list.remove(i));
@@ -263,6 +268,17 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
         }
         _ => Some(false),
     }
+}
+
+thread_local!(static ASKING: Cell<bool> = const { Cell::new(false) });
+/// Does Explorer have this icon? Windows puts the question to whoever is in front. If that is us, it is passed on.
+fn at_explorer(i: &Icon) -> bool {
+    let guid = unsafe { std::mem::transmute::<[u8; 16], GUID>(i.guid.to_le_bytes()) };
+    let icon = NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: hwnd(i.hwnd), uID: i.uid, guidItem: guid };
+    ASKING.set(true);
+    let place = unsafe { Shell_NotifyIconGetRect(&icon) };
+    ASKING.set(false);
+    place.is_ok()
 }
 
 fn remember_icon(retired: &mut Vec<Icon>, icon: &Icon) {
@@ -436,12 +452,56 @@ struct Host {
     post: Post<Event>,
     restart: Restart,
     asked: Asked,
+    /// What took an icon away that is still in the list.
+    leaving: Vec<Request>,
     /// The last picture of icons that were removed, in case they come back without one.
     retired: Vec<Icon>,
     /// How many of `CALLS` are over.
     calls: usize,
 }
 impl Host {
+    fn new(post: Post<Event>) -> Self {
+        Self { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), leaving: vec![], retired: vec![], calls: 0 }
+    }
+    fn apply(&mut self, r: &Request) -> Option<bool> {
+        let image = |i| image::from_hicon(HICON(i as _));
+        apply(&mut self.icons, r, image, crate::wins::exists, |i| {
+            remember_icon(&mut self.retired, &i);
+            self.restart.remember(&i, window_pid);
+        })
+    }
+    /// Programs often take their icon away only to add it again at once, and if Explorer is in front by then, we never hear of
+    /// it. So an icon stays until Explorer has none either. Returns as `apply` does, and whether the icon is one of those.
+    fn hear(&mut self, r: &Request) -> (Option<bool>, bool) {
+        let at = find(&self.icons, r);
+        let mut away = self.leaving.iter().position(|l| at.is_some() && find(&self.icons, l) == at);
+        if r.what == DELETE && at.is_some() {
+            if away.is_none() {
+                self.leaving.push(r.clone());
+            }
+            return (Some(false), away.is_some());
+        }
+        if r.what == ADD {
+            if let Some(n) = away.take() {
+                let delete = self.leaving.remove(n);
+                self.apply(&delete);
+            }
+        }
+        (self.apply(r), away.is_some())
+    }
+    /// What Explorer said about the icons that were taken away. Returns whether any is gone.
+    fn leave(&mut self, answers: Vec<(Request, bool)>) -> bool {
+        let before = self.icons.len();
+        for (r, there) in answers {
+            // It may have been added again while we asked.
+            let Some(n) = self.leaving.iter().position(|l| *l == r) else { continue };
+            self.leaving.remove(n);
+            if !there {
+                self.apply(&r);
+            }
+        }
+        before != self.icons.len()
+    }
     /// The windows to be asked for their icon once more.
     fn missing(&mut self) -> Vec<isize> {
         let explorer = explorer().map_or(0, crate::wins::pid);
@@ -709,6 +769,8 @@ const CALL: usize = 2;
 const CALLS: [u32; 3] = [3, 12, 40];
 /// Somebody looks at the icons, and one may be missing.
 const LOOK: usize = 3;
+/// Some icons were taken away. By now they are added again, if that is what their programs are up to.
+const LEAVE: usize = 4;
 
 /// Windows that may have an icon. Many programs keep it in one that only takes messages, which no broadcast reaches.
 fn owners() -> Vec<isize> {
@@ -740,7 +802,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
                     let look = |i: &Mutex<Option<Located>>| i.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i));
-                    if let Some(at) = look(&HOVERED).or_else(|| look(&CLICKED)) {
+                    if let Some(at) = look(&HOVERED).or_else(|| look(&CLICKED)).filter(|_| !ASKING.get()) {
                         return LRESULT(at);
                     }
                 }
@@ -756,15 +818,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut fallback = None;
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    let Host { icons, post, restart, retired, asked, .. } = host;
+                    let (result, away) = host.hear(&r);
+                    if r.what == DELETE && !host.leaving.is_empty() {
+                        SetTimer(Some(h), LEAVE, 400, None);
+                    }
+                    let Host { icons, post, retired, asked, .. } = host;
                     let image = |i| image::from_hicon(HICON(i as _));
-                    let result = apply(&mut *icons, &r, image, crate::wins::exists, |i| {
-                        remember_icon(retired, &i);
-                        restart.remember(&i, window_pid);
-                    });
                     match result {
                         Some(mut changed) => {
-                            ok = LRESULT(1);
+                            // Of an icon that it took away, a program hears what Explorer says.
+                            if !away {
+                                ok = LRESULT(1);
+                            }
                             if r.what <= MODIFY {
                                 let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
                                 let key = pin_key(&r, by_guid);
@@ -832,6 +897,23 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     Some(host.missing())
                 });
                 call(ask.unwrap_or_default());
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == LEAVE => {
+                let _ = KillTimer(Some(h), LEAVE);
+                let leaving: Vec<_> = HOST.with_borrow(|host| {
+                    let Some(host) = host else { return vec![] };
+                    host.leaving.iter().map(|r| (r.clone(), find(&host.icons, r).map(|i| host.icons[i].clone()))).collect()
+                });
+                // Not while the host is borrowed, as the question comes through this window.
+                let answers = leaving.into_iter().map(|(r, icon)| (r, icon.is_some_and(|i| at_explorer(&i)))).collect();
+                let left = HOST.with_borrow_mut(|host| {
+                    let host = host.as_mut()?;
+                    host.leave(answers).then(|| (host.post.clone(), host.icons.clone()))
+                });
+                if let Some((p, i)) = left {
+                    p(Event::Icons(i));
+                }
                 LRESULT(0)
             }
             WM_TIMER if w.0 == LOOK => {
@@ -909,7 +991,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), retired: vec![], calls: 0 }));
+        HOST.set(Some(Host::new(post)));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1155,6 +1237,29 @@ mod tests {
         assert_eq!((l[0].version, go(&mut l, version)), (4, Some(false)));
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
+    }
+    /// Taken away to be added again, which can go to Explorer without our hearing of it.
+    #[test]
+    fn an_icon_stays_while_explorer_has_it() {
+        let ask = |what, tip| parse(&wire(what, 7, NIF_TIP.0, tip)).unwrap();
+        let mut host = Host::new(Arc::new(|_| {}));
+        let tips = |host: &Host| host.icons.iter().map(|i| i.tip.clone()).collect::<Vec<_>>();
+        assert_eq!(host.hear(&ask(DELETE, "")), (None, false), "there is none yet");
+        host.hear(&ask(ADD, "one"));
+        assert_eq!(host.hear(&ask(DELETE, "")), (Some(false), false), "nothing to draw");
+        assert!(!host.leave(vec![(ask(DELETE, ""), true)]));
+        assert_eq!((tips(&host), host.leaving.len()), (vec!["one".to_string()], 0), "Explorer has it");
+
+        host.hear(&ask(DELETE, ""));
+        assert_eq!(host.hear(&ask(MODIFY, "two")), (Some(true), true), "Explorer tells its program whether there is one");
+        assert!(host.leave(vec![(ask(DELETE, ""), false)]));
+        assert!(host.icons.is_empty(), "it is gone there as well");
+
+        host.hear(&ask(ADD, "three"));
+        host.hear(&ask(DELETE, ""));
+        assert_eq!(host.hear(&ask(ADD, "four")), (Some(true), false));
+        assert!(!host.leave(vec![(ask(DELETE, ""), false)]), "added again while we asked");
+        assert_eq!(tips(&host), ["four"]);
     }
     /// Its program was there before us, and only ever changes it.
     #[test]
