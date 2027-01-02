@@ -531,6 +531,23 @@ pub fn weekday_alone(w: usize) -> &'static str {
 pub fn month(m: u8) -> &'static str {
     name(|c| &c.months_nominative, (m.max(1) as usize - 1) % 12)
 }
+/// The month by itself, or as it is next to the day.
+pub fn month_named(m: u8, dated: bool) -> &'static str {
+    if dated {
+        name(|c| &c.months, (m.max(1) as usize - 1) % 12)
+    } else {
+        month(m)
+    }
+}
+/// Its first three letters, in writing where that makes sense. Elsewhere it is short enough, or has no such form.
+pub fn month_short(m: u8, dated: bool) -> String {
+    let all = month_named(m, dated);
+    if all.chars().all(|c| c.is_alphabetic() && (c as u32) < 0x530) {
+        all.chars().take(3).collect()
+    } else {
+        all.into()
+    }
+}
 /// `December 2026`.
 pub fn month_year(d: crate::date::Date) -> String {
     month_and_year(month(d.m), &d.y.to_string())

@@ -176,6 +176,9 @@ pub enum Field {
     /// A file or address with limits.
     Limits,
     Name,
+    /// How the bar writes the date and the time.
+    DateFormat,
+    TimeFormat,
     /// What the pill says at rest.
     Words,
     /// The address of a search engine of one's own.
@@ -196,6 +199,9 @@ pub enum Slide {
     Tint,
     Shadows,
     Corners,
+    /// Of the islands alone.
+    BarCorners,
+    Length,
     IconSize,
     Growth,
     Recent,
@@ -621,6 +627,8 @@ pub struct State {
     pub user_picture: Option<String>,
 
     pub apps: Vec<os::apps::App>,
+    /// What each of them is for, in the same order.
+    pub kinds: Vec<smooth_core::kinds::Kind>,
     pub wins: Vec<os::wins::Win>,
     /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
     pub away: Vec<isize>,
@@ -857,6 +865,7 @@ impl State {
             fonts: vec![],
             user_picture: None,
             apps: vec![],
+            kinds: vec![],
             wins: vec![],
             away: vec![],
             owner: Default::default(),
@@ -1039,7 +1048,9 @@ impl State {
     }
     /// The time at `secs` as the bar shows it.
     pub fn bar_clock(&self, secs: i64) -> String {
-        if self.cfg.status.seconds {
+        if let Some(p) = self.cfg.status.time_pattern() {
+            smooth_core::date::pattern(secs, p)
+        } else if self.cfg.status.seconds {
             smooth_core::date::clock_seconds(secs, self.h24())
         } else {
             self.clock(smooth_core::date::minutes(secs))
@@ -1078,6 +1089,7 @@ impl State {
             DateShows::Day => format!("{d} {}", self.day_number(day)),
             DateShows::Windows => short(),
             DateShows::Full => format!("{d} {}", short()),
+            DateShows::Own => smooth_core::date::pattern(self.now, self.cfg.status.date_pattern()),
             DateShows::Off => String::new(),
         }
     }

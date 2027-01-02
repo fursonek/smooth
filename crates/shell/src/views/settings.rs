@@ -288,10 +288,10 @@ pub fn calendar_name(of: Calendar) -> &'static str {
 
 /// A way to show the date is called what it looks like today.
 pub fn date_name(st: &State, d: DateShows) -> String {
-    if d == DateShows::Off {
-        tr("Off").into()
-    } else {
-        st.bar_date(d)
+    match d {
+        DateShows::Off => tr("Off").into(),
+        DateShows::Own => tr("Your own format").into(),
+        d => st.bar_date(d),
     }
 }
 
@@ -329,6 +329,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Folder => tr("Folder"),
     }
 }
 
@@ -361,6 +362,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.style",
             "look.speed",
             "look.marquee",
+            "look.liquid",
             "look.saving",
             "look.album_colour",
         ],
@@ -376,6 +378,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.on_alert",
             "bar.reserve_space",
             "bar.distance",
+            "bar.corners",
+            "bar.length",
             "bar.backing",
             "bar.locked",
             "bar.scrolling",
@@ -384,6 +388,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.folder",
             "bar.meters",
             "bar.disk",
             "bar.drive",
@@ -395,6 +400,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.tray_arrow",
             "status.seconds",
             "status.date",
+            "status.date_format",
+            "status.time_format",
             "status.two_lines",
             "status.calendar",
             "status.hidden",
@@ -484,7 +491,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
-        Page::About => &["general.updates"],
+        Page::About => &["general.updates", "general.auto_update"],
     }
 }
 /// What starts over with a page and what that is called. With About it is everything that is on a page.
@@ -590,6 +597,9 @@ fn look(l: &mut List) {
             let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
             l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
         }
+        if cfg.look.glass != Glass::Solid && st.look.transparency {
+            l.toggle(tr("Liquid glass"), tr("The edge catches the light, and more of what is behind shines through"), cfg.look.liquid, |c| c.look.liquid ^= true);
+        }
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
     l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
@@ -673,6 +683,13 @@ fn bar(l: &mut List) {
     l.section(tr("Position"));
     l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
     l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
+    let corners = cfg.bar.corners.unwrap_or(cfg.look.corners);
+    l.amount(tr("Round corners of the bar"), &percent(corners), corners / 100.0, Slide::BarCorners);
+    if cfg.bar.corners.is_some() {
+        l.button(tr("Round corners of the bar"), "", tr("Reset"), Act::Set(Rc::new(|c| c.bar.corners = None)));
+    }
+    l.amount(tr("Length of the bar"), &percent(cfg.bar.length), (cfg.bar.length - Bar::LENGTH_MIN) / (100.0 - Bar::LENGTH_MIN), Slide::Length);
+    l.note(tr("Shows when islands are at the ends of the bar or a strip of glass is behind it."));
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     if cfg.bar.all_screens {
         l.pick(
@@ -735,6 +752,7 @@ fn islands(l: &mut List) {
     if !cfg.bar.locked {
         l.note(tr("Drag islands along the bar to arrange them."));
     }
+    l.note(tr("What is in the folder is one click away, behind a single button on the bar."));
     let ends = match cfg.bar.edge.upright() {
         true => [tr("Top"), tr("Bottom")],
         // Where one reads from right to left, the first group is on the right.
@@ -743,17 +761,25 @@ fn islands(l: &mut List) {
     };
     for i in Island::ALL.iter().copied() {
         let now = cfg.bar.zone(i);
+        // An empty folder is not there.
+        if i == Island::Folder && cfg.bar.folder.is_empty() {
+            continue;
+        }
+        let away = cfg.bar.folder.contains(&i);
         let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
-        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
-        let places: Vec<_> = places
+        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && !matches!(i, Island::Tray | Island::Folder));
+        let mut places: Vec<_> = places
             .map(|(name, z)| {
-                (*name, now == *z, {
+                (*name, now == *z && !away, {
                     let z = *z;
                     Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
                 })
             })
             .collect();
+        if i.folds() {
+            places.push((tr("Folder"), away, Rc::new(move |c: &mut Config| c.bar.fold(i))));
+        }
         match i {
             Island::Tray if !cfg.bar.has_tray() => {}
             _ => {
@@ -761,7 +787,7 @@ fn islands(l: &mut List) {
                 l.pick(island_name(i), sub, &places)
             }
         }
-        if i == Island::Disk && now.is_some() {
+        if i == Island::Disk && cfg.bar.has(i) {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             // Known since the island measures them.
             if st.stats.disks.len() > 1 {
@@ -774,7 +800,7 @@ fn islands(l: &mut List) {
                 l.select(tr("Drive"), "", &name, widest, Menu::Drive);
             }
         }
-        if i == Island::Network && now.is_some() {
+        if i == Island::Network && cfg.bar.has(i) {
             // Its name is known from the menu, and before that from measuring it.
             let id = &cfg.bar.adapter;
             let name = match st.adapters.iter().find(|a| a.id == *id) {
@@ -788,7 +814,7 @@ fn islands(l: &mut List) {
             let bytes = format!("{}{}", tr("MB"), tr("/s"));
             l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
         }
-        if i == Island::Gpu && now.is_some() {
+        if i == Island::Gpu && cfg.bar.has(i) {
             let (cards, card) = (st.cards(), cfg.bar.card.as_str());
             if cards.len() > 1 || !card.is_empty() {
                 let name = match card {
@@ -808,7 +834,7 @@ fn islands(l: &mut List) {
                 picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
             );
         }
-        if i == Island::Desktops && now.is_some() {
+        if i == Island::Desktops && cfg.bar.has(i) {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
@@ -833,10 +859,16 @@ fn islands(l: &mut List) {
     let clock = cfg.status.shows(Symbol::Clock);
     symbol(l, tr("Clock"), Symbol::Clock);
     if clock {
+        l.field(tr("Time format"), tr("Like HH:mm:ss or tt h:mm; empty is as in Windows"), Field::TimeFormat, &st.clock(minutes(st.now)));
+    }
+    if clock && cfg.status.time_pattern().is_none() {
         l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
     }
     let widest = DateShows::ALL.iter().map(|d| l.ui.p.measure(&date_name(st, *d), 13.0, 600)).fold(0.0, f32::max);
     l.select(tr("Date"), "", &date_name(st, cfg.status.date), widest, Menu::Date);
+    if cfg.status.date == DateShows::Own {
+        l.field(tr("Date format"), tr("Made of yyyy, M, MMMM, d and dddd; words go between single quotes"), Field::DateFormat, Status::DATE);
+    }
     if clock && cfg.status.date != DateShows::Off {
         l.toggle(tr("Date below the time"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
     }
@@ -1091,7 +1123,7 @@ fn search(l: &mut List) {
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
     if cfg.search.all_apps {
-        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Categories") => AppsAs::Kinds, tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
         if cfg.search.apps_as == AppsAs::List {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
         }
@@ -1300,7 +1332,7 @@ fn ai(l: &mut List) {
         l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
     }
     l.toggle(tr("Accounts of one service together"), tr("In short lines, for those who have many"), cfg.ai.grouped, |c| c.ai.grouped ^= true);
-    let on = cfg.bar.zone(Island::Ai).is_some();
+    let on = cfg.bar.has(Island::Ai);
     let sub = l.room(Island::Ai);
     l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Ai, (!on).then_some(Zone::Middle)))));
     l.section(tr("Notifications"));
@@ -1386,7 +1418,10 @@ fn about(l: &mut List) {
         (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }
-    l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+    l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day"), cfg.general.updates, |c| c.general.updates ^= true);
+    if cfg.general.updates {
+        l.toggle(tr("Install them by itself"), tr("While nothing is open and no game is running"), cfg.general.auto_update, |c| c.general.auto_update ^= true);
+    }
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
@@ -1476,7 +1511,10 @@ mod tests {
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();
         all.sort();
         assert!(all.windows(2).all(|w| w[0] != w[1]), "twice: {all:?}");
-        let first = serde_json::to_value(Config::default()).unwrap();
+        let mut first = Config::default();
+        // Only written down once it is chosen.
+        first.bar.corners = Some(50.0);
+        let first = serde_json::to_value(first).unwrap();
         for (section, keys) in first.as_object().unwrap() {
             for key in keys.as_object().unwrap().keys() {
                 let name = format!("{section}.{key}");

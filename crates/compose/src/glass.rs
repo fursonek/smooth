@@ -45,6 +45,8 @@ pub struct GlassStyle {
     shadow_reach: f32,
     /// How far it falls, and which way.
     shadow_drop: (f32, f32),
+    /// Whether the edge is thick and catches the light, as that of a drop, and the scale of the interface.
+    liquid: Option<f32>,
 }
 
 impl GlassStyle {
@@ -65,7 +67,12 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop), liquid: None })
+    }
+    /// Glass like a drop of water. Plain colours have nothing behind them that could shine through, and stay as they are.
+    pub fn liquid(mut self, on: bool, scale: f32) -> GlassStyle {
+        self.liquid = (on && !matches!(self.backdrop, Backdrop::Solid)).then_some(scale);
+        self
     }
 }
 
@@ -106,6 +113,9 @@ pub struct Glass {
     veil: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
+    /// Light that falls on it from above, and light that runs around in its edge.
+    sheen: SpriteVisual,
+    bevel: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -121,13 +131,17 @@ pub struct Glass {
     frost: RefCell<Option<SpriteVisual>>,
 }
 
+/// The light in the edge of liquid glass, from the rim inwards: how far in a line is, how wide, and how strong. Each is wider and
+/// weaker than the one before, which looks like a round edge.
+const BEVEL: [(f32, f32, f32); 4] = [(1.4, 1.2, 0.5), (2.8, 1.8, 0.24), (4.8, 2.6, 0.11), (7.6, 3.4, 0.045)];
+
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
 impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
-        for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
+        for n in NAMES.iter().chain(&[h!("ax"), h!("ay"), h!("k")]) {
             props.InsertScalar(n, 0.0)?;
         }
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
@@ -159,6 +173,22 @@ impl Glass {
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
         }
+        let sheen = c.CreateSpriteVisual()?;
+        sheen.StartAnimation(h!("Offset"), &pos3)?;
+        sheen.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, Min(g.h * 0.55, 30 * g.k))"))?)?;
+        let bevel = c.CreateShapeVisual()?;
+        bevel.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        for (d, ..) in BEVEL {
+            let line = c.CreateRoundedRectangleGeometry()?;
+            let at = |e: String| expr(&HSTRING::from(e));
+            line.StartAnimation(h!("Offset"), &at(format!("Vector2(g.px - g.w * g.ax + {d} * g.k, g.py - g.h * g.ay + {d} * g.k)"))?)?;
+            line.StartAnimation(h!("Size"), &at(format!("Vector2(Max(g.w - 2 * {d} * g.k, 0), Max(g.h - 2 * {d} * g.k, 0))"))?)?;
+            let r = format!("Max(Min(g.r, Min(g.w, g.h) / 2) - {d} * g.k, 0)");
+            line.StartAnimation(h!("CornerRadius"), &at(format!("Vector2({r}, {r})"))?)?;
+            bevel.Shapes()?.Append(&c.CreateSpriteShapeWithGeometry(&line)?)?;
+        }
+        body.Children()?.InsertAtTop(&sheen)?;
+        body.Children()?.InsertAtTop(&bevel)?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -188,6 +218,8 @@ impl Glass {
             veil,
             shadow,
             rim,
+            sheen,
+            bevel,
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
@@ -225,7 +257,15 @@ impl Glass {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
                     // Raw blur washes colours out; put some life back.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let fx = Effect::saturation(
+                        src.cast::<IGraphicsEffectSource>()?,
+                        match (p.dark, s.liquid.is_some()) {
+                            (true, false) => 1.55,
+                            (false, false) => 1.35,
+                            (true, true) => 1.85,
+                            (false, true) => 1.65,
+                        },
+                    );
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;
@@ -257,11 +297,15 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
+        let liquid = s.liquid.filter(|_| p.edge.is_none());
+        self.shine(p, liquid)?;
+        // Not much clearer, or words would be hard to read on what shines through.
+        let clear = |c: Color| c.alpha(c.a * if liquid.is_some() { 0.9 } else { 1.0 });
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(clear(p.tint.0)))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(clear(p.tint.1)))?)?;
         self.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
@@ -280,9 +324,39 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    /// The light on liquid glass, at this scale, or none. It falls from the upper left and comes out again at the lower right.
+    fn shine(&self, p: &Palette, scale: Option<f32>) -> Result<()> {
+        let c = &self.gfx.compositor;
+        self.sheen.SetIsVisible(scale.is_some())?;
+        self.bevel.SetIsVisible(scale.is_some())?;
+        let Some(k) = scale else { return Ok(()) };
+        self.props.InsertScalar(h!("k"), k)?;
+        let white = |a: f32| ui_color(Color { r: 1.0, g: 1.0, b: 1.0, a });
+        let light = |to: Vector2, stops: &[(f32, f32)]| -> Result<CompositionLinearGradientBrush> {
+            let b = c.CreateLinearGradientBrush()?;
+            b.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            b.SetEndPoint(to)?;
+            for (at, a) in stops {
+                b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, white(*a))?)?;
+            }
+            Ok(b)
+        };
+        // White on a light ground has to be stronger to be seen.
+        let strong = if p.dark { 1.0 } else { 1.7 };
+        self.sheen.SetBrush(&light(Vector2 { X: 0.0, Y: 1.0 }, &[(0.0, 0.10 * strong), (0.4, 0.035 * strong), (1.0, 0.0)])?)?;
+        for (i, (_, width, a)) in BEVEL.into_iter().enumerate() {
+            let line = self.bevel.Shapes()?.GetAt(i as u32)?.cast::<CompositionSpriteShape>()?;
+            let a = a * strong;
+            line.SetStrokeBrush(&light(Vector2 { X: 1.0, Y: 1.0 }, &[(0.0, a), (0.35, a * 0.35), (0.6, a * 0.2), (1.0, a * 0.8)])?)?;
+            line.SetStrokeThickness(width * k)?;
+        }
+        Ok(())
+    }
+
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
+        self.bevel.SetSize(s)?;
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
     }
 
@@ -383,7 +457,7 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        let parts: [Visual; 6] = [self.sheen.cast()?, self.bevel.cast()?, self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
     }
     /// It ends where windows begin, so it throws no shadow on them.

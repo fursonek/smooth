@@ -120,6 +120,67 @@ fn time(minutes: i64, h24: bool, seconds: String) -> String {
     }
 }
 
+/// The most signs a pattern has.
+pub const LONGEST: usize = 48;
+/// The pieces of a pattern: the same letter so many times, or words as they are, between quotes or not.
+enum Piece<'a> {
+    Sign(char, usize),
+    Words(&'a str),
+}
+fn pieces(pattern: &str) -> Vec<Piece<'_>> {
+    let (mut out, mut rest) = (vec![], pattern);
+    while let Some(c) = rest.chars().next() {
+        let end = if "yMdHhmst".contains(c) {
+            let end = rest.find(|x| x != c).unwrap_or(rest.len());
+            out.push(Piece::Sign(c, end));
+            end
+        } else if c == '\'' {
+            // Without an end it is a sign like any other, as in `o'clock`.
+            let end = rest[1..].find('\'').map_or(1, |n| n + 2);
+            out.push(Piece::Words(if end > 2 { &rest[1..end - 1] } else { "'" }));
+            end
+        } else {
+            out.push(Piece::Words(&rest[..c.len_utf8()]));
+            c.len_utf8()
+        };
+        rest = &rest[end..];
+    }
+    out
+}
+pub fn has_seconds(pattern: &str) -> bool {
+    pieces(pattern).iter().any(|p| matches!(p, Piece::Sign('s', _)))
+}
+/// A moment in a pattern like those of Windows: `yyyy` `yy` `M` `MM` `MMM` `MMMM` `d` `dd` `ddd` `dddd` `H` `HH` `h` `hh` `m`
+/// `mm` `s` `ss` `tt`. Words that have such letters go between single quotes, and two of those are one.
+pub fn pattern(secs: i64, pattern: &str) -> String {
+    use crate::i18n::{half_day, month_named, month_short, weekday, weekday_short};
+    let (day, s) = (Date::of(secs), secs.rem_euclid(DAY));
+    let (h, half) = (s / 3600, if s / 3600 % 12 == 0 { 12 } else { s / 3600 % 12 });
+    let digits = |v: i64, n: usize| if n == 1 { v.to_string() } else { format!("{v:02}") };
+    let (pieces, mut out) = (pieces(pattern), String::new());
+    // Next to a day many languages have another form of the month.
+    let dated = pieces.iter().any(|p| matches!(p, Piece::Sign('d', 1 | 2)));
+    for p in pieces {
+        match p {
+            Piece::Words(w) => out += w,
+            Piece::Sign('y', 1 | 2) => out += &format!("{:02}", day.y.rem_euclid(100)),
+            Piece::Sign('y', _) => out += &format!("{:04}", day.y),
+            Piece::Sign('M', n @ (1 | 2)) => out += &digits(day.m as i64, n),
+            Piece::Sign('M', 3) => out += &month_short(day.m, dated),
+            Piece::Sign('M', _) => out += month_named(day.m, dated),
+            Piece::Sign('d', n @ (1 | 2)) => out += &digits(day.d as i64, n),
+            Piece::Sign('d', 3) => out += weekday_short(day.weekday()),
+            Piece::Sign('d', _) => out += weekday(day.weekday()),
+            Piece::Sign('H', n) => out += &digits(h, n),
+            Piece::Sign('h', n) => out += &digits(half, n),
+            Piece::Sign('m', n) => out += &digits(s / 60 % 60, n),
+            Piece::Sign('s', n) => out += &digits(s % 60, n),
+            Piece::Sign(..) => out += half_day(h >= 12).replace("{}", "").trim(),
+        }
+    }
+    out
+}
+
 /// `1:05`, `1:02:03`.
 pub fn countdown(secs: i64) -> String {
     let s = secs.max(0);
@@ -165,6 +226,25 @@ pub fn exact(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pattern_of_ones_own() {
+        let _g = crate::i18n::alone();
+        let at = Date::new(2026, 3, 5).at(15 * 60 + 7) + 9;
+        let of = |p| pattern(at, p);
+        assert_eq!(of("yyyy/MM/dd ddd"), "2026/03/05 Thu");
+        assert_eq!(of("d.M.yy dddd"), "5.3.26 Thursday");
+        assert_eq!(of("MMM d, MMMM"), "Mar 5, March");
+        assert_eq!([of("HH:mm:ss"), of("H:m:s"), of("hh:mm tt"), of("h tt")], ["15:07:09", "15:7:9", "03:07 PM", "3 PM"]);
+        assert_eq!(pattern(Date::new(2026, 3, 5).at(0), "h:mm tt"), "12:00 AM");
+        // Words stay what they are, also in other writing, and a quote that is never closed is one.
+        assert_eq!(of("yyyy年M月d日"), "2026年3月5日");
+        assert_eq!(of("'day' d ''"), "day 5 '");
+        assert_eq!([of("d'"), of(""), of("·")], ["5'", "", "·"]);
+        assert!(has_seconds("HH:mm:ss") && !has_seconds("HH:mm") && !has_seconds("'s'"));
+        crate::i18n::set_language("zh-tw");
+        assert_eq!(of("M/d dddd"), format!("3/5 {}", crate::i18n::weekday(3)));
+        assert!(!of("tt").is_empty() && !of("MMM MMMM").contains("Mar"));
+    }
     #[test]
     fn a_reminder_comes_once_and_not_too_late() {
         let (start, ten) = (36_000, 600);

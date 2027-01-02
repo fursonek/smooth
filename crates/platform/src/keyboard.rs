@@ -1,7 +1,7 @@
 //! The languages of the keyboard: which there are, which one the window in front is typed into with, and changing it.
 use crate::util::{hwnd, text};
 use crate::Post;
-use smooth_core::keyboard::{label, next, sign, writes_two_ways, Layout};
+use smooth_core::keyboard::{label, next, sign, sign_of_both, writes_both, writes_two_ways, Layout};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
@@ -22,6 +22,8 @@ pub struct Now {
     pub id: isize,
     /// What an input method is writing.
     pub sign: Option<&'static str>,
+    /// That one writes Chinese and English at once.
+    pub both: bool,
     /// The window cannot be told what to type with. That is so with programs that run as administrator.
     pub refused: bool,
 }
@@ -97,6 +99,29 @@ fn list(ids: &[isize]) -> Vec<Layout> {
     }
     label(&mut all);
     all
+}
+
+/// What the input method of a language is called, under all the names it has given to Windows. The layouts of today are all
+/// one and the same number for it, and the method is written down elsewhere.
+fn method(id: isize) -> Vec<String> {
+    const CTF: &str = r"Software\Microsoft\CTF";
+    // Input methods for the keyboard, among all kinds of them.
+    const KEYS: &str = "{34745C63-B2F0-4784-8B67-5E12C8701A31}";
+    const NONE: &str = "{00000000-0000-0000-0000-000000000000}";
+    if id as u32 >> 28 == 0xE {
+        return keyboard(id).into_iter().collect();
+    }
+    let language = format!("0x{:08x}", id as u32 & 0xFFFF);
+    // The one in use, or else the first in the list of the user.
+    let used = [(format!(r"{CTF}\Assemblies\{language}\{KEYS}"), "Default"), (format!(r"{CTF}\SortOrder\AssemblyItem\{language}\{KEYS}\00000000"), "CLSID")];
+    let found = used.iter().find_map(|(path, class)| {
+        let get = |name| crate::util::reg_text(HKEY_CURRENT_USER, path, name).filter(|v| !v.is_empty() && v != NONE);
+        Some((get(class)?, get("Profile")?))
+    });
+    let Some((class, profile)) = found else { return vec![] };
+    let path = format!(r"{CTF}\TIP\{class}\LanguageProfile\{language}\{profile}");
+    let names = ["Description", "Display Description", "IconFile"].into_iter().filter_map(|n| crate::util::reg_text(HKEY_LOCAL_MACHINE, &path, n));
+    names.chain(crate::util::reg_text(HKEY_LOCAL_MACHINE, &format!(r"Software\Classes\CLSID\{class}"), "")).collect()
 }
 
 /// The part of a window that is typed into, and the thread whose keyboard counts there.
@@ -212,7 +237,11 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                             new.layouts = list(&all);
                         }
                         let mode = if writes_two_ways(k) { mode(part) } else { None };
-                        (new.window, new.id, new.sign) = (window, k, mode.and_then(|(on, bits)| sign(k, on, bits)));
+                        let sign = mode.and_then(|(on, bits)| sign(k, on, bits));
+                        // Only Chinese has such a one, and only what tells its state needs to be told apart.
+                        let both = sign.is_some() && matches!(k as u16 & 0x3FF, 0x04) && method(k).iter().any(|n| writes_both(n));
+                        (new.window, new.id, new.both) = (window, k, both);
+                        new.sign = if both { sign.map(sign_of_both) } else { sign };
                     }
                 }
             }

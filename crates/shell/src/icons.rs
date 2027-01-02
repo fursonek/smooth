@@ -1,6 +1,6 @@
 //! Where pictures come from. A key is an app id, a path, or one of these prefixes.
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, image, vault, wins};
+use smooth_platform::{apps, image, util, vault, wins};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 /// Pixels of an app icon; depends on how fine the screens are.
@@ -47,5 +47,7 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     // Without an icon in the program Windows would only give a blank one.
     let own = window.filter(|_| matches!(ext.as_str(), "exe" | "lnk") && !apps::has_icon(key)).and_then(wins::icon);
     let app = || apps::icon(key, SIZE.load(Relaxed), LIGHT.load(Relaxed));
-    own.or_else(app).or_else(|| apps::sender_icon(key)).or_else(|| window.and_then(wins::icon)).map(round)
+    // Nobody knows an app that only names itself, but its window tells which program it is.
+    let program = || apps::program_icon(&util::process_path(wins::app_pid(window?))?, SIZE.load(Relaxed));
+    own.or_else(app).or_else(|| apps::sender_icon(key)).or_else(|| window.and_then(wins::icon)).or_else(program).map(round)
 }

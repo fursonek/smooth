@@ -247,8 +247,8 @@ pub struct Out {
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
-    /// Text too long for its place: it scrolls by.
-    pub marquee: Option<(Rect, String, TextStyle)>,
+    /// Texts too long for their place: they scroll by.
+    pub marquee: Vec<(Rect, String, TextStyle)>,
     /// A line that changes now and then, as the words of a song do: each gives way to the next.
     pub verse: Option<(Rect, String, TextStyle)>,
     /// What belongs in the middle of the scrolled part.
@@ -543,6 +543,15 @@ impl<'a, 'p> Ui<'a, 'p> {
         match b {
             Some(b) => self.p.image_fit(&b, r, 1.0),
             None => letter(self.p, &self.c, &self.st.app_name(k), r),
+        }
+    }
+    /// A text that scrolls by where it is too long for its place, if the user wants that. Not in the scrolled part of a panel.
+    pub fn scrolls(&mut self, s: &str, r: Rect, size: f32, weight: u16, col: Color) {
+        let st = self.st;
+        if st.cfg.look.marquee && st.moves() && !st.saving() && self.p.measure(s, size, weight) > r.w {
+            self.out.marquee.push((r, s.to_string(), Self::style(size, weight, col, Align::Left)));
+        } else {
+            self.text(s, r, size, weight, col);
         }
     }
     /// The title of a notification, and the website it comes from. A website writes the title itself, but not its address, so
