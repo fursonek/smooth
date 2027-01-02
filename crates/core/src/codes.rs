@@ -137,6 +137,14 @@ const NAMES: &[&str] = &[
     "ยืนยัน",
 ];
 
+/// Whether what stands before a number says it is an amount in rupees: "₹5000", "Rs 5000", "INR 5000".
+fn rupees(before: &[char]) -> bool {
+    let before: String = before.iter().collect();
+    let before = before.trim_end();
+    let word = before.rsplit(|c: char| !c.is_alphabetic() && c != '.').next().unwrap_or("");
+    before.ends_with('₹') || ["rs", "rs.", "inr"].iter().any(|r| word.eq_ignore_ascii_case(r))
+}
+
 /// Something like `2024` is most likely a year. It is a code right after words that say so: "code is 2024", "Kod: 2024".
 fn said_to_be(before: &str, after: &str) -> bool {
     // The start of a date, a time or a number.
@@ -183,7 +191,7 @@ pub fn find(text: &str) -> Option<String> {
             let money = s > 0 && matches!(bytes[s - 1], '$' | '€' | '£' | '#' | '.' | ',' | ':' | '/' | '+' | '@')
                 || i < bytes.len() && matches!(bytes[i], ':' | '/' | '%' | '@')
                 || i + 1 < bytes.len() && matches!(bytes[i], '.' | ',') && bytes[i + 1].is_ascii_digit();
-            let bad = money && !(s > 0 && bytes[s - 1] == ':' && (s < 2 || !bytes[s - 2].is_ascii_digit()));
+            let bad = money && !(s > 0 && bytes[s - 1] == ':' && (s < 2 || !bytes[s - 2].is_ascii_digit())) || rupees(&bytes[..s]);
             toks.push((s, bytes[s..i].iter().collect(), bad));
         } else {
             i += 1;
@@ -393,6 +401,13 @@ mod tests {
             ("7391 is your order code and verification starts now. Enter 482913", "482913"),
         ] {
             assert_eq!(find(text).as_deref(), Some(code), "{text}");
+        }
+    }
+    #[test]
+    fn an_amount_in_rupees_is_no_code() {
+        for amount in ["₹5000", "₹ 5000", "Rs 5000", "INR 5000", "₹125000"] {
+            assert_eq!(find(&format!("OTP for your payment of {amount} is 4821")).as_deref(), Some("4821"), "{amount}");
+            assert_eq!(find(&format!("4821 is the OTP for {amount}")).as_deref(), Some("4821"), "{amount}");
         }
     }
     #[test]
