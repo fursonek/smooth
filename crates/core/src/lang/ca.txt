@@ -542,6 +542,7 @@ Its windows = Les seves finestres
 Titles next to the icons = Títols al costat de les icones
 While there is room for them = Mentre hi hagi lloc
 App icon size = Mida de les icones de les aplicacions
+App icon spacing = Espai entre les icones de les aplicacions
 Icons of the apps = Icones de les aplicacions
 Show names while pointing = Mostra els noms en passar-hi el punter
 Window previews = Previsualitzacions de les finestres

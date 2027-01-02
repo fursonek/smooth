@@ -58,13 +58,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
+    let slot = bar.app_slot();
+    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * slot;
     let owner = grown.map(|(i, _)| i);
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -484,6 +485,31 @@ mod tests {
         st.cfg.bar.left = vec![Island::Apps];
         st.cfg.bar.right = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Status, Island::ShowDesktop];
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+    }
+    #[test]
+    fn extra_app_spacing_is_counted_before_choosing_the_overflow() {
+        let sh = shared();
+        for edge in Edge::ALL.iter().copied() {
+            let (w, h) = edge.turn((1280.0, 900.0));
+            let (mut ctx, mut st) = screen(w, h);
+            spread(&mut st);
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.recycle_bin = true;
+            st.cfg.bar.icon_size = 16.0;
+            st.tasks = (0..80).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+            let mut previous = usize::MAX;
+            for spacing in [Bar::APP_SPACING_MIN, 20.0, Bar::APP_SPACING_MAX] {
+                st.cfg.bar.app_icon_gap = Some(spacing);
+                let all = islands(&st, &sh, &mut ctx, None);
+                let seats: Vec<_> = all.iter().map(|(_, r)| edge.seat((w, h), *r)).collect();
+                assert!(seats.windows(2).all(|p| p[0].end() + GAP <= p[1].at + 0.01));
+                assert!(seats.iter().all(|s| s.at >= MARGIN && s.end() <= 1280.0 - MARGIN));
+                assert!((1..80).contains(&ctx.apps) && ctx.apps <= previous);
+                previous = ctx.apps;
+                let apps = all.iter().find(|i| i.0 == Island::Apps).unwrap().1;
+                assert_eq!(edge.seat((w, h), apps).len, 10.0 + (ctx.apps + 3) as f32 * st.cfg.bar.app_slot(), "includes Start, More apps and Recycle Bin");
+            }
+        }
     }
     #[test]
     fn islands_keep_to_their_ends_on_every_screen() {

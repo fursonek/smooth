@@ -540,6 +540,7 @@ Its windows = Jej okná
 Titles next to the icons = Názvy vedľa ikon
 While there is room for them = Kým je na ne miesto
 App icon size = Veľkosť ikon aplikácií
+App icon spacing = Rozostup ikon aplikácií
 Icons of the apps = Ikony aplikácií
 Show names while pointing = Zobrazovať názvy pod kurzorom
 Window previews = Náhľady okien

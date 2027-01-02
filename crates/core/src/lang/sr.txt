@@ -541,6 +541,7 @@ Its windows = Njeni prozori
 Titles next to the icons = Naslovi pored ikona
 While there is room for them = Dok za njih ima mesta
 App icon size = Veličina ikona aplikacija
+App icon spacing = Razmak ikona aplikacija
 Icons of the apps = Ikone aplikacija
 Show names while pointing = Prikaži imena pri pokazivanju
 Window previews = Pregledi prozora

@@ -414,6 +414,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Apps => &[
             "bar.icon_size",
+            "bar.app_icon_gap",
             "bar.magnify",
             "bar.growth",
             "bar.hop",
@@ -941,6 +942,8 @@ fn apps(l: &mut List) {
     l.section(tr("Icons of the apps"));
     let size = cfg.bar.icon_size;
     l.amount(tr("App icon size"), &format!("{} px", size as u32), (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN), Slide::IconSize);
+    let spacing = (cfg.bar.app_gap() - Bar::APP_SPACING_MIN) / (Bar::APP_SPACING_MAX - Bar::APP_SPACING_MIN);
+    l.amount(tr("App icon spacing"), &format!("{} px", cfg.bar.app_gap() as u32), spacing, Slide::AppSpacing);
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     if cfg.bar.magnify {
         let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
@@ -1444,6 +1447,17 @@ fn short_url(u: &str) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn resetting_app_settings_restores_automatic_spacing() {
+        let c = Config::parse("[bar]\nicon_size = 16\napp_icon_gap = 12");
+        assert_eq!(c.bar.app_slot(), 28.0);
+        for p in [Page::Apps, Page::About] {
+            let restored = c.reset(&reset(p).1);
+            assert_eq!(restored.bar.app_icon_gap, None);
+            assert_eq!(restored.bar.app_slot(), 42.0);
+        }
+    }
+
+    #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
         let stays = [
@@ -1483,10 +1497,10 @@ mod tests {
                 assert!(all.contains(&name.as_str()), "{name} is on no page, see keys_of");
             }
         }
-        // A key that was renamed would not be reset any more.
+        // A key that was renamed would not be reset any more; optional defaults can be null.
         for name in on_pages {
             let (section, key) = name.split_once('.').unwrap();
-            assert!(!first[section][key].is_null(), "{name}");
+            assert!(first.get(section).and_then(|s| s.get(key)).is_some(), "{name}");
         }
     }
 }

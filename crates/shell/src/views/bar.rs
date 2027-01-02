@@ -19,7 +19,6 @@ use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
 pub const BIN: &str = "shell:RecycleBinFolder";
@@ -1019,7 +1018,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
     let all = st.tasks_on(ctx.monitor);
     let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
-    let each = ((ctx.w * 0.42 - all.len() as f32 * SLOT) / n.max(1.0)).min(130.0).floor();
+    let each = ((ctx.w * 0.42 - all.len() as f32 * st.cfg.bar.app_slot()) / n.max(1.0)).min(130.0).floor();
     if each < 44.0 {
         (0.0, 0.0)
     } else {
@@ -1030,14 +1029,15 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
+    let slot = st.cfg.bar.app_slot();
     let title = titles(st, ctx).0;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
     // Without the button there has to be another way to Start, and something else on the island.
     let start = st.cfg.bar.start_button;
     if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
-        f.add(SLOT, |ui, r| {
-            let a = cell(r, edge, 36.0, 32.0);
+        f.add(slot, |ui, r| {
+            let a = cell(r, edge, 36.0_f32.min(slot - 4.0), 32.0);
             let draw = match start {
                 StartButton::Squares => Drawn::Squares,
                 StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
@@ -1052,7 +1052,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
         let title = if t.windows.is_empty() { 0.0 } else { title };
-        f.add(SLOT + title, |ui, all| {
+        f.add(slot + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
             let on = t.windows.contains(&st.active);
@@ -1072,7 +1072,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             }
             let alert = st.alert(t);
             let open = if t.windows.is_empty() || key != t.id { String::new() } else { comma().to_string() + &plural(t.windows.len() as u64, "window", "windows") };
-            let s = ui.spot(cell(all, edge, SLOT + title - 4.0, 34.0), &format!("{name}{open}"), 11.0, act);
+            let s = ui.spot(cell(all, edge, slot + title - 4.0, 34.0), &format!("{name}{open}"), 11.0, act);
             s.alt = menu;
             let progress = st.progress(t);
             let far = progress.map(|p| smooth_core::i18n::percent(p.percent));
@@ -1093,7 +1093,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: key.clone(), r: icon, draw, badge, magnify: true });
             if alert {
-                ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0 * st.cfg.look.corners / 100.0, c.warn.alpha(0.22));
+                ui.p.fill(cell(r, edge, 36.0_f32.min(slot - 4.0), 34.0), 11.0 * st.cfg.look.corners / 100.0, c.warn.alpha(0.22));
             }
             if let Some(p) = progress {
                 // The dot grows along a line below it, or next to it from the bottom up. It comes first, since each goes
@@ -1129,16 +1129,16 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(cell(r, edge, 36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            ui.spot(cell(r, edge, 36.0_f32.min(slot - 4.0), 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
     if st.cfg.bar.recycle_bin {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             ui.p.icon(g::DELETE, r, 18.0, c.dim);
-            let s = ui.spot(cell(r, edge, 38.0, 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
+            let s = ui.spot(cell(r, edge, 38.0_f32.min(slot - 2.0), 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
             s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
         });
@@ -1914,7 +1914,45 @@ mod tests {
         assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
         let wide = size(&st, &sh, ctx, Island::Apps).0;
         st.cfg.bar.recycle_bin = false;
-        assert_eq!(wide - size(&st, &sh, ctx, Island::Apps).0, SLOT);
+        assert_eq!(wide - size(&st, &sh, ctx, Island::Apps).0, Bar::APP_SLOT);
+    }
+
+    #[test]
+    fn app_spacing_changes_the_buttons_but_not_the_icons() {
+        use super::*;
+        use crate::ui::tests::Easel;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let easel = Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.recycle_bin = true;
+        st.cfg.bar.icon_size = 16.0;
+        st.tasks = (0..3).map(|i| smooth_core::tasks::Task { id: format!("app{i}"), pinned: true, ..Default::default() }).collect();
+        let ctx = Ctx { apps: 3, monitor: 0, w: 1920.0, h: 1080.0 };
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            for spacing in [Bar::APP_SPACING_MIN, 20.0, Bar::APP_SPACING_MAX] {
+                st.cfg.bar.app_icon_gap = Some(spacing);
+                let slot = st.cfg.bar.app_slot();
+                let size = size(&st, &sh, ctx, Island::Apps);
+                assert_eq!(edge.turn(size), (10.0 + 5.0 * slot, H));
+                let out = easel.draw(&st, ctx, size, |ui| draw(ui, Island::Apps));
+                let sprite = |key: &str| out.sprites.iter().find(|s| s.key == key).unwrap().r;
+                let hit = |key: &str| out.spots.iter().find(|s| matches!(&s.act, Act::App(id) if id == key)).unwrap().r;
+                let (a, b) = (sprite("app0"), sprite("app1"));
+                assert_eq!((a.w, a.h, b.w, b.h), (16.0, 16.0, 16.0, 16.0));
+                assert_eq!(edge.turn(b.center_point()).0 - edge.turn(a.center_point()).0, slot);
+                assert_eq!(slot - a.w, spacing);
+                let start = out.spots.iter().find(|s| matches!(&s.act, Act::Toggle(What::Start))).unwrap().r;
+                let first = hit("app0");
+                assert!(edge.turn(start.center_point()).0 + edge.turn((start.w, start.h)).0 / 2.0 <= edge.turn(first.center_point()).0 - edge.turn((first.w, first.h)).0 / 2.0);
+                assert_eq!(edge.turn(hit("app0").center_point()).0, edge.turn(a.center_point()).0);
+                assert_eq!(edge.turn((hit("app0").w, hit("app0").h)), (slot - 4.0, 34.0));
+                let overflow = Ctx { apps: 2, ..ctx };
+                let out = easel.draw(&st, overflow, size, |ui| draw(ui, Island::Apps));
+                assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Toggle(What::Widget(Island::Apps)))));
+                assert!(!out.sprites.iter().any(|s| s.key == "app2"));
+            }
+        }
     }
 
     #[test]
@@ -1972,7 +2010,7 @@ mod tests {
         for size in [Bar::ICON_SIZE_MIN, 26.0, Bar::ICON_SIZE_MAX] {
             let big = size * Bar::GROWTH_MAX;
             for edge in Edge::ALL.iter().copied() {
-                let on = edge.turn((SLOT, PILL_H));
+                let on = edge.turn((Bar::APP_SLOT, PILL_H));
                 let slot = rect(0.0, 0.0, on.0, on.1);
                 let (icon, dot) = (place(slot, size, edge), mark(slot, edge, 10.0, 16.0));
                 let (icon, dot) = (edge.seat(on, icon), edge.seat(on, dot));

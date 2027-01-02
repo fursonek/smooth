@@ -534,6 +534,7 @@ Its windows = उसकी विंडो
 Titles next to the icons = आइकन के पास शीर्षक
 While there is room for them = जब तक उनके लिए जगह हो
 App icon size = ऐप आइकन का आकार
+App icon spacing = ऐप आइकन के बीच की दूरी
 Icons of the apps = ऐप आइकन
 Show names while pointing = पॉइंट करने पर नाम दिखाएँ
 Window previews = विंडो के प्रीव्यू

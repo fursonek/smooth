@@ -962,6 +962,7 @@ impl App {
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::AppSpacing => self.set(|c| c.bar.app_icon_gap = Some((Bar::APP_SPACING_MIN + (Bar::APP_SPACING_MAX - Bar::APP_SPACING_MIN) * v).round())),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
