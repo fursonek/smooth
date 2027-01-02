@@ -422,6 +422,23 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
+/// The window of ours that asked for what is started next. Set by the thread of the interface while it still has
+/// the keyboard, because the panel that was clicked goes away before the launch thread runs.
+static ASKER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+pub fn ask_from(window: isize) {
+    ASKER.store(window, std::sync::atomic::Ordering::Release);
+}
+/// The window to ask as. Asked without one of ours, Windows takes it for something in the background, and its
+/// question about an administrator waits minimized on the taskbar that is out of sight. That question comes for
+/// any program that needs it, not only for one started as administrator on purpose.
+fn asker(asked: isize, front: isize, own: impl Fn(isize) -> bool) -> Option<isize> {
+    [asked, front].into_iter().find(|h| *h != 0 && own(*h))
+}
+/// The window to ask as: the one that asked, if it is still ours, else whoever of ours is in front.
+unsafe fn owner() -> Option<HWND> {
+    let front = id(GetForegroundWindow());
+    asker(ASKER.load(std::sync::atomic::Ordering::Acquire), front, |h| crate::wins::pid(hwnd(h)) == GetCurrentProcessId()).map(hwnd)
+}
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     // What we start gets our rights. Those of an administrator are only for what was asked to have them.
@@ -429,10 +446,7 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         return done;
     }
     unsafe {
-        // Asked without a window of ours in front, Windows takes it for something in the background, and its question
-        // waits minimized on the taskbar that is out of sight.
-        let owner = admin.then(|| GetForegroundWindow()).filter(|w| crate::wins::pid(*w) == GetCurrentProcessId());
-        let r = ShellExecuteW(owner, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
+        let r = ShellExecuteW(owner(), if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
 }
@@ -474,7 +488,7 @@ fn ask(shell: &IShellDispatch2, target: &str, args: &str, dir: &str) -> Result<(
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
-    unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+    unsafe { ShellExecuteW(owner(), w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
 /// The full path of a program that comes with Windows. By its name alone Windows would look next to our own file first,
 /// and that may still be in the folder for downloads.
@@ -919,6 +933,15 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_one_that_asked_comes_first_and_must_be_ours() {
+        let ours = |h: isize| h == 7 || h == 9;
+        assert_eq!(super::asker(7, 9, ours), Some(7), "the window that was in front when it was asked for");
+        assert_eq!(super::asker(0, 9, ours), Some(9), "nothing was asked for: whoever is in front now");
+        assert_eq!(super::asker(7, 9, |h| h == 9), Some(9), "ours from before is gone or belongs to another program now");
+        assert_eq!(super::asker(0, 0, ours), None, "nobody of ours has the keyboard");
+        assert_eq!(super::asker(7, 9, |_| false), None, "only windows of this program may ask");
+    }
     #[test]
     fn a_slow_answer_keeps_nobody_waiting() {
         use std::time::Duration;
