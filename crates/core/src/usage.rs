@@ -9,7 +9,7 @@ mod asked;
 mod money;
 mod orca;
 mod saved;
-pub use asked::{claude_report, codex_report, Report};
+pub use asked::{antigravity_report, claude_report, codex_report, Report};
 pub use money::Money;
 pub use orca::orca;
 
@@ -110,6 +110,28 @@ impl Plan {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AntigravityPool {
+    Gemini,
+    ClaudeGpt,
+}
+
+/// Which Antigravity quota pool a plan belongs to, whether it came from `agy`, Orca, or a saved file.
+pub fn antigravity_pool(p: &Plan) -> Option<AntigravityPool> {
+    if p.maker != "Antigravity" {
+        return None;
+    }
+    let id = p.id.to_ascii_lowercase();
+    let name = p.name.to_ascii_lowercase();
+    if id.ends_with(":gemini") || name.contains("gemini") {
+        Some(AntigravityPool::Gemini)
+    } else if id.ends_with(":3p") || name.contains("claude") || name.contains("gpt") {
+        Some(AntigravityPool::ClaudeGpt)
+    } else {
+        None
+    }
+}
+
 /// Where each account is shown. Unless told otherwise, the first account of each of the first three
 /// services is on the bar.
 pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Showing> {
@@ -120,6 +142,12 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Showing> {
             let first = !makers.contains(&p.maker.as_str());
             if first {
                 makers.push(&p.maker);
+            }
+            if let Some(pool) = antigravity_pool(p) {
+                return match pool {
+                    AntigravityPool::Gemini => cfg.antigravity_gemini,
+                    AntigravityPool::ClaudeGpt => cfg.antigravity_claude_gpt,
+                };
             }
             cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Showing::Bar } else { Showing::Panel })
         })
@@ -145,13 +173,14 @@ pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
     out
 }
 
-/// Claude and Codex first, accounts of one service together, and otherwise the way they were found.
+/// Claude, Codex and Antigravity first, accounts of one service together, and otherwise the way they were found.
 pub fn in_order(mut all: Vec<Plan>) -> Vec<Plan> {
     let makers: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
     all.sort_by_key(|p| match p.maker.as_str() {
         "Claude" => 0,
         "Codex" => 1,
-        m => 2 + makers.iter().position(|x| x == m).unwrap_or(0),
+        "Antigravity" => 2,
+        m => 3 + makers.iter().position(|x| x == m).unwrap_or(0),
     });
     all
 }
@@ -692,8 +721,17 @@ mod tests {
     #[test]
     fn accounts_of_one_service_stand_together() {
         let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
-        let all = in_order(vec![p("a", "A"), p("codex", "Codex"), p("b", "B"), p("claude", "Claude"), p("a2", "A"), p("claude:work", "Claude")]);
-        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["claude", "claude:work", "codex", "a", "a2", "b"]);
+        let all = in_order(vec![
+            p("a", "A"),
+            p("antigravity:Gemini Models", "Antigravity"),
+            p("codex", "Codex"),
+            p("b", "B"),
+            p("claude", "Claude"),
+            p("a2", "A"),
+            p("claude:work", "Claude"),
+            p("antigravity:Claude and GPT models", "Antigravity"),
+        ]);
+        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["claude", "claude:work", "codex", "antigravity:Gemini Models", "antigravity:Claude and GPT models", "a", "a2", "b"]);
     }
     #[test]
     fn one_account_of_each_service_is_on_the_bar() {
@@ -703,6 +741,38 @@ mod tests {
         assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Panel, Showing::Bar, Showing::Bar, Showing::Panel]);
         cfg.accounts = [("a".to_string(), Showing::Hidden), ("a2".to_string(), Showing::Bar)].into();
         assert_eq!(seats(&cfg, &all)[..2], [Showing::Hidden, Showing::Bar]);
+    }
+    #[test]
+    fn antigravity_pools_are_recognized_and_placed_independently() {
+        let p = |id: &str, name: &str, maker: &str| Plan { id: id.into(), name: name.into(), maker: maker.into(), ..Default::default() };
+        assert_eq!(antigravity_pool(&p("antigravity:Gemini Models", "Gemini Models", "Antigravity")), Some(AntigravityPool::Gemini));
+        assert_eq!(antigravity_pool(&p("antigravity:Claude and GPT models", "Claude and GPT models", "Antigravity")), Some(AntigravityPool::ClaudeGpt));
+        assert_eq!(antigravity_pool(&p("antigravity:gemini", "Gemini", "Antigravity")), Some(AntigravityPool::Gemini));
+        assert_eq!(antigravity_pool(&p("antigravity:3p", "Claude & GPT", "Antigravity")), Some(AntigravityPool::ClaudeGpt));
+        assert_eq!(antigravity_pool(&p("file#Gemini Models", "Gemini Models", "Antigravity")), Some(AntigravityPool::Gemini));
+        assert_eq!(antigravity_pool(&p("file#Claude and GPT models", "Claude and GPT models", "Antigravity")), Some(AntigravityPool::ClaudeGpt));
+        assert_eq!(antigravity_pool(&p("antigravity:other", "Other", "Antigravity")), None);
+        assert_eq!(antigravity_pool(&p("claude", "Claude", "Claude")), None);
+        assert_eq!(antigravity_pool(&p("file#Gemini", "Gemini", "Other")), None);
+
+        let all = [
+            p("claude", "Claude", "Claude"),
+            p("codex", "Codex", "Codex"),
+            p("antigravity:Gemini Models", "Gemini Models", "Antigravity"),
+            p("antigravity:Claude and GPT models", "Claude and GPT models", "Antigravity"),
+            p("d", "D", "D"),
+        ];
+        let mut cfg = Ai::default();
+        assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Bar, Showing::Bar, Showing::Panel, Showing::Panel]);
+        cfg.antigravity_gemini = Showing::Hidden;
+        cfg.antigravity_claude_gpt = Showing::Bar;
+        assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Bar, Showing::Hidden, Showing::Bar, Showing::Panel]);
+        cfg.antigravity_gemini = Showing::Bar;
+        cfg.antigravity_claude_gpt = Showing::Bar;
+        assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Bar, Showing::Bar, Showing::Bar, Showing::Panel]);
+        cfg.antigravity_gemini = Showing::Hidden;
+        cfg.antigravity_claude_gpt = Showing::Hidden;
+        assert_eq!(seats(&cfg, &all), [Showing::Bar, Showing::Bar, Showing::Hidden, Showing::Hidden, Showing::Panel]);
     }
     #[test]
     fn predicts() {

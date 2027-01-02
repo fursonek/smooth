@@ -953,3 +953,4 @@ km/h = กม./ชม.
 20 s = 20 วินาที
 Auto = อัตโนมัติ
 Every app = ทุกแอป
+Antigravity (agy) was not found on this computer = ไม่พบ Antigravity (agy) ในคอมพิวเตอร์เครื่องนี้

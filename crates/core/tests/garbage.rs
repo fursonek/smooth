@@ -129,8 +129,8 @@ fn plan_limits() {
             r#"{"usage_report":{"rate_limits":{"limits":[],"extra_usage":{"is_enabled":true,"monthly_limit":100000,"used_credits":25000,"utilization":25.0,"currency":"USD"}}}}"#,
         ],
         |t| {
-            if let usage::Report::Limits(p) = usage::claude_report(t, 0) {
-                look(p)
+            if let usage::Report::Limits(ps) = usage::claude_report(t, 0) {
+                ps.into_iter().for_each(look)
             }
         },
     );
@@ -139,8 +139,8 @@ fn plan_limits() {
             r#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":19,"windowDurationMins":300,"resetsAt":1782300000},"individualLimit":{"unit":"usd","used":"12.5","limit":"50","resetsAt":1782300000}}}"#,
         ],
         |t| {
-            if let Ok(usage::Report::Limits(p)) = serde_json::from_str(t).map(|v| usage::codex_report(&v, 0)) {
-                look(p)
+            if let Ok(usage::Report::Limits(ps)) = serde_json::from_str(t).map(|v| usage::codex_report(&v, 0)) {
+                ps.into_iter().for_each(look)
             }
         },
     );

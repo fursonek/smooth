@@ -955,3 +955,4 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Automático
+Antigravity (agy) was not found on this computer = No se encontró Antigravity (agy) en este equipo
