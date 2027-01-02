@@ -264,6 +264,7 @@ Run as administrator = Rulează ca administrator
 Open by its tray icon = Deschide prin pictograma de notificare
 Unpin from the bar = Anulează fixarea pe bară
 Pin to the bar = Fixează pe bară
+Move to screen… = Mută pe ecranul…
 Pin to Start = Fixează în Start
 Folder = Folder
 File = Fișier

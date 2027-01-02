@@ -268,6 +268,7 @@ Run as administrator = Spustiť ako správca
 Open by its tray icon = Otvárať ikonou v oblasti oznámení
 Unpin from the bar = Odopnúť z lišty
 Pin to the bar = Pripnúť na lištu
+Move to screen… = Presunúť na obrazovku…
 Pin to Start = Pripnúť na Štart
 Folder = Priečinok
 File = Súbor

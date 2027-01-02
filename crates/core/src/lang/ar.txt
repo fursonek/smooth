@@ -271,6 +271,7 @@ Run as administrator = تشغيل كمسؤول
 Open by its tray icon = فتح من أيقونة النظام
 Unpin from the bar = إلغاء التثبيت من الشريط
 Pin to the bar = تثبيت على الشريط
+Move to screen… = نقل إلى شاشة…
 Pin to Start = تثبيت في ابدأ
 Folder = مجلد
 File = ملف

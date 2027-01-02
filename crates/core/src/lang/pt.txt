@@ -271,6 +271,7 @@ Run as administrator = Executar como administrador
 Open by its tray icon = Abrir pelo ícone de notificação
 Unpin from the bar = Desafixar da barra
 Pin to the bar = Fixar na barra
+Move to screen… = Mover para tela…
 Pin to Start = Fixar no Iniciar
 Folder = Pasta
 File = Arquivo

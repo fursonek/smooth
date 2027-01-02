@@ -265,6 +265,7 @@ Run as administrator = অ্যাডমিন হিসেবে চালা�
 Open by its tray icon = ট্রে আইকন দিয়ে খোলো
 Unpin from the bar = বার থেকে আনপিন করো
 Pin to the bar = বারে পিন করো
+Move to screen… = অন্য স্ক্রিনে সরাও…
 Pin to Start = স্টার্টে পিন করো
 Folder = ফোল্ডার
 File = ফাইল

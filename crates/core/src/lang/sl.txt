@@ -268,6 +268,7 @@ Run as administrator = Zaženi kot skrbnik
 Open by its tray icon = Odpri z ikono v sistemski vrstici
 Unpin from the bar = Odpni iz vrstice
 Pin to the bar = Pripni v vrstico
+Move to screen… = Premakni na zaslon…
 Pin to Start = Pripni na Začetek
 Folder = Mapa
 File = Datoteka

@@ -262,6 +262,7 @@ Run as administrator = एडमिनिस्ट्रेटर के रू�
 Open by its tray icon = ट्रे आइकन से खोलें
 Unpin from the bar = बार से अनपिन करें
 Pin to the bar = बार पर पिन करें
+Move to screen… = स्क्रीन पर ले जाएँ…
 Pin to Start = स्टार्ट पर पिन करें
 Folder = फ़ोल्डर
 File = फ़ाइल

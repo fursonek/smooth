@@ -1122,6 +1122,20 @@ impl Overlay {
         }?;
         Some(f(&cx, surface))
     }
+    /// The room that all islands take together.
+    fn extent(&self) -> Option<Rect> {
+        let islands = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect);
+        islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y)))
+    }
+    /// Behind which app one goes that is let go at this point, if that is on the bar. Any place of it will do.
+    pub fn app_drop(&self, st: &State, (x, y): (f32, f32), id: &str) -> Option<Option<String>> {
+        self.extent().filter(|r| r.inset(-12.0, -12.0).contains(x, y))?;
+        let apps = self.surface(Slot::Bar(Island::Apps)).filter(|s| matches!(s.what, What::Island(_)))?;
+        let along = |p: (f32, f32)| self.edge.turn(p).0 * if layout::mirrored(st) { -1.0 } else { 1.0 };
+        // The gap for the one on the pointer does not count.
+        let centres = apps.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref().and(p.act.app())?, along(p.r.offset(apps.rect.x, apps.rect.y).center_point())))).filter(|p| p.0 != id);
+        Some(centres.filter(|p| p.1 < along((x, y))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0.clone()))
+    }
     /// Where a tray icon goes that is let go at this point. `pinned`: it was taken from the bar.
     pub fn tray_drop(&self, st: &State, (x, y): (f32, f32), key: &str, pinned: bool) -> TrayDrop {
         // Open panels are not the bar, even where they lie on it.
@@ -1130,8 +1144,7 @@ impl Overlay {
             let over = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).offset(s.rect.x, s.rect.y).contains(x, y));
             return over.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
         }
-        let islands = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect);
-        let Some(all) = islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y))) else { return TrayDrop::Keep };
+        let Some(all) = self.extent() else { return TrayDrop::Keep };
         if !all.inset(-12.0, -12.0).contains(x, y) {
             return if pinned { TrayDrop::Out } else { TrayDrop::Keep };
         }

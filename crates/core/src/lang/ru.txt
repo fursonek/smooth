@@ -267,6 +267,7 @@ Run as administrator = Запустить от имени администрат
 Open by its tray icon = Открывать через значок в трее
 Unpin from the bar = Открепить от панели
 Pin to the bar = Закрепить на панели
+Move to screen… = Переместить на экран…
 Pin to Start = Закрепить в меню «Пуск»
 Folder = Папка
 File = Файл

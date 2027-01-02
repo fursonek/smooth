@@ -269,6 +269,7 @@ Run as administrator = Pokreni kao administrator
 Open by its tray icon = Otvori ikonom u sistemskoj paleti
 Unpin from the bar = Otkači sa trake
 Pin to the bar = Zakači na traku
+Move to screen… = Premesti na ekran…
 Pin to Start = Zakači na meni Start
 Folder = Fascikla
 File = Datoteka

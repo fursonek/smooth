@@ -270,6 +270,7 @@ Run as administrator = Executa com a administrador
 Open by its tray icon = Obre amb la seva icona de la safata
 Unpin from the bar = Desancora de la barra
 Pin to the bar = Ancora a la barra
+Move to screen… = Mou a la pantalla…
 Pin to Start = Ancora a Inici
 Folder = Carpeta
 File = Fitxer

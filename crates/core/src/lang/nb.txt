@@ -267,6 +267,7 @@ Run as administrator = Kjør som administrator
 Open by its tray icon = Åpne med ikonet i systemstatusfeltet
 Unpin from the bar = Løsne fra linjen
 Pin to the bar = Fest til linjen
+Move to screen… = Flytt til skjerm…
 Pin to Start = Fest til Start
 Folder = Mappe
 File = Fil

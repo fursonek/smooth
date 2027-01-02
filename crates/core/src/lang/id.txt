@@ -265,6 +265,7 @@ Run as administrator = Jalankan sebagai administrator
 Open by its tray icon = Buka lewat ikon bakinya
 Unpin from the bar = Lepas sematan dari bilah
 Pin to the bar = Sematkan ke bilah
+Move to screen… = Pindahkan ke layar…
 Pin to Start = Sematkan ke Mulai
 Folder = Folder
 File = File

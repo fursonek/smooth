@@ -271,6 +271,7 @@ Run as administrator = اجرا به‌عنوان مدیر
 Open by its tray icon = باز کردن با آیکون سینی
 Unpin from the bar = برداشتن پین از نوار
 Pin to the bar = پین به نوار
+Move to screen… = انتقال به نمایشگر…
 Pin to Start = پین به استارت
 Folder = پوشه
 File = فایل

@@ -77,6 +77,8 @@ pub enum Menu {
     App(String),
     /// An app with an icon for each window, and this one.
     One(String, isize),
+    /// The screens whose bar can have an app instead of this one.
+    PinTo(String),
     StartApp(String),
     StartFolder(u32),
     /// The letters all apps begin with.
@@ -256,8 +258,11 @@ pub enum Act {
     /// A file, to be opened by the app whose menu it was in.
     Document(String, String),
     NewWindow(String),
-    Pin(String),
-    Unpin(String),
+    /// On the bar of that screen, and the same for the next.
+    Pin(String, isize),
+    Unpin(String, isize),
+    /// Off the bar of the first screen and onto that of the second.
+    MovePin(String, isize, isize),
     StartPin(String, bool),
     StartTile(Tile),
     EditFolder(u32),
@@ -600,6 +605,16 @@ impl TrayDrag {
     }
 }
 
+/// An app taken from the bar of one screen, while the pointer is on another. The settings change when it is let go.
+pub struct AppDrag {
+    pub id: String,
+    pub from: isize,
+    /// The screen whose bar it is over.
+    pub to: Option<isize>,
+    /// The order of the apps before.
+    pub order: Vec<String>,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -722,6 +737,7 @@ pub struct State {
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
+    pub app_drag: Option<AppDrag>,
 
     pub weather: Option<Weather>,
     /// The day whose hours the weather shows.
@@ -925,6 +941,7 @@ impl State {
             bright: None,
             tray: vec![],
             tray_drag: None,
+            app_drag: None,
             weather: None,
             forecast: 0,
             towns: vec![],
@@ -1178,6 +1195,39 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    /// Under which name a bar has pins of its own. The others share those of the main one.
+    pub fn pins_of(&self, monitor: isize) -> Option<&str> {
+        (monitor != self.main && self.own_only(monitor)).then(|| self.key(monitor))
+    }
+    /// What is pinned on the bar of a screen.
+    pub fn pins_on(&self, monitor: isize) -> &[String] {
+        match self.pins_of(monitor) {
+            Some(k) => self.cfg.bar.screen_pins.get(k).map_or(&[], |v| v),
+            None => self.pins(),
+        }
+    }
+    /// The pins of a bar once an app has gone from one to another.
+    pub fn pins_moved(&self, monitor: isize, id: &str, from: isize, to: isize) -> Vec<String> {
+        let mut pins = self.pins_on(monitor).to_vec();
+        if monitor == from {
+            pins.retain(|p| p != id);
+        } else if monitor == to {
+            if !pins.iter().any(|p| p == id) {
+                pins.push(id.to_owned());
+            }
+            pins.sort_by_key(|p| self.order.iter().position(|o| o == p).unwrap_or(usize::MAX));
+        }
+        pins
+    }
+    /// The screens an app can be pinned to, if their bars have pins of their own.
+    pub fn pin_screens(&self) -> Vec<&Display> {
+        let own = self.bars.iter().any(|m| self.pins_of(*m).is_some());
+        self.choice().iter().filter(|d| own && self.bars.contains(&d.monitor)).collect()
+    }
+    /// What is pinned on any of the bars there are.
+    pub fn all_pins(&self) -> Vec<String> {
+        smooth_core::tasks::together(std::iter::once(self.pins()).chain(self.bars.iter().map(|m| self.pins_on(*m))))
+    }
     pub fn start_pins(&self) -> StartPins {
         self.cfg.bar.start_pins.clone().unwrap_or_else(|| StartPins::from_bar(self.pins()))
     }
@@ -1277,10 +1327,16 @@ impl State {
     }
     /// The apps of one screen.
     pub fn apps_on(&self, monitor: isize) -> Vec<Task> {
+        // As it would be if the one on the pointer were let go now.
+        let pins = match &self.app_drag {
+            Some(AppDrag { id, from, to: Some(to), .. }) => self.pins_moved(monitor, id, *from, *to),
+            _ => self.pins_on(monitor).to_vec(),
+        };
         if !self.own_only(monitor) {
-            return self.tasks.clone();
+            let others = self.bars.iter().any(|m| self.pins_of(*m).is_some());
+            return if others { smooth_core::tasks::all_but(&self.tasks, &pins) } else { self.tasks.clone() };
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
+        smooth_core::tasks::only(&self.tasks, &pins, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     /// Whether somebody who points at this app gets to see its windows.
@@ -1590,6 +1646,7 @@ pub mod tests {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
             st.owner.insert(hwnd, id.into());
         }
+        st.taskbar_pins = vec!["pin".into()];
         let task = |id: &str, windows: &[isize], pinned| Task { id: id.into(), windows: windows.to_vec(), pinned };
         st.tasks = vec![task("pin", &[], true), task("a", &[10, 11], false), task("b", &[12], false)];
         let shown = |st: &State, m| st.tasks_on(m).iter().map(|t| format!("{}{}", t.id, t.windows.len())).collect::<Vec<_>>().join(" ");
@@ -1613,6 +1670,39 @@ pub mod tests {
         st.opened = vec![11, 10];
         assert_eq!(shown(&st, 1), "pin0 a1 a1 b1 c1");
         assert_eq!(st.tasks_on(1).iter().filter_map(|t| st.one(t)).map(|w| w.hwnd).collect::<Vec<_>>(), [11, 10, 12, 13]);
+    }
+    #[test]
+    fn a_second_screen_has_pins_of_its_own() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        (st.main, st.bars) = (1, vec![1, 2]);
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into() }).to_vec();
+        st.cfg.bar.set_pins(None, vec!["a".into(), "b".into()]);
+        st.cfg.bar.set_pins(Some("tv"), vec!["b".into(), "c".into()]);
+        let shown = |st: &mut State| {
+            let pins = st.all_pins();
+            st.tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &[], &[]);
+            [1, 2].map(|m| st.tasks_on(m).iter().map(|t| t.id.as_str()).collect::<String>())
+        };
+        assert_eq!(shown(&mut st), ["ab", "ab"], "with every app on every bar they are all the same");
+        assert!(st.pin_screens().is_empty());
+        for on in [AppsOn::Own, AppsOn::MainAndOwn] {
+            st.cfg.bar.apps_on = on;
+            assert_eq!(shown(&mut st), ["ab", "bc"]);
+            assert_eq!((st.pins_of(1), st.pins_of(2)), (None, Some("tv")));
+            assert_eq!(st.pin_screens().iter().map(|d| d.monitor).collect::<Vec<_>>(), [1, 2]);
+            assert_eq!([1, 2].map(|m| st.pins_moved(m, "b", 1, 2).concat()), ["a", "bc"], "it was there already");
+            // On its way from one to the other it is shown where it would be.
+            st.app_drag = Some(AppDrag { id: "a".into(), from: 1, to: None, order: vec![] });
+            assert_eq!(shown(&mut st), ["ab", "bc"]);
+            st.app_drag.as_mut().unwrap().to = Some(2);
+            assert_eq!(shown(&mut st), ["b", "abc"]);
+            st.app_drag = Some(AppDrag { id: "c".into(), from: 2, to: Some(1), order: vec![] });
+            assert_eq!(shown(&mut st), ["abc", "b"]);
+            st.app_drag = None;
+        }
+        // Without the main one, the other takes its place. What it had comes back with the screen.
+        (st.main, st.bars) = (2, vec![2]);
+        assert_eq!(shown(&mut st)[1], "ab");
     }
     #[test]
     fn screens_are_told_apart() {

@@ -267,6 +267,7 @@ Run as administrator = ทำงานในฐานะผู้ดูแลร
 Open by its tray icon = เปิดด้วยไอคอนในถาดระบบ
 Unpin from the bar = ถอนหมุดออกจากแถบ
 Pin to the bar = ปักหมุดไว้ที่แถบ
+Move to screen… = ย้ายไปที่จอ…
 Pin to Start = ปักหมุดไว้ที่เมนูเริ่ม
 Folder = โฟลเดอร์
 File = ไฟล์

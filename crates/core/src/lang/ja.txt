@@ -265,6 +265,7 @@ Run as administrator = 管理者として実行
 Open by its tray icon = トレイアイコンから開く
 Unpin from the bar = バーからピン留めを外す
 Pin to the bar = バーにピン留め
+Move to screen… = 画面を選んで移動…
 Pin to Start = スタートにピン留め
 Folder = フォルダー
 File = ファイル

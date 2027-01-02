@@ -539,6 +539,8 @@ pub struct Bar {
     pub card: String,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// Those of the other screens, by the name each has in `screens`, for when their bars show only their own apps.
+    pub screen_pins: BTreeMap<String, Vec<String>>,
     pub hidden_apps: Vec<String>,
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
@@ -611,6 +613,14 @@ impl Bar {
         f(&mut s);
         if s != OnScreen::default() {
             self.screens.insert(screen.to_owned(), s);
+        }
+    }
+    /// Change what is pinned: on the bar of one screen, or on that of the main one, which is also that of all together.
+    pub fn set_pins(&mut self, screen: Option<&str>, pins: Vec<String>) {
+        match screen {
+            None => self.pins = Some(pins),
+            Some(k) if pins.is_empty() => drop(self.screen_pins.remove(k)),
+            Some(k) => drop(self.screen_pins.insert(k.to_owned(), pins)),
         }
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
@@ -759,8 +769,13 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
-        let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
-        self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
+        for pins in self.screen_pins.values_mut() {
+            let mut seen = std::collections::HashSet::new();
+            pins.retain(|p| seen.insert(p.clone()));
+        }
+        self.screen_pins.retain(|_, pins| !pins.is_empty());
+        let (pins, others, hidden, start) = (&self.pins, &self.screen_pins, &self.hidden_apps, &self.start_pins);
+        self.profiles.retain(|id, _| pins.iter().chain(others.values()).flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
             let mut seen = std::collections::HashSet::new();
             *keys = keys.iter().map(|k| lasting(k)).filter(|k| seen.insert(k.clone())).collect();
@@ -1179,6 +1194,7 @@ impl Default for Bar {
             gpu: GpuShows::Load,
             card: String::new(),
             pins: None,
+            screen_pins: BTreeMap::new(),
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
@@ -1655,6 +1671,19 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.pins = Some(vec![]);
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");
+    }
+    #[test]
+    fn a_screen_keeps_pins_of_its_own() {
+        let mut c = Config::default();
+        c.bar.set_pins(None, vec!["a".into()]);
+        c.bar.set_pins(Some(r"\\?\DISPLAY#TV"), vec!["work".into(), "b".into(), "work".into()]);
+        c.bar.profiles.insert("work".into(), Profile { name: "Work".into(), ..Default::default() });
+        let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!((c.bar.pins.as_deref(), &c.bar.screen_pins[r"\\?\DISPLAY#TV"]), (Some(&["a".to_string()][..]), &vec!["work".to_string(), "b".into()]));
+        assert!(c.bar.profiles.contains_key("work"), "it is pinned, if only there");
+        c.bar.set_pins(Some(r"\\?\DISPLAY#TV"), vec![]);
+        c.repair();
+        assert!(c.bar.screen_pins.is_empty() && c.bar.profiles.is_empty() && c.bar.pins.is_some());
     }
 
     #[test]

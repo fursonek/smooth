@@ -1451,6 +1451,7 @@ mod tests {
             "general.welcomed",
             "games.exes",
             "bar.pins",
+            "bar.screen_pins",
             "bar.start_pins",
             "bar.hidden_apps",
             "bar.always_show",
