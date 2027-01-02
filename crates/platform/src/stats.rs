@@ -85,6 +85,9 @@ pub struct Sampler {
     top_at: Option<Instant>,
     cards: Cards,
     utility: Option<Utility>,
+    /// As they were when somebody last looked.
+    disks: Vec<Disk>,
+    last_temperatures: Vec<DriveTemperature>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -140,8 +143,15 @@ impl Sampler {
         let now = Instant::now();
         let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
         let (down, up) = self.net.speed(traffic, secs);
-        let mut list = if ask.disks { disks() } else { vec![] };
-        let temperatures = self.measure_drives(&mut list, ask, now);
+        // An island that had no room for a moment comes back with what it showed, not with 0 KB.
+        if ask.disks {
+            let mut list = disks();
+            self.last_temperatures = self.measure_drives(&mut list, ask, now);
+            self.disks = list;
+        } else {
+            self.drives.clear();
+            self.temperatures.clear();
+        }
         let gpus = if ask.gpu {
             self.cards.sample(ask.celsius, &ask.card)
         } else {
@@ -149,7 +159,7 @@ impl Sampler {
             vec![]
         };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, temperatures, down, up, adapter, gpus }
+        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: self.disks.clone(), temperatures: self.last_temperatures.clone(), down, up, adapter, gpus }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {
@@ -476,5 +486,21 @@ mod tests {
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
         assert!(s.temperatures.is_empty());
+    }
+    #[test]
+    fn disks_nobody_looks_at_keep_their_last_reading() {
+        let seen = vec![Disk { letter: 'C', free: 5 << 30, total: 9 << 30, ..Default::default() }];
+        let temperatures = vec![DriveTemperature { letters: "C".into(), composite: Some(58), ..Default::default() }];
+        let mut s = Sampler { disks: seen.clone(), last_temperatures: temperatures.clone(), ..Default::default() };
+        // Twice: the reading is not handed out once and then lost.
+        for _ in 0..2 {
+            let stats = s.sample(&Ask::default());
+            assert_eq!(stats.disks, seen);
+            assert_eq!(stats.temperatures, temperatures);
+        }
+        // Looked at again, they are read anew, and a drive that is gone is gone.
+        let stats = s.sample(&Ask { disks: true, ..Default::default() });
+        assert!(stats.disks.iter().all(|d| d.total != 9 << 30));
+        assert!(stats.temperatures.is_empty());
     }
 }
