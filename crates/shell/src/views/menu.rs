@@ -55,12 +55,26 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
-            // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
-            let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
+            // Above the rest, as on the taskbar of Windows. Show Pinned + Recent cleanly.
+            let most = (((ctx.h - 320.0) / ROW) as usize).clamp(8, 16);
             for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
-                let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
+                let is_pinned = group.title.eq_ignore_ascii_case("Pinned");
+                let glyph = if group.title.is_empty() {
+                    g::RIGHT
+                } else if is_pinned {
+                    g::PIN
+                } else {
+                    g::CLOCK
+                };
                 if !group.title.is_empty() {
-                    v.push(i(QUESTION, &group.title, Act::None));
+                    let heading = if is_pinned {
+                        tr("Pinned")
+                    } else if group.title.eq_ignore_ascii_case("Recent") {
+                        tr("Recent")
+                    } else {
+                        &group.title
+                    };
+                    v.push(i(QUESTION, heading, Act::None));
                 }
                 let act = |j: &jumps::Jump| if j.exe.is_empty() { Act::Document(id.clone(), j.args.clone()) } else { Act::Jump(j.exe.clone(), j.args.clone()) };
                 v.extend(group.jumps.iter().map(|j| i(glyph, &j.label, act(j))));

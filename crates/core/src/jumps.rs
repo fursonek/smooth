@@ -15,7 +15,7 @@ pub struct Group {
 }
 
 /// Windows names the file of a program after the CRC-64 of its id in capitals.
-pub fn file_name(id: &str) -> String {
+pub fn hash_id(id: &str) -> u64 {
     let mut c = u64::MAX;
     for b in id.to_uppercase().encode_utf16().flat_map(u16::to_le_bytes) {
         c ^= b as u64;
@@ -23,7 +23,37 @@ pub fn file_name(id: &str) -> String {
             c = if c & 1 == 1 { c >> 1 ^ 0x92C6_4265_D321_39A4 } else { c >> 1 };
         }
     }
-    format!("{c:x}.customDestinations-ms")
+    c
+}
+pub fn file_name(id: &str) -> String {
+    format!("{:016x}.customDestinations-ms", hash_id(id))
+}
+pub fn auto_file_name(id: &str) -> String {
+    format!("{:016x}.automaticDestinations-ms", hash_id(id))
+}
+
+/// Put pinned items first, remove duplicates of pinned items from other groups, and fall back to
+/// automatic recent items when custom destinations did not supply any.
+pub fn combine(pinned: Vec<Jump>, auto_recent: Vec<Jump>, mut custom: Vec<Group>) -> Vec<Group> {
+    let is_pinned = |j: &Jump| pinned.iter().any(|p| (!p.args.is_empty() && p.args.eq_ignore_ascii_case(&j.args)) || (!p.label.is_empty() && p.label.eq_ignore_ascii_case(&j.label)));
+    if !pinned.is_empty() {
+        for g in &mut custom {
+            if !g.title.is_empty() {
+                g.jumps.retain(|j| !is_pinned(j));
+            }
+        }
+        custom.retain(|g| !g.jumps.is_empty());
+    }
+    if !has_recent(&custom) && !auto_recent.is_empty() {
+        let fresh: Vec<_> = auto_recent.into_iter().filter(|j| !is_pinned(j)).collect();
+        if !fresh.is_empty() {
+            custom.insert(0, Group { title: "Recent".into(), jumps: fresh });
+        }
+    }
+    if !pinned.is_empty() {
+        custom.insert(0, Group { title: "Pinned".into(), jumps: pinned });
+    }
+    custom
 }
 
 /// Does the program list anything recent itself? Many only have tasks and leave the files to Windows.
@@ -61,6 +91,19 @@ mod tests {
     fn files_are_named_like_windows_does() {
         assert_eq!(file_name("Microsoft.VisualStudioCode"), "1ced32d74a95c7bc.customDestinations-ms");
         assert_eq!(file_name("chrome"), "5d696d521de238c3.customDestinations-ms");
+        assert_eq!(auto_file_name("Microsoft.Office.EXCEL.EXE.15"), "b8ab77100df80ab2.automaticDestinations-ms");
+    }
+    #[test]
+    fn pinned_comes_first_and_deduplicates_recent() {
+        let j = |label: &str, args: &str| Jump { label: label.into(), exe: "EXCEL.EXE".into(), args: args.into() };
+        let pinned = vec![j("DNS Verification", "https://a/dns.xlsx"), j("Adminnc", "https://a/admin.xlsx")];
+        let custom = vec![Group { title: "Recent".into(), jumps: vec![j("Action Plan", "https://a/ap.xlsx"), j("Adminnc", "https://a/admin.xlsx")] }];
+        let out = combine(pinned, vec![], custom);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].title, "Pinned");
+        assert_eq!(out[0].jumps.len(), 2);
+        assert_eq!(out[1].title, "Recent");
+        assert_eq!(out[1].jumps.iter().map(|x| x.label.as_str()).collect::<Vec<_>>(), vec!["Action Plan"]);
     }
     #[test]
     fn a_menu_takes_what_fits() {
