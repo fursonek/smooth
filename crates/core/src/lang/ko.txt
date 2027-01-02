@@ -375,6 +375,7 @@ Clock and status = 시계 및 상태
 Pin icons = 아이콘 고정
 Tray icons = 트레이 아이콘
 Hide this icon = 이 아이콘 숨기기
+Two rows of pinned tray icons = 고정된 트레이 아이콘을 두 줄로 표시
 An arrow for the other tray icons = 나머지 트레이 아이콘용 화살표
 Opens them next to the bar instead of in quick settings = 빠른 설정 대신 바 옆에 엽니다
 Show on the bar = 바에 표시

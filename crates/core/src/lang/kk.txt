@@ -378,6 +378,7 @@ Clock and status = Сағат пен күй
 Pin icons = Белгіше бекіту
 Tray icons = Трей белгішелері
 Hide this icon = Бұл белгішені жасыру
+Two rows of pinned tray icons = Бекітілген науа белгішелерін екі қатарға орналастыру
 An arrow for the other tray icons = Басқа трей белгішелеріне арналған көрсеткі
 Opens them next to the bar instead of in quick settings = Оларды жылдам параметрлерде емес, тақта жанында ашады
 Show on the bar = Тақтада көрсету

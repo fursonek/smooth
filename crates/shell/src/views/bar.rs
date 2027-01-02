@@ -491,9 +491,36 @@ pub fn status(st: &State) -> Vec<String> {
     symbols(st).iter().filter_map(words).collect()
 }
 
+const TRAY_PAIR: f32 = H / 2.0;
+
+fn tray_pair_capacity(budget: f32, count: usize, arrow: bool) -> usize {
+    let capacity = |space: f32| ((space / TRAY_PAIR) as usize).max(1) * 2;
+    let slots = capacity(budget);
+    if count > slots && !arrow {
+        capacity(budget - 36.0)
+    } else {
+        count.min(slots)
+    }
+}
+
+#[test]
+fn tray_pair_overflow() {
+    assert_eq!(tray_pair_capacity(100.0, 9, false), 9);
+    assert_eq!(tray_pair_capacity(100.0, 10, false), 10);
+    assert_eq!(tray_pair_capacity(100.0, 11, false), 6);
+    assert_eq!(tray_pair_capacity(100.0, 11, true), 10);
+    assert_eq!(tray_pair_capacity(30.0, 3, false), 2);
+}
+
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
 fn pinned_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
-    let (pins, slots) = (st.tray_pins(), ((st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2));
+    let pins = st.tray_pins();
+    let budget = st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18;
+    if st.cfg.bar.tray_two_rows {
+        let visible = tray_pair_capacity(budget, pins.len(), st.cfg.bar.tray_arrow);
+        return (pins, visible);
+    }
+    let slots = ((budget / 32.0) as usize).max(2);
     let visible = if pins.len() > slots && !st.cfg.bar.tray_arrow { slots - 1 } else { pins.len().min(slots) };
     (pins, visible)
 }
@@ -542,8 +569,21 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
         });
     }
-    for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+    if st.cfg.bar.tray_two_rows {
+        let down = f.down;
+        for pair in pins[..visible].chunks(2) {
+            f.add(TRAY_PAIR, |ui, r| {
+                for (index, &i) in pair.iter().enumerate() {
+                    let offset = index as f32 * TRAY_PAIR;
+                    let (dx, dy) = if down { (offset, 0.0) } else { (0.0, offset) };
+                    super::quick::tray_icon(ui, i, rect(r.x + dx, r.y + dy, TRAY_PAIR, TRAY_PAIR));
+                }
+            });
+        }
+    } else {
+        for &i in &pins[..visible] {
+            f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+        }
     }
     if visible < pins.len() && !arrow {
         f.add(36.0, |ui, r| {

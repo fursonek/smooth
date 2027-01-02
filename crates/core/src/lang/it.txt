@@ -377,6 +377,7 @@ Clock and status = Orologio e stato
 Pin icons = Aggancia icone
 Tray icons = Icone area di notifica
 Hide this icon = Nascondi questa icona
+Two rows of pinned tray icons = Icone fissate dell’area di notifica su due righe
 An arrow for the other tray icons = Una freccia per le altre icone
 Opens them next to the bar instead of in quick settings = Le apre accanto alla barra e non nelle impostazioni rapide
 Show on the bar = Mostra sulla barra

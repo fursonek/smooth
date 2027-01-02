@@ -378,6 +378,7 @@ Clock and status = นาฬิกาและสถานะ
 Pin icons = ปักหมุดไอคอน
 Tray icons = ไอคอนในถาดระบบ
 Hide this icon = ซ่อนไอคอนนี้
+Two rows of pinned tray icons = แสดงไอคอนถาดระบบที่ปักหมุดไว้เป็นสองแถว
 An arrow for the other tray icons = ลูกศรสำหรับไอคอนถาดระบบอื่น ๆ
 Opens them next to the bar instead of in quick settings = เปิดข้างแถบแทนที่จะเปิดในการตั้งค่าด่วน
 Show on the bar = แสดงบนแถบ

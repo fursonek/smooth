@@ -377,6 +377,7 @@ Clock and status = Saat ve durum
 Pin icons = Simgeleri sabitle
 Tray icons = Tepsi simgeleri
 Hide this icon = Bu simgeyi gizle
+Two rows of pinned tray icons = Sabitlenmiş tepsi simgelerini iki satırda göster
 An arrow for the other tray icons = Diğer tepsi simgeleri için ok
 Opens them next to the bar instead of in quick settings = Hızlı ayarlar yerine çubuğun yanında açar
 Show on the bar = Çubukta göster
