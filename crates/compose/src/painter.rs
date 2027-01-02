@@ -596,6 +596,10 @@ impl<'a> Painter<'a> {
     }
     /// A glyph from the system icon font, centred in `a`.
     pub fn icon(&self, glyph: char, a: Rect, size: f32, col: Color) {
+        self.icon_in(glyph, glyph, a, size, col);
+    }
+    /// Like `icon`, positioned using `frame`'s ink metrics when falling back to `Segoe MDL2 Assets`.
+    pub fn icon_in(&self, glyph: char, frame: char, a: Rect, size: f32, col: Color) {
         if !self.sees(a) {
             return;
         }
@@ -605,14 +609,16 @@ impl<'a> Painter<'a> {
             let Ok(f) = sh.format(size, 400, Align::Center, false, true, false) else { return };
             let mut buf = [0u16; 2];
             let mut grow = self.at(a).inset(-size, -size);
-            let glyph = match if self.mirrored { turned(glyph) } else { glyph } {
+            let map = |c: char| match if self.mirrored { turned(c) } else { c } {
                 '\u{eea0}' if sh.old_icons => '\u{e7f1}',
                 '\u{ed1a}' if sh.old_icons => '\u{e7b3}',
                 g => g,
             };
-            let text = glyph.encode_utf16(&mut buf);
+            let text = map(glyph).encode_utf16(&mut buf);
             if sh.old_icons {
-                if let Ok(o) = sh.dwrite.CreateTextLayout(text, &f, grow.w, grow.h).and_then(|l| l.GetOverhangMetrics()) {
+                let mut fbuf = [0u16; 2];
+                let ftext = map(frame).encode_utf16(&mut fbuf);
+                if let Ok(o) = sh.dwrite.CreateTextLayout(ftext, &f, grow.w, grow.h).and_then(|l| l.GetOverhangMetrics()) {
                     grow = grow.offset((o.left - o.right) / 2.0, (o.top - o.bottom) / 2.0);
                 }
             }
