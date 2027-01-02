@@ -218,6 +218,7 @@ pub enum Island {
     Memory,
     Cpu,
     Gpu,
+    Devices,
     Disk,
     Network,
     Ai,
@@ -237,6 +238,7 @@ impl Island {
         Island::Memory,
         Island::Cpu,
         Island::Gpu,
+        Island::Devices,
         Island::Disk,
         Island::Network,
         Island::Ai,
@@ -249,7 +251,7 @@ impl Island {
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
-        matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
+        matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Devices | Island::Disk | Island::Network)
     }
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
