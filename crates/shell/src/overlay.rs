@@ -218,6 +218,14 @@ fn ask_again(tries: &mut u8, lost: bool) -> bool {
     lost && *tries <= STRIP_TRIES
 }
 
+/// The thin line that marks a hidden bar, centred along its edge regardless of the pill's zone.
+fn hidden_line(edge: Edge, screen: (f32, f32)) -> (Rect, f32) {
+    const SIZE: (f32, f32) = (120.0, 3.0);
+    let whole = edge.turn(screen).0;
+    let place = Seat { at: ((whole - SIZE.0) / 2.0).round(), len: SIZE.0, off: SIZE.1, deep: SIZE.1 };
+    (edge.place(screen, place), SIZE.1)
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -585,10 +593,9 @@ impl Overlay {
         if std::mem::replace(was, color) != color {
             line.color(&self.gfx, color)?;
         }
-        // Where the pill comes out.
-        const SIZE: (f32, f32) = (120.0, 3.0);
-        let place = Seat { at: layout::alone(st, self.ctx, SIZE.0), len: SIZE.0, off: SIZE.1, deep: SIZE.1 };
-        line.go(px(self.edge.place((self.ctx.w, self.ctx.h), place), self.scale), SIZE.1 * self.scale / 2.0, None, time)
+        // Always centred along the bar's edge, regardless of where the pill sits.
+        let (r, thick) = hidden_line(self.edge, (self.ctx.w, self.ctx.h));
+        line.go(px(r, self.scale), thick * self.scale / 2.0, None, time)
     }
 
     /// Bring everything on this screen in line with the state.
@@ -1723,6 +1730,18 @@ mod tests {
 
         st.cfg.search.start_at = StartAt::Button;
         assert_eq!(popover_anchor(&st, &What::Start, grow), grow, "Start elsewhere keeps its anchor");
+    }
+    #[test]
+    fn the_hidden_line_is_always_centred_along_its_edge() {
+        for screen in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (1281.0, 721.0)] {
+            for edge in Edge::ALL.iter().copied() {
+                let (r, thick) = hidden_line(edge, screen);
+                let seat = edge.seat(screen, r);
+                assert_eq!((seat.len, seat.off, seat.deep, thick), (120.0, 3.0, 3.0, 3.0), "{edge:?} on {screen:?}");
+                let whole = edge.turn(screen).0;
+                assert!((seat.middle() - whole / 2.0).abs() <= 0.5, "{edge:?} on {screen:?}: {seat:?}");
+            }
+        }
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {
