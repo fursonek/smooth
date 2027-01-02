@@ -1561,7 +1561,7 @@ impl Overlay {
         let mut wanted: Vec<Want> = vec![];
         let (dark, shadow) = (st.pal.dark, Self::shadow(st).0);
         // The engine draws on its own thread, about a frame behind, so it is told where things are going to be.
-        let at = now + Duration::from_millis(16);
+        let at = now + crate::hyperglass::frame();
         let want = |glass: &Glass, carrier: Option<&Carrier>, front: isize, key: Option<GlassSpot>| {
             let (shape, mut opacity, mut moving) = glass.drawn(at);
             let (mut r, mut radius) = (shape.rect, shape.radius);
@@ -1570,17 +1570,20 @@ impl Overlay {
                 (r, radius, opacity, moving) = (there, radius * k, opacity * solid, moving || on_the_way);
             }
             // Only what is on this screen.
-            let cut = |r: Rect| {
-                let (x, y) = (r.x.max(0.0).round() as i32, r.y.max(0.0).round() as i32);
-                let (w, h) = ((r.right().min(self.m.w as f32).round() as i32) - x, (r.bottom().min(self.m.h as f32).round() as i32) - y);
-                (self.m.x + x, self.m.y + y, w, h)
+            let cut = |r: Rect, whole: bool| {
+                let snap = |v: f32| if whole { v.round() } else { v };
+                let (x, y) = (snap(r.x.max(0.0)), snap(r.y.max(0.0)));
+                let (w, h) = (snap(r.right().min(self.m.w as f32)) - x, snap(r.bottom().min(self.m.h as f32)) - y);
+                (self.m.x as f32 + x, self.m.y as f32 + y, w, h)
             };
-            let rect = cut(r);
-            let radius = radius.min(rect.2.min(rect.3) as f32 / 2.0);
-            let goal = cut(glass.target().rect);
-            let goal = if goal.2 > 0 && goal.3 > 0 { goal } else { rect };
+            // Whole pixels at rest, for a sharp rim.
+            let rect = cut(r, !moving);
+            let radius = radius.min(rect.2.min(rect.3) / 2.0);
+            let g = cut(glass.target().rect, true);
+            let g = if g.2 > 0.0 && g.3 > 0.0 { g } else { cut(r, true) };
+            let goal = (g.0 as i32, g.1 as i32, g.2 as i32, g.3 as i32);
             let key = key.unwrap_or_else(|| spot(glass));
-            (rect.2 > 0 && rect.3 > 0).then_some(Want { key, rect, radius, goal, front, dark, shadow, opacity, moving })
+            (rect.2 >= 1.0 && rect.3 >= 1.0).then_some(Want { key, rect, radius, goal, front, dark, shadow, opacity, moving })
         };
         let here = |g: &Glass| g.visible() || g.leaving();
         let mut on_band = false;

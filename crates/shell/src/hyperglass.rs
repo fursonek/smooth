@@ -6,7 +6,7 @@ use smooth_hyperglass as engine;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
 
 /// Wake the window's thread after the next frame is composed. `SetTimer` is too coarse to animate with. One thread does
 /// all the waiting, as starting one for each frame costs time at the worst moment.
@@ -29,6 +29,19 @@ fn next_frame(wake: isize) {
     if !WAITING.swap(true, Ordering::AcqRel) {
         let _ = pacer.send(wake);
     }
+}
+
+/// How long one frame of the screen takes.
+pub fn frame() -> Duration {
+    let mut t = DWM_TIMING_INFO { cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    if unsafe { DwmGetCompositionTimingInfo(Default::default(), &mut t) }.is_ok() {
+        let rate = t.rateRefresh;
+        let (n, d) = (rate.uiNumerator, rate.uiDenominator);
+        if n > 0 && d > 0 {
+            return Duration::from_secs_f64(f64::from(d) / f64::from(n)).clamp(Duration::from_millis(4), Duration::from_millis(34));
+        }
+    }
+    Duration::from_millis(16)
 }
 
 /// Tells the program that a glass has changed, also when it was us who gave up on one.
@@ -93,8 +106,8 @@ pub enum GlassSpot {
 #[derive(Clone, Copy, PartialEq)]
 pub struct Want {
     pub key: GlassSpot,
-    /// On the desktop, in pixels: `x, y, width, height`.
-    pub rect: (i32, i32, i32, i32),
+    /// On the desktop, in pixels: `x, y, width, height`. Not whole ones while it moves.
+    pub rect: (f32, f32, f32, f32),
     pub radius: f32,
     /// Where it is on its way to, so that its window can be made large enough at once.
     pub goal: (i32, i32, i32, i32),
@@ -121,7 +134,7 @@ struct Pane {
 #[derive(Default)]
 pub struct Backings {
     panes: Vec<Pane>,
-    /// Hidden, but their glass still runs, so that the next one is there at once.
+    /// Hidden windows without glass, ready for the next one.
     spare: Vec<Pane>,
     /// Our windows that have been left out of the capture.
     left_out: Vec<isize>,
@@ -136,6 +149,8 @@ impl Backings {
         self.panes = keep;
         for mut p in gone {
             crate::win::visible(p.window, false);
+            // Keep the window, not its glass: it would come back with the picture of what it was last, in the wrong place.
+            engine::detach(p.window);
             p.shown = false;
             self.spare.push(p);
         }
@@ -178,17 +193,14 @@ impl Backings {
                 next_frame(w.front);
                 soon(now + Duration::from_millis(50));
             }
-            // Live glass only comes back when HyperGlass fails, not while it is starting.
+            // Our own glass stays until the engine has drawn, or the panel would be a hole for the first frames.
             match engine::state(p.window) {
                 engine::GlassState::Running => {
                     p.asked = now;
                     clear.push(w.key);
                 }
                 engine::GlassState::Failed(why) => self.failure = Some(why),
-                _ if now < p.asked + PATIENCE => {
-                    clear.push(w.key);
-                    soon(p.asked + PATIENCE);
-                }
+                _ if now < p.asked + PATIENCE => soon(p.asked + PATIENCE),
                 _ => {
                     if self.failure.is_none() {
                         self.failure = Some("HyperGlass did not start.".into());
@@ -237,13 +249,14 @@ fn attach(p: &mut Pane, scale: f32, first: bool) {
     let shadow = (w.shadow > 0.0).then_some(engine::Shadow { opacity: engine::Shadow::SOFT.opacity * w.shadow, ..engine::Shadow::SOFT });
     // Room around the glass for the shadow.
     let room = shadow.map_or(0, |s| ((s.blur + s.dy) * scale).ceil() as i32);
-    let (l, t, r, b) = (x - room, y - room, x + width + room, y + height + room);
+    let (l, t) = (x.floor() as i32 - room, y.floor() as i32 - room);
+    let (r, b) = ((x + width).ceil() as i32 + room, (y + height).ceil() as i32 + room);
     let (sx, sy, sw, sh) = p.stage;
     let outside = l < sx || t < sy || r > sx + sw || b > sy + sh;
     // Moving the window costs a new capture, so it is rare: when the shape leaves it, or at rest when it is far too big.
-    let wasteful = !w.moving && i64::from(sw) * i64::from(sh) > 8 * i64::from(r - l) * i64::from(b - t);
+    let wasteful = !w.moving && i64::from(sw) * i64::from(sh) > 16 * i64::from(r - l) * i64::from(b - t);
     if first || outside || wasteful {
-        let pad = if w.moving { (96.0 * scale) as i32 } else { 0 };
+        let pad = (if w.moving { 96.0 } else { 24.0 } * scale) as i32;
         let (mut nl, mut nt, mut nr, mut nb) = (l - pad, t - pad, r + pad, b + pad);
         if w.moving {
             let (gx, gy, gw, gh) = w.goal;
@@ -255,7 +268,8 @@ fn attach(p: &mut Pane, scale: f32, first: bool) {
         p.stage = (nl, nt, nr - nl, nb - nt);
         crate::win::place(p.window, nl, nt, nr - nl, nb - nt);
     }
-    let options = engine::GlassOptions { dark: w.dark, radius_px: Some(w.radius), cut_corners: true, shape: Some([(x - p.stage.0) as f32, (y - p.stage.1) as f32, width as f32, height as f32]), shadow, notch_ear: None };
+    let options =
+        engine::GlassOptions { dark: w.dark, radius_px: Some(w.radius), cut_corners: true, shape: Some([x - p.stage.0 as f32, y - p.stage.1 as f32, width, height]), shadow, notch_ear: None };
     // The strip ends at the edges of the screen, where a rim would only be a line.
     let rim_edges = if w.key == GlassSpot::Strip { [0.0; 4] } else { [1.0; 4] };
     engine::attach_with(p.window, options);
