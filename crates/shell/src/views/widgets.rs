@@ -300,7 +300,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let fahrenheit = st.cfg.weather.units == Units::Fahrenheit;
     let mut facts = vec![
         (tr("Feels like"), degrees(st, w.feels), c.dim),
-        (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h")), c.dim),
+        (tr("Wind"), super::bar::wind(st, w.wind), c.dim),
         (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()), c.dim),
         (tr("UV index"), w.days.first().and_then(|d| d.uv).map_or("–".into(), |v| format!("{v:.0}")), c.dim),
     ];

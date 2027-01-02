@@ -386,6 +386,11 @@ fn in_units(st: &State, t: f32) -> (i32, &'static str) {
 pub fn degrees(st: &State, t: f32) -> String {
     format!("{}°", in_units(st, t).0)
 }
+/// How fast the wind is, which comes in kilometres an hour.
+pub fn wind(st: &State, v: f32) -> String {
+    let (v, unit) = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { (v / 1.609344, tr("mph")) } else { (v, tr("km/h")) };
+    format!("{v:.0} {unit}")
+}
 /// That of a part of the computer. Beside loads and sizes the unit is part of it.
 pub fn temperature(st: &State, t: f32) -> String {
     let (t, unit) = in_units(st, t);
@@ -1852,6 +1857,14 @@ mod tests {
         assert_eq!((degrees(&st, 20.4), temperature(&st, 51.6)), ("20°".into(), "52 °C".into()));
         st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
         assert_eq!((degrees(&st, 20.0), temperature(&st, 52.0)), ("68°".into(), "126 °F".into()));
+    }
+    #[test]
+    fn the_wind_goes_by_miles_where_it_is_fahrenheit() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        assert_eq!(wind(&st, 24.3), "24 km/h");
+        st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
+        assert_eq!([0.0, 16.1, 100.0].map(|v| wind(&st, v)), ["0 mph", "10 mph", "62 mph"]);
     }
     #[test]
     fn a_limit_says_whether_it_is_used_or_left() {

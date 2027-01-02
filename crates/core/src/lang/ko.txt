@@ -943,6 +943,7 @@ Kbps = Kbps
 Mbps = Mbps
 Gbps = Gbps
 km/h = km/h
+mph = mph
 24 h = 24시간제
 12 h = 12시간제
 4 s = 4초

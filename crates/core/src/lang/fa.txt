@@ -950,6 +950,7 @@ Kbps = Kbps
 Mbps = Mbps
 Gbps = Gbps
 km/h = km/h
+mph = mph
 24 h = 24 ساعته
 12 h = 12 ساعته
 4 s = 4 ثانیه

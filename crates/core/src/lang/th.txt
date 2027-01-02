@@ -945,6 +945,7 @@ Kbps = Kbps
 Mbps = Mbps
 Gbps = Gbps
 km/h = กม./ชม.
+mph = ไมล์/ชม.
 24 h = 24 ชม.
 12 h = 12 ชม.
 4 s = 4 วินาที

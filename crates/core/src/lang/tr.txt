@@ -945,6 +945,7 @@ Kbps = Kb/sn
 Mbps = Mb/sn
 Gbps = Gb/sn
 km/h = km/h
+mph = mph
 24 h = 24 saat
 12 h = 12 saat
 4 s = 4 sn
