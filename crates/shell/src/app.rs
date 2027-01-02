@@ -3499,7 +3499,7 @@ impl App {
         let seats = usage::seats(&self.st.cfg.ai, &self.st.accounts);
         let mut news = vec![];
         for (p, seat) in self.st.accounts.iter().zip(seats) {
-            for w in &p.windows {
+            for w in p.windows.iter().filter(|w| w.known(now)) {
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
                 if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Showing::Hidden) {

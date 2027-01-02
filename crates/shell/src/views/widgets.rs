@@ -470,6 +470,9 @@ fn old(p: &Plan, now: i64) -> Option<String> {
 fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
     let (c, v, ai) = (&ui.c, w.used / 100.0, &ui.st.cfg.ai);
     let (shown, round) = (ai.shown(v), bar.h / 2.0);
+    if !w.known(utc(ui.st)) {
+        return ui.p.fill(bar, round, c.track);
+    }
     ui.p.fill(bar, round, load_track(c, v));
     if shown > 0.0 {
         ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(bar.h), bar.h), round, load_color(c, v));
@@ -500,12 +503,13 @@ fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
                 let mut t = rect(r.x, r.y, r.w, 20.0);
                 // There is no room to say when it will be over, only that it will be too early.
                 let col = if v > 0.8 { load_color(&c, v) } else { w.runs_out(now).map_or(c.text, |_| c.warn) };
-                ui.right(&percent(st.cfg.ai.shown(v)), t.cut_right(40.0), 12.5, 600, col);
+                let (number, col) = if w.known(now) { (percent(st.cfg.ai.shown(v)), col) } else { (UNKNOWN.into(), c.faint) };
+                ui.right(&number, t.cut_right(40.0), 12.5, 600, col);
                 let name = window_name(&w);
                 let long = ui.p.measure(&name, 12.5, 400) + 6.0;
                 ui.text(&name, t.cut_left(long), 12.5, 400, c.dim);
                 // Of a limit on spending the sum says more than the time.
-                let more = w.money(st.cfg.ai.shown(v)).map(|m| m.text()).or_else(|| (w.resets_at > now).then(|| span(w.resets_at - now)));
+                let more = w.money(st.cfg.ai.shown(v)).filter(|_| w.known(now)).map(|m| m.text()).or_else(|| (w.resets_at > now).then(|| span(w.resets_at - now)));
                 ui.text(&more.unwrap_or_default(), t, 12.0, 400, c.faint);
                 limit_bar(ui, rect(r.x, r.y + 22.0, r.w, 5.0), &w);
             }
@@ -546,10 +550,14 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        let (number, col) = match w.known(now) {
+            true => (percent(shown), if v > 0.8 { load_color(&c, v) } else { c.text }),
+            false => (UNKNOWN.into(), c.faint),
+        };
+        ui.right(&number, t.cut_right(42.0), 13.0, 600, col);
         let left = w.resets_at - now;
         let when = match left {
-            _ if w.resets_at == 0 => String::new(),
+            _ if w.resets_at == 0 || !w.known(now) => String::new(),
             1.. => tr("resets in {}").replace("{}", &span(left)),
             _ => tr("just reset").into(),
         };
@@ -558,7 +566,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let name = window_name(&w);
         let long = ui.p.measure(&name, 13.0, 400) + 8.0;
         ui.text(&name, t.cut_left(long), 13.0, 400, c.dim);
-        if let Some(m) = w.money(shown) {
+        if let Some(m) = w.money(shown).filter(|_| w.known(now)) {
             ui.text(&words(&st.cfg.ai).replace("{}", &m.text()), t, 12.0, 400, c.faint);
         }
         limit_bar(ui, rect(l.x, l.y + 5.0, l.w, 7.0), &w);
