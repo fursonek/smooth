@@ -489,6 +489,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
+        "menu-wifi" => What::Menu(Menu::Wifi("Lighthouse".into())),
+        "menu-wifi-saved" => {
+            st.net.networks[1].known = true;
+            What::Menu(Menu::Wifi("Harbour Guest".into()))
+        }
+        "menu-wifi-forget" => What::Menu(Menu::ForgetWifi("Lighthouse".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "note-over" => {
             st.toast = Some(over(st));
