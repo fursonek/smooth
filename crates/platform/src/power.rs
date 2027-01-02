@@ -279,16 +279,32 @@ fn built_in_names() -> Option<Vec<String>> {
         Some(out)
     }
 }
-/// The monitor that is the laptop's own panel. It need not be the main one: with a big screen on the desk it seldom is.
-fn own_panel(all: &[crate::util::Monitor], names: Option<&[String]>) -> Option<isize> {
+/// The monitor that is the laptop's own panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Own {
+    /// Windows says that it is built in.
+    Sure(isize),
+    /// It may be the panel, or a screen on a cable.
+    Maybe(isize),
+}
+/// It need not be the main one: with a big screen on the desk it seldom is.
+fn own_panel(all: &[crate::util::Monitor], names: Option<&[String]>) -> Option<Own> {
     let found = match names {
-        Some(n) => all.iter().find(|m| n.contains(&m.name)).map(|m| m.id),
-        None => all.iter().find(|m| m.primary || all.len() == 1).map(|m| m.id),
+        Some(n) => all.iter().find(|m| n.contains(&m.name)).map(|m| Own::Sure(m.id)),
+        None => all.iter().find(|m| m.primary || all.len() == 1).map(|m| Own::Maybe(m.id)),
     };
     // A MUX laptop in dGPU-only mode can report its internal panel as an external DisplayPort target, leaving no
-    // built-in path. With only one screen there is no doubt that it is the panel; on a desktop `\\.\LCD` fails
-    // harmlessly and the other paths are tried.
-    found.or_else(|| (all.len() == 1).then(|| all[0].id))
+    // built-in path. A laptop with its lid shut looks the same, and there the only screen is not the panel.
+    found.or_else(|| (all.len() == 1).then(|| Own::Maybe(all[0].id)))
+}
+/// Is this monitor to be changed as the panel? `\\.\LCD` answers for a panel that is switched off, too, so a screen that
+/// only may be the panel is asked over its cable as well: a panel does not answer there.
+fn is_panel(m: isize, own: Option<Own>, lcd: impl FnOnce() -> bool, cable: impl FnOnce() -> bool) -> bool {
+    match own {
+        Some(Own::Sure(id)) => id == m,
+        Some(Own::Maybe(id)) => id == m && lcd() && !cable(),
+        None => false,
+    }
 }
 
 /// Windows counts the brightness of ordinary content on an HDR screen in thousandths of 80 nits.
@@ -407,8 +423,10 @@ fn hdr(m: isize, set: Option<f32>) -> Option<f32> {
 }
 
 /// The laptop panel is asked as such first; everything else only by way of its own cable, never by way of the panel.
-fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
-    (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
+fn level(m: isize, own: Option<Own>, set: Option<f32>) -> Option<f32> {
+    // One that has answered before is not asked again with every step of the slider.
+    let cable = || RANGES.with_borrow(|r| r.contains_key(&m)) || external(m, None).is_some();
+    is_panel(m, own, || panel(None).is_some(), cable).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
 }
 
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
@@ -456,12 +474,23 @@ mod tests {
     #[test]
     fn the_laptop_panel_need_not_be_the_main_screen() {
         let desk = [screen(1, "D2", true), screen(2, "D1", false)];
-        assert_eq!(own_panel(&desk, Some(&["D1".to_string()])), Some(2));
+        assert_eq!(own_panel(&desk, Some(&["D1".to_string()])), Some(Own::Sure(2)));
         assert_eq!(own_panel(&desk, Some(&[])), None, "lid shut, or a desktop computer");
-        assert_eq!(own_panel(&desk, None), Some(1));
-        assert_eq!(own_panel(&desk[1..], None), Some(2));
+        assert_eq!(own_panel(&desk, None), Some(Own::Maybe(1)));
+        assert_eq!(own_panel(&desk[1..], None), Some(Own::Maybe(2)));
         let only = [screen(1, "D1", true)];
-        assert_eq!(own_panel(&only, Some(&[])), Some(1), "MUX laptops can report the panel as an external target");
+        assert_eq!(own_panel(&only, Some(&[])), Some(Own::Maybe(1)), "MUX laptops can report the panel as an external target");
+    }
+    #[test]
+    fn a_screen_on_a_cable_is_not_taken_for_a_panel_that_is_off() {
+        let only = own_panel(&[screen(1, "D1", true)], Some(&[]));
+        assert!(!is_panel(1, only, || true, || true), "lid shut, and the monitor answers over its cable");
+        assert!(is_panel(1, only, || true, || false), "a MUX laptop: its panel does not");
+        assert!(!is_panel(1, only, || false, || unreachable!()), "a desktop computer has no panel, so nothing else is asked");
+        let sure = Some(Own::Sure(1));
+        assert!(is_panel(1, sure, || unreachable!(), || unreachable!()), "Windows has said so");
+        assert!(!is_panel(2, sure, || true, || false));
+        assert!(!is_panel(1, None, || true, || false));
     }
     #[test]
     fn brightness_of_an_hdr_screen_is_that_of_the_windows_slider() {
