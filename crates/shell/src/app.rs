@@ -2989,7 +2989,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.watch(Some(w));
-        self.st.mixer = false;
+        (self.st.mixer, self.st.outputs) = (false, false);
         if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
             jobs::reads(&self.link);
         }

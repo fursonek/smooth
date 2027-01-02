@@ -232,7 +232,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + sound_height(st)).min(620.0),
         Quick::Power => {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
             PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
@@ -272,8 +272,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Sound => {
             let mut a = a;
             head(ui, &mut a, tr("Sound"), None);
-            let st = ui.st;
-            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
+            ui.out.body = Some((a, sound_height(ui.st)));
         }
         Quick::Power => power(ui, a),
     }
@@ -820,9 +819,22 @@ pub fn body(ui: &mut Ui, q: Quick) {
         Quick::Sound => {
             // Windows also has spatial sound, and an output of its own for each app.
             part(ui, a.cut_top(28.0), tr("Play through"), "ms-settings:sound");
-            for d in &st.sound.devices {
+            if folds(st) {
                 let r = a.cut_top(44.0).inset(0.0, 2.0);
-                choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
+                let name = st.sound.devices.iter().find(|d| d.id == st.sound.device).map_or(tr("No output"), |d| &d.name);
+                ui.plate(r, 12.0, c.card);
+                let mut q = r.inset(14.0, 0.0);
+                ui.p.icon(if st.outputs { g::UP } else { g::DOWN }, q.cut_right(20.0), 11.0, c.dim);
+                ui.text(name, q, 13.0, 600, c.text);
+                let s = ui.spot(r, tr("Play through"), 12.0, Act::Outputs);
+                s.role = Role::Toggle(st.outputs);
+                s.detail = name.into();
+            }
+            if st.outputs || !folds(st) {
+                for d in &st.sound.devices {
+                    let r = a.cut_top(44.0).inset(0.0, 2.0);
+                    choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
+                }
             }
             a.cut_top(12.0);
             part(ui, a.cut_top(28.0), tr("Apps"), "ms-settings:apps-volume");
@@ -885,6 +897,15 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
         s.detail = sub.into();
         s.alt = page(t);
     }
+}
+
+/// One or none needs no list to open.
+fn folds(st: &State) -> bool {
+    st.sound.devices.len() > 1
+}
+fn sound_height(st: &State) -> f32 {
+    let rows = folds(st) as usize + if st.outputs || !folds(st) { st.sound.devices.len() } else { 0 };
+    28.0 + rows as f32 * 44.0 + 44.0 + session_height(st)
 }
 
 fn session_height(st: &State) -> f32 {
@@ -954,6 +975,31 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+    #[test]
+    fn only_the_output_in_use_is_shown_until_the_list_is_opened() {
+        use crate::ui::tests::{screen, state, Easel};
+        let easel = Easel::new();
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let all = ["Monitor", "Controller", "Speakers"].map(|n| smooth_platform::audio::Device { id: n.into(), name: n.into(), headphones: false });
+        st.sound.device = "Speakers".into();
+        // How many can be chosen, and what the closed list says.
+        let look = |st: &State| {
+            let out = easel.draw(st, ctx, (W, sound_height(st)), |ui| body(ui, Quick::Sound));
+            let folded = out.spots.iter().find(|s| matches!(s.act, Act::Outputs)).map(|s| s.detail.clone());
+            (out.spots.iter().filter(|s| matches!(s.act, Act::Output(_))).count(), folded)
+        };
+        st.sound.devices = all[2..].to_vec();
+        assert_eq!(look(&st), (1, None), "nothing to open");
+        st.sound.devices = all.to_vec();
+        let closed = sound_height(&st);
+        assert_eq!(look(&st), (0, Some("Speakers".into())));
+        st.outputs = true;
+        assert_eq!(look(&st), (3, Some("Speakers".into())));
+        assert_eq!(sound_height(&st), closed + 3.0 * 44.0);
+        st.sound.device = "gone".into();
+        assert_eq!(look(&st).1.as_deref(), Some(tr("No output")));
     }
     #[test]
     fn project_opens_the_windows_chooser_and_offers_display_settings() {

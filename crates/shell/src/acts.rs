@@ -615,11 +615,16 @@ impl App {
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
+                self.st.outputs = false;
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
             Act::Mixer => {
                 self.st.mixer ^= true;
+                self.dirty |= topic::SOUND;
+            }
+            Act::Outputs => {
+                self.st.outputs ^= true;
                 self.dirty |= topic::SOUND;
             }
             Act::Mute => {

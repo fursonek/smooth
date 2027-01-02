@@ -364,6 +364,8 @@ pub enum Act {
     Forget(String),
     Output(String),
     Mixer,
+    /// Show the other outputs, or only the one in use.
+    Outputs,
     Mute,
     MuteApp(String, bool),
     /// Mute all microphones, or none.
@@ -665,6 +667,8 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
+    /// Whether the list of outputs is open.
+    pub outputs: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
@@ -887,6 +891,7 @@ impl State {
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
+            outputs: false,
             net: Default::default(),
             battery: None,
             saver: 0,
