@@ -199,7 +199,7 @@ const PAINT_AGAIN: u32 = 8;
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
-const CODE: Duration = Duration::from_secs(45);
+pub const CODE: Duration = Duration::from_secs(45);
 /// How long the pill of an upright bar lies there for what has just begun.
 const TOLD: Duration = Duration::from_millis(3500);
 /// How often to look for a new version, in milliseconds.
@@ -383,6 +383,8 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
+    /// Those of the covered ones where the bar can be called all the same.
+    pub on_call: Vec<isize>,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -591,6 +593,7 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            on_call: vec![],
             reached: vec![],
             revealed: None,
             game: false,
@@ -1144,7 +1147,7 @@ impl App {
             Tick::Reveal => {
                 // A window may have come into the corner by now.
                 self.look_around();
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.edge_is_theirs(s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -2683,7 +2686,7 @@ impl App {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
-        let mut covered: Vec<isize> = vec![];
+        let (mut covered, mut on_call): (Vec<isize>, Vec<isize>) = (vec![], vec![]);
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
         self.reached.clear();
@@ -2698,6 +2701,9 @@ impl App {
             let desktop = || wins::desktop_shown(rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32));
             if self.xbox || scaled.contains(&s.m.id) || full && !desktop() {
                 covered.push(s.m.id);
+                if !self.xbox && !scaled.contains(&s.m.id) && self.st.cfg.bar.over_full.calls(s.m.id == self.st.main) {
+                    on_call.push(s.m.id);
+                }
             }
         }
         for s in &mut self.screens {
@@ -2715,6 +2721,10 @@ impl App {
         };
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
+        if game {
+            on_call.clear();
+        }
+        self.on_call = on_call;
         let changed = game != self.game;
         if changed {
             self.game = game;
@@ -2733,7 +2743,7 @@ impl App {
         }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = (!covered.contains(&m) || self.on_call.contains(&m)) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
             if !near && !busy {
                 self.revealed = None;
@@ -2751,12 +2761,16 @@ impl App {
         }
         self.aside();
     }
+    /// Something is full screen there, and does not share the edge.
+    pub fn edge_is_theirs(&self, monitor: isize) -> bool {
+        self.covered.contains(&monitor) && !self.on_call.contains(&monitor)
+    }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
-            if self.screens[n].keep_off(&self.st, full) {
+            if self.screens[n].keep_off(&self.st, full, self.on_call.contains(&id)) {
                 self.dirty |= topic::CLOCK;
             }
             let s = &self.screens[n];
@@ -2781,7 +2795,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: called || panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(id, full),
+                news: pointed || shot || self.st.news(id, full, self.on_call.contains(&id)),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -2792,21 +2806,6 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
-    }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
-    /// unless notifications are wanted there too.
-    fn news(&self, monitor: isize, full: bool) -> bool {
-        let (st, now) = (&self.st, Instant::now());
-        let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
-        // A code is offered for longer than anyone wants the pill in the way.
-        let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
-        let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
-        let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
-        let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
-        let told = st.tells(monitor) && (code || toast);
-        level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
     /// Where the pointer is on the desktop, or where a finger was a moment ago. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -3764,6 +3763,9 @@ impl App {
             self.look_around();
         } else if other_keys(&was, &now) {
             self.take_keys();
+        }
+        if was.bar.over_full != now.bar.over_full {
+            self.look_around();
         }
         if other_room(&was, &now) {
             // A slider changes it many times in a row.

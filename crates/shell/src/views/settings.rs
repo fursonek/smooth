@@ -379,6 +379,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.backing",
             "bar.locked",
             "bar.scrolling",
+            "bar.over_full",
         ],
         Page::Islands => &[
             "bar.order",
@@ -655,6 +656,18 @@ fn hiding_note(l: &mut List, now: Hide) {
     }
 }
 
+/// What there is of the bar over a window in full screen.
+fn full(l: &mut List) {
+    let cfg = &l.ui.st.cfg;
+    l.section(tr("Full screen"));
+    if cfg.bar.all_screens {
+        l.pick(tr("Bar and notifications"), "", picks!(cfg.bar.over_full, bar.over_full; tr("Off") => FullOn::Off, tr("Main screen") => FullOn::Main, tr("All screens") => FullOn::All));
+    } else {
+        l.toggle(tr("Bar and notifications"), "", cfg.bar.over_full != FullOn::Off, |c| c.bar.over_full = if c.bar.over_full == FullOn::Off { FullOn::All } else { FullOn::Off });
+    }
+    l.note(tr("Hold the pointer at the screen edge to call the bar"));
+}
+
 fn bar(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -692,6 +705,7 @@ fn bar(l: &mut List) {
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
     }
+    full(l);
     l.section(tr("Layout"));
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
     let now = cfg.bar.layout();

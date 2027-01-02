@@ -1325,6 +1325,20 @@ impl State {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
         Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
     }
+    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
+    /// unless notifications are wanted there too. Where the bar can be called over it (`on_call`) all is but the music.
+    pub fn news(&self, monitor: isize, full: bool, on_call: bool) -> bool {
+        let now = Instant::now();
+        let secs = Duration::from_secs(self.cfg.alerts.seconds as u64);
+        // A code is offered for longer than anyone wants the pill in the way.
+        let code = self.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > crate::app::CODE));
+        let moment = [self.shot.map(|s| s.until), self.hint.as_ref().map(|h| h.until), self.keyboard_until].into_iter().flatten().any(|t| t > now);
+        let song = self.music().is_some() && self.song_until.is_some_and(|t| t > now);
+        let level = [self.volume_until, self.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        let toast = self.cfg.alerts.card == Corner::Off && self.toast.as_ref().is_some_and(|t| t.until > now);
+        let told = self.tells(monitor) && (code || toast);
+        level || (!full || on_call || self.cfg.alerts.over_full) && told || (!full || on_call) && moment || !full && song
+    }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         let now = Instant::now();
@@ -1664,6 +1678,22 @@ pub mod tests {
         assert_eq!(st.note(2), Some(&note(2)));
         st.notes.clear();
         assert_eq!(st.note(1), None);
+    }
+    #[test]
+    fn where_the_bar_can_be_called_the_pill_tells_over_full_screen() {
+        let soon = Some(Instant::now() + Duration::from_secs(60));
+        // On the desktop, over a video, and where the bar is on call.
+        let of = |set: &dyn Fn(&mut State)| {
+            let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+            st.track = Some(track("player", true));
+            set(&mut st);
+            [(false, false), (true, false), (true, true)].map(|(full, on_call)| st.news(1, full, on_call))
+        };
+        assert_eq!(of(&|_| ()), [false; 3]);
+        assert_eq!(of(&|st| st.volume_until = soon), [true; 3]);
+        assert_eq!(of(&|st| st.keyboard_until = soon), [true, false, true], "another language");
+        assert_eq!(of(&|st| st.hint = soon.map(|until| Hint { glyph: ' ', what: "Caps Lock".into(), how: "", until })), [true, false, true]);
+        assert_eq!(of(&|st| st.song_until = soon), [true, false, false], "the music of a video is no news over it");
     }
     #[test]
     fn news_is_told_on_one_screen_or_on_all() {

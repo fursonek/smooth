@@ -115,6 +115,9 @@ pub struct Touching {
 /// How long what a finger has called stays without another touch: the bar from the edge, a panel that takes no keyboard.
 pub const RESTS: Duration = Duration::from_secs(4);
 
+/// How long the pointer stays at the edge before the bar comes out over a window in full screen.
+const LINGER: u64 = 300;
+
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 /// How long an app rests on another one before the folder of the two shows.
@@ -168,12 +171,17 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        let id = self.screens[n].m.id;
+        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.edge_is_theirs(id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
         if !self.at_edge(&self.screens[n]) {
             return;
+        }
+        if self.covered.contains(&id) {
+            // Whoever works down there only passes by. The pointer has to stay, and until then nothing shows.
+            return self.after(Tick::Reveal, LINGER);
         }
         if self.st.cfg.bar.edge_glow {
             let at = self.screens[n].along(self.last);

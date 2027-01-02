@@ -343,6 +343,9 @@ reaches it), whether the pointer called it back, whether something of it is open
   Not over something that is full screen, and not while nothing is to disturb.
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view. On the screens a game leaves free the bar still takes clicks.
+- Unless the user says so (`FullOn`, off at first), for all screens or the main one, and never for games. There the thread stays (`on_call`), but
+  the pointer has to rest on it for 300 ms, and nothing shows until then. The pill tells about news there, too, except for another song
+  (`State::news`). Line and strip stay away as next to everything full screen.
 - In Xbox mode every screen counts as covered by a game, and the bar reserves no space. Windows says when that mode begins and ends.
 - Pointing at “Show desktop” shows the desktop by the same effect of Windows as the preview of a window, if peeking is on.
 - “Show desktop” puts the desktop in front of a program in full screen without minimising it. What is behind the desktop covers nothing.
