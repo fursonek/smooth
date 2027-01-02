@@ -91,7 +91,7 @@ pub fn body(ui: &mut Ui, p: Page) {
 
 /// Whether something is looked for, instead of a page being shown.
 pub fn finding(st: &State) -> bool {
-    !st.draft(Field::Find).trim().is_empty()
+    !st.query(Field::Find).trim().is_empty()
 }
 /// The rows of a page, or those of all pages that have to do with what is looked for. Returns the height that is left.
 fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> f32 {
@@ -143,7 +143,8 @@ impl List<'_, '_, '_> {
         let Some(f) = &mut self.find else { return true };
         // Those who read about a setting in English find it in every language.
         let texts = [title, sub, f.section].map(|t| [t, english(t).unwrap_or("")]).concat();
-        if !mentions(self.ui.st.draft(Field::Find), &texts) {
+        let q = self.ui.st.query(Field::Find);
+        if !mentions(&q, &texts) {
             return false;
         }
         if let Some(p) = f.page.take() {
@@ -350,6 +351,11 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Look => &[
             "look.theme",
             "look.glass",
+            "look.hg_frost",
+            "look.hg_refraction",
+            "look.hg_tint",
+            "look.hg_saturation",
+            "look.hg_lighting",
             "look.tint",
             "look.shadows",
             "look.corners",
@@ -577,10 +583,21 @@ fn look(l: &mut List) {
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid, tr("HyperGlass") => Glass::Hyperglass),
             );
-            if cfg.look.glass == Glass::Live && st.saving() {
+            if matches!(cfg.look.glass, Glass::Live | Glass::Hyperglass) && st.saving() {
                 l.note(tr("Power is being saved, so the glass is made from the wallpaper for now."));
+            }
+            if cfg.look.glass == Glass::Hyperglass {
+                l.note("HyperGlass uses the graphics card (GPU) and costs more power than live glass.");
+                if let Some(why) = &st.glass_failure {
+                    l.note(tr("HyperGlass cannot run here right now, so live glass is shown."));
+                    l.note(why);
+                }
+                let names = [tr("Frost"), tr("Refraction"), tr("Glass tint"), tr("Saturation"), tr("Lighting")];
+                for (k, (name, v)) in names.into_iter().zip(cfg.look.hg()).enumerate() {
+                    l.amount(name, &percent(v), v / 100.0, Slide::Hyperglass(k as u8));
+                }
             }
         } else {
             l.note(tr("Transparency effects are switched off in Windows, so the glass is solid."));
@@ -965,7 +982,18 @@ fn apps(l: &mut List) {
             Some(Aside::ClickThrough) => tr("Lets clicks through"),
             None => "",
         };
-        l.switch(&st.app_name(id), sub, on, Act::Set(Rc::new(move |c| if on { c.bar.always_show.retain(|x| *x != k) } else { c.bar.always_show.push(k.clone()) })));
+        l.switch(
+            &st.app_name(id),
+            sub,
+            on,
+            Act::Set(Rc::new(move |c| {
+                if on {
+                    c.bar.always_show.retain(|x| *x != k);
+                } else if !c.bar.always_show.contains(&k) {
+                    c.bar.always_show.push(k.clone());
+                }
+            })),
+        );
     }
 }
 

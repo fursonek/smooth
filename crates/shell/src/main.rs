@@ -5,6 +5,7 @@ mod ask;
 mod clips;
 mod drop;
 mod guard;
+mod hyperglass;
 mod icons;
 mod input;
 mod install;
