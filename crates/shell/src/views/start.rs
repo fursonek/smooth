@@ -328,7 +328,10 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
             let act = Act::StartTile(tile.clone());
             match tile {
                 Tile::App(id) => {
-                    ui.spot(q, &st.app_name(id), 16.0, act).alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    let name = st.app_name(id);
+                    let s = ui.spot(q, &name, 16.0, act);
+                    s.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    s.tip = Some(name);
                 }
                 Tile::Folder(id) => {
                     let Some(f) = st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(*id)) else { continue };
@@ -385,7 +388,9 @@ pub fn body(ui: &mut Ui) {
     for row in listed(st).chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
-            ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+            let s = ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone()));
+            s.alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+            s.tip = Some(app.name.clone());
             app_icon(ui, tile_icon(q), &app.id);
             tile_name(ui, r, &app.name);
         }
