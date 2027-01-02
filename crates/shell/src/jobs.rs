@@ -2,7 +2,7 @@
 use crate::ask::{self, Audience, Outcome, Who};
 use smooth_core::agents::{Agent, Maker};
 use smooth_core::color::Color;
-use smooth_core::config::{Ai, Config, Tool};
+use smooth_core::config::{Ai, Config, Showing, Tool};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
@@ -601,7 +601,8 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
         let Some((all, found)) = read_limits(&cfg) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
         let seen_ag = all.iter().filter(|p| p.id.starts_with("antigravity:")).map(|p| p.seen).max();
-        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex")), (Who::Antigravity, cfg.antigravity, seen_ag)];
+        let ask_ag = cfg.antigravity && (cfg.antigravity_gemini != Showing::Hidden || cfg.antigravity_claude_gpt != Showing::Hidden);
+        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex")), (Who::Antigravity, ask_ag, seen_ag)];
         // Nobody waits for the answers.
         link.send(Msg::Limits(all, found));
         let mut new = false;

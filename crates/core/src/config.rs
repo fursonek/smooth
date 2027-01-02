@@ -1071,6 +1071,10 @@ pub struct Ai {
     pub orca: bool,
     /// Ask Antigravity (agy) for its limits.
     pub antigravity: bool,
+    /// Where Antigravity's Gemini model limits are shown.
+    pub antigravity_gemini: Showing,
+    /// Where Antigravity's Claude and GPT model limits are shown.
+    pub antigravity_claude_gpt: Showing,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -1326,6 +1330,8 @@ impl Default for Ai {
             ask_codex: false,
             orca: false,
             antigravity: false,
+            antigravity_gemini: Showing::Bar,
+            antigravity_claude_gpt: Showing::Panel,
             sources: vec![],
             number: Number::Fullest,
             both: false,
@@ -1952,10 +1958,18 @@ mod tests {
     }
     #[test]
     fn antigravity_is_opt_in_by_default() {
-        assert!(!Config::default().ai.antigravity);
-        assert!(!Config::parse("").ai.antigravity);
+        let def = Config::default().ai;
+        assert!(!def.antigravity);
+        assert_eq!((def.antigravity_gemini, def.antigravity_claude_gpt), (Showing::Bar, Showing::Panel));
+        let empty = Config::parse("").ai;
+        assert!(!empty.antigravity);
+        assert_eq!((empty.antigravity_gemini, empty.antigravity_claude_gpt), (Showing::Bar, Showing::Panel));
         assert!(Config::parse("[ai]\nantigravity = true\n").ai.antigravity);
         assert!(!Config::parse("[ai]\nantigravity = false\n").ai.antigravity);
+        let parsed = Config::parse("[ai]\nantigravity_gemini = \"hidden\"\nantigravity_claude_gpt = \"bar\"\n").ai;
+        assert_eq!((parsed.antigravity_gemini, parsed.antigravity_claude_gpt), (Showing::Hidden, Showing::Bar));
+        let both_panel = Config::parse("[ai]\nantigravity_gemini = \"panel\"\nantigravity_claude_gpt = \"hidden\"\n").ai;
+        assert_eq!((both_panel.antigravity_gemini, both_panel.antigravity_claude_gpt), (Showing::Panel, Showing::Hidden));
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

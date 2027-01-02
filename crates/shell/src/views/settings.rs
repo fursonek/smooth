@@ -11,7 +11,7 @@ use smooth_core::release::Version;
 use smooth_core::search::mentions;
 use smooth_core::stash::Stash;
 use smooth_core::tasks::Aside;
-use smooth_core::usage::seats;
+use smooth_core::usage::{antigravity_pool, seats, AntigravityPool};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -481,7 +481,23 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.antigravity", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Ai => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.antigravity",
+            "ai.antigravity_gemini",
+            "ai.antigravity_claude_gpt",
+            "ai.ask_claude",
+            "ai.ask_codex",
+            "ai.orca",
+            "ai.number",
+            "ai.both",
+            "ai.count",
+            "ai.detail",
+            "ai.grouped",
+            "ai.warn",
+        ],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1267,7 +1283,22 @@ fn ai(l: &mut List) {
         c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
         c.ai.codex |= c.ai.ask_codex;
     });
+    let left_of = |p: &smooth_core::usage::Plan| match &p.shown(&cfg.ai, utc(st))[..] {
+        [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
+        [w] => limit(&cfg.ai, w.used),
+        all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
+    };
     l.toggle("Antigravity", &asked(st.found.asked[Who::Antigravity as usize], Who::Antigravity), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+    if cfg.ai.antigravity {
+        let gemini = st.accounts.iter().find(|p| antigravity_pool(p) == Some(AntigravityPool::Gemini)).map(left_of).unwrap_or_default();
+        l.pick("Gemini", &gemini, picks!(cfg.ai.antigravity_gemini, ai.antigravity_gemini; tr("On the bar") => Showing::Bar, tr("In the panel") => Showing::Panel, tr("Hidden") => Showing::Hidden));
+        let claude_gpt = st.accounts.iter().find(|p| antigravity_pool(p) == Some(AntigravityPool::ClaudeGpt)).map(left_of).unwrap_or_default();
+        l.pick(
+            "Claude & GPT",
+            &claude_gpt,
+            picks!(cfg.ai.antigravity_claude_gpt, ai.antigravity_claude_gpt; tr("On the bar") => Showing::Bar, tr("In the panel") => Showing::Panel, tr("Hidden") => Showing::Hidden),
+        );
+    }
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {
@@ -1280,19 +1311,21 @@ fn ai(l: &mut List) {
     }
     l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
-    if !st.accounts.is_empty() {
+    let accounts: Vec<_> = st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)).filter(|(p, _)| !(cfg.ai.antigravity && antigravity_pool(p).is_some())).collect();
+    if !accounts.is_empty() {
         l.section(tr("Accounts"));
-        for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-            let left = match &p.shown(&cfg.ai, utc(st))[..] {
-                [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
-                [w] => limit(&cfg.ai, w.used),
-                all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
-            };
+        for (p, seat) in accounts {
+            let left = left_of(p);
             let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(smooth_core::i18n::comma());
+            let pool = antigravity_pool(p);
             let to = |s: Showing| -> Change {
                 let id = p.id.clone();
-                Rc::new(move |c: &mut Config| {
-                    c.ai.accounts.insert(id.clone(), s);
+                Rc::new(move |c: &mut Config| match pool {
+                    Some(AntigravityPool::Gemini) => c.ai.antigravity_gemini = s,
+                    Some(AntigravityPool::ClaudeGpt) => c.ai.antigravity_claude_gpt = s,
+                    None => {
+                        c.ai.accounts.insert(id.clone(), s);
+                    }
                 })
             };
             l.pick(&p.name, &sub, &[(tr("On the bar"), Showing::Bar), (tr("In the panel"), Showing::Panel), (tr("Hidden"), Showing::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
