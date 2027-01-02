@@ -262,11 +262,30 @@ fn status(n: &mut Net) {
         }
     }
 }
+/// While location consent hides the nearby scan, keep the saved profiles and the connection in use current.
+fn refresh_saved(n: &mut Net) {
+    if let Some(w) = Wlan::open() {
+        n.networks = w.saved();
+    }
+    if !n.name.is_empty() {
+        if let Some(connected) = n.networks.iter_mut().find(|w| w.ssid == n.name) {
+            connected.connected = true;
+            connected.signal = u32::from(n.bars) * 25;
+        }
+    }
+    n.networks.sort_by(|a, b| (!a.connected, &a.ssid).cmp(&(!b.connected, &b.ssid)));
+}
 
 struct Entry {
     wifi: Wifi,
     auth: DOT11_AUTH_ALGORITHM,
     cipher: DOT11_CIPHER_ALGORITHM,
+}
+fn saved_profiles(list: &[WLAN_PROFILE_INFO]) -> Vec<Wifi> {
+    let mut out: Vec<Wifi> =
+        list.iter().map(|p| crate::util::text(&p.strProfileName)).filter(|name| !name.is_empty()).map(|ssid| Wifi { profile: ssid.clone(), ssid, known: true, ..Default::default() }).collect();
+    out.sort_by(|a, b| a.ssid.cmp(&b.ssid));
+    out
 }
 struct Wlan {
     handle: HANDLE,
@@ -342,10 +361,28 @@ impl Wlan {
             Ok(out)
         }
     }
+    /// Saved profiles, which Windows reads locally even when location consent hides the nearby scan.
+    /// Only the names are taken; profile XML and its keys are never read.
+    fn saved(&self) -> Vec<Wifi> {
+        unsafe {
+            let mut l = std::ptr::null_mut();
+            if WlanGetProfileList(self.handle, &self.interface, None, &mut l) != 0 || l.is_null() {
+                return vec![];
+            }
+            let out = saved_profiles(std::slice::from_raw_parts((*l).ProfileInfo.as_ptr(), (*l).dwNumberOfItems as usize));
+            WlanFreeMemory(l as _);
+            out
+        }
+    }
     fn read(&self, net: &mut Net, seen: &mut Seen) {
         match self.entries() {
             Ok(l) => (net.networks, net.blocked) = (seen.update(l, Instant::now()), false),
-            Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
+            Err(e) => {
+                net.blocked = e == ERROR_ACCESS_DENIED.0;
+                if net.blocked {
+                    seen.0.clear();
+                }
+            }
         }
     }
     fn list(&self) -> std::result::Result<Vec<Wifi>, u32> {
@@ -353,7 +390,14 @@ impl Wlan {
     }
     /// `Some(forget_on_fail)` when a connection attempt started.
     fn connect(&self, ssid: &str, password: Option<&str>, seen: &Seen) -> Option<bool> {
-        let entries = self.entries().unwrap_or_default();
+        // Saved profiles connect by name alone; when the nearby list is hidden that is all we need.
+        // A password for a new network still needs the security of a real scan entry.
+        let entries = self.entries().unwrap_or_else(|_| {
+            if password.is_some() {
+                return vec![];
+            }
+            self.saved().into_iter().map(|wifi| Entry { wifi, auth: DOT11_AUTH_ALGO_80211_OPEN, cipher: DOT11_CIPHER_ALGO_NONE }).collect()
+        });
         // Not in the list any more, but maybe only for a moment.
         let e = entries.iter().find(|e| e.wifi.ssid == ssid).or_else(|| seen.0.get(ssid).map(|(_, e)| e))?;
         let save = |xml: String, replace: bool| unsafe {
@@ -714,7 +758,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 }
                 Cmd::Forget(ssid) => {
                     if let Some(w) = Wlan::open() {
-                        let list = w.list().unwrap_or_default();
+                        let list = w.list().unwrap_or_else(|_| w.saved());
                         if let Some(n) = list.iter().find(|n| n.ssid == ssid && n.known) {
                             if w.forget(&n.profile) {
                                 net.forgotten(&ssid);
@@ -752,6 +796,9 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
+            if net.blocked {
+                refresh_saved(&mut net);
+            }
             if net.bluetooth != Some(true) {
                 net.listed(vec![]);
             } else if devices {
@@ -813,6 +860,19 @@ mod tests {
         assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
         let until = Instant::now();
         assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
+    }
+    #[test]
+    fn saved_profiles_keep_their_names_in_order() {
+        let item = |name: &str| {
+            let mut p = WLAN_PROFILE_INFO { dwFlags: 0, strProfileName: [0; 256] };
+            for (i, c) in name.encode_utf16().enumerate() {
+                p.strProfileName[i] = c;
+            }
+            p
+        };
+        let out = saved_profiles(&[item("Garden"), item(""), item("Home")]);
+        assert_eq!(out.iter().map(|w| w.ssid.as_str()).collect::<Vec<_>>(), ["Garden", "Home"]);
+        assert!(out.iter().all(|w| w.known && w.profile == w.ssid));
     }
     #[test]
     fn names_are_also_given_as_bytes() {

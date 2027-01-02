@@ -588,7 +588,11 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
     let mut foot = a.cut_bottom(36.0);
-    if on {
+    if st.net.blocked {
+        let new = foot.cut_left(152.0);
+        foot.cut_left(8.0);
+        ui.button(new, None, tr("Windows networks"), Kind::Normal, Act::Url("ms-availablenetworks:".into()));
+    } else if on {
         let refresh = foot.cut_left(132.0);
         foot.cut_left(8.0);
         if st.net.scanning {
@@ -601,15 +605,22 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
-    } else if st.net.blocked {
-        ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
-        ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
-    } else if st.net.networks.is_empty() {
-        ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
     } else {
-        let ask = st.wifi_ask.as_deref().is_some_and(|ssid| st.net.networks.iter().any(|w| w.ssid == ssid));
-        let more = ask as usize + st.net.networks.iter().filter(|w| opened(st, w)).count();
-        ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + more as f32 * 46.0));
+        if st.net.blocked {
+            ui.text(tr("Saved networks"), a.cut_top(20.0), 11.5, 600, ui.c.dim);
+            a.cut_top(6.0);
+        }
+        if st.net.networks.is_empty() {
+            if st.net.blocked {
+                ui.empty(a, g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
+            } else {
+                ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
+            }
+        } else {
+            let ask = st.wifi_ask.as_deref().is_some_and(|ssid| st.net.networks.iter().any(|w| w.ssid == ssid));
+            let more = ask as usize + st.net.networks.iter().filter(|w| opened(st, w)).count();
+            ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + more as f32 * 46.0));
+        }
     }
 }
 
@@ -966,6 +977,22 @@ mod tests {
         assert!(matches!(spot.role, Role::Button));
         assert!(matches!(&spot.act, Act::Url(path) if path == &smooth_platform::util::system("DisplaySwitch.exe")));
         assert!(matches!(&spot.alt, Act::Url(url) if url == "ms-settings:display"));
+    }
+    #[test]
+    fn blocked_wifi_shows_saved_networks_and_offers_windows() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        st.net.wifi = Some(true);
+        st.net.blocked = true;
+        st.net.networks = vec![smooth_platform::net::Wifi { ssid: "Home".into(), known: true, profile: "Home".into(), ..Default::default() }];
+        let ctx = screen(1080.0);
+        let out = Easel::new().draw(&st, ctx, size(&st, ctx, Quick::Wifi), |ui| {
+            draw(ui, Quick::Wifi);
+            body(ui, Quick::Wifi);
+        });
+        assert!(out.spots.iter().any(|s| s.label == "Home" && matches!(&s.act, Act::Connect(ssid, false) if ssid == "Home")));
+        assert!(out.spots.iter().any(|s| s.label == tr("Windows networks") && matches!(&s.act, Act::Url(u) if u == "ms-availablenetworks:")));
+        assert!(out.spots.iter().any(|s| s.label == tr("Network settings") && matches!(&s.act, Act::Url(u) if u == "ms-settings:network-wifi")));
     }
     #[test]
     fn every_tile_that_was_chosen_is_there_and_answers() {
