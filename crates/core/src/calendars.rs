@@ -82,7 +82,7 @@ pub fn locale(of: Calendar, tag: &str) -> Option<String> {
 /// The first day of the month a day is in, and how many days that has. `number`: which day of the month a day is.
 pub fn month(day: Date, number: impl Fn(Date) -> Option<i64>) -> Option<(Date, i64)> {
     let first = day.add(1 - number(day)?);
-    (28..=31).find(|n| number(first.add(*n)) == Some(1)).map(|n| (first, n))
+    (28..=32).find(|n| number(first.add(*n)) == Some(1)).map(|n| (first, n))
 }
 /// The same day so many months further, or the last one where a month has fewer.
 pub fn further(day: Date, months: i64, number: impl Fn(Date) -> Option<i64>) -> Option<Date> {
@@ -421,6 +421,10 @@ mod tests {
         assert_eq!(further(Date::new(2026, 12, 31), 1, number), Some(Date::new(2027, 1, 30))); // Magh 16
         assert_eq!(further(Date::new(2026, 12, 31), -1, number), Some(Date::new(2026, 12, 2)));
         // Mangsir 16
+        // Ashadh 2083 has 32 days, from 15 June 2026: months longer than 31 must be found too.
+        assert_eq!(month(Date::new(2026, 6, 20), number), Some((Date::new(2026, 6, 15), 32)));
+        assert_eq!(further(Date::new(2026, 6, 20), 1, number), Some(Date::new(2026, 7, 22))); // Shrawan 6
+        assert_eq!(further(Date::new(2026, 6, 20), -1, number), Some(Date::new(2026, 5, 20))); // Jestha 6
     }
     #[test]
     fn months_follow_each_other() {
