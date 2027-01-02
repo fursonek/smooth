@@ -18,6 +18,8 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    /// The letter that chooses it at once.
+    key: Option<char>,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -28,6 +30,8 @@ const NOTE: char = '\u{1}';
 const NOTE_H: f32 = 22.0;
 /// Leaves the place of the icon empty.
 const NONE: char = '\0';
+/// The room for the letters at the end of the rows.
+const KEY: f32 = 26.0;
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -44,10 +48,16 @@ pub fn ending(st: &State, p: &Process) -> String {
 pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
+/// What a key chooses at once. The code of a key with a letter is that letter, also where it writes another script.
+pub fn chosen(st: &State, ctx: Ctx, m: &Menu, key: u16) -> Option<Act> {
+    items(st, ctx, m).into_iter().flatten().find(|i| i.key.is_some_and(|l| l as u16 == key)).map(|i| i.act)
+}
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, key: None });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, key: None });
+    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false, key: None });
+    // The letters are those of an English Windows 11, in every language.
+    let k = |key, glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, key: Some(key) });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -145,7 +155,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, key: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -236,20 +246,29 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
-            let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
-            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
+            let tools = [
+                ('P', "Installed apps"),
+                ('O', "Power options"),
+                ('V', "Event Viewer"),
+                ('Y', "About this PC"),
+                ('M', "Device Manager"),
+                ('W', "Network connections"),
+                ('K', "Disk Management"),
+                ('G', "Computer Management"),
+            ];
+            let mut v: Vec<_> = tools.into_iter().filter_map(|(key, name)| search::tool(name).map(|(glyph, label, act)| k(key, glyph, label, act))).collect();
             v.extend([
-                i(g::CODE, tr("Terminal"), Act::Terminal(false)),
-                i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
+                k('I', g::CODE, tr("Terminal"), Act::Terminal(false)),
+                k('A', g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
-                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-                i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
-                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
-                i(g::WINDOW, tr("Run"), Act::RunDialog),
+                k('T', g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
+                k('N', g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
+                k('E', g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
+                k('S', g::SEARCH, tr("Search"), Act::Open(What::Start)),
+                k('R', g::WINDOW, tr("Run"), Act::RunDialog),
                 None,
-                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
-                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+                k('U', g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
+                k('D', g::HIDE, tr("Show desktop"), Act::ShowDesktop),
             ]);
             v
         }
@@ -320,15 +339,15 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             super::settings::details().map(line).into()
         }
         Menu::Power => {
-            let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
+            let mut v = vec![k('L', g::LOCK, tr("Lock"), Act::Session(Session::Lock)), k('S', g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
-                v.push(i(g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)));
+                v.push(k('H', g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)));
             }
             v.extend([
-                i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
+                k('I', g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
                 None,
-                i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
-                i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+                k('R', g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+                k('U', g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
             ]);
             v
         }
@@ -442,7 +461,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let first = &v[..v.len().div_ceil(cols)];
     let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(first, row_height(ctx, first)) };
-    ((w.ceil() + 54.0) * cols as f32 + 14.0, h + 14.0)
+    let key = if v.iter().flatten().any(|i| i.key.is_some()) { KEY } else { 0.0 };
+    ((w.ceil() + 54.0 + key) * cols as f32 + 14.0, h + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -490,6 +510,9 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if let Some(l) = i.key {
+            ui.right(l.encode_utf8(&mut [0; 4]), q.cut_right(KEY), 12.0, 400, c.dim);
+        }
         ui.text(&i.label, q, 13.0, 400, col);
     }
 }
@@ -526,5 +549,30 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+    #[test]
+    fn letters_choose_an_entry_of_the_system_menus() {
+        let mut st = crate::ui::tests::state();
+        st.can_hibernate = true;
+        let ctx = crate::ui::tests::screen(1080.0);
+        for m in [Menu::System, Menu::Power] {
+            let all = items(&st, ctx, &m);
+            let mut keys: Vec<char> = all.iter().flatten().map(|i| i.key.expect(&i.label)).collect();
+            assert!(keys.iter().all(char::is_ascii_uppercase), "they are compared with the codes of the keys");
+            let n = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), n, "no letter stands for two entries");
+        }
+        let press = |st: &State, m: &Menu, key: char| chosen(st, ctx, m, key as u16);
+        assert!(matches!(press(&st, &Menu::System, 'U'), Some(Act::Open(What::Menu(Menu::Power)))));
+        assert!(matches!(press(&st, &Menu::System, 'R'), Some(Act::RunDialog)));
+        for (key, to) in [('L', Session::Lock), ('S', Session::Sleep), ('H', Session::Hibernate), ('I', Session::SignOut), ('R', Session::Restart), ('U', Session::ShutDown)] {
+            assert!(matches!(press(&st, &Menu::Power, key), Some(Act::Session(s)) if s == to), "{key}");
+        }
+        assert!(press(&st, &Menu::Power, 'X').is_none());
+        assert!(press(&st, &Menu::Bar, 'U').is_none(), "other menus have none");
+        st.can_hibernate = false;
+        assert!(press(&st, &Menu::Power, 'H').is_none());
     }
 }

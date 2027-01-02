@@ -155,7 +155,7 @@ impl App {
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
             // Somebody else may use it as well.
             Ev::Keyboard(h, at) if self.keyboard == Some(h) => self.make_room(h, at),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, again) => self.key_down(k, again),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -1442,7 +1442,7 @@ impl App {
 
     // The keyboard.
 
-    fn key_down(&mut self, k: u16) {
+    fn key_down(&mut self, k: u16, again: bool) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if matches!(self.grab, Grab::Start { .. }) {
@@ -1466,6 +1466,7 @@ impl App {
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
+            _ if menu && !ctrl && self.menu_key(k, again) => return,
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
@@ -1656,6 +1657,21 @@ impl App {
             self.focus_on(n, slot, p);
         }
     }
+    /// Choose the entry of the menu that has this letter.
+    fn menu_key(&mut self, k: VIRTUAL_KEY, again: bool) -> bool {
+        ![VK_LWIN, VK_RWIN].into_iter().any(win::held) && self.choose_entry(k, again)
+    }
+    fn choose_entry(&mut self, k: VIRTUAL_KEY, again: bool) -> bool {
+        let Some(Panel { what: What::Menu(m), monitor, from }) = self.shown.menu.clone() else { return false };
+        // Asked of the menu and not of its picture, which is still the one before when somebody types fast.
+        let Some(act) = self.screen(monitor).and_then(|s| crate::views::menu::chosen(&self.st, s.ctx, &m, k.0)) else { return false };
+        self.key_used = true;
+        // Win+X and a U that is held would shut down.
+        if !again {
+            self.act(act, At { monitor, slot: Slot::Menu, from, x: from.x, y: from.y });
+        }
+        true
+    }
     /// To the next entry of the menu that begins with a letter.
     fn menu_letter(&mut self, l: char) {
         let Some((n, Slot::Menu)) = self.front() else { return };
@@ -1803,6 +1819,12 @@ impl App {
                 }
             }
         };
+        // Win may still be held after Win+X, and then the hook takes the letter for a shortcut.
+        if let Some(l) = letter_with_win(k).filter(|_| self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System))) {
+            if self.choose_entry(l, false) {
+                return;
+            }
+        }
         match k {
             Key::Language => self.language_key(),
             Key::Win => toggle(self, What::Start, true),
@@ -2461,9 +2483,30 @@ fn clicked_again(from: (i32, i32), at: (i32, i32), since: Duration, empty: bool)
     !pointer_moved(&mut Some(from), at) && (empty || since < Duration::from_millis(500))
 }
 
+/// The letter of a shortcut with Win that would do something else than the entry with that letter under Win+X.
+fn letter_with_win(k: keys::Key) -> Option<VIRTUAL_KEY> {
+    match k {
+        keys::Key::Quick => Some(VK_A),
+        keys::Key::Notifications => Some(VK_N),
+        keys::Key::Clips => Some(VK_V),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_choose_under_win_x_while_win_is_still_held() {
+        let (st, ctx) = (crate::ui::tests::state(), crate::ui::tests::screen(1080.0));
+        let chosen = |k| letter_with_win(k).and_then(|l| crate::views::menu::chosen(&st, ctx, &Menu::System, l.0));
+        assert!(matches!(chosen(keys::Key::Quick), Some(Act::Terminal(true))));
+        assert!(matches!(chosen(keys::Key::Notifications), Some(Act::Url(u)) if u == "ms-settings:"));
+        assert!(chosen(keys::Key::Clips).is_some(), "the Event Viewer");
+        // Win+X again closes the menu, and Win alone opens Start.
+        assert!(chosen(keys::Key::System).is_none() && chosen(keys::Key::Win).is_none());
+    }
 
     #[test]
     fn a_button_in_what_opened_by_pointing_leaves_it_open() {
