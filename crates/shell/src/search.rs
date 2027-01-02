@@ -224,11 +224,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
     }
     for w in &st.wins {
-        if q.chars().count() >= 3 {
-            if let Some(s) = search::score_exact(q, &w.title).max(mistaken(&w.title)).filter(|s| *s > 100) {
-                let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
-                v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
-            }
+        let id = st.owner.get(&w.hwnd).unwrap_or(&w.aumid);
+        let app = st.app_name(id);
+        let partial = |text: &str| search::score_exact(q, text).max(mistaken(text)).filter(|s| *s > 100);
+        if let Some(s) = partial(&w.title).max(partial(&app)) {
+            v.push(hit(&w.title, &app, IconRef::App(id.clone()), tr("Open window"), Act::Window(w.hwnd), (s - 70).min(930)));
         }
     }
     if let Some(u) = search::as_url(q) {
@@ -269,6 +269,20 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn windows_by_title_or_owner() {
+        let mut st = state();
+        for (hwnd, title) in [(1, "Draft"), (2, "Meeting notes")] {
+            st.owner.insert(hwnd, "notepad".into());
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: hwnd == 2, monitor: hwnd });
+        }
+        st.away.push(2);
+        let hits = results(&st, "notepad");
+        assert!(matches!(hits[0].act, Act::Launch(_)));
+        assert_eq!(hits.iter().filter(|h| matches!(h.act, Act::Window(_))).count(), 2);
+        assert!(matches!(results(&st, "eeting")[0].act, Act::Window(2)));
+        assert!(results(&st, "dr").iter().any(|h| matches!(h.act, Act::Window(1))));
     }
     #[test]
     fn the_obvious_answer_comes_first() {

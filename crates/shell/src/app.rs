@@ -2554,8 +2554,8 @@ impl App {
 
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
-        let (on_bar, in_switcher) = wins::all_desktops();
-        let all = self.lister.list(on_bar || in_switcher);
+        let (on_bar, _) = wins::all_desktops();
+        let all = self.lister.list(true);
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);

@@ -500,16 +500,17 @@ mod tests {
     #[test]
     fn the_icon_of_one_window_ends_only_its_program() {
         let mut st = crate::ui::tests::state();
-        for (hwnd, pid) in [(10, 100), (11, 200), (12, 200)] {
+        for (hwnd, pid) in [(10, 100), (11, 200), (12, 200), (14, 300)] {
             st.wins.push(smooth_platform::wins::Win { hwnd, title: "x".into(), aumid: "a".into(), exe: String::new(), pid, minimized: false, monitor: 1 });
             st.owner.insert(hwnd, "a".into());
         }
+        st.away.push(14);
         let ends = |m| {
             let act = items(&st, crate::ui::tests::screen(1080.0), &m).into_iter().flatten().find(|i| i.label == "End task").map(|i| i.act);
             let Some(Act::EndTask(id, window)) = act else { panic!("no way to end it") };
             st.programs(&id, window)
         };
-        assert_eq!(ends(Menu::App("a".into())), [100, 200]);
+        assert_eq!(ends(Menu::App("a".into())), [100, 200], "not the one on another desktop, which the bar does not show");
         assert_eq!((ends(Menu::One("a".into(), 10)), ends(Menu::One("a".into(), 11))), (vec![100], vec![200]));
         assert!(ends(Menu::One("a".into(), 13)).is_empty(), "one that is gone takes no other along");
     }

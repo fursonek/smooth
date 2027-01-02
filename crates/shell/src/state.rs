@@ -1225,9 +1225,9 @@ impl State {
             all
         }
     }
-    /// The programs behind the windows of an app, or behind one of them: each window can have its own.
+    /// The programs behind the windows of an app on this desktop, or behind one of them: each window can have its own.
     pub fn programs(&self, id: &str, window: Option<isize>) -> Vec<u32> {
-        let own = |w: &&os::wins::Win| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && window.is_none_or(|h| h == w.hwnd);
+        let own = |w: &&os::wins::Win| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && window.map_or(!self.away.contains(&w.hwnd), |h| h == w.hwnd);
         let mut pids: Vec<u32> = self.wins.iter().filter(own).map(|w| w.pid).collect();
         pids.sort_unstable();
         pids.dedup();

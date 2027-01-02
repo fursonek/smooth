@@ -273,6 +273,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.pin_drag = Some(d);
             What::Start
         }
+        "start-windows" => {
+            st.drafts.insert(Field::Search, TextBox::new("terminal"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "terminal");
+            st.selected = st.results.iter().position(|h| matches!(h.act, Act::Window(_))).unwrap_or(0);
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
