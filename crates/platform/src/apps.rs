@@ -122,31 +122,40 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
     out
 }
 
-/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
-pub fn sort_into_folders(apps: &mut [App]) {
+/// The shortcuts below a folder: their names, and the folders in it if they are in one.
+fn filed(root: &Path, skip: &[PathBuf]) -> Vec<(String, Option<String>)> {
     // As Windows shows it, which can be in another language than on the disk.
-    let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
+    fn shown(i: &IShellItem) -> Option<String> {
+        unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }.map(take).ok()
+    }
+    fn walk(at: &Path, parent: &IShellItem, folder: Option<&str>, depth: u32, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
         for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
             let p = f.path();
+            // Windows takes some milliseconds to find its way through a whole path, and next to none from the folder.
+            let here = || unsafe { SHCreateItemFromRelativeName::<_, _, _, IShellItem>(parent, &HSTRING::from(f.file_name()), None) }.ok();
             if f.file_type().is_ok_and(|t| t.is_dir()) {
                 if depth < 5 && !skip.contains(&p) {
+                    let Some(i) = here() else { continue };
                     // Windows shows one level: what is in a folder of a folder is in the first one.
-                    let name = folder.map(str::to_string).or_else(|| shown(&p));
-                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
+                    let name = folder.map(str::to_string).or_else(|| shown(&i));
+                    walk(&p, &i, name.as_deref(), depth + 1, skip, out);
                 }
             } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                out.extend(shown(&p).map(|n| (smooth_core::applist::shortcut_name(&n).to_owned(), folder.map(str::to_string))));
+                out.extend(here().and_then(|i| shown(&i)).map(|n| (smooth_core::applist::shortcut_name(&n).to_owned(), folder.map(str::to_string))));
             }
         }
     }
+    let mut out = vec![];
+    if let Ok(i) = item(&root.to_string_lossy()) {
+        walk(root, &i, None, 0, skip, &mut out);
+    }
+    out
+}
+/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
+pub fn sort_into_folders(apps: &mut [App]) {
     // What starts with Windows is not in its list.
     let skip: Vec<PathBuf> = [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect();
-    let mut out = vec![];
-    for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
-        walk(&root, None, 0, &shown, &skip, &mut out);
-    }
-    let homes = smooth_core::applist::homes(out);
+    let homes = smooth_core::applist::homes([&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir).flat_map(|root| filed(&root, &skip)).collect());
     for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
         a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
     }
@@ -1066,6 +1075,22 @@ mod tests {
         assert!(s.news() && !s.news());
         drop(s);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn shortcuts_are_in_the_first_folder_on_the_way_to_them() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let dir = std::env::temp_dir().join(format!("smooth-filed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in ["Top.lnk", r"Tools\One.lnk", r"Tools\More\Two & 3.url", r"Tools\readme.txt", r"Zażółć\Gra.LNK", r"Startup\Never.lnk"] {
+            let f = dir.join(f);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "").unwrap();
+        }
+        let mut all = filed(&dir, &[dir.join("Startup")]);
+        all.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        let of = |name: &str, folder: Option<&str>| (name.to_string(), folder.map(String::from));
+        assert_eq!(all, [of("Gra", Some("Zażółć")), of("One", Some("Tools")), of("Top", None), of("Two & 3", Some("Tools"))]);
     }
     #[test]
     fn unplated_ink_that_reads_on_light_is_told_from_a_white_mark() {
