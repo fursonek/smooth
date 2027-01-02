@@ -481,6 +481,7 @@ All on main = মূল স্ক্রিনে সব
 Only its own = শুধু নিজের
 Floating panels = ভাসমান প্যানেল
 Open panels without moving the icons on the bar = বারের আইকন না সরিয়ে প্যানেল খোলো
+Reverse volume scrolling on the touchpad = টাচপ্যাডে ভলিউম স্ক্রলের দিক উল্টান
 Mouse wheel over the bar = বারের উপর মাউসের চাকা
 Switch desktops = ডেস্কটপ বদলাও
 Hide by itself = নিজে থেকে লুকাও

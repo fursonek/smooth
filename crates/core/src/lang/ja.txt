@@ -482,6 +482,7 @@ All on main = すべてメインに表示
 Only its own = その画面のものだけ
 Floating panels = フローティングパネル
 Open panels without moving the icons on the bar = バーのアイコンを動かさずにパネルを開く
+Reverse volume scrolling on the touchpad = タッチパッドで音量を調節するスクロール方向を反転
 Mouse wheel over the bar = バーの上でのマウスホイール
 Switch desktops = デスクトップ切り替え
 Hide by itself = 自動的に隠す

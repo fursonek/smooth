@@ -483,6 +483,7 @@ All on main = Негізгіде бәрі
 Only its own = Тек өзінікі
 Floating panels = Қалқымалы панельдер
 Open panels without moving the icons on the bar = Панель ашылғанда белгішелер жылжымайды
+Reverse volume scrolling on the touchpad = Сенсорлық тақтада дыбыс деңгейін реттеу бағытын өзгерту
 Mouse wheel over the bar = Тақта үстіндегі тінтуір дөңгелегі
 Switch desktops = Үстелдерді ауыстыру
 Hide by itself = Автоматты жасыру

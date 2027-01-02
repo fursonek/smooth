@@ -486,6 +486,7 @@ All on main = Principal: todas
 Only its own = Solo las suyas
 Floating panels = Paneles flotantes
 Open panels without moving the icons on the bar = Abrir paneles sin mover los iconos de la barra
+Reverse volume scrolling on the touchpad = Invertir el desplazamiento del volumen en el panel táctil
 Mouse wheel over the bar = Rueda del ratón sobre la barra
 Switch desktops = Cambiar de escritorio
 Hide by itself = Ocultar automáticamente

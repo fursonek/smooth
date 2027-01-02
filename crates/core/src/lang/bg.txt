@@ -485,6 +485,7 @@ All on main = Всички на главния
 Only its own = Само своите
 Floating panels = Плаващи панели
 Open panels without moving the icons on the bar = Отваряне на панелите без изместване на иконите
+Reverse volume scrolling on the touchpad = Обратна посока за силата на звука с тъчпада
 Mouse wheel over the bar = Колелцето на мишката над лентата
 Switch desktops = Смяна на работния плот
 Hide by itself = Автоматично скриване

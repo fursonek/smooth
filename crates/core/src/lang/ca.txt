@@ -486,6 +486,7 @@ All on main = Totes a la principal
 Only its own = Només les seves
 Floating panels = Taulers flotants
 Open panels without moving the icons on the bar = Obre els taulers sense moure les icones de la barra
+Reverse volume scrolling on the touchpad = Inverteix el desplaçament del volum al ratolí tàctil
 Mouse wheel over the bar = Roda del ratolí sobre la barra
 Switch desktops = Canvia d'escriptori
 Hide by itself = Amaga automàticament

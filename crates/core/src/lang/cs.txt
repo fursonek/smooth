@@ -483,6 +483,7 @@ All on main = Všechny na hlavní
 Only its own = Pouze vlastní
 Floating panels = Plovoucí panely
 Open panels without moving the icons on the bar = Otevírat panely bez posouvání ikon na liště
+Reverse volume scrolling on the touchpad = Obrátit směr posouvání pro hlasitost na touchpadu
 Mouse wheel over the bar = Kolečko myši nad lištou
 Switch desktops = Přepínat plochy
 Hide by itself = Skrývat automaticky

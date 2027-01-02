@@ -484,6 +484,7 @@ All on main = Visas galvenajā
 Only its own = Tikai savas
 Floating panels = Peldoši paneļi
 Open panels without moving the icons on the bar = Atvērt paneļus, nepārvietojot ikonas joslā
+Reverse volume scrolling on the touchpad = Apvērst skaļuma ritināšanas virzienu skārienpaliktnī
 Mouse wheel over the bar = Peles ritenītis virs joslas
 Switch desktops = Pārslēdz darbvirsmas
 Hide by itself = Paslēpt automātiski

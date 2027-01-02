@@ -6,6 +6,27 @@ const NOTCH: i32 = 120;
 /// After this long without a word the fingers have left the touchpad.
 const REST: Duration = Duration::from_millis(150);
 
+/// Keep incomplete volume steps separate so a swipe cannot cancel part of the next mouse notch.
+#[derive(Default)]
+pub struct Volume {
+    mouse: i32,
+    touchpad: i32,
+}
+
+impl Volume {
+    pub fn turn(&mut self, delta: i32, touchpad: bool, reverse_touchpad: bool) -> i32 {
+        let rest = if touchpad { &mut self.touchpad } else { &mut self.mouse };
+        *rest += delta;
+        let steps = *rest / (NOTCH / 2);
+        *rest %= NOTCH / 2;
+        if touchpad && reverse_touchpad {
+            -steps
+        } else {
+            steps
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Steps {
     /// Parts of a notch not used yet.
@@ -46,6 +67,24 @@ impl Steps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reverse_only_touchpad_volume() {
+        let mut v = Volume::default();
+        for d in [120, -120] {
+            assert_eq!(v.turn(d, true, false), d / 60);
+            assert_eq!(v.turn(d, true, true), -d / 60);
+            assert_eq!(v.turn(d, false, true), d / 60);
+        }
+    }
+    #[test]
+    fn fine_mouse_and_touchpad_keep_their_own_volume_steps() {
+        let mut v = Volume::default();
+        assert_eq!(v.turn(40, true, true), 0);
+        assert_eq!(v.turn(120, false, true), 2);
+        assert_eq!(v.turn(20, false, true), 0);
+        assert_eq!(v.turn(20, true, true), -1);
+        assert_eq!(v.turn(40, false, true), 1);
+    }
     #[test]
     fn every_notch_is_a_step() {
         let (mut w, t) = (Steps::default(), Instant::now());

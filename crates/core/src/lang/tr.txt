@@ -483,6 +483,7 @@ All on main = Ana ekranda tümü
 Only its own = Kendi uygulamaları
 Floating panels = Yüzen paneller
 Open panels without moving the icons on the bar = Panelleri çubuktaki simgeleri kaydırmadan aç
+Reverse volume scrolling on the touchpad = Dokunmatik yüzeyde ses ayarı için kaydırma yönünü ters çevir
 Mouse wheel over the bar = Çubuk üzerinde fare tekerleği
 Switch desktops = Masaüstü değiştir
 Hide by itself = Otomatik gizle

@@ -482,6 +482,7 @@ All on main = Główny: wszystkie
 Only its own = Tylko własne
 Floating panels = Pływające panele
 Open panels without moving the icons on the bar = Otwieraj panele bez przesuwania ikon na pasku
+Reverse volume scrolling on the touchpad = Odwróć kierunek regulacji głośności na touchpadzie
 Mouse wheel over the bar = Kółko myszy na pasku
 Switch desktops = Przełączanie pulpitów
 Hide by itself = Chowaj automatycznie

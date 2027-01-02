@@ -534,6 +534,7 @@ pub struct Bar {
     pub bits: bool,
     pub desktops: Desks,
     pub scrolling: Scrolling,
+    pub reverse_touchpad_volume: bool,
     pub gpu: GpuShows,
     /// The name of the graphics card to measure. Empty is the busiest one.
     pub card: String,
@@ -1176,6 +1177,7 @@ impl Default for Bar {
             bits: false,
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
+            reverse_touchpad_volume: false,
             gpu: GpuShows::Load,
             card: String::new(),
             pins: None,
@@ -1600,6 +1602,16 @@ mod tests {
         assert_eq!((c.status.hidden, c.status.seconds), (vec![Symbol::Sound], true));
         assert_eq!(Config::parse("[status]\nhidden = [\"toaster\"]\nseconds = true").status, Status { seconds: true, ..Default::default() });
     }
+    #[test]
+    fn reversing_touchpad_volume_is_opt_in() {
+        let mut c = Config::parse("[bar]\nscrolling = \"volume\"");
+        assert!(!c.bar.reverse_touchpad_volume);
+        c.bar.reverse_touchpad_volume = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.reverse_touchpad_volume);
+        assert_eq!(saved.bar.scrolling, Scrolling::Volume);
+    }
+
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

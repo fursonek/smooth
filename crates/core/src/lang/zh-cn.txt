@@ -482,6 +482,7 @@ All on main = 全部显示在主屏幕
 Only its own = 仅本屏应用
 Floating panels = 浮动面板
 Open panels without moving the icons on the bar = 打开面板时保持任务栏上图标的位置
+Reverse volume scrolling on the touchpad = 反转触摸板调节音量的滚动方向
 Mouse wheel over the bar = 在任务栏上滚动鼠标滚轮
 Switch desktops = 切换桌面
 Hide by itself = 自动隐藏

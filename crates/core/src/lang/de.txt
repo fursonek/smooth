@@ -483,6 +483,7 @@ All on main = Haupt: alle
 Only its own = Nur die eigenen
 Floating panels = Schwebende Bereiche
 Open panels without moving the icons on the bar = Bereiche öffnen, ohne die Symbole in der Leiste zu verschieben
+Reverse volume scrolling on the touchpad = Lautstärke am Touchpad umgekehrt regeln
 Mouse wheel over the bar = Mausrad über der Leiste
 Switch desktops = Desktops wechseln
 Hide by itself = Automatisch ausblenden
