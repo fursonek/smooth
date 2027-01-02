@@ -20,12 +20,21 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
     }
     let whole: String = s.split_whitespace().collect();
     // A bare number is not a calculation, and neither is `2027-02-01`.
-    if whole == "e" || whole.parse::<f64>().is_ok() || whole.len() == 10 && Date::parse(&whole).is_some() || !spaced(&s) {
+    if whole == "e" || whole.parse::<f64>().is_ok() || whole.len() == 10 && Date::parse(&whole).is_some() || dated(s.trim()) || !spaced(&s) {
         return None;
     }
     let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
     let v = p.sum()?;
     (p.i == p.c.len() && v.is_finite()).then_some(v)
+}
+
+/// `1-12-2026` or `2027-2-1`, written without spaces: a date, not two subtractions.
+fn dated(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    let [a, m, b] = parts[..] else { return false };
+    let (y, d) = if a.len() == 4 { (a, b) } else { (b, a) };
+    let within = |p: &str, least: u32, most: u32| p.bytes().all(|c| c.is_ascii_digit()) && p.parse().is_ok_and(|n| (least..=most).contains(&n));
+    y.len() == 4 && m.len() <= 2 && d.len() <= 2 && within(y, 1900, 2199) && within(m, 1, 12) && within(d, 1, 31)
 }
 
 /// `5,000` → `5000`. What is not grouped in thousands stays as it is: `1,5`, `0,500`. `part` stands between the thousands,
@@ -283,6 +292,15 @@ mod tests {
         ok("15% OF 80", "12");
         for bad in ["7 11", "2026 12", "10 000", "2 3*4", "4*2 3", "1.5 000+1", "1000 000+1"] {
             assert_eq!(eval(bad, false, false), None, "{bad}");
+        }
+    }
+    #[test]
+    fn a_date_is_not_a_subtraction() {
+        for date in ["2027-2-1", "2027-02-1", "1-12-2026", "01-2-2026", "24-12-2026"] {
+            assert_eq!(eval(date, false, false), None, "{date}");
+        }
+        for (sum, v) in [("2027 - 2 - 1", 2024.0), ("2027-2", 2025.0), ("5000-20-1", 4979.0), ("100-12-2026", -1938.0)] {
+            assert_eq!(eval(sum, false, false), Some(v), "{sum}");
         }
     }
     #[test]
