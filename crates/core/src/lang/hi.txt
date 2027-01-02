@@ -940,6 +940,7 @@ Kbps = Kbps
 Mbps = Mbps
 Gbps = Gbps
 km/h = किमी/घं
+mph = मील/घं
 24 h = 24 घं
 12 h = 12 घं
 4 s = 4 से

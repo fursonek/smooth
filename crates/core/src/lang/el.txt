@@ -944,6 +944,7 @@ Kbps = Kbps
 Mbps = Mbps
 Gbps = Gbps
 km/h = χλμ/ώ
+mph = μίλ/ώ
 24 h = 24 ώρες
 12 h = 12 ώρες
 4 s = 4 δ
