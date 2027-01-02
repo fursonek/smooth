@@ -501,6 +501,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Капсулата пак се показва за известия, кодове и сила на звука.
 Layout = Подредба
 Lock the layout = Заключване на подредбата
+The item that ends Smooth is left out of the menu of the bar = Точката, която спира Smooth, остава извън менюто на лентата
+Hide Quit from the menu = Скриване на Quit от менюто
 Islands and apps stay where they are = Островите и приложенията остават по местата си
 Reset the layout = Нулиране на подредбата
 The islands you see at the start come back to their places = Първоначалните острови се връщат по местата си

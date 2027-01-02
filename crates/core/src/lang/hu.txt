@@ -496,6 +496,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = A pirula így is előjön az értesítésekhez, kódokhoz és a hangerőhöz.
 Layout = Elrendezés
 Lock the layout = Elrendezés zárolása
+The item that ends Smooth is left out of the menu of the bar = A Smoothot bezáró elem kimarad a sáv menüjéből
+Hide Quit from the menu = A Kilépés elrejtése a menüből
 Islands and apps stay where they are = A szigetek és az alkalmazások a helyükön maradnak
 Reset the layout = Elrendezés visszaállítása
 The islands you see at the start come back to their places = A kezdeti szigetek visszakerülnek a helyükre

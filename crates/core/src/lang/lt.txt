@@ -500,6 +500,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Kapsulė vis tiek pasirodo dėl pranešimų, kodų ir garsumo.
 Layout = Išdėstymas
 Lock the layout = Užrakinti išdėstymą
+The item that ends Smooth is left out of the menu of the bar = Elementas, užbaigiantis Smooth, neįeina į juostos meniu
+Hide Quit from the menu = Slėpti Baigti meniu
 Islands and apps stay where they are = Salos ir programos lieka savo vietose
 Reset the layout = Atkurti išdėstymą
 The islands you see at the start come back to their places = Pradinės salos grįžta į savo vietas

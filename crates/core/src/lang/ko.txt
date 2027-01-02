@@ -497,6 +497,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = 알림, 코드, 볼륨을 표시할 때는 캡슐이 나타납니다.
 Layout = 배치
 Lock the layout = 배치 잠금
+The item that ends Smooth is left out of the menu of the bar = Smooth를 끝내는 항목이 바 메뉴에 나타나지 않습니다
+Hide Quit from the menu = 메뉴에서 종료 숨기기
 Islands and apps stay where they are = 섬과 앱이 제자리에 그대로 있습니다
 Reset the layout = 배치 초기화
 The islands you see at the start come back to their places = 처음에 있던 섬이 제자리로 돌아옵니다

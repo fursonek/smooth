@@ -500,6 +500,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Pilulka sa naďalej vysúva pri oznámeniach, kódoch a zmene hlasitosti.
 Layout = Rozloženie
 Lock the layout = Uzamknúť rozloženie
+The item that ends Smooth is left out of the menu of the bar = Položka, ktorá ukončí Smooth, zostane mimo ponuky lišty
+Hide Quit from the menu = Skryť Koniec v ponuke
 Islands and apps stay where they are = Ostrovčeky a aplikácie zostanú na svojom mieste
 Reset the layout = Obnoviť rozloženie
 The islands you see at the start come back to their places = Pôvodné ostrovčeky sa vrátia na svoje miesta

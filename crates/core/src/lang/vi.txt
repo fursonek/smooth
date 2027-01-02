@@ -502,6 +502,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Nút trung tâm vẫn hiện thông báo, mã đăng nhập và âm lượng.
 Layout = Bố cục
 Lock the layout = Khóa bố cục
+The item that ends Smooth is left out of the menu of the bar = Mục kết thúc Smooth không nằm trong menu của thanh
+Hide Quit from the menu = Ẩn Thoát khỏi menu
 Islands and apps stay where they are = Tiện ích và ứng dụng giữ nguyên vị trí
 Reset the layout = Đặt lại bố cục
 The islands you see at the start come back to their places = Các tiện ích ban đầu trở về chỗ cũ

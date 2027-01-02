@@ -499,6 +499,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = De pil verschijnt nog wel voor meldingen, codes en het volume.
 Layout = Indeling
 Lock the layout = Indeling vergrendelen
+The item that ends Smooth is left out of the menu of the bar = Het onderdeel dat Smooth beëindigt blijft buiten het menu van de balk
+Hide Quit from the menu = Afsluiten verbergen in het menu
 Islands and apps stay where they are = Eilanden en apps blijven waar ze zijn
 Reset the layout = Indeling herstellen
 The islands you see at the start come back to their places = De eilanden van het begin komen terug op hun plaats

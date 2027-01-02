@@ -497,6 +497,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Pil tetap muncul untuk pemberitahuan, kode, dan volume.
 Layout = Tata letak
 Lock the layout = Kunci tata letak
+The item that ends Smooth is left out of the menu of the bar = Item yang menutup Smooth tidak ada di menu bilah
+Hide Quit from the menu = Sembunyikan Keluar dari menu
 Islands and apps stay where they are = Pulau dan aplikasi tetap di tempatnya
 Reset the layout = Setel ulang tata letak
 The islands you see at the start come back to their places = Pulau-pulau awal kembali ke tempatnya

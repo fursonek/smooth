@@ -186,9 +186,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                None,
-                i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            // Whoever does not want to end Smooth by accident leaves the way out of the menu.
+            if !st.cfg.bar.hide_quit {
+                v.extend([None, i(g::CLOSE, tr("Quit"), Act::Quit)]);
+            }
             v
         }
         Menu::Language => {

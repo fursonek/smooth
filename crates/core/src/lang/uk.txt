@@ -499,6 +499,8 @@ The bar leaves while a window reaches it. The pill still comes out for notificat
 The pill still comes out for notifications, codes and the volume. = Капсула зʼявляється для сповіщень, кодів і гучності
 Layout = Розташування
 Lock the layout = Закріпити розташування
+The item that ends Smooth is left out of the menu of the bar = Пункт, що завершує Smooth, не входить до меню панелі
+Hide Quit from the menu = Приховати «Вийти» з меню
 Islands and apps stay where they are = Острівці й програми залишаються на своїх місцях
 Reset the layout = Скинути розташування
 The islands you see at the start come back to their places = Початкові острівці повернуться на свої місця
