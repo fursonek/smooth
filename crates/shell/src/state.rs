@@ -555,6 +555,8 @@ pub struct Hint {
     pub glyph: char,
     pub what: String,
     pub how: &'static str,
+    /// Said instead of the bubble of Windows, so over a video as well.
+    pub over: bool,
     pub until: Instant,
 }
 
@@ -1300,6 +1302,11 @@ impl State {
         } else {
             own
         }
+    }
+    /// Whether this computer has a brightness or radios, of which Windows tells in a bubble of its own.
+    pub fn indicates(&self) -> bool {
+        // A radio that is off may be gone.
+        self.bright.is_some() || self.net.airplane.is_some() || self.net.flight
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {

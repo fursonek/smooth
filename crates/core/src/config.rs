@@ -893,7 +893,7 @@ pub struct PillCfg {
     pub at_rest: AtRest,
     /// For `AtRest::Words`. Empty: the greeting.
     pub words: String,
-    /// Show the brightness, and not the bubble of Windows.
+    /// Show the brightness and airplane mode, and not the bubble of Windows.
     pub brightness: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,

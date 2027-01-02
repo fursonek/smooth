@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- When a key turns airplane mode on or off, the pill says so, and the Windows bubble stays away. The switch for the brightness under
+  Settings → Islands is for both now.
+
 ## 0.7.2
 
 Only repairs this time, more than 160 of them, and most were sent in by you.

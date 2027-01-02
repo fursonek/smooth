@@ -52,8 +52,8 @@ pub enum Msg {
     Songs(String, Option<Vec<Song>>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
-    /// A key has changed the brightness, or could do no more.
-    Brightness(u8),
+    /// A key has changed the brightness or airplane mode, or could do no more.
+    Indicator(os::indicator::Says),
     Net(os::net::Net),
     /// A Bluetooth device has connected or left.
     Device,

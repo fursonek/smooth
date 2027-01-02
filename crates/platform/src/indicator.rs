@@ -1,9 +1,9 @@
-//! The little window in which Windows shows how bright the screen is. Its keys never reach a program, so it
-//! cannot be kept from opening, and once it is open it has been seen. So it is kept transparent, and only
-//! becomes visible when it turns out to show something else, such as flight mode.
+//! The little window in which Windows shows how bright the screen is, or that airplane mode is on. Its keys never reach
+//! a program, so it cannot be kept from opening, and once it is open it has been seen. So it is kept transparent, and
+//! only becomes visible when it turns out to show something else, such as the camera.
 use crate::wins::{class, ISLAND};
 use crate::Post;
-use smooth_core::bubble::brightness;
+use smooth_core::bubble::{airplane, brightness, GOES_ON, RADIOS};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -20,19 +20,31 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const LAYER: u32 = 18;
 /// Windows may tell of the change a little after it opened the window.
 const DOUBT: u32 = 150;
-/// Something is different: the brightness, the setting, or Explorer.
+/// Something is different: the brightness, airplane mode, the setting, or Explorer.
 const LOOK: u32 = WM_APP + 1;
+
+/// What the pill says instead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Says {
+    /// In percent.
+    Brightness(u8),
+    Airplane(bool),
+}
 
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static VEIL: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(50);
 static VOLUME_ENDS: AtomicBool = AtomicBool::new(false);
 static TOLD: Mutex<Option<Instant>> = Mutex::new(None);
+/// When airplane mode was switched, and to what.
+static FLEW: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 thread_local! {
-    static POST: RefCell<Option<Post<u8>>> = const { RefCell::new(None) };
+    static POST: RefCell<Option<Post<Says>>> = const { RefCell::new(None) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
-    /// When the pill last said it.
+    /// When the pill last said how bright it is.
     static TAKEN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The same for airplane mode.
+    static FLOWN: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The hook, and the Explorer it listens to.
     static HOOK: Cell<Option<(HWINEVENTHOOK, u32)>> = const { Cell::new(None) };
 }
@@ -97,9 +109,9 @@ pub fn wake() {
         let _ = unsafe { PostThreadMessageW(t, LOOK, WPARAM(0), LPARAM(0)) };
     }
 }
-/// Whether something of ours shows the brightness instead. `post` hears each time it should, and how bright it is in percent.
+/// Whether something of ours shows it instead. `post` hears each time it should, and what there is to say.
 /// The first time it starts a thread, which costs nothing while nothing happens.
-pub fn replace(on: bool, post: impl FnOnce() -> Post<u8>) {
+pub fn replace(on: bool, post: impl FnOnce() -> Post<Says>) {
     if VEIL.swap(on, Relaxed) == on {
         return;
     }
@@ -129,31 +141,46 @@ pub fn told(level: u8, changed: bool) {
         wake();
     }
 }
+/// Airplane mode has been switched in Windows.
+pub fn flew(on: bool) {
+    *FLEW.lock().unwrap() = Some((Instant::now(), on));
+    wake();
+}
 /// The volume can go no further. Then a window with a slider and no change may as well be about that.
 pub fn volume_ends(yes: bool) {
     VOLUME_ENDS.store(yes, Relaxed);
 }
 
-fn about(h: HWND) -> bool {
+/// What it shows, if that is for the pill to say.
+fn about(h: HWND) -> Option<Says> {
     let mut r = RECT::default();
     let k = unsafe {
         let _ = GetWindowRect(h, &mut r);
         GetDpiForWindow(h).max(96) as f32 / 96.0
     };
+    let size = ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k);
+    let flew = *FLEW.lock().unwrap();
+    if let Some((_, on)) = flew.filter(|f| airplane(f.0.elapsed(), size)) {
+        return Some(Says::Airplane(on));
+    }
     let ago = |t: Option<Instant>| t.map(|t| t.elapsed());
     let ends = matches!(LEVEL.load(Relaxed), 0 | 100) && !VOLUME_ENDS.load(Relaxed);
-    brightness(ago(*TOLD.lock().unwrap()), ago(TAKEN.get()), ends, ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k))
+    brightness(ago(*TOLD.lock().unwrap()), ago(TAKEN.get()), ends, size).then(|| Says::Brightness(LEVEL.load(Relaxed)))
 }
 /// The pill says it. Closed, the window opens anew with the next key, and that can be heard.
-fn take(h: Option<HWND>) {
+fn take(h: Option<HWND>, says: Says) {
     if let Some(h) = h {
         alpha(h, 0);
         let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
     }
-    TAKEN.set(Some(Instant::now()));
+    let said = match says {
+        Says::Brightness(_) => &TAKEN,
+        Says::Airplane(_) => &FLOWN,
+    };
+    said.set(Some(Instant::now()));
     POST.with_borrow(|p| {
         if let Some(p) = p {
-            p(LEVEL.load(Relaxed));
+            p(says);
         }
     });
 }
@@ -165,10 +192,9 @@ unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, chi
     // Also when it closes, for the next time.
     alpha(h, 0);
     if ev == EVENT_OBJECT_SHOW {
-        if about(h) {
-            take(Some(h));
-        } else {
-            TIMER.set(unsafe { SetTimer(None, TIMER.get(), DOUBT, None) });
+        match about(h) {
+            Some(says) => take(Some(h), says),
+            None => TIMER.set(unsafe { SetTimer(None, TIMER.get(), DOUBT, None) }),
         }
     }
 }
@@ -199,14 +225,22 @@ fn look() {
         return restore();
     }
     let open = open();
-    if let Some(h) = open.iter().find(|h| about(**h)) {
-        return take(Some(*h));
+    if let Some((h, says)) = open.iter().find_map(|h| Some((*h, about(*h)?))) {
+        return take(Some(h), says);
     }
     all().into_iter().filter(|h| !open.contains(h)).for_each(|h| alpha(h, 0));
+    if !open.is_empty() {
+        return;
+    }
+    let since = |t: Option<Instant>, d| t.is_some_and(|t| t.elapsed() < d);
     // While a key is held down it may get brighter and brighter without another window.
-    let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < smooth_core::bubble::GOES_ON);
-    if open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
-        take(None);
+    if *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get(), GOES_ON) {
+        take(None, Says::Brightness(LEVEL.load(Relaxed)));
+    }
+    // Switched twice in a row, its window can be quicker than the switch, and the pill has just said how it was before.
+    let flew = *FLEW.lock().unwrap();
+    if let Some((_, on)) = flew.filter(|f| Some(f.0) > FLOWN.get() && since(FLOWN.get(), RADIOS)) {
+        take(None, Says::Airplane(on));
     }
 }
 fn run() {
@@ -218,10 +252,9 @@ fn run() {
                 let _ = unsafe { KillTimer(None, m.wParam.0) };
                 TIMER.set(0);
                 for h in open() {
-                    if VEIL.load(Relaxed) && about(h) {
-                        take(Some(h));
-                    } else {
-                        alpha(h, 255);
+                    match about(h).filter(|_| VEIL.load(Relaxed)) {
+                        Some(says) => take(Some(h), says),
+                        None => alpha(h, 255),
                     }
                 }
             }

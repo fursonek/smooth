@@ -228,10 +228,16 @@ fn watch_airplane(tx: Sender<Cmd>) {
         return;
     }
     let k = k.0 as isize;
-    crate::util::thread("airplane", move || unsafe {
-        let k = HKEY(k as _);
-        while RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET, None, false).is_ok() && tx.send(Cmd::Refresh).is_ok() {}
-        let _ = RegCloseKey(k);
+    crate::util::thread("airplane", move || {
+        let flying = || crate::util::reg_u32(HKEY_LOCAL_MACHINE, AIRPLANE, "") == Some(1);
+        let (k, mut was) = (HKEY(k as _), flying());
+        while unsafe { RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET, None, false) }.is_ok() && tx.send(Cmd::Refresh).is_ok() {
+            let on = flying();
+            if std::mem::replace(&mut was, on) != on {
+                crate::indicator::flew(on);
+            }
+        }
+        let _ = unsafe { RegCloseKey(k) };
     });
 }
 

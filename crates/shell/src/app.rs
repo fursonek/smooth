@@ -29,6 +29,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
+use smooth_platform::indicator::Says;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -938,8 +939,8 @@ impl App {
         } else if (card || self.progress()) && self.st.track.as_ref().is_some_and(|t| progress_moves(t.playing, t.now(), t.duration)) {
             self.after(Tick::Second, 1000);
         }
-        let light = self.tells_brightness();
-        smooth_platform::indicator::replace(light, || self.link.post(Msg::Brightness));
+        let on = self.tells_indicator();
+        smooth_platform::indicator::replace(on, || self.link.post(Msg::Indicator));
         // When does what the pill shows run out?
         let now = Instant::now();
         let st = &self.st;
@@ -1794,9 +1795,12 @@ impl App {
             }
             // One connection is reported many times.
             Msg::Device => self.device_came(1500),
-            Msg::Brightness(v) => {
-                if self.tells_brightness() {
-                    self.brightness_shown(v);
+            Msg::Indicator(says) => {
+                if self.tells_indicator() {
+                    match says {
+                        Says::Brightness(v) => self.brightness_shown(v),
+                        Says::Airplane(on) => self.changed_to(g::AIRPLANE, tr("Airplane mode"), if on { tr("On") } else { tr("Off") }, true),
+                    }
                 }
             }
             Msg::Net(mut n) => {
@@ -2417,14 +2421,18 @@ impl App {
     /// Show for a moment that something small has changed.
     pub fn hint(&mut self, glyph: char, what: &str, how: &'static str) {
         if self.st.cfg.pill.changes {
-            self.st.hush();
-            self.st.hint = Some(Hint { glyph, what: what.into(), how, until: Instant::now() + Duration::from_millis(1800) });
-            self.dirty |= topic::PILL;
+            self.changed_to(glyph, what, how, false);
         }
     }
-    /// Whether the pill shows the brightness, and not Windows. That needs a bar that can be seen: on the lock screen there is none.
-    fn tells_brightness(&self) -> bool {
-        self.st.cfg.pill.brightness && self.st.bright.is_some() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
+    fn changed_to(&mut self, glyph: char, what: &str, how: &'static str, over: bool) {
+        self.st.hush();
+        self.st.hint = Some(Hint { glyph, what: what.into(), how, over, until: Instant::now() + Duration::from_millis(1800) });
+        self.dirty |= topic::PILL;
+    }
+    /// Whether the pill shows the brightness and airplane mode, and not Windows. That needs a bar that can be seen: on the lock
+    /// screen there is none.
+    fn tells_indicator(&self) -> bool {
+        self.st.cfg.pill.brightness && self.st.indicates() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
     }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
@@ -2793,17 +2801,18 @@ impl App {
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
+    /// Has the pill something to say that is worth coming out for? Over a video only what it says instead of Windows is,
     /// unless notifications are wanted there too.
     fn news(&self, monitor: isize, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
+        let hint = st.hint.as_ref().filter(|h| h.until > now);
+        let shot = st.shot.is_some_and(|s| s.until > now) || hint.is_some();
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now) || hint.is_some_and(|h| h.over);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
