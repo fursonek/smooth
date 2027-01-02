@@ -519,7 +519,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
                 ics::read_file(std::path::Path::new(u), LARGEST).unwrap_or_default()
             } else {
                 keep.insert(name);
-                match os::web::get_up_to(u, LARGEST) {
+                match os::web::fetch(u, LARGEST, |_| {}).map(ics::decode) {
                     Ok(t) if ics::whole(&t) => {
                         let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
                         t
