@@ -555,6 +555,8 @@ pub struct Bar {
     /// Apps that are brought back by their icon in the notification area while they have no window. Starting them again would
     /// give a second one.
     pub by_tray: Vec<String>,
+    /// Per-app exceptions to automatic tray recall, chosen from the app button menu.
+    pub launch_fresh: Vec<String>,
     /// Those that nobody wants to see.
     pub tray_hidden: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
@@ -714,6 +716,20 @@ impl Bar {
             row.insert(at, Island::Tray);
         }
     }
+    pub fn opens_by_tray(&self, id: &str, automatic: bool) -> bool {
+        self.by_tray.iter().any(|v| v == id) || (automatic && !self.launch_fresh.iter().any(|v| v == id))
+    }
+
+    pub fn set_by_tray(&mut self, id: &str, on: bool) {
+        self.by_tray.retain(|v| v != id);
+        self.launch_fresh.retain(|v| v != id);
+        if on {
+            self.by_tray.push(id.to_owned());
+        } else {
+            self.launch_fresh.push(id.to_owned());
+        }
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -1188,6 +1204,7 @@ impl Default for Bar {
             tray_pins: vec![],
             tray_order: vec![],
             by_tray: vec![],
+            launch_fresh: vec![],
             tray_hidden: vec![],
             tray_arrow: false,
         }
@@ -1501,6 +1518,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_explicit_choice_overrides_automatic_tray_recall() {
+        let mut bar = Bar::default();
+        assert!(bar.opens_by_tray("chat", true));
+        assert!(!bar.opens_by_tray("chat", false));
+        bar.set_by_tray("chat", false);
+        assert!(!bar.opens_by_tray("chat", true));
+        assert!(bar.opens_by_tray("other", true));
+        bar.set_by_tray("chat", true);
+        assert!(bar.opens_by_tray("chat", false));
+        assert!(bar.launch_fresh.is_empty());
+    }
+
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

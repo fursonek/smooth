@@ -1246,6 +1246,20 @@ impl State {
             id.to_string()
         }
     }
+    /// No process queries while painting. Ignore browser profiles and shortcuts that share an executable.
+    pub fn resident(&self, id: &str) -> Option<&os::tray::Icon> {
+        if self.tray.is_empty() || self.profile(id).is_some() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+            return None;
+        }
+        let target = match self.app(id) {
+            Some(app) if app.shared => return None,
+            Some(app) => &app.target,
+            None => self.shortcuts.iter().find(|s| s.file.eq_ignore_ascii_case(id)).map_or(id, |s| s.program.as_str()),
+        };
+        let index = smooth_core::tasks::tray_icon(target, self.tray.iter().map(os::tray::Icon::target))?;
+        self.tray.get(index)
+    }
+
     /// The pinned tray icons, as they would be if the one on the pointer were let go now.
     pub fn tray_pins(&self) -> Vec<usize> {
         let mut bar = std::borrow::Cow::Borrowed(&self.cfg.bar);

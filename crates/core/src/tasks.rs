@@ -65,6 +65,26 @@ pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
 }
 
+/// A tray registration can identify an app without an open window. Only use the exact executable of
+/// a plain shortcut. A saved pin, a process with the same name, or a choice between icons is not enough.
+pub fn tray_icon<'a>(target: &str, owners: impl Iterator<Item = Option<&'a str>>) -> Option<usize> {
+    let (_, name) = target.rsplit_once('\\')?;
+    let hosts = ["explorer.exe", "update.exe", "applicationframehost.exe", "rundll32.exe", "dllhost.exe", "svchost.exe"];
+    if name.is_empty() || hosts.iter().any(|host| name.eq_ignore_ascii_case(host)) {
+        return None;
+    }
+    let mut matches = owners.enumerate().filter(|(_, exe)| exe.is_some_and(|p| p.eq_ignore_ascii_case(target)));
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
+/// WeChat restores its main window on the double-click notification. Other clients, including QQNT,
+/// expect the normal selection sequence. Sending both can toggle a window straight back into the tray.
+pub fn tray_double_click(exe: &str) -> bool {
+    let name = exe.rsplit('\\').next().unwrap_or_default();
+    name.eq_ignore_ascii_case("Weixin.exe") || name.eq_ignore_ascii_case("WeChat.exe")
+}
+
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
 /// one that was used last. `windows` are front to back.
 pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
@@ -440,6 +460,27 @@ pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_recall_requires_one_matching_executable() {
+        let app = r"C:\Chat\Chat.exe";
+        let other = Some(r"D:\Chat\Chat.exe");
+        let live = Some(r"c:\chat\CHAT.EXE");
+        assert_eq!(tray_icon(app, [other, None, live].into_iter()), Some(2));
+        assert_eq!(tray_icon(app, [other, None].into_iter()), None, "icon was removed");
+        assert_eq!(tray_icon(app, [live, live].into_iter()), None, "ambiguous");
+        for host in ["", "Chat.exe", r"C:\Windows\explorer.exe", r"C:\Chat\Update.exe"] {
+            assert_eq!(tray_icon(host, [Some(host)].into_iter()), None);
+        }
+    }
+
+    #[test]
+    fn tray_selection_depends_on_the_client() {
+        assert!(tray_double_click(r"C:\Apps\WEIXIN.EXE"));
+        assert!(tray_double_click(r"C:\Apps\WeChat.exe"));
+        assert!(!tray_double_click(r"C:\Apps\QQ.exe"));
+        assert!(!tray_double_click(r"C:\Apps\OtherWeChat.exe"));
+    }
 
     #[test]
     fn alt_tab_goes_back_to_a_window_that_is_out_of_sight() {
