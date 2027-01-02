@@ -709,6 +709,28 @@ const CALL: usize = 2;
 const CALLS: [u32; 3] = [3, 12, 40];
 /// Somebody looks at the icons, and one may be missing.
 const LOOK: usize = 3;
+const RECOVER: u32 = WM_APP + 1;
+thread_local!(static RECOVERY_QUEUED: Cell<bool> = const { Cell::new(false) });
+
+fn taskbar_created() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+/// Return whether our tray is first and whether we had to raise it.
+fn ensure_first(h: HWND) -> (bool, bool) {
+    unsafe {
+        match FindWindowW(w!("Shell_TrayWnd"), None) {
+            Ok(first) if first == h => (true, false),
+            Ok(_) => {
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let back = FindWindowW(w!("Shell_TrayWnd"), None).ok() == Some(h);
+                (back, back)
+            }
+            Err(_) => (false, false),
+        }
+    }
+}
 
 /// Windows that may have an icon. Many programs keep it in one that only takes messages, which no broadcast reaches.
 fn owners() -> Vec<isize> {
@@ -726,7 +748,10 @@ fn owners() -> Vec<isize> {
 }
 /// Ask programs to add their icon again. Posted, so one that hangs cannot hold us up.
 fn call(owners: Vec<isize>) {
-    let created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    let created = taskbar_created();
+    if created == 0 {
+        return;
+    }
     for w in owners {
         let _ = unsafe { PostMessageW(Some(hwnd(w)), created, WPARAM(0), LPARAM(0)) };
     }
@@ -735,6 +760,41 @@ fn call(owners: Vec<isize>) {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
+            // Explorer broadcasts this to top-level windows. Do not forward it back.
+            // Leave the broadcast before enumerating windows or sending any requests.
+            _ if m >= 0xc000 && m == taskbar_created() => {
+                if !RECOVERY_QUEUED.replace(true) && PostMessageW(Some(h), RECOVER, WPARAM(0), LPARAM(0)).is_err() {
+                    RECOVERY_QUEUED.set(false);
+                }
+                LRESULT(0)
+            }
+            RECOVER => {
+                if !RECOVERY_QUEUED.get() {
+                    return LRESULT(0);
+                }
+                let (first, back) = ensure_first(h);
+                if first {
+                    let explorer = explorer().map_or(0, crate::wins::pid);
+                    let windows = owners();
+                    let ask = HOST.with_borrow(|host| {
+                        let host = host.as_ref()?;
+                        let registered = host.icons.iter().filter(|i| i.available() || i.hidden).map(|i| i.hwnd);
+                        let ours = std::process::id();
+                        let missing = smooth_core::tray_refresh::after_creation(windows, registered, ours, explorer, window_pid);
+                        if back {
+                            Some(smooth_core::tray_refresh::after_raise(vec![], missing, host.icons.iter().map(|i| i.hwnd), ours, explorer, window_pid))
+                        } else {
+                            Some(missing)
+                        }
+                    });
+                    call(ask.unwrap_or_default());
+                    if back {
+                        crate::taskbar::look_again();
+                    }
+                }
+                RECOVERY_QUEUED.set(false);
+                LRESULT(0)
+            }
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
@@ -849,13 +909,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 });
                 HOST.with_borrow_mut(|host| host.iter_mut().for_each(|host| host.progress.retain(|w, _| crate::wins::exists(*w))));
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
-                let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                let mut back = false;
-                if first.is_some_and(|f| f != h) {
-                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                    back = first == Some(h);
-                }
+                let (first, back) = ensure_first(h);
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
@@ -864,7 +918,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
                     }
-                    ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
+                    ask = host.restart.tick(bar, first, &host.icons, window_pid);
                     if back {
                         // Even an icon already here may have missed a change while Explorer was first.
                         // Ask its callback window once for this recovery, not at each ordinary timer tick.
@@ -942,7 +996,10 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        // SendNotifyMessage delivers our own broadcast synchronously on this thread.
+        RECOVERY_QUEUED.set(true);
+        let _ = SendNotifyMessageW(HWND_BROADCAST, taskbar_created(), WPARAM(0), LPARAM(0));
+        RECOVERY_QUEUED.set(false);
         // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarButtonCreated")), WPARAM(0), LPARAM(0));
         // What is maximised may have asked Explorer already.
@@ -1243,6 +1300,25 @@ mod tests {
         apply(&mut crashed, &req(ADD, 31, 1, "After crash"), |_| None, |h| h == 31, drop);
         assert_eq!((crashed.len(), crashed[0].hwnd, crashed[0].pin_key.as_str()), (1, 31, original.as_str()));
     }
+    #[test]
+    fn taskbar_created_queues_one_recovery_outside_the_broadcast() {
+        unsafe {
+            let h = CreateWindowExW(Default::default(), w!("Static"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
+            let notify = || proc(h, taskbar_created(), WPARAM(0), LPARAM(0));
+            let queued = || PeekMessageW(&mut MSG::default(), Some(h), RECOVER, RECOVER, PM_REMOVE).as_bool();
+            RECOVERY_QUEUED.set(true);
+            notify();
+            assert!(!queued(), "our own startup broadcast");
+            RECOVERY_QUEUED.set(false);
+            notify();
+            notify();
+            assert!(queued());
+            assert!(!queued());
+            RECOVERY_QUEUED.set(false);
+            DestroyWindow(h).unwrap();
+        }
+    }
+
     #[test]
     fn ask_once_for_an_icon_that_went_to_explorer() {
         let mut restart = Restart { bar: 10, ..Default::default() };
