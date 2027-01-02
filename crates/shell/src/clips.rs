@@ -344,7 +344,7 @@ impl App {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         let to = self.before();
         // Windows does not pass keys on to a program that may do more than we may.
-        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
+        let blocked = to == 0 || !wins::takes_paste(to) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
             return self.copy_item(id);
         }
