@@ -322,8 +322,8 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
     }
-    pub fn karaoke(&mut self, l: &smooth_core::lyrics::Line, now: f64, r: Rect, size: f32, _centered: bool) {
-        sweep_text(self.p, l, now, r, size, 600, self.c.text, lyric_tint(self.st, self.c.dark));
+    pub fn karaoke(&mut self, l: &smooth_core::lyrics::Line, now: f64, r: Rect, size: f32, centered: bool) {
+        sweep_text(self.p, l, now, r, size, 600, self.c.text, lyric_tint(self.st, self.c.dark), centered);
     }
     pub fn text(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) {
         self.p.text(s, r, Self::style(size, weight, color, Align::Left));
@@ -662,12 +662,13 @@ pub fn tenths(v: f64) -> String {
 
 /// Paint both passes at precisely the same origin so a syllable can be half lit.
 #[allow(clippy::too_many_arguments)]
-fn sweep_text(p: &mut Painter, line: &smooth_core::lyrics::Line, now: f64, r: Rect, size: f32, weight: u16, ink: Color, tint: Color) {
+fn sweep_text(p: &mut Painter, line: &smooth_core::lyrics::Line, now: f64, r: Rect, size: f32, weight: u16, ink: Color, tint: Color, centered: bool) {
     let measured = p.measure(&line.text, size, weight);
     let width = measured + 3.0;
     let progress = measured * line.progress(now);
     let shift = (progress - r.w * 0.55).clamp(0.0, (width - r.w).max(0.0));
-    let x = r.x + (r.w - width).max(0.0) * 0.5 - shift;
+    let offset = if centered { (r.w - width).max(0.0) * 0.5 } else { 0.0 };
+    let x = r.x + offset - shift;
     let area = rect(x, r.y, width, r.h);
     p.clip(r);
     p.text(&line.text, area, Ui::style(size, weight, ink.alpha(ink.a * 0.68), Align::Left));
@@ -722,7 +723,7 @@ pub fn rolling_pair(p: &mut Painter, rows: &[smooth_core::lyrics::Line], i: usiz
             _ => 1.0,
         };
         if fade > 0.0 {
-            sweep_text(p, l, if slot == 0 { now } else { -1.0 }, r, size, weight, ink.alpha(fade), tint);
+            sweep_text(p, l, if slot == 0 { now } else { -1.0 }, r, size, weight, ink.alpha(fade), tint, true);
         }
     }
     p.unclip();
