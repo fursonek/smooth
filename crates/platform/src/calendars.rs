@@ -17,6 +17,11 @@ type Format = unsafe extern "C" fn(Handle, f64, *mut u16, i32, *mut c_void, *mut
 type OpenWays = unsafe extern "C" fn(*const i8, *mut i32) -> Handle;
 type BestWay = unsafe extern "C" fn(Handle, *const u16, i32, *mut u16, i32, *mut i32) -> i32;
 type Close = unsafe extern "C" fn(Handle);
+type OpenZone = unsafe extern "C" fn(*const u16, i32, *const i8, i32, *mut i32) -> Handle;
+type SetMillis = unsafe extern "C" fn(Handle, f64, *mut i32);
+type GetField = unsafe extern "C" fn(Handle, i32, *mut i32) -> i32;
+type ZoneName = unsafe extern "C" fn(Handle, *mut u16, i32, *mut i32) -> i32;
+type CloseZone = unsafe extern "C" fn(Handle);
 
 struct Icu {
     open: Open,
@@ -24,6 +29,11 @@ struct Icu {
     open_ways: OpenWays,
     best_way: BestWay,
     close_ways: Close,
+    open_zone: OpenZone,
+    set_millis: SetMillis,
+    get_field: GetField,
+    zone_name: ZoneName,
+    close_zone: CloseZone,
 }
 fn icu() -> Option<&'static Icu> {
     static ICU: OnceLock<Option<Icu>> = OnceLock::new();
@@ -36,6 +46,11 @@ fn icu() -> Option<&'static Icu> {
             open_ways: std::mem::transmute::<Any, OpenWays>(GetProcAddress(m, s!("udatpg_open"))?),
             best_way: std::mem::transmute::<Any, BestWay>(GetProcAddress(m, s!("udatpg_getBestPattern"))?),
             close_ways: std::mem::transmute::<Any, Close>(GetProcAddress(m, s!("udatpg_close"))?),
+            open_zone: std::mem::transmute::<Any, OpenZone>(GetProcAddress(m, s!("ucal_open"))?),
+            set_millis: std::mem::transmute::<Any, SetMillis>(GetProcAddress(m, s!("ucal_setMillis"))?),
+            get_field: std::mem::transmute::<Any, GetField>(GetProcAddress(m, s!("ucal_get"))?),
+            zone_name: std::mem::transmute::<Any, ZoneName>(GetProcAddress(m, s!("ucal_getTimeZoneID"))?),
+            close_zone: std::mem::transmute::<Any, CloseZone>(GetProcAddress(m, s!("ucal_close"))?),
         })
     };
     ICU.get_or_init(load).as_ref()
@@ -84,6 +99,38 @@ impl Writer {
     }
 }
 
+/// How far ahead of UTC a time zone is at a moment in UTC, in seconds. `None` when Windows does not know the zone.
+pub fn zone_offset(name: &str, utc: i64) -> Option<i64> {
+    let icu = icu()?;
+    let zone: Vec<u16> = name.encode_utf16().collect();
+    let mut status = 0;
+    unsafe {
+        let calendar = (icu.open_zone)(zone.as_ptr(), zone.len() as i32, c"en_US".as_ptr(), 0, &mut status);
+        if status > 0 || calendar.is_null() {
+            return None;
+        }
+        let offset = (|| {
+            let mut id = [0u16; 128];
+            let mut found = 0;
+            let n = (icu.zone_name)(calendar, id.as_mut_ptr(), id.len() as i32, &mut found);
+            if found > 0 || n <= 0 || String::from_utf16_lossy(&id[..n as usize]) == "Etc/Unknown" {
+                return None;
+            }
+            let mut status = 0;
+            (icu.set_millis)(calendar, utc as f64 * 1000.0, &mut status);
+            if status > 0 {
+                return None;
+            }
+            // UCAL_ZONE_OFFSET is 15 and UCAL_DST_OFFSET is 16 in ICU's UCalendarDateFields.
+            let zone = (icu.get_field)(calendar, 15, &mut status);
+            let dst = (icu.get_field)(calendar, 16, &mut status);
+            (status <= 0).then_some((zone + dst) as i64 / 1000)
+        })();
+        (icu.close_zone)(calendar);
+        offset
+    }
+}
+
 /// One calendar in one language, with the days that were asked for. A month is drawn many times while it moves.
 struct Known {
     of: Calendar,
@@ -122,6 +169,16 @@ pub fn day(of: Calendar, day: Date) -> Option<Rc<Day>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn windows_knows_the_offsets_of_time_zones() {
+        let winter = Date::new(2027, 1, 10).at(8 * 60);
+        let summer = Date::new(2027, 7, 10).at(8 * 60);
+        assert_eq!(zone_offset("America/New_York", winter), Some(-5 * 3600));
+        assert_eq!(zone_offset("America/New_York", summer), Some(-4 * 3600));
+        assert_eq!(zone_offset("Asia/Shanghai", winter), Some(8 * 3600));
+        assert_eq!(zone_offset("UTC", winter), Some(0));
+        assert_eq!(zone_offset("Nowhere/Not_A_Zone", winter), None);
+    }
     #[test]
     fn windows_knows_other_calendars() {
         let on = |of, y, m, d| day(of, Date::new(y, m, d)).map(|d| (*d).clone()).unwrap_or_default();

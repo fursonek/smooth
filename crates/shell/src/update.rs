@@ -74,7 +74,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = web::fetch(&r.url, LARGEST as usize, part).map_err(|e| e.message())?;
+    let b = web::download(&r.url, LARGEST as usize, part).map_err(|e| e.message())?;
     if b.len() as u64 != r.size || sha256(&b) != r.sum {
         return Err(tr("What arrived is not what was published").into());
     }

@@ -1,6 +1,7 @@
 //! Reads calendars in iCalendar form and lists what happens between two days.
 use crate::date::{Date, DAY};
-use std::collections::{BinaryHeap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -62,8 +63,8 @@ struct Raw<'a> {
     place: String,
     link: Option<String>,
     /// By the clocks of its zone, as is everything with one. The other times are local seconds.
-    start: Option<(i64, bool, Option<&'a Zone>)>,
-    end: Option<(i64, Option<&'a Zone>)>,
+    start: Option<(i64, bool, Option<&'a Zone<'a>>)>,
+    end: Option<(i64, Option<&'a Zone<'a>>)>,
     length: Option<i64>,
     // Time units are elapsed even when they add up to a whole number of days.
     elapsed_length: bool,
@@ -79,7 +80,7 @@ struct Raw<'a> {
 #[derive(Clone)]
 struct Extra<'a> {
     start: i64,
-    zone: Option<&'a Zone>,
+    zone: Option<&'a Zone<'a>>,
     /// A period can give this occurrence its own end, in local seconds.
     end: Option<i64>,
 }
@@ -135,84 +136,140 @@ fn offset(v: &str) -> Option<i64> {
     }
 }
 
-/// A time zone, the way the calendar describes it.
-#[derive(Default)]
-struct Zone {
+/// Asked for a zone the calendar does not describe: how far ahead of UTC it is at a moment in UTC.
+type Answer<'a> = &'a dyn Fn(&str, i64) -> Option<i64>;
+
+/// A time zone, the way the calendar describes it, or one Windows knows when the calendar leaves it out.
+struct Zone<'a> {
     name: String,
     /// When its clocks change, in UTC, and how far ahead of UTC they are before and after.
     changes: Vec<(i64, i64, i64)>,
+    /// Asked for a zone the calendar does not describe: how far ahead of UTC it is at a moment in UTC.
+    answer: Option<Answer<'a>>,
+    seen: RefCell<HashMap<i64, i64>>,
 }
 
-impl Zone {
+impl Default for Zone<'_> {
+    fn default() -> Self {
+        Self { name: String::new(), changes: Vec::new(), answer: None, seen: RefCell::new(HashMap::new()) }
+    }
+}
+
+impl<'a> Zone<'a> {
     fn ahead(&self, changed: usize) -> i64 {
         match changed {
             0 => self.changes.first().map_or(0, |c| c.1),
             n => self.changes[n - 1].2,
         }
     }
+    fn ahead_at(&self, utc: i64) -> i64 {
+        let Some(answer) = self.answer else {
+            return self.ahead(self.changes.partition_point(|c| c.0 <= utc));
+        };
+        if let Some(&offset) = self.seen.borrow().get(&utc) {
+            return offset;
+        }
+        let offset = answer(&self.name, utc).unwrap_or(0);
+        self.seen.borrow_mut().insert(utc, offset);
+        offset
+    }
     /// What its clocks show at a moment in UTC.
     fn clock(&self, utc: i64) -> i64 {
-        utc + self.ahead(self.changes.partition_point(|c| c.0 <= utc))
+        utc + self.ahead_at(utc)
     }
     /// The moment in UTC when its clocks show `t`. When they are put back that happens twice, and the first time counts.
     /// When they are put forward some times never come, and are taken as if the clocks had not changed yet.
     fn utc(&self, t: i64) -> i64 {
-        t - self.ahead(self.changes.partition_point(|c| c.0 + c.1.max(c.2) <= t))
+        if self.answer.is_none() {
+            return t - self.ahead(self.changes.partition_point(|c| c.0 + c.1.max(c.2) <= t));
+        }
+        let before = self.ahead_at(t - APART);
+        let guess = t - self.ahead_at(t);
+        if self.ahead_at(guess) == self.ahead_at(t) {
+            return guess;
+        }
+        // Near a clock change, try the offsets on either side and take the first moment that really shows `t`.
+        let mut first: Option<i64> = None;
+        for offset in [before, self.ahead_at(t + APART), self.ahead_at(t)] {
+            let utc = t - offset;
+            if self.ahead_at(utc) == offset {
+                first = Some(first.map_or(utc, |f| f.min(utc)));
+            }
+        }
+        first.unwrap_or(t - before)
     }
 }
 
 /// The time zones a calendar describes, with the changes of their clocks until `hi`.
-fn zones(text: &str, hi: i64) -> Vec<Zone> {
+#[cfg(test)]
+fn zones(text: &str, hi: i64) -> Vec<Zone<'static>> {
+    zones_with(text, hi, None)
+}
+fn zones_with<'a>(text: &str, hi: i64, resolve: Option<Answer<'a>>) -> Vec<Zone<'a>> {
     // UTC needs no description.
-    let mut all = vec![Zone { name: "UTC".into(), changes: vec![] }];
+    let mut all: Vec<Zone<'a>> = vec![Zone { name: "UTC".into(), ..Default::default() }];
     let mut blocks = text.split("\nBEGIN:VTIMEZONE\n").skip(1).peekable();
-    if blocks.peek().is_none() {
-        return all;
-    }
-    // A period that starts in or before the window can end after another clock change.
-    let hi = text
-        .lines()
-        .filter(|line| line.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("RDATE;")))
-        .filter_map(property)
-        .filter(|(_, params, _)| tzid(params).is_some())
-        .flat_map(|(_, _, val)| val.split(','))
-        .filter_map(|value| {
-            let (start, end) = value.split_once('/')?;
-            let (start, day) = stamp(start, &|u| u)?;
-            if day || start >= hi {
-                return None;
-            }
-            let end = length(end).map(|len| start + len).or_else(|| stamp(end, &|u| u).map(|(t, _)| t))?;
-            Some((end + APART).min(hi + LONGEST))
-        })
-        .fold(hi, i64::max);
-    let mut steps = ZONE_STEPS;
-    for block in blocks {
-        let block = block.split("\nEND:VTIMEZONE").next().unwrap_or("");
-        let mut zone = Zone::default();
-        // Standard time and summer time have a part each.
-        for part in block.split("\nBEGIN:") {
-            let (mut from, mut to, mut start, mut rule, mut dates) = (None, None, None, String::new(), vec![]);
-            for (name, _, val) in part.lines().filter_map(property) {
-                match name.as_str() {
-                    "TZID" => zone.name = unescape(val),
-                    "TZOFFSETFROM" => from = offset(val),
-                    "TZOFFSETTO" => to = offset(val),
-                    "DTSTART" => start = stamp(val, &|u| u),
-                    "RRULE" => rule = val.to_ascii_uppercase(),
-                    "RDATE" => dates.extend(val.split(',').filter_map(|v| stamp(v, &|u| u))),
-                    _ => {}
+    if blocks.peek().is_some() {
+        // A period that starts in or before the window can end after another clock change.
+        let hi = text
+            .lines()
+            .filter(|line| line.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("RDATE;")))
+            .filter_map(property)
+            .filter(|(_, params, _)| tzid(params).is_some())
+            .flat_map(|(_, _, val)| val.split(','))
+            .filter_map(|value| {
+                let (start, end) = value.split_once('/')?;
+                let (start, day) = stamp(start, &|u| u)?;
+                if day || start >= hi {
+                    return None;
                 }
+                let end = length(end).map(|len| start + len).or_else(|| stamp(end, &|u| u).map(|(t, _)| t))?;
+                Some((end + APART).min(hi + LONGEST))
+            })
+            .fold(hi, i64::max);
+        let mut steps = ZONE_STEPS;
+        for block in blocks {
+            let block = block.split("\nEND:VTIMEZONE").next().unwrap_or("");
+            let mut zone = Zone::default();
+            // Standard time and summer time have a part each.
+            for part in block.split("\nBEGIN:") {
+                let (mut from, mut to, mut start, mut rule, mut dates) = (None, None, None, String::new(), vec![]);
+                for (name, _, val) in part.lines().filter_map(property) {
+                    match name.as_str() {
+                        "TZID" => zone.name = unescape(val),
+                        "TZOFFSETFROM" => from = offset(val),
+                        "TZOFFSETTO" => to = offset(val),
+                        "DTSTART" => start = stamp(val, &|u| u),
+                        "RRULE" => rule = val.to_ascii_uppercase(),
+                        "RDATE" => dates.extend(val.split(',').filter_map(|v| stamp(v, &|u| u))),
+                        _ => {}
+                    }
+                }
+                let (Some(from), Some(to), Some((start, _))) = (from, to, start) else { continue };
+                // The clocks still show the old time when they change.
+                let mut add = |t: i64| zone.changes.push((t - from, from, to));
+                dates.iter().for_each(|d| add(d.0));
+                repeat(&rule, start, i64::MIN, hi, &|u| u + from, &mut steps, &mut add);
             }
-            let (Some(from), Some(to), Some((start, _))) = (from, to, start) else { continue };
-            // The clocks still show the old time when they change.
-            let mut add = |t: i64| zone.changes.push((t - from, from, to));
-            dates.iter().for_each(|d| add(d.0));
-            repeat(&rule, start, i64::MIN, hi, &|u| u + from, &mut steps, &mut add);
+            zone.changes.sort();
+            if !zone.changes.is_empty() {
+                all.push(zone);
+            }
         }
-        zone.changes.sort();
-        if !zone.changes.is_empty() {
-            all.push(zone);
+    }
+    // A calendar may name a zone it does not describe. Ask when the system knows it; when it does not, the times stay local.
+    if let Some(answer) = resolve {
+        let mut names: Vec<String> = vec![];
+        for (_, params, _) in text.lines().filter_map(property) {
+            let Some(name) = tzid(params) else { continue };
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        }
+        for name in names {
+            if !all.iter().any(|z| z.name == name) && answer(&name, 0).is_some() {
+                all.push(Zone { name, changes: vec![], answer: Some(answer), seen: RefCell::new(HashMap::new()) });
+            }
         }
     }
     all
@@ -315,9 +372,14 @@ pub fn read_file(path: &Path, most: usize) -> Option<String> {
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
 pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -> Vec<Event> {
+    events_with_zones(text, from, to, to_local, None)
+}
+/// The same, but a TZID the calendar leaves out can be answered by the system:
+/// `zone(name, utc)` is how far ahead of UTC that zone is at a moment in UTC.
+pub fn events_with_zones(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64, zone: Option<Answer<'_>>) -> Vec<Event> {
     let unfolded = unfold(text);
     let (lo, hi) = (from.days() * DAY, to.days() * DAY);
-    let zones = zones(&unfolded, hi + APART);
+    let zones = zones_with(&unfolded, hi + APART, zone);
     // A time, whether it is a whole day, and the zone it is written in. Whole days are the same everywhere, and a time in a
     // zone nobody has described is taken as a local one.
     let read = |params: &str, val: &str| {
@@ -753,6 +815,25 @@ mod tests {
         );
         assert_eq!(at("DTSTART;VALUE=DATE;TZID=America/New_York:20261224", Date::new(2026, 12, 24), 1), ["2026-12-24 0:00"], "a whole day stays one");
         assert_eq!(at("DTSTART;TZID=Nowhere:20261224T093000", Date::new(2026, 12, 24), 1), ["2026-12-24 9:30"]);
+    }
+    #[test]
+    fn time_zones_without_a_description_are_asked_about() {
+        let day = Date::new(2026, 12, 7);
+        let text = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Call\nDTSTART;TZID=Asia/Tokyo:20261207T093000\nEND:VEVENT\nEND:VCALENDAR";
+        let tokyo = |name: &str, _: i64| (name == "Asia/Tokyo").then_some(9 * 3600);
+        let all = events_with_zones(text, day, day.add(1), &|u| u, Some(&tokyo));
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].start, day.at(30), "09:30 in Tokyo is 00:30 UTC");
+        let unknown = events_with_zones(text, day, day.add(1), &|u| u, Some(&|_, _| None));
+        assert_eq!(unknown[0].start, day.at(9 * 60 + 30), "a zone nobody knows stays local");
+
+        let spring = Date::new(2027, 3, 14).at(7 * 60);
+        let autumn = Date::new(2027, 11, 7).at(6 * 60);
+        let ny = |name: &str, utc: i64| (name == "America/New_York").then_some(if (spring..autumn).contains(&utc) { -4 * 3600 } else { -5 * 3600 });
+        let weekly = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Standup\nDTSTART;TZID=America/New_York:20261207T093000\nRRULE:FREQ=WEEKLY;BYDAY=MO\nEND:VEVENT\nEND:VCALENDAR";
+        let from = Date::new(2027, 3, 8);
+        let times: Vec<i64> = events_with_zones(weekly, from, from.add(14), &|u| u, Some(&ny)).into_iter().map(|e| e.start).collect();
+        assert_eq!(times, [from.at(14 * 60 + 30), Date::new(2027, 3, 15).at(13 * 60 + 30)], "09:30 in New York before and after its clocks change");
     }
     #[test]
     fn time_zones_of_outlook() {

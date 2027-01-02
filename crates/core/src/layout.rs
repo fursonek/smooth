@@ -77,6 +77,13 @@ pub fn bar_hit<T>(local: Option<(f32, f32)>, projected: impl FnOnce() -> Option<
     projected().map(|(x, y)| hit(x, y))
 }
 
+/// How far a point is from a rectangle, in the direction that is further away. Zero inside it.
+pub fn gap(r: Rect, x: f32, y: f32) -> f32 {
+    let dx = (r.x - x).max(x - r.right()).max(0.0);
+    let dy = (r.y - y).max(y - r.bottom()).max(0.0);
+    dx.max(dy)
+}
+
 /// Left, top, right and bottom, in pixels.
 pub type Sides = [i32; 4];
 
@@ -305,6 +312,14 @@ mod tests {
         assert_eq!(bar_hit(Some((1.0, 2.0)), || panic!(), |_, y| Some(y)), Some(Some(2.0)));
         assert_eq!(bar_hit(Some((1.0, 2.0)), || None, |_, _| None::<u8>), Some(None));
         assert_eq!(bar_hit(None, || None, |_, _| None::<u8>), None);
+    }
+    #[test]
+    fn the_gap_between_a_button_and_its_neighbour_is_known() {
+        let button = rect(10.0, 20.0, 30.0, 40.0);
+        assert_eq!(gap(button, 25.0, 40.0), 0.0);
+        assert_eq!(gap(button, 7.0, 40.0), 3.0);
+        assert_eq!(gap(button, 25.0, 63.0), 3.0);
+        assert_eq!(gap(button, 7.0, 63.0), 3.0);
     }
     #[test]
     fn a_place_is_the_same_seen_from_every_edge() {

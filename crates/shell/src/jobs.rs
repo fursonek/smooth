@@ -527,7 +527,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
                     _ => std::fs::read_to_string(&copy).unwrap_or_default(),
                 }
             };
-            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+            all.extend(ics::events_with_zones(&text, today.add(-60), today.add(370), &to_local, Some(&|name, utc| os::calendars::zone_offset(name, utc))));
         }
         // Remove cached copies of calendars that were removed from settings.
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {

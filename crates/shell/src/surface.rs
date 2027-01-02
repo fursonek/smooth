@@ -971,6 +971,13 @@ impl Page {
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
     }
+    /// Like `hit`, but a point in the small padding around a chrome button goes to the nearest one instead of nothing.
+    pub fn hit_near(&self, x: f32, y: f32, margin: f32) -> Option<Place> {
+        if let Some(p) = self.hit(x, y) {
+            return Some(p);
+        }
+        self.out.spots.iter().enumerate().map(|(i, s)| (smooth_core::layout::gap(s.r, x, y), i)).filter(|(d, _)| *d <= margin).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| Place::Chrome(i))
+    }
     /// Grid position including the gutters, in the same coordinates as the painted cells.
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
         let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
