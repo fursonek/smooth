@@ -1,4 +1,5 @@
 //! Right-click menus.
+use crate::pc::Do;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -181,7 +182,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
             v.extend([
-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::FIRST))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
@@ -234,6 +235,61 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| i(if now == e { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e)));
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
+        }
+        Menu::WinRustStyle => {
+            use smooth_core::winrust::options::{Change, Style, STYLES};
+            let now = st.winrust_options.style;
+            let line = |to: Style, label: &str| i(if now == Some(to) { g::CHECK } else { NONE }, label, Act::WinRust(Change::Style(to)));
+            [line(Style::Windows, "Light or dark, like Windows"), None].into_iter().chain(STYLES.iter().enumerate().map(|(n, s)| line(Style::Fixed(n), s.1))).collect()
+        }
+        Menu::Resolution(device) => {
+            let Some(s) = st.pc.screens.iter().find(|s| s.device == *device) else { return vec![] };
+            s.sizes.iter().map(|x| i(if *x == s.size { g::CHECK } else { NONE }, &super::settings::size_name(*x), Act::Pc(Do::Size(device.clone(), *x)))).collect()
+        }
+        Menu::Rate(device) => {
+            let Some(s) = st.pc.screens.iter().find(|s| s.device == *device) else { return vec![] };
+            s.rates.iter().map(|r| i(if *r == s.rate { g::CHECK } else { NONE }, &format!("{r} Hz"), Act::Pc(Do::Rate(device.clone(), *r)))).collect()
+        }
+        Menu::Scale(device) => {
+            let Some(s) = st.pc.screens.iter().find(|s| s.device == *device) else { return vec![] };
+            s.scales.iter().map(|p| i(if Some(*p) == s.scale { g::CHECK } else { NONE }, &super::settings::scale_name(s, *p), Act::Pc(Do::Scale(device.clone(), *p)))).collect()
+        }
+        Menu::Idle(sleep, battery) => {
+            let now = st.pc.idle.map(|i| if *sleep { i.sleep } else { i.screen }[*battery as usize]);
+            let line = |minutes: u32| i(if now == Some(minutes * 60) { g::CHECK } else { NONE }, &super::settings::idle_name(minutes * 60), Act::Pc(Do::Idle(*sleep, *battery, minutes * 60)));
+            [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 120, 180, 300].into_iter().map(line).chain([None, line(0)]).collect()
+        }
+        Menu::Clean => {
+            let note = says(NOTE, "They are gone for good. What is in use stays.".into());
+            vec![says(QUESTION, "Delete old temporary files?".into()), note, None, bad(g::DELETE, tr("Delete"), Act::Pc(Do::Clean)), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::Dns(n) => {
+            use smooth_core::address::{dns_name, servers, DNS};
+            let a = st.pc.adapters.iter().find(|a| a.number == *n);
+            let given = a.is_none_or(|a| a.dns_given);
+            let now = a.filter(|_| !given).and_then(|a| dns_name(&a.dns));
+            let line = |on: bool, name: &str, all| i(if on { g::CHECK } else { NONE }, name, Act::Pc(Do::Dns(*n, all)));
+            let own = DNS.iter().map(|(name, all)| line(now == Some(name), name, servers(&all.join(",")).unwrap_or_default()));
+            [line(given, "As the network says", vec![]), None].into_iter().chain(own).collect()
+        }
+        Menu::NewGame => {
+            let mut all: Vec<_> = st.wins.iter().filter(|w| !w.exe.is_empty() && !st.is_game(w)).collect();
+            all.sort_by_key(|w| w.exe.to_lowercase());
+            all.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
+            let mut v: Vec<_> = all.iter().map(|w| i(g::GAMEPAD, &w.title, Act::Pc(Do::Game(w.exe.clone(), true)))).collect();
+            if v.is_empty() {
+                v.push(says(QUESTION, "Start the game first".into()));
+            }
+            v
+        }
+        Menu::Folders => {
+            let mut all: Vec<_> = st.apps.iter().filter(|a| a.id.starts_with("steam:") && !a.place.is_empty() && !st.pc.folders.contains_key(&crate::pc::path(&a.place))).collect();
+            all.sort_by_key(|a| a.name.to_lowercase());
+            let mut v: Vec<_> = all.iter().map(|a| i(g::GAMEPAD, &a.name, Act::Pc(Do::Folder(Some(a.place.clone()))))).collect();
+            if v.is_empty() {
+                v.push(says(QUESTION, "No other games from Steam".into()));
+            }
+            v
         }
         Menu::System => {
             let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
@@ -401,7 +457,7 @@ fn letters(ui: &mut Ui) {
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
 fn scrolls(m: &Menu) -> bool {
-    *m == Menu::Fonts
+    matches!(m, Menu::Fonts | Menu::Resolution(_) | Menu::Folders | Menu::NewGame)
 }
 /// The languages are read down one column after the other, so that all of them are seen at once.
 fn columns(m: &Menu) -> usize {

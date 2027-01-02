@@ -662,6 +662,51 @@ pub fn resize(h: isize, up: bool) {
         }
     }
 }
+/// What a window looked like before it lost its frame.
+type Framed = (i32, i32, RECT);
+static FRAMED: Mutex<Vec<(isize, Framed)>> = Mutex::new(vec![]);
+/// Whether a window has a frame that could go. Games that take the whole screen have none.
+pub fn framed(h: isize) -> bool {
+    unsafe { GetWindowLongW(hwnd(h), GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 }
+}
+/// Take the frame off a window and let it fill its screen, or give it back. Programs started as an administrator do not
+/// listen to one that is not.
+pub fn borderless(h: isize, on: bool) -> bool {
+    const FRAME: u32 = WS_CAPTION.0 | WS_THICKFRAME.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0 | WS_SYSMENU.0;
+    const EDGES: u32 = WS_EX_DLGMODALFRAME.0 | WS_EX_WINDOWEDGE.0 | WS_EX_CLIENTEDGE.0 | WS_EX_STATICEDGE.0;
+    let w = hwnd(h);
+    let mut kept = FRAMED.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|k| exists(k.0));
+    unsafe {
+        let (style, edges) = (GetWindowLongW(w, GWL_STYLE), GetWindowLongW(w, GWL_EXSTYLE));
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if hung(h) || !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut i).as_bool() {
+            return false;
+        }
+        let (style, edges, r) = if on {
+            if IsZoomed(w).as_bool() || IsIconic(w).as_bool() {
+                let _ = ShowWindow(w, SW_RESTORE);
+            }
+            let mut r = RECT::default();
+            let _ = GetWindowRect(w, &mut r);
+            kept.retain(|k| k.0 != h);
+            kept.push((h, (style, edges, r)));
+            ((style as u32 & !FRAME) as i32, (edges as u32 & !EDGES) as i32, i.rcMonitor)
+        } else {
+            let old = kept.iter().position(|k| k.0 == h).map(|n| kept.remove(n).1);
+            old.unwrap_or_else(|| {
+                // Nobody remembers: a usual frame, in the middle.
+                let (r, dx, dy) = (i.rcWork, (i.rcWork.right - i.rcWork.left) / 8, (i.rcWork.bottom - i.rcWork.top) / 8);
+                ((style as u32 | FRAME) as i32, (edges as u32 | WS_EX_WINDOWEDGE.0) as i32, RECT { left: r.left + dx, top: r.top + dy, right: r.right - dx, bottom: r.bottom - dy })
+            })
+        };
+        SetWindowLongW(w, GWL_STYLE, style);
+        SetWindowLongW(w, GWL_EXSTYLE, edges);
+        let _ = SetWindowPos(w, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        // What it has now says whether it listened.
+        framed(h) != on
+    }
+}
 /// Win+Left and Win+Right: over one half of its screen. Waits for the window, so not for the interface.
 pub fn halve(h: isize, right: bool) {
     unsafe {
@@ -940,7 +985,7 @@ pub fn scaled() -> Vec<isize> {
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let there = GetMonitorInfoW(m, &mut i).as_bool() && is_fullscreen_window(&class(w), WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32), IsZoomed(w).as_bool(), r, i.rcMonitor, || false);
-        (there && process_path(pid(w)).is_some_and(|exe| is_scaler(&exe))).then_some(m.0 as isize)
+        (there && (class(w) == crate::scale::CLASS.to_string().unwrap_or_default() || process_path(pid(w)).is_some_and(|exe| is_scaler(&exe)))).then_some(m.0 as isize)
     };
     all().into_iter().filter_map(on).collect()
 }
@@ -1069,10 +1114,14 @@ pub fn watch_xbox(post: Post<bool>) {
         changed(watch);
     }
 }
+const GAMES: &str = r"System\GameConfigStore\Children";
+/// The programs in the list of games Windows keeps, as full paths in small letters.
+pub fn listed_games() -> Vec<String> {
+    reg_keys(HKEY_CURRENT_USER, GAMES).iter().filter_map(|k| reg_text(HKEY_CURRENT_USER, &format!("{GAMES}\\{k}"), "MatchedExeFullPath")).map(|p| p.to_lowercase()).collect()
+}
 /// Windows keeps a list of the games it has seen, for its Game Bar and Game Mode. It knows those that come from no shop
 /// and those that fill the screen with an ordinary window. `exe` is a full path in small letters.
 pub fn listed_game(exe: &str) -> bool {
-    const LIST: &str = r"System\GameConfigStore\Children";
     /// A game started for the first time may join the list a moment later, so a no is asked about again.
     const AGAIN: Duration = Duration::from_secs(5);
     thread_local!(static LAST: RefCell<(String, bool, Option<Instant>)> = const { RefCell::new((String::new(), false, None)) });
@@ -1081,7 +1130,7 @@ pub fn listed_game(exe: &str) -> bool {
     }
     LAST.with_borrow_mut(|last| {
         if last.0 != exe || !last.1 && last.2.is_none_or(|t| t.elapsed() > AGAIN) {
-            let yes = reg_keys(HKEY_CURRENT_USER, LIST).iter().any(|k| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath").is_some_and(|p| p.to_lowercase() == exe));
+            let yes = listed_games().iter().any(|p| p == exe);
             *last = (exe.into(), yes, Some(Instant::now()));
         }
         last.1
@@ -1338,6 +1387,27 @@ pub fn says(exe: &str, what: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_window_loses_its_frame_and_gets_it_back() {
+        unsafe {
+            // Never shown, so nobody sees it happen.
+            let w = CreateWindowExW(WS_EX_CLIENTEDGE, w!("STATIC"), w!("Smooth test"), WS_OVERLAPPEDWINDOW, 80, 90, 340, 200, None, None, None, None).unwrap();
+            let h = w.0 as isize;
+            let now = || {
+                let mut r = RECT::default();
+                GetWindowRect(w, &mut r).unwrap();
+                (GetWindowLongW(w, GWL_STYLE), GetWindowLongW(w, GWL_EXSTYLE), r)
+            };
+            let before = now();
+            assert!(framed(h) && borderless(h, true) && !framed(h));
+            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut i);
+            assert_eq!(now().2, i.rcMonitor);
+            assert!(borderless(h, false));
+            assert_eq!(now(), before);
+            let _ = DestroyWindow(w);
+        }
+    }
     #[test]
     fn a_pending_switch_does_not_follow_a_new_choice() {
         let switch = Activation { window: 2, process: 1, previous: 1, input: Some(42) };

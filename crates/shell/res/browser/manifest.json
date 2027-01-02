@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Uni Launcher downloads",
+  "description": "Hands downloads over to Uni Launcher, so that they go on when the browser is closed.",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3lXVlKOhgYn+DF+FTNBxzqlPY7419ZEJr9uww/fsY85AYkzcjDlr7N5yPVmhb66T0h5xCx14+/BfJ3ql0Rw2soWFe3+nJA45eCWtgKN8BYie6tyWTVveJ/FlwlvcHwQmY1TcMWHaDtqnRjheBL7KyJs5cEukRFAxCLKnN9o1WVj201CDb79WnqbpAPPCRuTTKMPcWwElR6f7JEhLpywi1QH2jkpGv26WyoID2VsHAHFU3PjjNZIUp7Wnny2hdaU4DotiyRj2eA7ixmTaEHVR3l51zJlurqrdETxdS8aJoR29FC+rjVBx9ghzI0Zsyjen0XM9Py3eSrjDzb/JV0ubSQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["downloads", "cookies", "nativeMessaging", "contextMenus"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "icons": { "128": "icon.png" },
+  "incognito": "not_allowed"
+}

@@ -61,16 +61,18 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    panel_owner(st, w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(st, w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
 }
 
 /// The island that normally expands, even when the panel is set to float.
-pub fn panel_owner(w: &What) -> Option<Island> {
+pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
+        // With its icon on the bar it opens where one has clicked.
+        What::Spotify => Some(if st.spotify_on_bar() { Island::Spotify } else { Island::Pill }),
         What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
@@ -633,7 +635,7 @@ impl Overlay {
         // Beside an upright bar a panel comes out of its island and goes back into it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(st, w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -1640,7 +1642,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Start, What::Home, What::Player, What::Spotify, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             for what in [What::Quick(Quick::Main), What::Weather] {
@@ -1652,6 +1654,13 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
             assert_eq!(grows_from(&st, &What::Windows("app".into())), None);
         }
+        // Without an application there is no icon to grow from.
+        st.cfg.bar.meet_spotify();
+        assert_eq!(grows_from(&st, &What::Spotify), Some(Island::Pill));
+        st.cfg.spotify.app = "0".repeat(32);
+        assert_eq!(grows_from(&st, &What::Spotify), Some(Island::Spotify));
+        st.cfg.bar.put(Island::Spotify, None);
+        assert_eq!(grows_from(&st, &What::Spotify), Some(Island::Pill));
         // An upright bar is too narrow to grow into a panel.
         for edge in [Edge::Left, Edge::Right] {
             st.cfg.bar.edge = edge;

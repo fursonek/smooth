@@ -73,6 +73,11 @@ pub enum Msg {
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
     Downloaded(os::downloads::Download),
+    /// About what we fetch ourselves.
+    Load(crate::loads::News),
+    /// About the call in Discord.
+    Talk(crate::call::News),
+    Tune(crate::tune::News),
     /// Can Windows read words in pictures?
     Reads(bool),
     /// The words in a picture, or what went wrong.
@@ -109,10 +114,15 @@ pub enum Msg {
     /// Latitude and longitude of this computer, if Windows tells.
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
-    Github(u64, Vec<(Date, u8, u32)>),
+    /// `None` if it could not be asked.
+    Github(u64, Option<Vec<(Date, u8, u32)>>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
+    /// The settings of WinRust, and what went wrong when one was to be changed.
+    WinRust(smooth_core::winrust::options::Options, Option<String>),
+    /// For the pages about Windows in the settings.
+    Pc(crate::pc::News),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -430,8 +440,8 @@ pub fn wallpapers(link: &Link) {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-/// `everything`: ask the program of that name first, if it runs.
-pub fn files(link: &Link, query: String, everything: bool) {
+/// `everything`, `winrust`: ask the program of that name first, if it runs.
+pub fn files(link: &Link, query: String, everything: bool, winrust: bool) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
@@ -444,12 +454,12 @@ pub fn files(link: &Link, query: String, everything: bool) {
             }
             return;
         }
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
+        let mut hits = os::files::search(&query, MAX, winrust).unwrap_or_default();
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));
         }
         if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
+            let more = os::files::elsewhere(&query, MAX - hits.len(), winrust);
             if !more.is_empty() && current() {
                 hits.extend(more);
                 link.send(Msg::Files(query, hits));
@@ -550,9 +560,13 @@ pub fn github(link: &Link, user: &str) {
     let url = format!("https://github.com/users/{user}/contributions");
     let (link, turn) = (link.clone(), GITHUB.next());
     thread("github", move || {
-        if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(turn, feeds::contributions(&t)));
-        }
+        let found = match os::web::get(&url) {
+            Ok(t) => Some(feeds::contributions(&t)),
+            // Nobody has that name, and asking again does not help.
+            Err(e) if os::web::missing(&e) => Some(vec![]),
+            Err(_) => None,
+        };
+        link.send(Msg::Github(turn, found));
     });
 }
 
@@ -579,8 +593,8 @@ pub struct Found {
     /// GitHub Copilot has been used on this PC, and OpenCode.
     pub copilot: bool,
     pub opencode: bool,
-    /// What came of asking Claude Code and Codex.
-    pub asked: [Outcome; 2],
+    /// What came of asking each `Who`.
+    pub asked: [Outcome; 3],
 }
 
 pub fn agents(link: &Link, by: Maker) {
@@ -600,7 +614,11 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     thread("limits", move || {
         let Some((all, found)) = read_limits(&cfg) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
-        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
+        let asks = [
+            (Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")),
+            (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex")),
+            (Who::Antigravity, cfg.ask_antigravity, usage::antigravity_seen(&all)),
+        ];
         // Nobody waits for the answers.
         link.send(Msg::Limits(all, found));
         let mut new = false;
@@ -627,7 +645,9 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         let told = smooth_core::store::claude_files(&data_dir()).into_iter().filter_map(|(account, f)| usage::claude_of(&account, &os::util::read(&f)?, age(&f)?));
         all.extend(told.filter(|p| p.id == "claude" || p.seen > recent));
         all.extend(app.and_then(claude_app));
-        all.extend(ask::known(Who::Claude).0.filter(|_| cfg.ask_claude));
+        if cfg.ask_claude {
+            all.extend(ask::known(Who::Claude).0);
+        }
     }
     let home = cfg.codex.then(codex_home).flatten();
     let since = || age(&home.as_ref()?.join("auth.json"));
@@ -635,11 +655,14 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     if let Some(home) = &home {
         all.extend(codex(home.join("sessions"), codex_since));
         let (asked, _) = ask::known(Who::Codex);
-        if asked.as_ref().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
+        if asked.first().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
             ask::forget(Who::Codex);
-        } else {
-            all.extend(asked.filter(|_| cfg.ask_codex));
+        } else if cfg.ask_codex {
+            all.extend(asked);
         }
+    }
+    if cfg.ask_antigravity {
+        all.extend(ask::known(Who::Antigravity).0);
     }
     let files = os::agents::limits(cfg.t3);
     let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
@@ -655,16 +678,19 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
-        asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
+        asked: Who::ALL.map(|w| ask::known(w).1),
     };
     all.extend(t3);
     all.extend(orca.into_iter().flatten());
     for s in &cfg.sources {
-        let own = match s.starts_with("https://") {
+        let mut own = match s.starts_with("https://") {
             true => usage::own(&fetched(s), s, os::util::now()),
             false => os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
         };
         found.own.push(own.len());
+        if cfg.ask_antigravity {
+            usage::as_if_asked(&mut own, s);
+        }
         all.extend(own);
     }
     // A slow custom source may have kept this worker alive across an account switch.
@@ -840,6 +866,15 @@ pub fn choose_tool(link: &Link, t: Tool) {
         if let Some(p) = crate::pick::program() {
             link.send(Msg::ChosenTool(t, p));
         }
+    });
+}
+
+/// Change a setting of WinRust if there is one to change, and read all of them.
+pub fn winrust(link: &Link, change: Option<smooth_core::winrust::options::Change>) {
+    let link = link.clone();
+    thread("winrust", move || {
+        let wrong = change.and_then(|c| os::winrust::change(&c).err());
+        link.send(Msg::WinRust(os::winrust::options(), wrong));
     });
 }
 

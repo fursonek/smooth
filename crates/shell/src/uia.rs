@@ -238,7 +238,7 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
     }
     fn GetPropertyValue(&self, p: UIA_PROPERTY_ID) -> Result<VARIANT> {
         Ok(match p {
-            UIA_NamePropertyId => VARIANT::from(smooth_core::APP),
+            UIA_NamePropertyId => VARIANT::from(smooth_core::TITLE),
             UIA_ControlTypePropertyId => VARIANT::from(UIA_PaneControlTypeId.0),
             UIA_IsKeyboardFocusablePropertyId => VARIANT::from(true),
             _ => VARIANT::default(),

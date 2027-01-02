@@ -11,7 +11,7 @@
 //! `build.rs` packs the files. A language that is not in use costs a few kilobytes of the program and no memory.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// What the user's setting says to follow the system.
 pub const AUTO: &str = "auto";
@@ -465,11 +465,24 @@ pub fn together(s: String) -> String {
 }
 
 pub fn tr(en: &'static str) -> &'static str {
-    current().texts().one.get(en).copied().unwrap_or(en)
+    titled(en, current().texts().one.get(en).copied().unwrap_or(en))
+}
+/// These are about the program as it is installed.
+const INSTALLED: [&str; 8] =
+    ["Install Smooth", "Remove Smooth from this computer?", "Smooth has been removed.", "Smooth is still running", "Update Smooth", "Smooth {} is here", "Smooth is now {}", "Smooth {} did not start"];
+/// The texts and their translations say Smooth, as they come from there. Here they get the name this version has.
+fn titled(en: &str, shown: &'static str) -> &'static str {
+    static NAMED: OnceLock<Mutex<HashMap<&str, &str>>> = OnceLock::new();
+    if !shown.contains(crate::APP) {
+        return shown;
+    }
+    let mut named = NAMED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    // There are a few dozen of them, and each is made once.
+    named.entry(shown).or_insert_with(|| shown.replace(crate::APP, if INSTALLED.contains(&en) { crate::TASKBAR } else { crate::TITLE }).leak())
 }
 /// The English text behind one that `tr` gave out, or nothing if it is English already.
 pub fn english(shown: &str) -> Option<&'static str> {
-    current().texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en)
+    current().texts().one.iter().find(|(en, t)| titled(en, t) == shown).map(|(en, _)| *en)
 }
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
@@ -599,6 +612,20 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    #[test]
+    fn people_read_the_name_of_this_version() {
+        for l in locales() {
+            for (en, t) in &l.texts().one {
+                assert!(!titled(en, t).contains(crate::APP), "{}: {en}", l.code);
+            }
+            for en in INSTALLED {
+                assert!(l.code == "en" || titled(en, l.text(en)).contains(crate::TASKBAR), "{}: {en}", l.code);
+            }
+        }
+        assert_eq!(titled("Update Smooth", "Update Smooth"), "Update Uni Launcher taskbar");
+        assert_eq!(titled("This file does not hold settings of Smooth", "This file does not hold settings of Smooth"), "This file does not hold settings of Uni Launcher");
+        assert_eq!(titled("Quit", "Quit"), "Quit");
+    }
     #[test]
     fn rules_of_numbers() {
         let of = |r: Rule| [0, 1, 2, 3, 5, 11, 12, 19, 20, 21, 22, 101, 102, 111, 120].map(|n| r.form(n));

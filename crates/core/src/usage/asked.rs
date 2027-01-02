@@ -9,6 +9,8 @@ const MONTH: i64 = 30 * DAY;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Report {
     Limits(Plan),
+    /// The same for several groups of models, each with limits of its own.
+    Groups(Vec<Plan>),
     /// An answer, but with no limits: not signed in with a plan, or too old to give them in this form.
     Nothing,
     /// The question was taken for a conversation, which counts towards the limits. Never ask again.
@@ -94,6 +96,30 @@ pub fn codex_report(answer: &Value, seen: i64) -> Report {
     report("codex", "Codex", windows.into_iter().flatten().collect(), seen)
 }
 
+/// The answer of `agy usage --json`, the program of Antigravity for the terminal.
+pub fn antigravity_report(json: &str, seen: i64) -> Report {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return Report::Nothing };
+    if ["/num_turns", "/usage/total_tokens"].iter().any(|p| v.pointer(p).and_then(Value::as_f64).is_some_and(|n| n > 0.0)) {
+        return Report::Spent;
+    }
+    match super::saved::groups(&v, ANTIGRAVITY, seen) {
+        Some(plans) if !plans.is_empty() => Report::Groups(plans),
+        _ => Report::Nothing,
+    }
+}
+/// What its accounts are called when it was asked itself.
+const ANTIGRAVITY: &str = "antigravity";
+/// When it last told something.
+pub fn antigravity_seen(all: &[Plan]) -> Option<i64> {
+    all.iter().filter(|p| p.id.split_once('#').is_some_and(|(from, _)| from == ANTIGRAVITY)).map(|p| p.seen).max()
+}
+/// Somebody who saves its answers to the file `from` and also has it asked would see everything twice. So these count as the same.
+pub fn as_if_asked(saved: &mut [Plan], from: &str) {
+    for p in saved.iter_mut().filter(|p| p.maker == "Antigravity" && p.id == format!("{from}#{}", p.name)) {
+        p.id = format!("{ANTIGRAVITY}#{}", p.name);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::merge;
@@ -166,6 +192,31 @@ mod tests {
         for none in ["null", "{}", r#"{"rateLimits":{"primary":null,"secondary":null}}"#, &format!(r#"{{"rateLimits":{model}}}"#)] {
             assert_eq!(of(none), Report::Nothing, "{none}");
         }
+    }
+    #[test]
+    fn reads_what_antigravity_answers() {
+        let told = r#"{"status":"SUCCESS","num_turns":0,"usage":{"total_tokens":0},"command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.5,"reset_time":"1970-01-02T00:00:00Z"},{"window":"5h","remaining_fraction":1}]},
+            {"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_fraction":0.25}]}]}}}"#;
+        let Report::Groups(p) = antigravity_report(told, 9) else { panic!() };
+        assert_eq!(p.iter().map(|p| (p.id.as_str(), p.windows[0].used)).collect::<Vec<_>>(), [("antigravity#Gemini Models", 0.0), ("antigravity#Claude and GPT models", 75.0)]);
+        assert_eq!((antigravity_seen(&p), antigravity_seen(&[])), (Some(9), None));
+        for none in ["", "Please sign in", "{}", r#"{"status":"ERROR","num_turns":0}"#, r#"{"command":{"data":{"groups":[]}}}"#] {
+            assert_eq!(antigravity_report(none, 9), Report::Nothing, "{none}");
+        }
+        for (was, is) in [("\"num_turns\":0", "\"num_turns\":1"), ("\"total_tokens\":0", "\"total_tokens\":5")] {
+            assert_eq!(antigravity_report(&told.replace(was, is), 9), Report::Spent, "{is}");
+        }
+        // A file with the same is not shown next to it, and the newer of the two counts.
+        for (seen, newest) in [(5, 9), (20, 20)] {
+            let mut file = super::super::own(told, "C:\\a.json", seen);
+            as_if_asked(&mut file, "C:\\a.json");
+            let all = merge(p.iter().cloned().chain(file).collect());
+            assert_eq!(all.iter().map(|p| p.seen).collect::<Vec<_>>(), [newest; 2]);
+        }
+        let mut other = super::super::own(r#"{"name":"Phone","windows":[{"used":4}]}"#, "f", 1);
+        as_if_asked(&mut other, "f");
+        assert_eq!(other[0].id, "f#Phone");
     }
     #[test]
     fn codex_can_have_a_limit_on_spending() {

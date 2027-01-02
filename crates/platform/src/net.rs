@@ -1,6 +1,7 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::vpn::{self, Vpn};
-use crate::{headset, hotspot, Post};
+use crate::{batteryhub, headset, hotspot, Post};
+use smooth_core::batteryhub::Found;
 pub use smooth_core::bluetooth::Bluetooth;
 use smooth_core::bluetooth::{devices, kind, Level, Paired};
 use std::collections::HashMap;
@@ -69,6 +70,8 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Those with a receiver of their own, whose batteries Windows does not know.
+    pub others: Vec<Bluetooth>,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
     /// How many times something was switched on or off here. What was read before the last of them is out of date.
@@ -152,6 +155,10 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    /// Ask devices with a receiver of their own, and the G435 also while it plays something; or ask nobody.
+    Receivers(Option<bool>),
+    /// What those have said.
+    Found(Vec<Found>),
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -596,6 +603,11 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         watch_airplane(own.clone());
         let mut watch = Watch::default();
         let mut watchers: Vec<DeviceWatcher> = vec![];
+        // What Windows says about the paired devices, without what the drivers add to it.
+        let mut own_devices: Vec<Bluetooth> = vec![];
+        let mut found: Vec<Found> = vec![];
+        // Runs for as long as it is kept.
+        let mut _helper: Option<batteryhub::Helper> = None;
         let mut net = Net::default();
         let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
@@ -605,6 +617,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         loop {
             let mut scan = matches!(cmd, Cmd::Scan);
             let mut devices = matches!(cmd, Cmd::Devices);
+            let batteries = matches!(cmd, Cmd::Found(_) | Cmd::Receivers(_));
             net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
             match cmd {
                 Cmd::Scanned(until) => {
@@ -677,6 +690,17 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         watchers = watch_devices(&changed);
                     }
                 }
+                Cmd::Receivers(ask) => {
+                    // The old one lets go of the devices first.
+                    _helper = None;
+                    if let Some(during_audio) = ask {
+                        let own = own.clone();
+                        _helper = Some(batteryhub::start(during_audio, move |f| _ = own.send(Cmd::Found(f))));
+                    } else {
+                        found.clear();
+                    }
+                }
+                Cmd::Found(f) => found = f,
                 Cmd::Connect(ssid, pw) => {
                     net.join(&ssid);
                     let n = attempts.begin(&ssid);
@@ -752,10 +776,18 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 }
             }
             net.scanning = pending.is_some();
-            if net.bluetooth != Some(true) {
-                net.listed(vec![]);
+            let off = net.bluetooth != Some(true);
+            if off {
+                own_devices.clear();
             } else if devices {
-                net.listed(paired());
+                own_devices = paired();
+            }
+            if devices || batteries {
+                let mut list = own_devices.clone();
+                net.others = smooth_core::batteryhub::merge(&mut list, found.clone());
+                net.listed(list);
+            } else if off {
+                net.listed(vec![]);
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());

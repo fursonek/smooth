@@ -25,6 +25,10 @@ pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
     islands(st, sh, &mut ctx, None);
     st.tasks_on(ctx.monitor).len() > ctx.apps
 }
+/// Those that are only there while they have something to show.
+pub fn may_be_empty(i: Island) -> bool {
+    matches!(i, Island::Tray | Island::Batteries | Island::Downloads | Island::Call | Island::Spotify)
+}
 /// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass.
 pub fn sink(st: &State) -> f32 {
     ((st.cfg.bar.distance - air(st)) / 2.0).round()
@@ -52,7 +56,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     };
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| !may_be_empty(i.kind) || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
     if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
@@ -149,6 +153,7 @@ pub fn room(st: &State, ctx: Ctx) -> f32 {
 pub fn widget_owner(what: &What) -> Option<Island> {
     match what {
         What::Weather | What::Calendar => Some(Island::Status),
+        What::Spotify => Some(Island::Spotify),
         // More apps belongs to the overflow button. Keep the app icons available.
         What::Widget(i) if *i != Island::Apps => Some(*i),
         _ => None,
@@ -163,9 +168,9 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty_tray = st.cfg.bar.edge.turn(bar::size(st, sh, ctx, Island::Tray)).0 == 0.0;
-    let idle_pill = st.pill_away(ctx.monitor);
-    smooth_core::layout::missing_islands(st.islands_on(ctx.monitor), |i| there.iter().any(|t| t.0 == i), empty_tray, idle_pill)
+    let empty = |i: Island| may_be_empty(i) && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
+    let on = st.islands_on(ctx.monitor).filter(|i| !matches!(i, Island::Batteries | Island::Downloads | Island::Call | Island::Spotify) || !empty(*i));
+    smooth_core::layout::missing_islands(on, |i| there.iter().any(|t| t.0 == i), empty(Island::Tray), st.pill_away(ctx.monitor))
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
@@ -633,6 +638,20 @@ mod tests {
     }
 
     #[test]
+    fn spotify_opens_over_its_icon() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.spotify.app = "0".repeat(32);
+        st.cfg.bar.meet_spotify();
+        let at = |places: &[(Island, Rect)], i| places.iter().find(|p| p.0 == i).unwrap().1;
+        let rest = at(&islands(&st, &sh, &mut ctx, None), Island::Spotify);
+        let open = islands(&st, &sh, &mut ctx, Some((Island::Spotify, (540.0, 515.0))));
+        let (list, pill) = (at(&open, Island::Spotify), at(&open, Island::Pill));
+        assert_eq!((list.w, list.h), (540.0, 515.0));
+        assert!(list.contains(rest.cx(), rest.cy()), "{list:?} {rest:?}");
+        assert!(pill.h <= bar::PILL_H && pill.right() <= list.x, "the pill stays as it is");
+    }
+    #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, mut st) = screen(1366.0, 768.0);
         let screen = (ctx.w, ctx.h);
@@ -736,7 +755,7 @@ mod tests {
         assert_eq!(no_room(&st, &sh, ctx), [], "an empty group of tray icons does not count");
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
-        assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
+        assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && !may_be_empty(*i)), "{lost:?}");
     }
     #[test]
     fn an_idle_hidden_pill_does_not_raise_a_space_warning() {

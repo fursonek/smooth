@@ -535,7 +535,7 @@ impl App {
         // The pictures of its windows are what one points at an app for.
         let rest = if calling { 1000 } else { [450, 250][windows.is_some() as usize] };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(|p| crate::overlay::panel_owner(&self.st, p)) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -912,7 +912,7 @@ impl App {
 
     /// Whether that slider fills up from the right. A song runs from left to right in every language.
     fn leftward(&self, s: &Slide) -> bool {
-        self.st.rtl && !matches!(s, Slide::Seek)
+        self.st.rtl && !matches!(s, Slide::Seek | Slide::Tune)
     }
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
         let x = if self.leftward(s) { r.x + r.right() - x } else { x };
@@ -950,6 +950,8 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Tune => self.drag_tune(v),
+            Slide::Loud => self.tune_volume(v),
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {
@@ -970,6 +972,7 @@ impl App {
             (Slide::Seek, Some(t)) => {
                 let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
             }
+            (Slide::Tune, _) => self.seek_tune(),
             // And so are the windows that end above the bar.
             (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
             (Slide::Volume, _) if self.st.cfg.quick.chime => {
@@ -1220,6 +1223,7 @@ impl App {
     fn stands(&self, s: &Slide) -> Option<f32> {
         match s {
             Slide::Volume => Some(self.st.sound.volume),
+            Slide::Loud => Some(self.st.cfg.spotify.volume),
             Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
             Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe.eq_ignore_ascii_case(exe)).map(|x| x.volume),
             _ => None,
@@ -1265,6 +1269,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Spotify if self.st.tunes.stand == smooth_platform::spotify::Stand::In => Some(Field::Songs),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1436,6 +1441,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Songs => self.later_songs(),
             _ => {}
         }
     }
@@ -2083,6 +2089,7 @@ impl App {
     /// Put a panel that opened by itself under the user's control.
     fn keep_open(&mut self, h: isize) {
         self.soft = false;
+        self.come_forward();
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
             let front = wins::foreground();
@@ -2407,7 +2414,7 @@ fn at_end(t: &TextBox) -> bool {
 
 /// Fields whose results update live as the user types, including during IME composition.
 fn live_field(f: Field) -> bool {
-    matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find)
+    matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Programs | Field::Songs)
 }
 
 /// The result and the button that opens it have the same action, but different roles.

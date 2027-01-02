@@ -15,7 +15,7 @@ const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 /// Where Windows has its Bluetooth devices, and pairs new ones.
-const DEVICES: &str = "ms-settings:bluetooth";
+pub const DEVICES: &str = "ms-settings:bluetooth";
 
 /// The icons in the quick settings themselves.
 fn tray(st: &State) -> Vec<usize> {
@@ -377,8 +377,8 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
         }
         Tile::Bluetooth => {
             let on = n.bluetooth.unwrap_or(false);
-            // Of several the one that needs charging first.
-            let device = n.devices.iter().filter(|d| d.connected).min_by_key(|d| d.battery.unwrap_or(u8::MAX));
+            // Of several the one that needs charging first, and does not get it yet.
+            let device = n.devices.iter().filter(|d| d.connected).min_by_key(|d| (d.charging, d.battery.unwrap_or(u8::MAX)));
             let device = device.map(|d| d.battery.map_or(d.name.clone(), |v| format!("{} · {}", smooth_core::i18n::percent(v), d.name)));
             let sub = match &device {
                 _ if n.bluetooth.is_none() => tr("Not available"),
@@ -527,7 +527,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     let mut foot = a.cut_top(36.0);
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
-    ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::FIRST)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
@@ -572,6 +572,14 @@ fn drive(ui: &mut Ui, r: Rect, d: &Drive) {
     }
 }
 
+/// How a device is connected, and whether it is being charged.
+pub fn charging(how: &str, d: &Bluetooth) -> String {
+    if d.charging {
+        format!("{how} · {}", tr("Charging"))
+    } else {
+        how.into()
+    }
+}
 /// What the battery is doing, in words.
 pub fn battery(b: &smooth_platform::power::Battery) -> String {
     if b.charging {
@@ -615,7 +623,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
 
 /// What a click on a paired device does. Only headphones and speakers can be asked, and one that was asked is left alone
 /// until it has answered. Windows knows more about the others.
-fn device(st: &State, d: &Bluetooth) -> Option<Act> {
+pub fn device(st: &State, d: &Bluetooth) -> Option<Act> {
     match st.net.asked(d) {
         Some(a) if !a.failed => None,
         _ if d.audio => Some(Act::Device(d.container, !d.connected)),
@@ -659,12 +667,13 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let foot = a.cut_bottom(36.0);
     ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url(DEVICES.into()));
     a.cut_bottom(10.0);
-    if !on {
+    let n = st.net.devices.len() + st.net.others.len();
+    if n > 0 {
+        ui.out.body = Some((a, n as f32 * 48.0));
+    } else if !on {
         ui.empty(a, g::BLUETOOTH, tr("Bluetooth is off"), "");
-    } else if st.net.devices.is_empty() {
-        ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+        ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     }
 }
 
@@ -695,7 +704,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
     ui.out.body = Some((a, st.plans.len() as f32 * 42.0));
 }
 
-fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
+pub fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     if on {
         ui.chosen(r, 12.0, 0.22);
@@ -804,7 +813,13 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
                     None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
                 };
-                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, device(st, d));
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (&charging(sub, d), col), d.connected, d.battery.map(|b| (b, d.charging)), device(st, d));
+            }
+            // They have nothing to do with Bluetooth, so there is nothing to switch.
+            for d in &st.net.others {
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let how = if d.via.is_empty() { tr("Connected") } else { d.via };
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (&charging(how, d), c.dim), true, d.battery.map(|b| (b, d.charging)), None);
             }
         }
         Quick::Vpn => {
@@ -848,7 +863,7 @@ fn part(ui: &mut Ui, r: Rect, title: &str, page: &str) {
     ui.text(title, r, 12.5, 600, ui.c.dim);
 }
 
-fn under_way(connect: bool) -> &'static str {
+pub fn under_way(connect: bool) -> &'static str {
     if connect {
         tr("Connecting…")
     } else {
@@ -857,7 +872,7 @@ fn under_way(connect: bool) -> &'static str {
 }
 /// Something that can be connected, and how things stand. Without anything to do it is left alone.
 #[allow(clippy::too_many_arguments)]
-fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<u8>, act: Option<Act>) {
+fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<(u8, bool)>, act: Option<Act>) {
     let c = ui.c;
     let mut q = r.inset(12.0, 0.0);
     ui.p.icon(glyph, q.cut_left(20.0), 15.0, if on { c.accent } else { c.dim });
@@ -873,9 +888,9 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
         Some(_) => ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.faint),
         None => {}
     }
-    if let Some(b) = battery {
+    if let Some((b, charging)) = battery {
         q.cut_right(if act.is_some() { 10.0 } else { 0.0 });
-        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, device_color(b, &c));
+        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, device_color(b, charging, &c));
     }
     q.cut_right(8.0);
     ui.text(name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);
@@ -887,11 +902,11 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
     }
 }
 
-fn session_height(st: &State) -> f32 {
+pub fn session_height(st: &State) -> f32 {
     st.sound.sessions.len().max(1) as f32 * 56.0
 }
 
-fn sessions(ui: &mut Ui, mut a: Rect) {
+pub fn sessions(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     if st.sound.sessions.is_empty() {
         ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);

@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, winrust, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -41,6 +41,12 @@ pub fn launch(tools: &Tools, target: &str) -> bool {
         // One that is gone leaves the work to Windows again.
         if let Some(p) = tools.chosen(t).filter(|p| std::path::Path::new(p).is_file()) {
             return util::run(p, &words, false);
+        }
+        let page = smooth_core::winrust::page(target).filter(|_| t == Tool::Settings && tools.winrust);
+        if let Some((program, page)) = winrust::settings().zip(page) {
+            if util::run(&program, page, false) {
+                return true;
+            }
         }
     }
     util::open(target)
@@ -83,6 +89,11 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
+            | Act::WinRust(_)
+            | Act::Pc(_)
+            | Act::Load(_)
+            | Act::Talk(_)
+            | Act::Tune(_)
     )
 }
 
@@ -203,7 +214,7 @@ impl App {
             Act::Admin(id) => self.launch(id, true),
             Act::Jump(exe, args) => {
                 self.expect();
-                self.close(false);
+                self.open_beside();
                 let link = self.link.clone();
                 util::thread("launch", move || tell(&link, util::run(&exe, &args, false), named(&exe)));
             }
@@ -274,7 +285,7 @@ impl App {
                 });
             }
             Act::ChooseIcon(id) => {
-                self.close(false);
+                self.open_beside();
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
@@ -312,7 +323,7 @@ impl App {
             Act::TaskView => self.at_desks(desks::task_view),
             Act::EmptyRecycleBin => {
                 self.expect();
-                self.close(false);
+                self.open_beside();
                 util::thread("empty bin", util::empty_recycle_bin);
             }
             Act::Hush(id, flash) => {
@@ -682,7 +693,7 @@ impl App {
             }
             Act::Url(u) => {
                 self.expect();
-                self.close(false);
+                self.open_beside();
                 let shot = u.starts_with("ms-screenclip:");
                 let (link, tools) = (self.link.clone(), self.st.cfg.tools.clone());
                 util::thread("open", move || {
@@ -700,7 +711,7 @@ impl App {
             }
             Act::Reveal(p) => {
                 self.expect();
-                self.close(false);
+                self.open_beside();
                 let (link, tools) = (self.link.clone(), self.st.cfg.tools.clone());
                 // How to select a file is different in every program, so another one shows the folder.
                 util::thread("open", move || {
@@ -714,7 +725,9 @@ impl App {
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
-                    self.close(true);
+                    if !self.in_settings() {
+                        self.close(true);
+                    }
                     self.say(tr("Copied"), &t);
                 }
             }
@@ -732,21 +745,26 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::Pc(d) => self.pc(d, at.monitor),
+            Act::Load(d) => self.load(d),
+            Act::Talk(d) => self.talk(d),
+            Act::Tune(d) => self.tune(d),
+            Act::WinRust(c) => jobs::winrust(&self.link, Some(c)),
             Act::Install => {
                 if let Err(e) = crate::install::begin() {
                     self.say(tr("That did not work"), &e.message());
                 }
             }
             Act::ChooseTool(t) => {
-                self.close(false);
+                self.open_beside();
                 jobs::choose_tool(&self.link, t);
             }
             Act::KeepSettings => {
-                self.close(false);
+                self.open_beside();
                 jobs::keep_settings(&self.link, self.st.cfg.clone());
             }
             Act::LoadSettings => {
-                self.close(false);
+                self.open_beside();
                 jobs::load_settings(&self.link);
             }
             Act::Claude(to) => {
@@ -1020,7 +1038,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Programs | Field::Songs => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1099,6 +1117,36 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::Discord => match smooth_core::discord::app(&text) {
+                Some(id) => {
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| c.discord.app = id);
+                    self.talk(crate::call::Do::Connect);
+                }
+                None if text.is_empty() => {}
+                None => self.say("This is not an application ID", "It is a long number, called “Client ID” at Discord"),
+            },
+            Field::Spotify => match smooth_core::spotify::app(&text) {
+                Some(id) => {
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| c.spotify.app = id);
+                    self.tune(crate::tune::Do::SignIn);
+                }
+                None if text.is_empty() => {}
+                None => self.say("This is not a Client ID", "It has 32 letters and digits. The secret next to it is not needed"),
+            },
+            Field::LeftOut => match smooth_core::winrust::options::folder(&text) {
+                Some(f) => {
+                    clear(self);
+                    self.set_field(None);
+                    jobs::winrust(&self.link, Some(smooth_core::winrust::options::Change::LeaveOut(f)));
+                }
+                None if text.is_empty() => {}
+                None => self.say("This is not a folder", &text),
+            },
+            Field::Address | Field::Mask | Field::Router | Field::Dns | Field::Proxy | Field::ProxyScript | Field::ProxyPast => self.pc_field(f, &text),
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
         }
     }

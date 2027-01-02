@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://sdk.scdn.co; frame-src https://sdk.scdn.co">
+<title>Smooth</title>
+<script>
+// The player Spotify has for pages. What to do comes from Smooth as JSON, and what happens goes back the same way.
+const host = window.chrome.webview, say = v => host.postMessage(JSON.stringify(v));
+let player, told, pass = [];
+window.onSpotifyWebPlaybackSDKReady = () => {
+  const volume = Number(new URLSearchParams(location.search).get('volume'));
+  // With the media session the song is where Windows shows what plays, and the keys of the keyboard work.
+  player = new Spotify.Player({ name: 'Smooth', volume, enableMediaSession: true, getOAuthToken: f => { pass.push(f); say({ ask: 'pass' }); } });
+  player.addListener('ready', d => say({ ready: d.device_id }));
+  player.addListener('not_ready', () => say({ away: true }));
+  player.addListener('player_state_changed', s => say({ now: s }));
+  for (const e of ['initialization_error', 'authentication_error', 'account_error', 'playback_error']) player.addListener(e, d => { told = true; say({ wrong: e, why: d.message }); });
+  // Why it failed comes a moment after that it did.
+  player.connect().then(ok => ok || setTimeout(() => told || say({ wrong: 'connect', why: '' }), 2000));
+};
+host.addEventListener('message', m => {
+  const v = JSON.parse(m.data);
+  if (v.pass) { for (const f of pass.splice(0)) f(v.pass); return; }
+  if (!player) return;
+  if (v.do === 'toggle') player.togglePlay();
+  else if (v.do === 'next') player.nextTrack();
+  else if (v.do === 'back') player.previousTrack();
+  else if (v.do === 'pause') player.pause();
+  else if ('seek' in v) player.seek(v.seek);
+  else if ('volume' in v) player.setVolume(v.volume);
+});
+const s = document.createElement('script');
+s.src = 'https://sdk.scdn.co/spotify-player.js';
+s.onerror = () => say({ wrong: 'load', why: '' });
+document.head.append(s);
+</script>

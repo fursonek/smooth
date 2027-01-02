@@ -4,7 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
-use smooth_core::bluetooth::{rings, DeviceKind};
+use smooth_core::bluetooth::{rings, Bluetooth, DeviceKind};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
@@ -32,14 +32,14 @@ const WORDS_W: f32 = 320.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out along the bar: from left to right, or `down`. Without a painter it only measures.
-struct Flow<'u, 'a, 'p> {
+pub(super) struct Flow<'u, 'a, 'p> {
     ui: Option<&'u mut Ui<'a, 'p>>,
     sh: &'u Shared,
-    c: Palette,
+    pub(super) c: Palette,
     /// How far it has got, and how thick the island is.
     x: f32,
     h: f32,
-    down: bool,
+    pub(super) down: bool,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
@@ -67,21 +67,21 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             rect(from, side, self.x - from, self.h - 2.0 * side)
         }
     }
-    fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+    pub(super) fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
         let r = if self.down { rect(0.0, self.x, self.h, w) } else { rect(self.x, 0.0, w, self.h) };
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
         self.x += w;
     }
-    fn gap(&mut self, w: f32) {
+    pub(super) fn gap(&mut self, w: f32) {
         self.x += w;
     }
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
-    fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
+    pub(super) fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         if self.down {
             // Smaller, if it has to be, but with the same height.
             let fit = (self.h - 7.0) / self.wide(s, size, weight).max(self.wide(like, size, weight)).max(1.0);
@@ -102,7 +102,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
     /// Between a sign and its number. They are closer below each other.
-    fn step(&mut self, w: f32) {
+    pub(super) fn step(&mut self, w: f32) {
         self.x += if self.down { 2.0 } else { w };
     }
 }
@@ -146,8 +146,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::Ai | Island::Batteries | Island::Downloads | Island::Call => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::ShowDesktop | Island::Spotify => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -232,6 +232,9 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Batteries => levels(&batteries(st)).join(comma()),
+        Island::Downloads => super::loads::aloud(st),
+        Island::Call => super::call::aloud(st),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -240,6 +243,8 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
     }
 }
 
+/// The green of Spotify, which its logo has everywhere.
+const SPOTIFY: Color = smooth_core::color::rgb(0x1ED760);
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
@@ -266,6 +271,10 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Batteries => Some((super::settings::island_name(i).into(), Act::Toggle(What::Quick(Quick::Bluetooth)))),
+        Island::Downloads => w("Downloads"),
+        Island::Call => w("Discord call"),
+        Island::Spotify => Some(("Spotify".into(), Act::Toggle(What::Spotify))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -451,13 +460,23 @@ pub fn device_glyph(k: DeviceKind) -> char {
         DeviceKind::Phone => g::PHONE,
     }
 }
-/// The battery of a device is nobody's business until it runs out.
-pub fn device_color(percent: u8, c: &Palette) -> Color {
+/// The battery of a device is nobody's business until it runs out, or is being filled.
+pub fn device_color(percent: u8, charging: bool, c: &Palette) -> Color {
     match percent {
+        _ if charging => c.good,
         0..=10 => c.bad,
         11..=Status::LOW => c.warn,
         _ => c.dim,
     }
+}
+
+/// The devices on the island for batteries, which has room for more of them than the clock.
+fn batteries(st: &State) -> Vec<(&Bluetooth, u8)> {
+    rings(st.net.devices.iter().chain(&st.net.others), 6)
+}
+fn levels(all: &[(&Bluetooth, u8)]) -> Vec<String> {
+    let charging = |d: &Bluetooth| if d.charging { format!(" ({})", tr("Charging")) } else { String::new() };
+    all.iter().map(|(d, v)| format!("{} {}{}", d.name, smooth_core::i18n::percent(*v), charging(d))).collect()
 }
 
 /// The symbols that open the quick settings, from left to right.
@@ -635,7 +654,52 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::Call => return super::call::island(f, st),
+        Island::Spotify => {
+            // Without an application it could only say that there is none.
+            if !st.cfg.spotify.app.is_empty() {
+                f.add(H, |ui, r| super::marks::draw(ui.p, "spotify", r.center(22.0, 22.0), if c.edge.is_some() { c.text } else { SPOTIFY }));
+            }
+            return;
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Batteries => {
+            let all = batteries(st);
+            if all.is_empty() {
+                return;
+            }
+            f.gap(7.0);
+            for (n, (d, v)) in all.iter().enumerate() {
+                f.gap(if n > 0 { 11.0 } else { 0.0 });
+                let col = device_color(*v, d.charging, &c);
+                f.add(28.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 13.0, 2.6, *v as f32 / 100.0, if col == c.dim { c.accent } else { col }, c.track);
+                    ui.p.icon(device_glyph(d.kind), r, 14.0, if col == c.dim { c.text } else { col });
+                });
+                f.step(6.0);
+                f.sized(&smooth_core::i18n::percent(*v), "", 13.0, 600, if col == c.dim { c.text } else { col });
+                if d.charging {
+                    f.step(3.0);
+                    f.icon(g::BOLT, 12.0, col);
+                }
+            }
+            return f.gap(if f.down { 9.0 } else { 13.0 });
+        }
+        Island::Downloads => {
+            let l = &st.loads;
+            if l.open().next().is_none() {
+                return;
+            }
+            let (part, runs) = (l.part(), l.busy() > 0);
+            f.gap(7.0);
+            f.add(28.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 13.0, 2.6, part.unwrap_or(0.0), if runs { c.accent } else { c.dim }, c.track);
+                ui.p.icon(if runs { g::DOWNLOAD } else { g::PAUSE }, r, 13.0, if runs { c.text } else { c.dim });
+            });
+            f.step(6.0);
+            f.sized(&super::loads::short(st), "", 13.0, 600, if runs { c.text } else { c.dim });
+            return f.gap(if f.down { 9.0 } else { 13.0 });
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -667,16 +731,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
                 });
             }
-            let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
+            let own = st.islands_on(ctx.monitor).any(|i| i == Island::Batteries);
+            let rings = if st.cfg.status.devices && !own { rings(st.net.devices.iter().chain(&st.net.others), 3) } else { vec![] };
             if !rings.is_empty() {
-                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
-                chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
+                let words = levels(&rings);
+                chunk(f, tr("Batteries of devices"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
                     for (n, (d, v)) in rings.iter().enumerate() {
                         f.gap(if n > 0 { 7.0 } else { 0.0 });
                         f.add(20.0, |ui, r| {
-                            let col = device_color(*v, &c);
+                            let col = device_color(*v, d.charging, &c);
                             ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                            ui.p.icon(if d.charging { g::BOLT } else { device_glyph(d.kind) }, r, 9.0, col);
                         });
                     }
                 });
@@ -1742,6 +1807,18 @@ mod tests {
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
     }
+    #[test]
+    fn spotify_is_one_click_away() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        assert!(matches!(whole(&st, Island::Spotify, 0), Some((_, Act::Toggle(What::Spotify)))));
+        let easel = crate::ui::tests::Easel::new();
+        let ctx = crate::ui::tests::screen(1080.0);
+        let w = |st: &State| size(st, &easel.gfx.shared, ctx, Island::Spotify).0;
+        assert_eq!(w(&st), 0.0, "nothing to open yet");
+        st.cfg.spotify.app = "0".repeat(32);
+        assert_eq!(w(&st), H);
+    }
 
     #[test]
     fn the_music_pill_keeps_the_lyric_width_while_the_words_are_fetched() {
@@ -1954,7 +2031,7 @@ mod tests {
             for i in Island::ALL.iter().copied() {
                 let (w, h) = size(&st, &sh, ctx, i);
                 assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
-                assert!(h > 0.0 || i == Island::Tray, "{i:?}");
+                assert!(h > 0.0 || crate::layout::may_be_empty(i), "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
             // Pointed at it says all, and is as wide as on a bar that lies.
@@ -1980,6 +2057,32 @@ mod tests {
                 assert!(icon.off + big > icon.far(), "it grows away from the edge");
             }
         }
+    }
+
+    #[test]
+    fn batteries_are_beside_the_clock_or_on_their_own_island() {
+        use super::*;
+        use smooth_core::config::Zone;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.status.devices = true;
+        let long = |st: &State, i: Island| size(st, &sh, ctx, i).0;
+        let clock = long(&st, Island::Status);
+        let one = |name: &str, percent| Bluetooth { name: name.into(), connected: true, battery: Some(percent), ..Default::default() };
+        (st.net.devices, st.net.others) = (vec![one("Pad", 100)], vec![one("Mouse", 45)]);
+        assert!(long(&st, Island::Status) > clock);
+        st.cfg.bar.put(Island::Batteries, Some(Zone::Right));
+        assert_eq!(long(&st, Island::Status), clock, "they are not there twice");
+        assert_eq!(detail(&st, Island::Batteries, 1), "Pad 100%, Mouse 45%");
+        let two = long(&st, Island::Batteries);
+        st.net.others[0].charging = true;
+        assert!(long(&st, Island::Batteries) > two, "a bolt beside the number");
+        assert_eq!(detail(&st, Island::Batteries, 1), "Pad 100%, Mouse 45% (Charging)");
+        st.net.others.clear();
+        assert!(two > long(&st, Island::Batteries) && long(&st, Island::Batteries) > 0.0);
+        st.net.devices.clear();
+        assert_eq!(long(&st, Island::Batteries), 0.0, "nothing is left to show");
     }
 
     #[test]

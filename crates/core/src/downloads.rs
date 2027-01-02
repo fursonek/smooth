@@ -7,6 +7,11 @@ fn unfinished(name: &str) -> bool {
     // Word saves into `~WRD0001.tmp` and then gives it the name of the document. That is no download.
     UNFINISHED.iter().any(|e| name.ends_with(e)) || name.ends_with(".tmp") && !name.starts_with('~')
 }
+/// Whether an address that ends like this leads to a page.
+pub fn page_ending(end: &str) -> bool {
+    const PAGES: &str = "html htm xhtml shtml php php3 php5 asp aspx jsp jspx do cgi cfm com org net io dev";
+    PAGES.split(' ').any(|p| p.eq_ignore_ascii_case(end))
+}
 /// Whether opening the file starts something, which nobody should do by a click on what has just come up in the pill.
 pub fn starts_something(name: &str) -> bool {
     // Also what is carried out by another program, and disks, which show up as a drive.

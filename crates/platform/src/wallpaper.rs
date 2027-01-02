@@ -121,6 +121,27 @@ pub fn set(path: &str, x: i32, y: i32) -> bool {
     desktop().and_then(change).is_ok()
 }
 
+/// How a picture fills a screen with another shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Fill,
+    Fit,
+    Stretch,
+    Centre,
+    Tile,
+    Span,
+}
+const FITS: [(Fit, DESKTOP_WALLPAPER_POSITION); 6] =
+    [(Fit::Fill, DWPOS_FILL), (Fit::Fit, DWPOS_FIT), (Fit::Stretch, DWPOS_STRETCH), (Fit::Centre, DWPOS_CENTER), (Fit::Tile, DWPOS_TILE), (Fit::Span, DWPOS_SPAN)];
+pub fn fit() -> Option<Fit> {
+    let now = desktop().and_then(|d| unsafe { d.GetPosition() }).ok()?;
+    FITS.iter().find(|f| f.1 == now).map(|f| f.0)
+}
+pub fn set_fit(to: Fit) -> bool {
+    let at = FITS.iter().find(|f| f.0 == to).map_or(DWPOS_FILL, |f| f.1);
+    desktop().and_then(|d| unsafe { d.SetPosition(at) }).is_ok()
+}
+
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
 pub fn choices(max: usize) -> Vec<String> {
     let mut dirs = vec![];

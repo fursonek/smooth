@@ -1,0 +1,20 @@
+[package]
+name = "smooth-drivers-more"
+description = "The device code of Battery Hub, for devices that the drivers of BatteryHub do not know"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+# The examples in `vendor` call the crate by its own name.
+doctest = false
+
+[dependencies]
+# The same as in Battery Hub: its drivers count on how this one reads and waits.
+hidapi = "2.6"
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+windows = { workspace = true, features = ["Win32_Devices_Communication", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_Properties"] }
