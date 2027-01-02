@@ -14,7 +14,7 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
         (true, true) => ungroup(&s, '.', ','),
         (true, false) => s,
     };
-    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(['−', '–'], "-").replace(" of ", "*").replace(" z ", "*");
     if !s.chars().any(|c| c.is_ascii_digit() || c == 'e') && !s.contains("pi") {
         return None;
     }
@@ -278,6 +278,10 @@ mod tests {
         ok("10 000 * 2", "20000");
         ok("1 000 000.5+1", "1000001.5");
         ok(" 2 * ( 3 + 4 ) ", "14");
+        // The minus and the dash that web pages and word processors write.
+        ok("5−3", "2");
+        ok("12 – 4 × 2", "4");
+        ok("−2+5", "3");
         ok("Sqrt(16)", "4");
         ok("PI-pi", "0");
         ok("15% OF 80", "12");
