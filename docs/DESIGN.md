@@ -307,6 +307,18 @@ Windows asks every shell hook where a window goes when it is minimised (`HSHELL_
 main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar
 rest and passes everything else on. The animation is still the one of Windows.
 
+## A launcher and its windows
+
+When a pin starts a different program whose windows have no app id, `bar.launchers` can associate the full path of that program with the pin.
+Here the fictional launcher is pinned as `com.example.chat`.
+
+```toml
+[bar.launchers]
+'com.example.chat' = 'C:\Apps\ExampleChat\ExampleChat.exe'
+```
+
+The program keeps its own button if pinned separately, already recognised or named by several pinned launchers.
+
 ## The profiles of a browser
 
 A window can have an app id of its own. Browsers give the windows of every profile but the first the id of the browser and something after a
