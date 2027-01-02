@@ -80,6 +80,24 @@ pub fn sweep(stash: &Stash) {
     });
 }
 
+fn quick_clip(ids: &[u64], k: VIRTUAL_KEY, ctrl: bool) -> Option<u64> {
+    if ctrl && (VK_1.0..=VK_9.0).contains(&k.0) {
+        ids.get(usize::from(k.0 - VK_1.0)).copied()
+    } else {
+        None
+    }
+}
+
+#[test]
+fn quick_keys_paste_in_result_order() {
+    let ids = [42, 3, 5, 6, 8, 1, 200, 19, 7];
+    assert_eq!(quick_clip(&ids, VK_1, true), Some(42));
+    assert_eq!(quick_clip(&ids, VK_9, true), Some(7));
+    assert_eq!(quick_clip(&ids[..2], VK_3, true), None);
+    assert_eq!(quick_clip(&ids, VK_1, false), None);
+    assert_eq!(quick_clip(&ids, VK_0, true), None);
+}
+
 impl App {
     /// Is this text to be on the list?
     fn remembers(&self, t: &str) -> bool {
@@ -245,6 +263,11 @@ impl App {
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
         if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
+        }
+        if let Some(id) = quick_clip(&self.st.clips, k, ctrl && !win::held(VK_SHIFT) && !win::held(VK_MENU)) {
+            self.key_used = true;
+            self.act(Act::Paste(id), self.keyboard());
+            return true;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
         let grid = self.st.sort == Sort::Pictures;

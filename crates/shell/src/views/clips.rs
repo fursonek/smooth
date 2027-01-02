@@ -62,6 +62,7 @@ pub fn draw(ui: &mut Ui) {
         ("Ctrl + P", tr("Keep")),
         ("Del", tr("Delete")),
         ("Esc", if st.peek { tr("Back") } else { tr("Close") }),
+        ("Ctrl + 1–9", tr("Paste")),
     ]) {
         if foot.w < ui.p.measure(key, 11.0, 600) + ui.p.measure(what, 11.5, 400) + 19.0 {
             break;
