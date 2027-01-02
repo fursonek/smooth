@@ -33,7 +33,8 @@ pub struct Pasting {
 }
 /// On the pointer, on its way into another program.
 pub struct Taking {
-    id: u64,
+    /// Which of the stash it is, if it is from there.
+    id: Option<u64>,
     /// What hangs on the pointer, and how large.
     look: Rc<Bitmap>,
     pub size: (f32, f32),
@@ -522,10 +523,26 @@ impl App {
             self.stop_flight();
             self.dirty |= topic::PILL;
         }
-        self.taking = Some(Taking { id, look: Bitmap::new(pw, ph, bgra), size: (w, h), face, at: self.pointer(), when: Instant::now(), speed: 0.0, lean: 0.0 });
+        self.taking = Some(Taking { id: Some(id), look: Bitmap::new(pw, ph, bgra), size: (w, h), face, at: self.pointer(), when: Instant::now(), speed: 0.0, lean: 0.0 });
         self.aside();
         self.hang();
         if self.run.hands_off || !take::start(&self.link, load) {
+            self.taken(false);
+        }
+    }
+    /// An app, out of Start.
+    pub fn take_app(&mut self, id: String, scale: f32) {
+        let side = crate::surface::DRAG_SIZE;
+        let px = (side * scale).ceil() as u32;
+        let (st, ctx) = (&self.st, crate::ui::Ctx { apps: 0, monitor: self.st.monitor, w: side, h: side });
+        let tile = smooth_core::start::Tile::App(id.clone());
+        let Ok(bgra) = self.gfx.offscreen(px, px, scale, |p| crate::views::start::drag_icon(&Ui::new(p, st, ctx), &tile)) else { return };
+        win::capture(None);
+        self.close(true);
+        self.taking = Some(Taking { id: None, look: Bitmap::new(px, px, bgra), size: (side, side), face: None, at: self.pointer(), when: Instant::now(), speed: 0.0, lean: 0.0 });
+        self.aside();
+        self.hang();
+        if self.run.hands_off || !take::start(&self.link, Load::App(id)) {
             self.taken(false);
         }
     }
@@ -566,7 +583,7 @@ impl App {
     pub fn taken(&mut self, yes: bool) {
         let Some(t) = self.taking.take() else { return };
         self.cancel(Tick::Level);
-        let shot = self.st.shot.filter(|s| s.id == t.id);
+        let shot = self.st.shot.filter(|s| Some(s.id) == t.id);
         // A screenshot nobody wanted returns to the pill.
         let back = t.face.filter(|_| shot.is_some() && !yes && !self.motion.flight().is_zero());
         for s in &mut self.screens {

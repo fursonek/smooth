@@ -1101,6 +1101,11 @@ impl Overlay {
         }
         out
     }
+    /// Whether that place is in Start or in a folder of it, or no further than that from them.
+    pub fn in_start(&self, x: f32, y: f32, beside: f32) -> bool {
+        let near = |s: &Surface| matches!(s.what, What::Start | What::StartFolder(_)) && s.rect.inset(-beside, -beside).contains(x, y);
+        [&self.pop, &self.sheet].into_iter().flatten().any(near) || self.bar.iter().any(|b| near(&b.1))
+    }
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),

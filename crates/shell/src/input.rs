@@ -56,6 +56,7 @@ pub enum Grab {
     Start {
         win: isize,
         slot: Slot,
+        tile: Tile,
         icon: Option<DragIcon>,
     },
     /// A tray icon on the pointer. `State::tray_drag` knows more.
@@ -90,6 +91,14 @@ fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
         (Slot::Bar(_), Act::Toggle(w @ What::Widget(Island::Apps))) => Some(Reach::Panel(w.clone())),
         (Slot::Bar(_), Act::ShowDesktop) => Some(Reach::Desktop),
         (Slot::Pop, Act::Window(w)) | (Slot::Bar(_) | Slot::Pop, Act::One(_, w)) => Some(Reach::Window(*w)),
+        _ => None,
+    }
+}
+/// What of Start can be dragged there: its tiles, and the apps in the list.
+fn tile_of(act: &Act) -> Option<Tile> {
+    match act {
+        Act::StartTile(tile) => Some(tile.clone()),
+        Act::Launch(id) => Some(Tile::App(id.clone())),
         _ => None,
     }
 }
@@ -212,14 +221,16 @@ impl App {
                 }
             }
             Grab::Press { win, slot, place, x: px, y: py, pin: Some(pin), button: Button::Left, .. } => {
-                if *win == h && (x - px).hypot(y - py) > APP_DRAG {
+                // What is in the list of all apps has no place there to be moved to, and is clicked rather than dragged.
+                let pinned = self.screens[n].spot(*slot, *place).is_some_and(|(s, _)| matches!(s.act, Act::StartTile(_)));
+                if *win == h && (x - px).hypot(y - py) > if pinned { APP_DRAG } else { WINDOW_DRAG } {
                     let (slot, place, pin) = (*slot, *place, pin.clone());
                     self.hide_tip();
                     self.feel(n, slot, place, None);
                     let icon = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.drag_icon(cx, &pin)).and_then(Result::ok);
                     self.point(n, None);
-                    self.st.pin_drag = Drag::new(&self.st.start_pins(), self.st.start_folder, &pin);
-                    self.grab = Grab::Start { win: h, slot, icon };
+                    self.st.pin_drag = Drag::new(&self.st.start_pins(), self.st.start_folder, &pin).filter(|_| pinned);
+                    self.grab = Grab::Start { win: h, slot, tile: pin, icon };
                     self.dirty |= topic::SEARCH;
                     self.drag_pin(n, x, y);
                 }
@@ -756,7 +767,7 @@ impl App {
                 let beside = slot == Slot::Bar(Island::Tray) && r.contains(x, y) && !r.center(24.0, 24.0).contains(x, y);
                 let drag = spot.drag.clone().filter(|_| !beside);
                 let pin = match &spot.act {
-                    Act::StartTile(tile) => Some(tile.clone()),
+                    a if self.screens[n].surface(slot).is_some_and(|s| matches!(s.what, What::Start | What::StartFolder(_))) => tile_of(a),
                     _ => None,
                 };
                 Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
@@ -807,7 +818,7 @@ impl App {
                 if hit != Some((slot, Some(place))) || spot.label != label || window_of(&spot.act) != window {
                     return;
                 }
-                if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
+                if pin.is_some() && tile_of(&spot.act) != pin {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
@@ -980,10 +991,22 @@ impl App {
     }
 
     fn drag_pin(&mut self, n: usize, x: f32, y: f32) {
-        let Grab::Start { win, slot, icon } = &self.grab else { return };
+        let Grab::Start { win, slot, tile, icon } = &self.grab else { return };
         let screen = &self.screens[n];
         if screen.input != *win {
             return;
+        }
+        // Out of Start an app goes on as something for the desktop or a folder. A little past the edge is still a slip.
+        // What Windows has no entry for, such as a game Steam alone knows, stays.
+        let can = |id: &str| self.st.app(id).is_some() && !id.starts_with("steam:");
+        let app = match tile {
+            Tile::App(id) => Some(id),
+            _ => None,
+        };
+        if let Some(id) = app.filter(|id| !screen.in_start(x, y, 16.0) && can(id) && crate::take::can()) {
+            let (id, scale) = (id.clone(), screen.scale);
+            self.let_go();
+            return self.take_app(id, scale);
         }
         let Some(s) = screen.surface(*slot) else { return };
         if let Some(icon) = icon {

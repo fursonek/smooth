@@ -259,7 +259,8 @@ thread sleeps until a name in that folder changes (`platform/downloads.rs`); it 
 start something is only shown in its folder.
 
 Windows runs a drag in a loop of its own until the button is let go. That loop has a thread for itself (`shell/take.rs`), which borrows the state of the
-mouse from ours, or the bar would stand still for as long. Only copying is offered, so no program can take the file out of the list.
+mouse from ours, or the bar would stand still for as long. Only copying is offered, and for an app
+out of Start only a shortcut, so no program can take anything away.
 The picture on the pointer is ours: Windows draws one only over programs that ask for it, and none on the way there. It leans back from the way it
 goes, and a screenshot that nobody took flies back into the pill.
 

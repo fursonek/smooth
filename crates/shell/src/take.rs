@@ -1,4 +1,4 @@
-//! Dragging something from the stash into another program. Windows runs such a drag in a loop of its
+//! Dragging something from the stash into another program, or an app out of Start. Windows runs such a drag in a loop of its
 //! own until the button is let go. That happens on another thread, so that ours goes on living and
 //! can move the picture: Windows itself draws one only over programs that ask for it.
 use crate::jobs::{Link, Msg};
@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 pub enum Load {
     Files(Vec<String>),
     Text(String),
+    App(String),
 }
 
 /// One of ours is under way, so our own windows do not want it.
@@ -94,20 +95,35 @@ fn watch(link: &Link) {
     }
 }
 
+/// The key that counts as the left button of the mouse.
+fn main_button() -> VIRTUAL_KEY {
+    if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        VK_RBUTTON
+    } else {
+        VK_LBUTTON
+    }
+}
+/// Whether something can still be dragged. After a quick flick the button is up before the pointer was seen to move.
+pub fn can() -> bool {
+    unsafe { GetAsyncKeyState(main_button().0 as i32) < 0 }
+}
 unsafe fn drag(load: &Load) -> Result<bool> {
     unsafe {
         let data = match load {
             Load::Files(f) => files(f)?,
             Load::Text(t) => text(t)?,
+            Load::App(id) => smooth_platform::apps::dragged(id)?,
         };
-        let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        let button = main_button();
         if GetAsyncKeyState(button.0 as i32) >= 0 {
             return Ok(false);
         }
         let source: IDropSource = Source.into();
         let mut effect = DROPEFFECT_NONE;
-        // Only ever a copy: the picture belongs to the stash, and what was copied stays where it is.
-        let r = DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect);
+        // Only ever a copy: the picture belongs to the stash, and what was copied stays where it is. Of an app there is only
+        // a shortcut to be had.
+        let as_what = if matches!(load, Load::App(_)) { DROPEFFECT_LINK } else { DROPEFFECT_COPY };
+        let r = DoDragDrop(&data, &source, as_what, &mut effect);
         Ok(r == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE)
     }
 }

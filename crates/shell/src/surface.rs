@@ -63,7 +63,7 @@ pub enum Place {
 }
 
 /// Leave four units around the icon for the folder's shadow.
-const DRAG_SIZE: f32 = views::start::ICON_SIZE + 8.0;
+pub const DRAG_SIZE: f32 = views::start::ICON_SIZE + 8.0;
 
 /// One small layer follows the pointer without repainting the grid. Losing capture drops it too.
 pub struct DragIcon {
