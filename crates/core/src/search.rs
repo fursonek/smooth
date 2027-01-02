@@ -305,6 +305,17 @@ pub fn as_url(q: &str) -> Option<String> {
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
+/// The next of `n` results up or down. A single press goes round from the last to the first; a held key stops at the end,
+/// or it would race round the list faster than anyone can let go.
+pub fn step(at: usize, n: usize, up: bool, held: bool) -> usize {
+    match (up, held) {
+        (true, true) => at.saturating_sub(1),
+        (false, true) => (at + 1).min(n.saturating_sub(1)),
+        (true, false) => (at + n - 1) % n,
+        (false, false) => (at + 1) % n,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,5 +486,16 @@ mod tests {
         }
         assert_eq!(shortcut("yt\t "), None);
         assert_eq!(shortcut("ytlo fi"), None);
+    }
+    #[test]
+    fn a_held_arrow_stops_at_the_ends_of_the_results() {
+        // A press goes round.
+        assert_eq!(step(2, 3, false, false), 0);
+        assert_eq!(step(0, 3, true, false), 2);
+        // A held key stops at either end, but still moves in between.
+        assert_eq!(step(2, 3, false, true), 2);
+        assert_eq!(step(0, 3, true, true), 0);
+        assert_eq!(step(1, 3, false, true), 2);
+        assert_eq!(step(1, 3, true, true), 0);
     }
 }
