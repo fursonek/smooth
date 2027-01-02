@@ -948,3 +948,5 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Shortcut in use. Release it and toggle again = शॉर्टकट उपयोग में है। खाली करके फिर चालू करें
+Open Smooth search. Press again to close = Smooth खोज खोलें। बंद करने के लिए फिर दबाएँ

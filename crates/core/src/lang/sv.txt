@@ -952,3 +952,5 @@ km/h = km/h
 20 s = 20 s
 Auto = Auto
 Every app = Alla appar
+Shortcut in use. Release it and toggle again = Kortkommandot används. Frigör och aktivera det igen
+Open Smooth search. Press again to close = Öppna Smooth-sökning. Tryck igen för att stänga

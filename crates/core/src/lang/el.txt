@@ -952,3 +952,5 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Shortcut in use. Release it and toggle again = Η συντόμευση χρησιμοποιείται. Ελευθερώστε την και ενεργοποιήστε την ξανά
+Open Smooth search. Press again to close = Άνοιγμα αναζήτησης Smooth. Πατήστε ξανά για κλείσιμο

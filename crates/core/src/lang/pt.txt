@@ -957,3 +957,5 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Shortcut in use. Release it and toggle again = Atalho em uso. Libere-o e ative novamente
+Open Smooth search. Press again to close = Abra a busca do Smooth. Pressione de novo para fechar

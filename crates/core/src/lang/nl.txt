@@ -953,3 +953,5 @@ km/h = km/u
 20 s = 20 s
 Auto = Auto
 Every app = Elke app
+Shortcut in use. Release it and toggle again = Sneltoets bezet. Maak vrij en schakel opnieuw in
+Open Smooth search. Press again to close = Open Smooth-zoeken. Druk opnieuw om te sluiten

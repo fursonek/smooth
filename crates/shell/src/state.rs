@@ -751,6 +751,7 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    pub quick_search: bool,
     pub results: Vec<Hit>,
     pub start_folder: Option<u32>,
     /// The folders that are open in the list of all apps.
@@ -948,6 +949,7 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
+            quick_search: false,
             results: vec![],
             start_folder: None,
             open_folders: Default::default(),

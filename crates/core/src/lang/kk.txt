@@ -953,3 +953,5 @@ km/h = км/сағ
 20 s = 20 с
 Auto = Авто
 Every app = Әр қолданба
+Shortcut in use. Release it and toggle again = Перне тіркесімі бос емес. Босатып, қайта қосыңыз
+Open Smooth search. Press again to close = Smooth іздеуін ашу. Жабу үшін қайта басыңыз

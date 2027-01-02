@@ -949,3 +949,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Shortcut in use. Release it and toggle again = A billentyűparancs foglalt. Szabadítsa fel és kapcsolja be újra
+Open Smooth search. Press again to close = Smooth kereső megnyitása. Újra megnyomva bezárul

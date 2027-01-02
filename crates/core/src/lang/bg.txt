@@ -955,3 +955,5 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Shortcut in use. Release it and toggle again = Комбинацията се използва. Освободете я и я включете отново
+Open Smooth search. Press again to close = Отваря търсенето в Smooth. Натиснете отново за затваряне
