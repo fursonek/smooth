@@ -58,7 +58,14 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" => run(first == "--try", false),
+        // Both the logon task and the `Run` entry come here. The later one finds the first and leaves without a word,
+        // and Task Manager's switch counts for both.
+        "--logon" => {
+            if install::autostart() {
+                run(false, true);
+            }
+        }
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -87,9 +94,12 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(trial: bool, at_logon: bool) {
     let since = Instant::now();
     while !guard::alone() {
+        if at_logon {
+            return;
+        }
         // One that is about to end no longer answers. Then this one takes its place.
         if win::call(win::Call::Show).is_some() || since.elapsed() > Duration::from_secs(5) {
             return;

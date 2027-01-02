@@ -264,13 +264,24 @@ static RETURNED: AtomicBool = AtomicBool::new(true);
 pub fn hidden() -> bool {
     note().exists()
 }
+/// Save the original taskbar state before touching it. Returns `false` if Explorer has not created
+/// its taskbar yet (e.g. Smooth booted earlier at logon), so we never record a bogus state.
+fn ensure_note() -> bool {
+    if hidden() {
+        return true;
+    }
+    if explorer_bars().is_empty() {
+        return false;
+    }
+    let s = state();
+    smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_ok()
+}
 pub fn hide() {
     ask(|| {
-        let state = (!hidden()).then(state);
-        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
+        RETURNED.store(false, SeqCst);
+        if !ensure_note() {
             return;
         }
-        RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         for h in explorer_bars() {
             cover_one(h);
@@ -280,15 +291,19 @@ pub fn hide() {
         clear_all();
     });
 }
-/// Hide what Explorer has made anew, such as the taskbar of another screen.
+/// Hide what Explorer has made anew, such as the taskbar of another screen or the first one at logon.
 pub fn cover() {
-    if RETURNED.load(SeqCst) || !hidden() {
+    if RETURNED.load(SeqCst) {
         return;
     }
     if explorer_bars().into_iter().filter(|h| cover_one(*h)).count() > 0 {
         ask(|| {
-            if !RETURNED.load(SeqCst) && hidden() {
+            if !RETURNED.load(SeqCst) && ensure_note() {
                 clear_all();
+                if state() & ABS_AUTOHIDE == 0 {
+                    set_state(ABS_AUTOHIDE);
+                    clear_all();
+                }
             }
         });
     }
@@ -297,7 +312,7 @@ pub fn cover() {
 pub fn cover_again() {
     cover();
     ask(|| {
-        if !RETURNED.load(SeqCst) && hidden() {
+        if !RETURNED.load(SeqCst) && ensure_note() {
             clear_all();
             // Being told makes Explorer arrange its taskbars anew, and it may show one of them again over that.
             if state() & ABS_AUTOHIDE == 0 {
