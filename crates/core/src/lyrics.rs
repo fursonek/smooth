@@ -24,6 +24,29 @@ fn time(s: &str) -> Option<f64> {
     let s: f64 = rest.trim().replacen(':', ".", 1).parse().ok()?;
     (s.is_finite() && (0.0..60.0).contains(&s)).then_some(m as f64 * 60.0 + s)
 }
+/// What is sung in a line. Files made for karaoke also say when each word is, and who sings it: `{agent:v1}<00:01.88>One <00:02.08>two`.
+fn words(line: &str) -> String {
+    let line = line.trim();
+    let mut rest = line.strip_prefix("{agent:").and_then(|r| r.split_once('}')).map_or(line, |(_, after)| after);
+    let mut out = String::with_capacity(rest.len());
+    while let Some(i) = rest.find(['<', '[']) {
+        let close = if rest[i..].starts_with('<') { '>' } else { ']' };
+        // Only a time is taken out. A heart is written `<3`, and brackets can be a part of the words.
+        if let Some((_, after)) = rest[i + 1..].split_once(close).filter(|(t, _)| time(t).is_some()) {
+            out.push_str(&rest[..i]);
+            rest = after;
+        } else {
+            out.push_str(&rest[..=i]);
+            rest = &rest[i + 1..];
+        }
+    }
+    out.push_str(rest);
+    if out.len() == line.len() {
+        return out;
+    }
+    // There can be a space on both sides of a time.
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 /// Lines like `[01:02.50] words`, with several times in front if they are sung again.
 pub fn parse(lrc: &str) -> Vec<Line> {
     let (mut out, mut offset) = (vec![], 0.0);
@@ -40,7 +63,7 @@ pub fn parse(lrc: &str) -> Vec<Line> {
             }
             rest = after.trim_start();
         }
-        out.extend(times.into_iter().map(|at| Line { at, text: rest.trim().to_string() }));
+        out.extend(times.into_iter().map(|at| Line { at, text: words(rest) }));
     }
     // A positive offset means the words come sooner.
     out.iter_mut().for_each(|l| l.at = (l.at - offset).max(0.0));
@@ -135,6 +158,23 @@ mod tests {
         assert_eq!(&*recording.lines, parse(lines));
         assert_eq!(line_at(&recording.lines, 1.5), Some(0));
         assert_eq!(parse("[00:01.00]text\u{feff}here")[0].text, "text\u{feff}here", "only a leading BOM is removed");
+    }
+    #[test]
+    fn leaves_out_when_each_word_is_sung() {
+        for (line, want) in [
+            ("{agent:v1}<00:01.88>One <00:02.08>two <00:02.52>three, <00:03.50>four", "One two three, four"),
+            ("<00:10.10> One  <00:10.20> two <00:10.74>", "One two"),
+            ("One [00:02.08]two [00:02.52]three", "One two three"),
+            // Nobody puts spaces there in Japanese.
+            ("<00:01.00>\u{6b4c}<00:01.50>\u{8a5e}", "\u{6b4c}\u{8a5e}"),
+            ("<00:01.00>", ""),
+            // What is no time belongs to the words, and a line without times stays as it is.
+            ("<00:05.28>I <00:05.44><3 <00:05.60>you", "I <3 you"),
+            ("One <two> [three] {four: five} <", "One <two> [three] {four: five} <"),
+            ("\u{6b4c}\u{3000}\u{8a5e}", "\u{6b4c}\u{3000}\u{8a5e}"),
+        ] {
+            assert_eq!(parse(&format!("[00:01.88]{line}")), [Line { at: 1.88, text: want.into() }], "{line}");
+        }
     }
     #[test]
     fn asks_for_the_song_itself() {
