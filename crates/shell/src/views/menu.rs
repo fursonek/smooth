@@ -85,7 +85,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
             v.push(None);
-            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            // One of those used lately can be a pinned one, while the pins are off.
+            v.push(if t.is_some_and(|t| t.pinned) || st.pins().contains(id) {
+                i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone()))
+            } else {
+                i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone()))
+            });
             v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())));
             if st.cfg.bar.icons.contains_key(id) {
                 v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())));
