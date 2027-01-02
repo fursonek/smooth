@@ -18,12 +18,9 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
-    key: Option<char>,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
-/// Width reserved for a right-aligned access key hint in menus that have one.
-const KEY_W: f32 = 24.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
 /// And one below it that says more.
@@ -48,10 +45,9 @@ pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, key: None });
-    let k = |glyph, label: &str, key: char, act| Some(Item { glyph, label: label.into(), act, bad: false, key: Some(key) });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, key: None });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false, key: None });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -144,7 +140,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, key: None };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -235,29 +231,20 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
-            let tools = [
-                ("Installed apps", 'F'),
-                ("Power options", 'O'),
-                ("Event Viewer", 'V'),
-                ("About this PC", 'Y'),
-                ("Device Manager", 'M'),
-                ("Network connections", 'W'),
-                ("Disk Management", 'K'),
-                ("Computer Management", 'G'),
-            ];
-            let mut v: Vec<_> = tools.into_iter().filter_map(|(name, key)| search::tool(name).map(|(glyph, label, act)| k(glyph, label, key, act))).collect();
+            let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
+            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
             v.extend([
-                k(g::CODE, tr("Terminal"), 'I', Act::Terminal(false)),
-                k(g::SHIELD, tr("Terminal (Admin)"), 'A', Act::Terminal(true)),
+                i(g::CODE, tr("Terminal"), Act::Terminal(false)),
+                i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
                 None,
-                k(g::SPEED, tr("Task Manager"), 'T', Act::Url(util::system("taskmgr.exe"))),
-                k(g::SETTINGS, tr("Windows settings"), 'N', Act::Url("ms-settings:".into())),
-                k(g::FOLDER, tr("File Explorer"), 'E', Act::Url(util::files())),
-                k(g::SEARCH, tr("Search"), 'S', Act::Open(What::Start)),
-                k(g::WINDOW, tr("Run"), 'R', Act::RunDialog),
+                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
+                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
+                i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
+                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
+                i(g::WINDOW, tr("Run"), Act::RunDialog),
                 None,
-                k(g::POWER, tr("Shut down or sign out"), 'U', Act::Open(What::Menu(Menu::Power))),
-                k(g::HIDE, tr("Show desktop"), 'D', Act::ShowDesktop),
+                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
+                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
             ]);
             v
         }
@@ -328,15 +315,15 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             super::settings::details().map(line).into()
         }
         Menu::Power => {
-            let mut v = vec![k(g::LOCK, tr("Lock"), 'K', Act::Session(Session::Lock)), k(g::MOON, tr("Sleep"), 'S', Act::Session(Session::Sleep))];
+            let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
-                v.push(k(g::HIBERNATE, tr("Hibernate"), 'H', Act::Session(Session::Hibernate)));
+                v.push(i(g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)));
             }
             v.extend([
-                k(g::SIGN_OUT, tr("Sign out"), 'I', Act::Session(Session::SignOut)),
+                i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
                 None,
-                k(g::RESTART, tr("Restart"), 'R', Act::Session(Session::Restart)),
-                k(g::POWER, tr("Shut down"), 'U', Act::Session(Session::ShutDown)),
+                i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
+                i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
             ]);
             v
         }
@@ -435,19 +422,12 @@ fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
     (room / rows as f32).floor().clamp(20.0, ROW)
 }
 
-/// The action bound to an access key letter in this menu, if it defines one (as in Win+X and its power submenu).
-pub fn access_key(st: &State, ctx: Ctx, m: &Menu, key: char) -> Option<Act> {
-    let want = key.to_ascii_uppercase();
-    items(st, ctx, m).into_iter().flatten().find(|i| i.key == Some(want)).map(|i| i.act)
-}
-
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     if *m == Menu::Letters {
         let n = crate::views::start::letters(st).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);
-    let keyed = v.iter().flatten().any(|i| i.key.is_some());
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
@@ -457,7 +437,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = w.fold(if cols > 1 { 0.0 } else { 120.0 }, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let first = &v[..v.len().div_ceil(cols)];
     let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(first, row_height(ctx, first)) };
-    ((w.ceil() + 54.0 + if keyed { KEY_W } else { 0.0 }) * cols as f32 + 14.0, h + 14.0)
+    ((w.ceil() + 54.0) * cols as f32 + 14.0, h + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -505,10 +485,6 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
-        if let Some(key) = i.key {
-            let slot = q.cut_right(KEY_W - 6.0);
-            ui.center(&key.to_string(), slot, 11.5, 600, c.dim);
-        }
         ui.text(&i.label, q, 13.0, 400, col);
     }
 }
@@ -529,25 +505,5 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
-    }
-    #[test]
-    fn win_x_and_power_menus_follow_windows_access_keys() {
-        let mut st = crate::ui::tests::state();
-        let ctx = crate::ui::tests::screen(1080.0);
-        assert!(matches!(access_key(&st, ctx, &Menu::System, 'u'), Some(Act::Open(What::Menu(Menu::Power)))));
-        assert!(matches!(access_key(&st, ctx, &Menu::Power, 'U'), Some(Act::Session(Session::ShutDown))));
-        assert!(matches!(access_key(&st, ctx, &Menu::Power, 'r'), Some(Act::Session(Session::Restart))));
-        assert!(matches!(access_key(&st, ctx, &Menu::Power, 's'), Some(Act::Session(Session::Sleep))));
-        assert!(matches!(access_key(&st, ctx, &Menu::Power, 'i'), Some(Act::Session(Session::SignOut))));
-        assert!(matches!(access_key(&st, ctx, &Menu::Power, 'k'), Some(Act::Session(Session::Lock))));
-        st.can_hibernate = false;
-        assert!(access_key(&st, ctx, &Menu::Power, 'h').is_none());
-        st.can_hibernate = true;
-        assert!(matches!(access_key(&st, ctx, &Menu::Power, 'h'), Some(Act::Session(Session::Hibernate))));
-        let mut seen = std::collections::HashSet::new();
-        for item in items(&st, ctx, &Menu::System).into_iter().flatten() {
-            let key = item.key.expect("every Win+X item has an access key");
-            assert!(seen.insert(key), "duplicate Win+X access key {key} on {}", item.label);
-        }
     }
 }

@@ -1695,15 +1695,8 @@ impl App {
             self.focus_on(n, slot, p);
         }
     }
-    /// Activate an access key if this menu has one (as in Win+X), otherwise jump focus to the next matching entry.
+    /// To the next entry of the menu that begins with a letter.
     fn menu_letter(&mut self, l: char) {
-        if let Some(m) = self.shown.menu.clone() {
-            if let (What::Menu(menu), Some(ctx)) = (&m.what, self.screen(m.monitor).map(|s| s.ctx)) {
-                if let Some(act) = crate::views::menu::access_key(&self.st, ctx, menu, l) {
-                    return self.act(act, At { monitor: m.monitor, slot: Slot::Menu, from: m.from, x: m.from.cx(), y: m.from.cy() });
-                }
-            }
-        }
         let Some((n, Slot::Menu)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(Slot::Menu) else { return };
         let order = s.page.order();
@@ -1901,44 +1894,6 @@ impl App {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
-            Key::AppLast(n) => {
-                let at = At { monitor: self.st.main, ..self.keyboard() };
-                if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
-                    if let Some(w) = self.windows_of(&id, at.monitor).first().copied() {
-                        self.turn_to(&id, &[w]);
-                    } else {
-                        self.act(Act::App(id), at);
-                    }
-                }
-            }
-            Key::AppMenu(n) => {
-                let monitor = self.st.main;
-                let Some(id) = self.st.apps_on(monitor).get(n).map(|t| t.id.clone()) else { return };
-                let from = self.screen(monitor).and_then(|s| {
-                    let bar = s.surface(Slot::Bar(Island::Apps))?;
-                    let button = bar.page.out.spots.iter().find(|b| b.act.app().is_some_and(|a| *a == id))?;
-                    Some(button.r.offset(bar.rect.x, bar.rect.y))
-                });
-                if let Some(r) = from {
-                    self.open_menu(What::Menu(Menu::App(id)), monitor, r.cx(), r.cy());
-                }
-            }
-            Key::CycleApps(back) => {
-                let at = At { monitor: self.here(), ..self.keyboard() };
-                let open: Vec<_> = self.st.apps_on(at.monitor).into_iter().filter(|t| !t.windows.is_empty()).collect();
-                if open.is_empty() {
-                    toggle(self, What::Widget(Island::Apps), false);
-                    return;
-                }
-                let now = open.iter().position(|t| t.windows.contains(&self.st.active));
-                let next = match now {
-                    Some(i) => (i as isize + if back { -1 } else { 1 }).rem_euclid(open.len() as isize) as usize,
-                    None if back => open.len() - 1,
-                    None => 0,
-                };
-                self.act(Act::App(open[next].id.clone()), at);
-            }
-            Key::Calendar => toggle(self, What::Calendar, false),
             Key::VolumeUp => self.volume(2),
             Key::VolumeDown => self.volume(-2),
             Key::Mute => {
@@ -1985,10 +1940,6 @@ impl App {
             VK_P => util::system("DisplaySwitch.exe"),
             VK_E => util::files(),
             VK_R => return self.run_dialog(),
-            VK_TAB => {
-                let _ = smooth_platform::desks::task_view();
-                return;
-            }
             VK_D | VK_M => return self.show_desktop(),
             _ => return,
         };
