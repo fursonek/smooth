@@ -481,8 +481,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
-        Page::Feeds => &["weather.units", "weather.air"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.refresh_minutes", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Feeds => &["weather.units", "weather.air", "feeds.github_minutes"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
     }
@@ -1271,6 +1271,7 @@ fn ai(l: &mut List) {
     }
     l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
+    l.pick(tr("Refresh interval"), tr("Minutes"), picks!(cfg.ai.refresh_minutes, ai.refresh_minutes; "1" => 1, "5" => 5, "15" => 15, "30" => 30));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
         for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
@@ -1344,6 +1345,9 @@ fn feeds(l: &mut List) {
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    if !cfg.feeds.github.is_empty() {
+        l.pick(tr("Refresh interval"), tr("Minutes"), picks!(cfg.feeds.github_minutes, feeds.github_minutes; "5" => 5, "15" => 15, "30" => 30, "60" => 60));
+    }
 }
 
 fn privacy(l: &mut List) {

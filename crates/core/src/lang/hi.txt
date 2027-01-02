@@ -948,3 +948,4 @@ km/h = किमी/घं
 20 s = 20 से
 Auto = स्वतः
 Every app = सभी ऐप्स
+Refresh interval = रीफ़्रेश अंतराल

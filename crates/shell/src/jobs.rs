@@ -109,7 +109,7 @@ pub enum Msg {
     /// Latitude and longitude of this computer, if Windows tells.
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
-    Github(u64, Vec<(Date, u8, u32)>),
+    Github(u64, Option<Vec<(Date, u8, u32)>>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -550,9 +550,7 @@ pub fn github(link: &Link, user: &str) {
     let url = format!("https://github.com/users/{user}/contributions");
     let (link, turn) = (link.clone(), GITHUB.next());
     thread("github", move || {
-        if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(turn, feeds::contributions(&t)));
-        }
+        link.send(Msg::Github(turn, os::web::get(&url).ok().map(|t| feeds::contributions(&t))));
     });
 }
 

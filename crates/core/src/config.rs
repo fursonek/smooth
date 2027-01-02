@@ -1046,6 +1046,8 @@ pub struct Games {
 #[serde(default)]
 pub struct Feeds {
     pub github: String,
+    /// Minutes between GitHub contribution refreshes.
+    pub github_minutes: u32,
     pub calendars: Vec<String>,
     pub clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
@@ -1071,6 +1073,8 @@ pub struct Ai {
     pub orca: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
+    /// Minutes between AI limit refreshes.
+    pub refresh_minutes: u32,
     pub number: Number,
     /// The session and the week next to each other, whatever `number` says.
     pub both: bool,
@@ -1310,7 +1314,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), github_minutes: 15, calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
     }
 }
 
@@ -1324,6 +1328,7 @@ impl Default for Ai {
             ask_codex: false,
             orca: false,
             sources: vec![],
+            refresh_minutes: 1,
             number: Number::Fullest,
             both: false,
             count: Count::Left,

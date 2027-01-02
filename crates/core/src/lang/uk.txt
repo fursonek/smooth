@@ -953,3 +953,4 @@ km/h = км/год
 20 s = 20 с
 Auto = Авто
 Every app = Усі
+Refresh interval = Інтервал оновлення

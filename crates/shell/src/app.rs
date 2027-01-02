@@ -1210,8 +1210,7 @@ impl App {
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
-                    // On the bar it is looked at all the time.
-                    let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() { 15 } else { 60 };
+                    let minutes = self.st.cfg.feeds.github_minutes.clamp(5, 60) as u64;
                     self.after(Tick::Github, minutes * 60_000);
                 }
             }
@@ -1222,7 +1221,8 @@ impl App {
                     _ => Audience::Nobody,
                 };
                 jobs::limits(&self.link, &self.st.cfg.ai, by);
-                self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
+                let minutes = self.st.cfg.ai.refresh_minutes.clamp(1, 60) as u64;
+                self.after(Tick::Limits, minutes * 60_000);
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
@@ -1800,12 +1800,16 @@ impl App {
                 }
             }
             Msg::Net(mut n) => {
+                let was_online = st.net.online;
                 if n.switched != self.switched {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
+                }
+                if !was_online && self.st.net.online && !self.st.cfg.feeds.github.is_empty() && self.st.github.is_empty() {
+                    self.later(Tick::Github, 0);
                 }
             }
             Msg::Screens(v) => {
@@ -2057,12 +2061,16 @@ impl App {
                 let last = std::mem::replace(&mut self.calendars_reminded_at, now);
                 self.remind_between(last, now, false);
             }
-            Msg::Github(_, v) => {
-                if st.github != v {
-                    st.github = v;
-                    self.dirty |= topic::GITHUB;
+            Msg::Github(_, v) => match v {
+                Some(v) => {
+                    if st.github != v {
+                        st.github = v;
+                        self.dirty |= topic::GITHUB;
+                    }
                 }
-            }
+                // Perhaps there is no network yet.
+                None => self.later(Tick::Github, 60_000),
+            },
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
@@ -3046,6 +3054,7 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Github) if !self.st.cfg.feeds.github.is_empty() && self.st.github.is_empty() => self.later(Tick::Github, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -3836,6 +3845,8 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             jobs::GITHUB.next();
+            self.later(Tick::Github, 0);
+        } else if was.feeds.github_minutes != now.feeds.github_minutes && !now.feeds.github.is_empty() {
             self.later(Tick::Github, 0);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
