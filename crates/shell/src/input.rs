@@ -117,6 +117,8 @@ pub const RESTS: Duration = Duration::from_secs(4);
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
+/// How long the pointer rests on what opens under it, in milliseconds: long enough for one that only passes by.
+const PASSES: u64 = 140;
 /// How long an app rests on another one before the folder of the two shows.
 const GROUP_DELAY: u64 = 220;
 const ISLAND_DRAG: f32 = 9.0;
@@ -533,7 +535,7 @@ impl App {
             _ => None,
         };
         // The pictures of its windows are what one points at an app for.
-        let rest = if calling { 1000 } else { [450, 250][windows.is_some() as usize] };
+        let rest = if calling { 1000 } else { [450, PASSES][windows.is_some() as usize] };
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
@@ -550,8 +552,7 @@ impl App {
                 self.after(Tick::Tip, rest);
             }
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
-            // Long enough for a pointer that only passes by.
-            self.after(Tick::Tip, 140);
+            self.after(Tick::Tip, PASSES);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }

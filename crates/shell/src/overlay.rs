@@ -984,12 +984,13 @@ impl Overlay {
         }
     }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand. They
-    /// cannot travel with it: they go when it sets out, and come when it is there.
+    /// cannot travel with it: they go when it sets out, and come when it is there. A new panel fades in where it stays, and
+    /// halfway through it nearly has its size.
     fn pictures(&mut self, motion: Motion) {
         let list = self.wanted_pictures();
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
-        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { (motion.popover() / 2).max(there) };
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
             ThumbPlan::Clear => {
                 self.thumbs.clear();
