@@ -168,16 +168,17 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
-        // While the bar is away, a panel in the middle of the screen hears the pointer too.
-        if !self.at_edge(&self.screens[n]) {
+        let s = &self.screens[n];
+        let Some(edge) = self.st.cfg.bar.used_edges().into_iter().find(|e| s.side_on(*e) != Side::Here && s.off_edge_on(*e, self.last) <= (6.0 * s.scale).max(4.0) as i32 && !s.spares(self.last))
+        else {
             return;
-        }
+        };
         if self.st.cfg.bar.edge_glow {
-            let at = self.screens[n].along(self.last);
-            self.screens[n].touched(self.motion, at);
+            let at = self.screens[n].along_on(edge, self.last);
+            self.screens[n].touched_on(edge, self.motion, at);
         }
         self.after(Tick::Reveal, 30);
     }
@@ -1022,7 +1023,7 @@ impl App {
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(key, _) = &self.grab else { return };
         let key = key.clone();
-        let (scale, edge) = (self.screens[n].scale, self.screens[n].edge);
+        let (scale, edge) = (self.screens[n].scale, self.st.cfg.bar.edge_of(Island::Apps));
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let start = edge.turn((s.rect.x, s.rect.y)).0;
         // In the order of the icons, which can be from right to left.
@@ -1054,7 +1055,7 @@ impl App {
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
     fn can_drag(&self, n: usize, i: Island) -> bool {
-        !self.st.cfg.bar.locked && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
+        !self.st.cfg.bar.locked && self.screens[n].shows(&self.st, i) && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
     }
     /// Take an island that was pressed at `px`; it stays under the pointer the way it was taken.
     fn take_island(&mut self, n: usize, i: Island, px: f32, x: f32) {
@@ -1074,16 +1075,17 @@ impl App {
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
+        let edge = bar.edge_of(i);
         let item = |i: Island, r: Rect| match i {
-            Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
-            _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
+            Island::Pill if edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
+            _ => Item { kind: i, w: edge.turn((r.w, r.h)).0 },
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
         // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
+        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z) && bar.edge_of(b.0) == edge).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
-        let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
+        let whole = edge.turn((s.ctx.w, s.ctx.h)).0;
         // From where the bar begins.
         let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
         let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance);
@@ -1700,7 +1702,7 @@ impl App {
     }
     /// Where something opens that nobody has pointed at: below its button, or beside the middle of one on an upright bar.
     fn below(&self, slot: Slot, r: Rect) -> (f32, f32) {
-        if matches!(slot, Slot::Bar(_)) && self.st.cfg.bar.edge.upright() {
+        if matches!(slot, Slot::Bar(i) if self.st.cfg.bar.edge_of(i).upright()) {
             r.center_point()
         } else {
             (if self.st.rtl { r.right() } else { r.x }, r.bottom())
@@ -2118,7 +2120,13 @@ impl App {
                 (Some((slot, _)), _) if self.pull(n, slot, at, Pull::Stop) => Under::Moving,
                 (_, Some((true, _))) => Under::Slider,
                 // Windows only drags out of our windows what a mouse holds.
-                (Some((slot, _)), Some((_, false)) | None) if self.is_island(n, slot) => [Under::Bar, Under::Column][self.screens[n].edge.upright() as usize],
+                (Some((slot, _)), Some((_, false)) | None) if self.is_island(n, slot) => {
+                    let upright = match slot {
+                        Slot::Bar(i) => self.st.cfg.bar.edge_of(i).upright(),
+                        _ => self.st.cfg.bar.edge.upright(),
+                    };
+                    [Under::Bar, Under::Column][upright as usize]
+                }
                 _ => Under::Page,
             };
             self.finger = Some(Touching { win: h, finger: Finger::down(under, at, now), from: (sx, sy), on, felt: false });
@@ -2286,7 +2294,7 @@ impl App {
         }
         if load == Load::Programs && slot == Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked {
             let s = self.screens[n].surface(slot)?;
-            let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
+            let along = |p: (f32, f32)| s.edge.turn(p).0;
             let at = along((x - s.rect.x, y - s.rect.y));
             let mut before = s.page.out.spots.iter().filter(|p| along(p.r.center_point()) < at).filter_map(|p| p.act.app().cloned());
             return Some(Goal::Pin(before.next_back()));

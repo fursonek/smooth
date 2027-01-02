@@ -366,11 +366,13 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Bar => &[
             "bar.edge",
+            "bar.edges",
             "bar.all_screens",
             "bar.screens",
             "bar.apps_on",
             "bar.floating_panels",
             "bar.hide",
+            "bar.hide_edges",
             "bar.edge_glow",
             "bar.line",
             "bar.on_alert",
@@ -384,6 +386,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.pill_center",
             "bar.meters",
             "bar.disk",
             "bar.drive",
@@ -654,10 +657,41 @@ fn hiding_note(l: &mut List, now: Hide) {
         Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
     }
 }
+fn place_name(edge: Edge, zone: Zone, rtl: bool) -> &'static str {
+    match (edge, zone, rtl) {
+        (Edge::Top, Zone::Left, false) | (Edge::Top, Zone::Right, true) => tr("Top left"),
+        (Edge::Top, Zone::Middle, _) => tr("Top center"),
+        (Edge::Top, Zone::Right, false) | (Edge::Top, Zone::Left, true) => tr("Top right"),
+        (Edge::Bottom, Zone::Left, false) | (Edge::Bottom, Zone::Right, true) => tr("Bottom left"),
+        (Edge::Bottom, Zone::Middle, _) => tr("Bottom center"),
+        (Edge::Bottom, Zone::Right, false) | (Edge::Bottom, Zone::Left, true) => tr("Bottom right"),
+        _ => "",
+    }
+}
+fn hiding_edge(l: &mut List, edge: Edge, now: Hide) {
+    let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
+    let name = if edge == Edge::Top { tr("Hide the top islands") } else { tr("Hide the bottom islands") };
+    l.pick(
+        name,
+        tr("Touch that edge of the screen to bring them back"),
+        &items.map(|(name, h)| {
+            (
+                name,
+                now == h,
+                Rc::new(move |c: &mut Config| {
+                    c.bar.hide_edges.insert(edge, h);
+                }) as Change,
+            )
+        }),
+    );
+}
 
 fn bar(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    if st.trial {
+        l.note(tr("Test mode (--try): the Windows taskbar stays visible and tray icons are off. Start Smooth normally to use them."));
+    }
     if let Some(key) = only(l) {
         if has_bar(l, &key) {
             let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
@@ -671,7 +705,16 @@ fn bar(l: &mut List) {
         return;
     }
     l.section(tr("Position"));
-    l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
+    let horizontal = !cfg.bar.edge.upright();
+    let side = if horizontal {
+        tr("Top and bottom")
+    } else if cfg.bar.edge == Edge::Left {
+        tr("Left")
+    } else {
+        tr("Right")
+    };
+    let about = if horizontal { tr("The edge is chosen for each island separately") } else { "" };
+    l.select(tr("Place on the screen"), about, side, [tr("Top and bottom"), tr("Left"), tr("Right")].iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max), Menu::BarSide);
     l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     if cfg.bar.all_screens {
@@ -681,13 +724,30 @@ fn bar(l: &mut List) {
             picks!(cfg.bar.apps_on, bar.apps_on; tr("Every app") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
         );
     }
-    hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
-    if cfg.bar.hide == Hide::Never {
+    l.section(tr("Hiding"));
+    if cfg.bar.two_edges() {
+        hiding_edge(l, Edge::Top, cfg.bar.hide_edges.get(&Edge::Top).copied().unwrap_or(cfg.bar.hide));
+        hiding_edge(l, Edge::Bottom, cfg.bar.hide_edges.get(&Edge::Bottom).copied().unwrap_or(cfg.bar.hide));
+    } else {
+        hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
+    }
+    let keeps_room = cfg.bar.used_edges().into_iter().any(|e| {
+        let hide = if cfg.bar.edge.upright() { cfg.bar.hide } else { cfg.bar.hide_edges.get(&e).copied().unwrap_or(cfg.bar.hide) };
+        hide == Hide::Never
+    });
+    if keeps_room {
         let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
         l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
     }
-    hiding_note(l, cfg.bar.hide);
-    if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+    if cfg.bar.two_edges() {
+        if cfg.bar.hide_edges.values().any(|h| *h != Hide::Never) || cfg.bar.hide != Hide::Never {
+            l.note(tr("Each edge hides on its own. Touch a hidden edge to bring its islands back, and the pill still comes out for notifications, codes and the volume."));
+        }
+    } else {
+        hiding_note(l, cfg.bar.hide);
+    }
+    let any_hidden = cfg.bar.hide_edges.values().any(|h| *h != Hide::Never) || cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never);
+    if any_hidden {
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
         l.toggle(tr("Come out when a program wants you"), tr("And stay until you have looked at it"), cfg.bar.on_alert, |c| c.bar.on_alert ^= true);
@@ -743,22 +803,35 @@ fn islands(l: &mut List) {
     };
     for i in Island::ALL.iter().copied() {
         let now = cfg.bar.zone(i);
-        let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
-        // The tray is there as soon as something is pinned to it.
-        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
-        let places: Vec<_> = places
-            .map(|(name, z)| {
-                (*name, now == *z, {
-                    let z = *z;
-                    Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
-                })
-            })
-            .collect();
         match i {
             Island::Tray if !cfg.bar.has_tray() => {}
             _ => {
                 let sub = l.room(i);
-                l.pick(island_name(i), sub, &places)
+                if cfg.bar.edge.upright() {
+                    let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
+                    let places: Vec<_> = places
+                        .iter()
+                        .filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray)
+                        .map(|(name, z)| {
+                            (*name, now == *z, {
+                                let z = *z;
+                                Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
+                            })
+                        })
+                        .collect();
+                    l.pick(island_name(i), sub, &places);
+                } else {
+                    let edge = cfg.bar.edge_of(i);
+                    let label = match now {
+                        None => tr("Hidden"),
+                        Some(z) => place_name(edge, z, st.rtl),
+                    };
+                    let widest = [tr("Hidden"), tr("Top left"), tr("Top center"), tr("Top right"), tr("Bottom left"), tr("Bottom center"), tr("Bottom right")]
+                        .iter()
+                        .map(|n| l.ui.p.measure(n, 13.0, 600))
+                        .fold(0.0, f32::max);
+                    l.select(island_name(i), sub, label, widest, Menu::Place(i));
+                }
             }
         }
         if i == Island::Disk && now.is_some() {
@@ -820,6 +893,9 @@ fn islands(l: &mut List) {
             picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
         );
     }
+    if st.trial {
+        l.note(tr("Test mode (--try): the Windows taskbar stays visible and tray icons are off. Start Smooth normally to use them."));
+    }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;
@@ -879,6 +955,9 @@ fn pill(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Pill"));
+    if !cfg.bar.edge.upright() {
+        l.toggle(tr("Always in the middle of the screen"), tr("Other islands make room; the pill stays exactly in the center"), cfg.bar.pill_center, |c| c.bar.pill_center ^= true);
+    }
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);

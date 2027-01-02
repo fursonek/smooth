@@ -795,6 +795,10 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
     let mut out = Out::default();
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
+        ui.edge = match w {
+            What::Island(i) => st.cfg.bar.edge_of(*i),
+            _ => overlay::panel_edge(st, w),
+        };
         views::draw(&mut ui, w);
         out = ui.done();
         if let Some((r, q)) = out.ring {
@@ -863,7 +867,7 @@ fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {
     if owner != Island::Apps {
         return r;
     }
-    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let (edge, screen) = (st.cfg.bar.edge_of(Island::Apps), (ctx.w, ctx.h));
     let s = edge.seat(screen, r);
     let n = if *w == What::Start { 0.0 } else { 2.0 };
     edge.place(screen, Seat { at: s.at + 5.0 + n * views::bar::SLOT, len: views::bar::SLOT, ..s })
@@ -878,8 +882,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
             let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
             all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None);
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));
-            let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
-            edge.turn((edge.turn(screen).0, far + 40.0))
+            if st.cfg.bar.two_edges() {
+                screen
+            } else {
+                let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
+                edge.turn((edge.turn(screen).0, far + 40.0))
+            }
         }
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -894,20 +902,26 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         }
         match list.first() {
             None => {
-                let whole = st.cfg.bar.backing == Backing::Always;
+                let two = st.cfg.bar.two_edges();
+                let whole = st.cfg.bar.backing == Backing::Always && !two;
                 if whole {
                     let r = edge.place((w, h), Seat { at: -4.0, len: edge.turn((w, h)).0 + 8.0, off: -4.0, deep: layout::strip(st) + 4.0 });
                     p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
                     p.stroke(r, 0.0, 1.0, st.pal.rim.0);
                 }
                 // The picture only shows the part of the screen at that edge.
-                let cut = match edge {
-                    Edge::Bottom => (0.0, h - ctx.h),
-                    Edge::Right => (w - ctx.w, 0.0),
-                    Edge::Top | Edge::Left => (0.0, 0.0),
+                let cut = if two {
+                    (0.0, 0.0)
+                } else {
+                    match edge {
+                        Edge::Bottom => (0.0, h - ctx.h),
+                        Edge::Right => (w - ctx.w, 0.0),
+                        Edge::Top | Edge::Left => (0.0, 0.0),
+                    }
                 };
-                let sunk = edge.inward(if whole { -layout::sink(st) } else { 0.0 });
+                let sunk = if two { (0.0, 0.0) } else { edge.inward(if whole { -layout::sink(st) } else { 0.0 }) };
                 for (i, r) in &all {
+                    let edge = st.cfg.bar.edge_of(*i);
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
                     if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
                         glass(p, st, r, views::radius(st, &what, (r.w, r.h)));

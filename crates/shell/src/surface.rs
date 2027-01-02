@@ -477,6 +477,7 @@ pub struct Page {
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
+    edge: Edge,
 }
 
 /// Live window pictures are drawn above our visuals, so a gliding ring would pass behind them.
@@ -511,6 +512,7 @@ impl Page {
             turned: false,
             held: None,
             out: Out::default(),
+            edge: cx.st.cfg.bar.edge,
         })
     }
 
@@ -598,6 +600,7 @@ impl Page {
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
+            ui.edge = self.edge;
             views::draw(&mut ui, w);
             out = ui.done();
         })?;
@@ -746,7 +749,7 @@ impl Page {
     fn sprites(&mut self, cx: &Cx) -> Result<()> {
         let k = cx.scale;
         let kids = self.above.Children()?;
-        let edge = cx.st.cfg.bar.edge;
+        let edge = self.edge;
         let (long, deep) = edge.turn((self.size.w, self.size.h));
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
@@ -864,7 +867,7 @@ impl Page {
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
         let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = |by: f32| cx.st.cfg.bar.edge.inward(by * cx.scale);
+        let up = |by: f32| self.edge.inward(by * cx.scale);
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
@@ -878,7 +881,7 @@ impl Page {
     }
     /// The pictures come out one after another, starting at the pointer. `at` is where along the page that is.
     pub fn emerge(&self, cx: &Cx, at: f32, after: Duration) -> Result<()> {
-        let edge = cx.st.cfg.bar.edge;
+        let edge = self.edge;
         let (x, y) = edge.inward(-30.0 * cx.scale);
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };
@@ -1202,18 +1205,26 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// The edge this glass sits on.
+    pub edge: Edge,
 }
 
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
+    #[cfg(test)]
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
+        Self::new_on(cx, style, overlay, what, r, anchor, cx.st.cfg.bar.edge)
+    }
+    pub fn new_on(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32), edge: Edge) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
         if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut page = Page::new(cx, &glass)?;
+        page.edge = edge;
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page, glass, old: vec![], rect: r, edge };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -1254,6 +1265,7 @@ impl Surface {
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
+        self.page.edge = self.edge;
         let key = views::key(cx.st, what, cx.ctx.monitor);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
@@ -1273,6 +1285,7 @@ impl Surface {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
             let mut next = Page::new(cx, &self.glass)?;
+            next.edge = self.edge;
             let mut fill = || -> Result<()> {
                 // The selection frame crosses over from the old page.
                 if let Some(at) = ring {
@@ -1308,6 +1321,7 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
+        next.edge = self.edge;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;

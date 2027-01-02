@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, panel_edge_at, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -30,7 +30,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -383,9 +383,9 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
-    reached: Vec<isize>,
-    /// The screen where the pointer called the bar back.
-    pub revealed: Option<isize>,
+    reached: Vec<(isize, Edge)>,
+    /// The screen and edge where the pointer called the bar back.
+    pub revealed: Option<(isize, Edge)>,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -505,6 +505,7 @@ impl App {
         let gfx = patiently(Gfx::new)?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.trial = run.trial;
         st.user = util::user_name();
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
@@ -868,7 +869,7 @@ impl App {
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
     /// another screen.
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
+        self.visible && self.screens.iter().any(|s| s.bar.iter().any(|b| which(b.0) && s.shows(&self.st, b.0)))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
@@ -961,7 +962,7 @@ impl App {
         }
         // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
         // the music are there, the wave is only away for a moment.
-        let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
+        let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave(&self.st));
         let dance = self.visible && playing && !self.motion.reduced && !self.st.saving() && wave;
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
@@ -1144,8 +1145,13 @@ impl App {
             Tick::Reveal => {
                 // A window may have come into the corner by now.
                 self.look_around();
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                if let Some((s, edge)) = self
+                    .screens
+                    .iter()
+                    .flat_map(|s| self.st.cfg.bar.used_edges().into_iter().map(move |e| (s, e)))
+                    .find(|(s, e)| s.side_on(*e) != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge_on(s, *e))
+                {
+                    self.revealed = Some((s.m.id, edge));
                     self.look_around();
                 }
             }
@@ -1644,7 +1650,10 @@ impl App {
     pub fn poke(&mut self, id: &str, p: Poke) {
         // It was pressed, so at least it has to come back.
         let p = if self.st.cfg.bar.hop { p } else { Poke::Up };
-        for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
+        for s in self.screens.iter_mut() {
+            if !s.shows(&self.st, Island::Apps) {
+                continue;
+            }
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
     }
@@ -1764,7 +1773,7 @@ impl App {
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
-                for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
+                for s in self.screens.iter().filter(|s| flat || s.has_wave(&self.st)) {
                     s.levels(&v, Duration::from_millis(60));
                 }
             }
@@ -2383,7 +2392,7 @@ impl App {
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill) && self.st.pill(s.m.id) == Pill::Media)
+        self.visible && self.screens.iter().any(|s| s.shows(&self.st, Island::Pill) && self.st.pill(s.m.id) == Pill::Media)
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
@@ -2484,11 +2493,13 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top or the right has to know it
         // too, to leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && matches!(c.bar.edge, Edge::Top | Edge::Right);
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always;
+        let edges = c.bar.used_edges();
+        let following = self.screens.iter().any(|s| edges.iter().any(|e| matches!(e, Edge::Top | Edge::Right) && follow(self.st.hide_on_edge(s.m.id, *e))));
+        wins::FOLLOW.store(c.bar.backing == Backing::Filled || following, Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
-            s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+            s.reserve(&self.st, on);
         }
     }
 
@@ -2687,10 +2698,13 @@ impl App {
         let behind = wins::behind_desktop();
         let scaled = wins::scaled();
         self.reached.clear();
+        let edges = self.st.cfg.bar.used_edges();
+        let visible: Vec<&wins::Win> = in_sight(&self.st.wins, &behind).collect();
         for s in &self.screens {
-            let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.hide_on(s.m.id) == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) {
-                self.reached.push(s.m.id);
+            for &edge in &edges {
+                if self.st.hide_on_edge(s.m.id, edge) == Hide::Covered && visible.iter().any(|w| wins::reaches(w.hwnd, s.m.id, s.area_on(&self.st, edge))) {
+                    self.reached.push((s.m.id, edge));
+                }
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
@@ -2727,13 +2741,13 @@ impl App {
             self.dirty |= topic::CLOCK;
         }
         for s in &mut self.screens {
-            let there = matches!(s.edge, Edge::Top | Edge::Right) && self.st.hide_on(s.m.id) != Hide::Never;
+            let there = edges.iter().any(|e| matches!(e, Edge::Top | Edge::Right) && edges.contains(e) && self.st.hide_on_edge(s.m.id, *e) != Hide::Never);
             let on = there && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
-        if let Some(m) = self.revealed {
+        if let Some((m, edge)) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near_on(s, edge));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
             if !near && !busy {
                 self.revealed = None;
@@ -2753,39 +2767,54 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        let edges = self.st.cfg.bar.used_edges();
+        let pill_edge = self.st.cfg.bar.edge_of(Island::Pill);
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
             if self.screens[n].keep_off(&self.st, full) {
                 self.dirty |= topic::CLOCK;
             }
-            let s = &self.screens[n];
-            let away = full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id);
-            // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
-                self.revealed = Some(id);
-                self.after(Tick::Look, 400);
+            let mut sides: BTreeMap<Edge, Side> = BTreeMap::new();
+            let mut pointed = false;
+            for &edge in &edges {
+                let s = &self.screens[n];
+                let hide = self.st.hide_on_edge(id, edge);
+                let away = full || hide == Hide::Always || self.reached.contains(&(id, edge));
+                // It does not leave from under the pointer, except for something that is full screen.
+                if away && !full && s.side_on(edge) == Side::Here && self.revealed.is_none() && self.near_on(s, edge) {
+                    self.revealed = Some((id, edge));
+                    self.after(Tick::Look, 400);
+                }
+                // As the taskbar of Windows does, until somebody has looked.
+                let on_pill = edge == pill_edge;
+                let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet() && on_pill;
+                let s = &self.screens[n];
+                let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id);
+                let owned_edge = panel.map(|p| panel_edge_at(&self.st, s.ctx, p));
+                let panel_kind = panel.map(|p| in_the_middle(&p.what));
+                let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
+                let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+                // A screenshot preview can float above the pill while the other islands stay hidden.
+                let shot = panel_kind.is_some() && self.panel() == Some(&What::Shot);
+                // Nor does the pill, while it is pointed at.
+                let pointed_here = on_pill && s.side_on(edge) == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+                let picker = self.shown.picker.as_ref().is_some_and(|p| p.monitor == id && panel_edge_at(&self.st, s.ctx, p) == edge);
+                let side = Side::of(Scene {
+                    away,
+                    revealed: self.revealed == Some((id, edge)),
+                    used: called || owned_edge == Some(edge) && panel_kind == Some(false) && !shot || panel.is_none() && menu && on_pill,
+                    middle: owned_edge == Some(edge) && panel_kind == Some(true) || on_pill && (cargo || s.card(&self.st).is_some() || picker),
+                    news: pointed_here || shot && on_pill || on_pill && self.news(id, full),
+                });
+                pointed |= pointed_here;
+                sides.insert(edge, side);
             }
-            // As the taskbar of Windows does, until somebody has looked.
-            let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
-            let s = &self.screens[n];
-            let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
-            let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // A screenshot preview can float above the pill while the other islands stay hidden.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
-            // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
-            let side = Side::of(Scene {
-                away,
-                revealed: self.revealed == Some(id),
-                used: called || panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(id, full),
-            });
-            if s.side != side {
+            let changed = sides.iter().any(|(e, side)| self.screens[n].sides.get(e).copied().unwrap_or(self.screens[n].side) != *side);
+            if changed {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                let (st, motion, screen) = (&self.st, self.motion, &mut self.screens[n]);
+                screen.step_aside(st, motion, &sides, from);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -2816,10 +2845,10 @@ impl App {
             _ => util::cursor(),
         }
     }
-    /// How far the pointer is from the edge the bar is at, if it is on that screen.
-    pub fn depth(&self, s: &Overlay) -> Option<i32> {
+    /// How far the pointer is from an edge of the bar, if it is on that screen.
+    pub fn depth_on(&self, s: &Overlay, edge: Edge) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.off_edge((x, y)))
+        (util::monitor_at(x, y) == s.m.id).then(|| s.off_edge_on(edge, (x, y)))
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
@@ -2827,12 +2856,15 @@ impl App {
         (util::monitor_at(x, y) == s.m.id).then(|| s.along((x, y)))
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer())
+        self.at_edge_on(s, s.edge)
     }
-    fn near(&self, s: &Overlay) -> bool {
+    pub fn at_edge_on(&self, s: &Overlay, edge: Edge) -> bool {
+        self.depth_on(s, edge).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer())
+    }
+    fn near_on(&self, s: &Overlay, edge: Edge) -> bool {
         // The pill of an upright bar can be much deeper than the others.
-        let on_it = s.edge.upright() && matches!(self.hover, Some((w, Slot::Bar(_), _)) if w == s.input);
-        on_it || self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
+        let on_it = edge.upright() && matches!(self.hover, Some((w, Slot::Bar(_), _)) if w == s.input);
+        on_it || self.depth_on(s, edge).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
     }
 
     fn power(&mut self) -> bool {

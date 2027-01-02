@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Edge, Engine, Island, Zone};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -270,6 +270,50 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let mut v: Vec<_> = now.layouts.iter().map(|l| i(if l.id == now.id { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.id))).collect();
             v.extend([None, i(g::SETTINGS, tr("Language settings"), Act::Url("ms-settings:regionlanguage".into()))]);
             v
+        }
+        Menu::Place(island) => {
+            let island = *island;
+            let bar = &st.cfg.bar;
+            let (edge, zone) = (bar.edge_of(island), bar.zone(island));
+            let fixed = island.fixed() || island == Island::Tray;
+            let mut v = vec![];
+            if !fixed {
+                v.push(i(if zone.is_none() { g::CHECK } else { NONE }, tr("Hidden"), Act::Set(std::rc::Rc::new(move |c| c.bar.put(island, None)))));
+                v.push(None);
+            }
+            let place = |to_edge: Edge, to_zone: Zone, label: &str| {
+                let on = edge == to_edge && zone == Some(to_zone);
+                i(
+                    if on { g::CHECK } else { NONE },
+                    label,
+                    Act::Set(std::rc::Rc::new(move |c| {
+                        c.bar.set_edge(island, to_edge);
+                        c.bar.put(island, Some(to_zone));
+                    })),
+                )
+            };
+            v.push(place(Edge::Top, Zone::Left, tr("Top left")));
+            v.push(place(Edge::Top, Zone::Middle, tr("Top center")));
+            v.push(place(Edge::Top, Zone::Right, tr("Top right")));
+            v.push(None);
+            v.push(place(Edge::Bottom, Zone::Left, tr("Bottom left")));
+            v.push(place(Edge::Bottom, Zone::Middle, tr("Bottom center")));
+            v.push(place(Edge::Bottom, Zone::Right, tr("Bottom right")));
+            v
+        }
+        Menu::BarSide => {
+            let edge = st.cfg.bar.edge;
+            let side = |to: Option<Edge>, label: &str, on: bool| {
+                i(
+                    if on { g::CHECK } else { NONE },
+                    label,
+                    Act::Set(std::rc::Rc::new(move |c| {
+                        c.bar.edge = to.unwrap_or(Edge::Bottom);
+                        c.repair();
+                    })),
+                )
+            };
+            vec![side(None, tr("Top and bottom"), !edge.upright()), side(Some(Edge::Left), tr("Left"), edge == Edge::Left), side(Some(Edge::Right), tr("Right"), edge == Edge::Right)]
         }
         Menu::AtRest => {
             let now = st.cfg.pill.at_rest;
