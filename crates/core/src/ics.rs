@@ -481,6 +481,9 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     let (places, mut dates, mut months) = (numbers("BYSETPOS"), numbers("BYMONTHDAY"), numbers("BYMONTH"));
     let freq = get("FREQ").unwrap_or("");
     let year_days: Vec<_> = if freq == "YEARLY" { numbers("BYYEARDAY").into_iter().filter(|n| *n != 0).collect() } else { vec![] };
+    if freq == "YEARLY" && get("BYMONTH").or(get("BYWEEKNO")).is_none() && by.is_empty() && year_days.is_empty() && dates == [d0.d as i64] {
+        dates.clear();
+    }
     // "The 20th Monday" or "the 100th day": days named without a month are counted through the whole year.
     let all_year = freq == "YEARLY" && get("BYMONTH").or(get("BYWEEKNO")).is_none() && !(by.is_empty() && dates.is_empty() && year_days.is_empty());
     if all_year {
@@ -1052,5 +1055,16 @@ mod tests {
         assert_eq!(days("20260410", "BYYEARDAY=100,200;INTERVAL=2;UNTIL=20280409T090000"), ["2026-04-10", "2026-07-19", "2028-04-09"]);
         assert_eq!(days("20260410", "BYYEARDAY=100;BYMONTHDAY=10;COUNT=2"), ["2026-04-10", "2027-04-10"]);
         assert_eq!(days("20260105", "BYYEARDAY=5,12,13;BYDAY=MO;COUNT=2"), ["2026-01-05", "2026-01-12"]);
+    }
+    #[test]
+    fn yearly_bymonthday_matching_start_day_repeats_yearly() {
+        let days = |start: &str, rule: &str, from: Date, span: i64| {
+            let event = format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:{start}T090000\nRRULE:FREQ=YEARLY;{rule}\nEND:VEVENT");
+            list(&event, from, span).into_iter().map(|e| e.1[..10].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(days("20261030", "INTERVAL=1;BYMONTHDAY=30", Date::new(2026, 1, 1), 1100), ["2026-10-30", "2027-10-30", "2028-10-30"]);
+        assert_eq!(days("20240229", "BYMONTHDAY=29", Date::new(2024, 1, 1), 1900), ["2024-02-29", "2028-02-29"]);
+        assert_eq!(days("20260115", "BYMONTHDAY=15,30;COUNT=4", Date::new(2026, 1, 1), 400), ["2026-01-15", "2026-01-30", "2026-02-15", "2026-03-15"]);
+        assert_eq!(days("20260101", "BYMONTHDAY=15;COUNT=2", Date::new(2026, 1, 1), 400), ["2026-01-15", "2026-02-15"]);
     }
 }
