@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
-use smooth_core::config::{AppsAs, StartAt, StartSize};
+use smooth_core::config::{AppsAs, AppsOrder, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::Tile;
 use smooth_core::{rect, Rect};
@@ -47,7 +47,15 @@ pub fn cols(st: &State, folder: bool) -> usize {
 /// The apps listed below the pins.
 fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
-    st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
+    let mut apps: Vec<_> = st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect();
+    if s.apps_order == AppsOrder::MostUsed {
+        apps.sort_by(|a, b| {
+            let sa = st.screen.usage_score(&a.id, &a.target);
+            let sb = st.screen.usage_score(&b.id, &b.target);
+            sb.cmp(&sa).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+    }
+    apps
 }
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
@@ -373,10 +381,12 @@ pub fn body(ui: &mut Ui) {
         return;
     }
     let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
-    let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
-    let az = top.cut_right(w).center(w, 24.0);
-    ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
-    ui.center(AZ, az, 12.0, 600, c.dim);
+    if st.cfg.search.apps_order == AppsOrder::Name {
+        let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
+        let az = top.cut_right(w).center(w, 24.0);
+        ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
+        ui.center(AZ, az, 12.0, 600, c.dim);
+    }
     ui.text(tr("All apps"), top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
@@ -571,5 +581,19 @@ mod tests {
         assert!(!searching(&st));
         st.drafts.get_mut(&Field::Search).unwrap().preedit = None;
         assert!(!searching(&st));
+    }
+
+    #[test]
+    fn all_apps_sorts_by_most_used_then_alphabetical() {
+        let mut st = state(Config::default());
+        st.apps = ["7-Zip", "Calculator", "Chrome", "Word"].iter().map(|n| smooth_platform::apps::App { id: n.to_string(), name: n.to_string(), ..Default::default() }).collect();
+        let d = smooth_core::date::Date::new(2027, 1, 2);
+        st.screen.add(d, "Word", 120);
+        st.screen.add(d, "Chrome", 60);
+        st.screen.launched("Chrome");
+        let names = |st: &State| listed(st).into_iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&st), vec!["7-Zip", "Calculator", "Chrome", "Word"]);
+        st.cfg.search.apps_order = AppsOrder::MostUsed;
+        assert_eq!(names(&st), vec!["Chrome", "Word", "7-Zip", "Calculator"]);
     }
 }

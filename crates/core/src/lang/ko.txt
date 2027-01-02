@@ -950,3 +950,6 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z

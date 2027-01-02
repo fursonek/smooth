@@ -951,3 +951,6 @@ km/h = কিমি/ঘ
 20 s = 20 সে
 Auto = অটো
 Every app = প্রতিটি অ্যাপ
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z

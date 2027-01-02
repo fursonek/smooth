@@ -894,6 +894,9 @@ impl App {
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
     }
     fn launch(&mut self, id: String, admin: bool) {
+        self.st.screen.launched(&id);
+        self.unsaved.screen = true;
+        self.after(Tick::Save, 500);
         self.expect();
         self.close(false);
         self.starts(&id);

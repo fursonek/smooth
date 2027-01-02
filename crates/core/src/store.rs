@@ -275,9 +275,12 @@ impl OwnEvent {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScreenTime {
     /// Day → app → seconds.
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
+    /// App → how many times it was launched from Smooth.
+    pub launches: BTreeMap<String, u32>,
 }
 
 impl ScreenTime {
@@ -285,6 +288,19 @@ impl ScreenTime {
         *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
         let oldest = day.add(-60).key();
         self.days.retain(|k, _| *k >= oldest);
+    }
+    pub fn launched(&mut self, app: &str) {
+        if !app.is_empty() {
+            let n = self.launches.entry(app.to_string()).or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+    /// Combined usage score across all recorded days plus explicit launches (each launch ≈ 5 min).
+    pub fn usage_score(&self, id: &str, target: &str) -> i64 {
+        let matches = |k: &str| k.eq_ignore_ascii_case(id) || (!target.is_empty() && k.eq_ignore_ascii_case(target));
+        let secs: i64 = self.days.values().flat_map(|d| d.iter()).filter(|(k, _)| matches(k)).map(|(_, s)| *s).sum();
+        let count: i64 = self.launches.iter().filter(|(k, _)| matches(k)).map(|(_, c)| i64::from(*c)).sum();
+        secs.saturating_add(count.saturating_mul(300))
     }
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
@@ -576,6 +592,12 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+        s.launched("Edge");
+        assert_eq!(s.usage_score("edge", ""), 420);
+        assert_eq!(s.usage_score("other", r"C:\bin\app.exe"), 0);
+        // Existing screen.json files without `launches` still load cleanly.
+        let legacy: ScreenTime = serde_json::from_str(r#"{"days":{"2026-12-26":{"Chrome":133}}}"#).unwrap();
+        assert_eq!(legacy.usage_score("Chrome", ""), 133);
     }
     #[test]
     fn own_event_distinguishes_legacy_and_explicit_midnight() {

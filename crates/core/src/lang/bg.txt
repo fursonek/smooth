@@ -955,3 +955,6 @@ km/h = км/ч
 20 s = 20 с
 Auto = Авто
 Every app = Всички приложения
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z

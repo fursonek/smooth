@@ -952,3 +952,6 @@ km/h = χλμ/ώ
 20 s = 20 δ
 Auto = Αυτόματο
 Every app = Όλες οι εφαρμογές
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z

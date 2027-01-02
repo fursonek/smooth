@@ -953,3 +953,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z

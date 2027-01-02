@@ -460,6 +460,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.places",
             "search.all_apps",
             "search.apps_as",
+            "search.apps_order",
             "search.folders",
             "bar.start_button",
         ],
@@ -1092,6 +1093,7 @@ fn search(l: &mut List) {
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
     if cfg.search.all_apps {
         l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+        l.pick(tr("Order of all apps"), "", picks!(cfg.search.apps_order, search.apps_order; tr("Most used") => AppsOrder::MostUsed, tr("A–Z") => AppsOrder::Name));
         if cfg.search.apps_as == AppsAs::List {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
         }

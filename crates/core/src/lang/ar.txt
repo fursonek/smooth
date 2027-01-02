@@ -957,3 +957,6 @@ km/h = كم/س
 10 s = 10 ث
 20 s = 20 ث
 Auto = تلقائي
+Order of all apps = Order of all apps
+Most used = Most used
+A–Z = A–Z
