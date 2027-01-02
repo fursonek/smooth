@@ -811,8 +811,9 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
             }
             small.push((id, p));
             if blur {
-                let mut p = os::wallpaper::pixels(&now, (w / 8).max(1) as u32, (h / 8).max(1) as u32);
-                p.blur(9);
+                // Sharp enough that the edge of the glass visibly bends it.
+                let mut p = os::wallpaper::pixels(&now, (w / 2).max(1) as u32, (h / 2).max(1) as u32);
+                p.blur(2);
                 blurred.push((id, p));
             }
         }
